@@ -587,7 +587,7 @@ window.addEventListener("nyaninja:mission-replay-request",async event=>{
 });
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
-let pendingScreenshot=null;
+let pendingScreenshot=null,attachmentGeneration=0;
 let activeChatController=null;
 function normalizeChatSpacing(value){
  const parts=String(value??"").split(/(~~~[\s\S]*?(?:~~~|$)|```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/[^\s<>()]+)/gi);
@@ -1651,7 +1651,12 @@ function renderAgentScreenshot(assistant,payload){
   ?"Webbläsaren kunde inte nå sidan"
   :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsaren";
  const src="data:"+mediaType+";base64,"+data;
- updateWebView(assistant,{src,caption,pageUrl:typeof payload.pageUrl==="string"?payload.pageUrl:""});
+ const pageUrl=typeof payload.pageUrl==="string"?payload.pageUrl:"";
+ const previous=assistant._lastVisualObservation;
+ // Identical pixels on a different page are not the same observation.
+ if(previous?.src===src&&previous.pageUrl===pageUrl&&previous.caption===caption)return;
+ assistant._lastVisualObservation={src,pageUrl,caption};
+ updateWebView(assistant,{src,caption,pageUrl});
  const turn=assistant?._turn;
  // The picture belongs to the browser step that took it, as a small thumbnail on that row,
  // and to the one web view in the conversation, which updates in place.
@@ -2142,37 +2147,35 @@ function syncComposerContext(){
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
 }
-function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";updateComposerContext(false);}
+function clearAttachment(){attachmentGeneration++;pendingScreenshot=null;$("#chatAttachment").classList.remove("active");const picker=$("#chatImageInput");if(picker)picker.value="";updateComposerContext(false);}
 $("#attachScreenshot").addEventListener("click",()=>$("#chatImageInput").click());
-$("#chatImageInput").addEventListener("change",async event=>{
+async function prepareChatAttachment(file,name,success){
+ const generation=++attachmentGeneration,project=projectId,mission=activeMissionId;
+ const current=()=>generation===attachmentGeneration&&project===projectId&&mission===activeMissionId;
+ try{const image=await compressScreenshot(file);if(!current())return;setAttachment(image,name);toast(success);}
+ catch(error){if(current())toast(error.message||"Bilden kunde inte bifogas");}
+}
+$("#chatImageInput").addEventListener("change",event=>{
  const file=event.currentTarget.files?.[0];if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Bilden är bifogad till nästa meddelande");}
- catch(error){toast(error.message||"Bilden kunde inte bifogas");event.currentTarget.value="";}
+ event.currentTarget.value="";
+ void prepareChatAttachment(file,file.name,"Bilden är bifogad till nästa meddelande");
 });
 async function compressScreenshot(file){
- if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Använd PNG, JPEG eller WebP.");
- const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
- const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
- const context=canvas.getContext("2d");context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
- const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.76));
- if(!blob)throw new Error("Skärmbilden kunde inte bearbetas.");
- if(blob.size>800_000)throw new Error("Skärmbilden är för stor. Beskär den och försök igen.");
- return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Skärmbilden kunde inte läsas."));reader.readAsDataURL(blob);});
+ const visual=await import("./visual-observation.js");
+ return visual.compressScreenshot(file);
 }
 $("#removeAttachment").addEventListener("click",clearAttachment);
 $("#commandForm").addEventListener("paste",async e=>{
  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
  if(!item)return;
  e.preventDefault();const file=item.getAsFile();if(!file)return;
- try{setAttachment(await compressScreenshot(file),"Skärmbild från urklipp");toast("Skärmbilden klistrades in i chatten");}
- catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
+ await prepareChatAttachment(file,"Skärmbild från urklipp","Skärmbilden klistrades in i chatten");
 });
 $("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").classList.add("drag-over");});
 $("#commandForm").addEventListener("dragleave",()=>$("#commandForm").classList.remove("drag-over"));
 $("#commandForm").addEventListener("drop",async e=>{
  e.preventDefault();$("#commandForm").classList.remove("drag-over");const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Skärmbilden är bifogad till nästa meddelande");}
- catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
+ await prepareChatAttachment(file,file.name,"Skärmbilden är bifogad till nästa meddelande");
 });
 
 function chatHttpFailureCopy(code){
@@ -2208,19 +2211,6 @@ function reportCost(event,payload,missionId,epoch){
 }
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
-function parseSseFrame(frame){
- let event="message";const data=[];
- for(const line of frame.split(/\r\n|\r|\n/)){
-  if(!line||line.startsWith(":"))continue;
-  const colon=line.indexOf(":");
-  const field=colon<0?line:line.slice(0,colon);
-  let value=colon<0?"":line.slice(colon+1);
-  if(value.startsWith(" "))value=value.slice(1);
-  if(field==="event")event=value;
-  else if(field==="data")data.push(value);
- }
- return {event,data:data.join("\n")};
-}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,ownerContinuation=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
@@ -2244,6 +2234,9 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
  // Only a hosted run can be re-attached; the direct path keeps the journal recovery.
  if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};
  else if(!attach)liveCursor=null;
+ if(!response.body)throw new Error("XAI_STREAM_INCOMPLETE");
+ const {parseSseFrame}=await import("./chat-stream.js");
+ if(signal?.aborted)throw new DOMException("Aborted","AbortError");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=attach&&liveCursor?liveCursor.seq:0,ended=null;
  // A suspended phone can leave the socket open but silent; heartbeats arrive every 15 s, so 40 s of nothing is a dead line.
  const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
@@ -2316,6 +2309,7 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
    try{chunk=await reader.read();}catch(error){if(signal?.aborted)throw new DOMException("Aborted","AbortError");if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
    const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
    buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   if(buffer.length>8*1024*1024)throw new Error("XAI_STREAM_FRAME_TOO_LARGE");
    // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
    if(finished){reader.cancel().catch(()=>{});return;}
   }
@@ -2887,10 +2881,25 @@ function renderTurnActions(assistant,body,meta){
 }
 /** The model's own ideas for what to ask next, as one-tap chips under the newest answer. */
 function renderSuggestions(assistant,suggestions){
- const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string"&&item.trim()).slice(0,3);
+ assistant.querySelector(":scope > .turn-suggestions")?.remove();
+ const seen=new Set();
+ const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string").map(item=>item.trim()).filter(item=>{
+  const key=item.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\s]+/gu," ").trim();
+  if(!key||item.length>80||seen.has(key))return false;
+  seen.add(key);return true;
+ }).slice(0,3);
  if(!list.length)return;
- const row=document.createElement("div");row.className="turn-suggestions";row.setAttribute("aria-label","Förslag på vad du kan fråga sedan");
- for(const text of list){const button=document.createElement("button");button.type="button";button.className="suggestion";button.textContent=text.slice(0,80);button.addEventListener("click",()=>sendChatMessage(text));row.append(button);}
+ const row=document.createElement("div");row.className="turn-suggestions";row.setAttribute("role","group");row.setAttribute("aria-label","Fortsätt samtalet");
+ let selected=false;
+ for(const text of list){
+  const button=document.createElement("button");button.type="button";button.className="suggestion";button.textContent=text;button.title=text;
+  button.addEventListener("click",()=>{
+   if(selected||!row.isConnected||assistant!==$("#chatLog").lastElementChild)return;
+   selected=true;
+   for(const option of row.querySelectorAll("button"))option.disabled=true;
+   sendChatMessage(text);
+  });row.append(button);
+ }
  assistant.append(row);followChat();
 }
 /** Sources, source check and warnings in one quiet row under the answer. The normal case (durably saved) says nothing. */
@@ -3777,7 +3786,15 @@ $("#commandForm").addEventListener("submit",async e=>{
  setComposerBusy(true);
  let image=pendingScreenshot;
  // Ordinary chat does not spend image tokens. Explicit attachments always win.
- if(!image&&previewSessionActive()&&(continuesCurrentProject(message)||refersToCurrentGame(message)))image=await captureOpenPreviewShot();
+ const captureContext={projectId,missionId:activeMissionId,generation:previewGeneration};
+ if(!image&&previewSessionActive()&&(continuesCurrentProject(message)||refersToCurrentGame(message))){
+  image=await captureOpenPreviewShot();
+  if(projectId!==captureContext.projectId||activeMissionId!==captureContext.missionId||previewGeneration!==captureContext.generation){
+   setComposerBusy(false);return;
+  }
+  // An explicit attachment selected during capture takes precedence.
+  if(pendingScreenshot)image=pendingScreenshot;
+ }
  clearAttachment();input.value="";fitComposer();
  // Suggestions belong to the newest answer only.
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
@@ -3885,55 +3902,7 @@ function toggleWorkspace(){
 }
 $("#studioToggle").addEventListener("click",toggleWorkspace);
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
-// iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
-// Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
-(()=>{
- const vv=window.visualViewport;if(!vv)return;
- const root=document.documentElement;
- // iOS Safari can shrink innerHeight at the same time as visualViewport when the keyboard opens.
- // Measuring against the live innerHeight then reports a zero keyboard. Keep the pre-focus layout
- // height as the reference until the editor blurs; only editable focus can activate keyboard mode.
- let layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);
- let focusedEditable=false,raf=0,focusRelease=0,lastWidth=window.innerWidth;
- const update=()=>{
-  raf=0;
-  if(!focusedEditable&&Math.abs(window.innerWidth-lastWidth)>100){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;}
-  const visibleTop=Math.max(0,Math.round(vv.offsetTop));
-  const visibleBottom=Math.round(vv.offsetTop+vv.height);
-  const kb=Math.max(0,Math.round(layoutHeight-vv.height));
-  // A delayed blur from the previous editor must not override the current native field.
-  const activeEditable=document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]");
-  const open=(focusedEditable||activeEditable)&&kb>80;
-  root.style.setProperty("--kb",(open?kb:0)+"px");
-  root.style.setProperty("--vvh",Math.round(vv.height)+"px");
-  root.style.setProperty("--vvbottom",visibleBottom+"px");
-  // Position the chat in the visual viewport, not behind the keyboard or Safari's panned page.
-  root.style.setProperty("--vvtop",(open?visibleTop:0)+"px");
-  root.classList.toggle("keyboard-open",open);
- };
- const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
- vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);window.addEventListener("resize",schedule);
- window.addEventListener("orientationchange",()=>{focusedEditable=false;clearTimeout(focusRelease);setTimeout(()=>{layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();},250);});
- update();
- document.addEventListener("focusin",event=>{
-  if(!event.target?.matches?.("input,textarea,select,[contenteditable=true]"))return;
-  clearTimeout(focusRelease);
-  // Capture the layout before iOS applies its keyboard resize.
-  layoutHeight=Math.max(layoutHeight,window.innerHeight,document.documentElement.clientHeight);
-  lastWidth=window.innerWidth;focusedEditable=true;schedule();
-  setTimeout(()=>{if(window.scrollY||document.documentElement.scrollTop||document.body.scrollTop){window.scrollTo(0,0);document.body.scrollTop=0;}schedule();},60);
-  setTimeout(schedule,350);
- });
- document.addEventListener("focusout",()=>{
-  clearTimeout(focusRelease);
-  focusRelease=setTimeout(()=>{
-   if(document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]"))return;
-   focusedEditable=false;schedule();
-   // Rebase only after the keyboard has had time to close.
-   setTimeout(()=>{if(!focusedEditable){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();}},220);
-  },120);
- });
-})();
+import("./mobile-viewport.js").then(({installMobileViewport})=>installMobileViewport()).catch(()=>{});
 function setStudioMenu(open,{remember=true,focus=true}={}){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
  // The project rail is a temporary drawer at every viewport size. It never steals
@@ -4036,7 +4005,7 @@ async function followSharedWorkspace(){
   if(!response.ok)return;
   const payload=await response.json();
   if(payload?.ok!==true||!Array.isArray(payload.messages))return;
-  if(activeMissionId!==nextMission)return;
+  if(projectId!==nextProject||activeMissionId!==nextMission)return;
   const mark=sharedChatMark(payload);
   if(mark===sharedChatFingerprint)return;
   if(!studioIdleForSharedFollow())return;

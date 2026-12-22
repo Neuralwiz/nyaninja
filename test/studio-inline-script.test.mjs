@@ -316,7 +316,9 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.match(source, /A leftover Mission id from another/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.project\.v1"\)!==id/);
   assert.match(source, /pending\.projectId!==projectId/);
-  assert.match(source, /if\(!image&&previewSessionActive\(\)&&\(continuesCurrentProject\(message\)\|\|refersToCurrentGame\(message\)\)\)image=await captureOpenPreviewShot\(\);/);
+  assert.match(source, /if\(!image&&previewSessionActive\(\)&&\(continuesCurrentProject\(message\)\|\|refersToCurrentGame\(message\)\)\)\{\s*image=await captureOpenPreviewShot\(\);/);
+  assert.match(source, /if\(projectId!==captureContext\.projectId\|\|activeMissionId!==captureContext\.missionId\|\|previewGeneration!==captureContext\.generation\)\{\s*setComposerBusy\(false\);return;/);
+  assert.match(source, /if\(pendingScreenshot\)image=pendingScreenshot;/);
   assert.match(source, /if\(previewSessionActive\(\)\)\{setPlayChatOpen\(true\);return;\}/);
 });
 

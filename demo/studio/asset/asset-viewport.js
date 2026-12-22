@@ -128,9 +128,12 @@ export function createViewport(canvas,{onFrame=null}={}){
    height:s.frame.height,width:s.frame.width};
  }
  function tick(now){
+  s.raf=0;
+  if(!canvas.isConnected){api.dispose();return;}
   s.raf=requestAnimationFrame(tick);
   const dt=Math.min(.1,(now-(s.last||now))/1000);s.last=now;
   if(!s.model||!stage)return;
+  if(document.hidden||s.suspended){s.last=0;return;}
   const c=s.clip;
   if(c&&s.playing){s.t+=dt*s.speed;if(s.t>c.duration){if(s.loop)s.t%=Math.max(c.duration,1e-3);else{s.t=c.duration;s.playing=false;}}}
   const key=(c?c.index:-1)+':'+(c?Math.min(s.t,c.duration).toFixed(4):'0');
@@ -182,6 +185,7 @@ export function createViewport(canvas,{onFrame=null}={}){
  });
  const api={
   available:!!stage,load,reset,
+  setVisible(visible){s.suspended=!visible;s.last=0;if(visible){s.dirty=true;start();}else{cancelAnimationFrame(s.raf);s.raf=0;}},
   view(name){reset(name);},
   setClip(name){if(!s.model)return;const c=s.model.clips.find(x=>x.name===name);if(c){s.clip=c;s.t=0;s.playing=true;s.dirty=true;}},
   play(){if(s.clip&&s.t>=s.clip.duration)s.t=0;s.playing=true;},pause(){s.playing=false;},toggle(){s.playing?api.pause():api.play();},

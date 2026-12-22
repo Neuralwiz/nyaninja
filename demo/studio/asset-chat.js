@@ -16,7 +16,11 @@ function clipLabel(name) {
 
 export async function renderChatAsset(host, asset) {
   if (!host || !asset || typeof asset.path !== 'string') return;
-  host.querySelector(':scope > .chat-asset')?.remove();
+  const previous = host.querySelector(':scope > .chat-asset');
+  previous?._cancelLoad?.();
+  viewers.get(host)?.dispose?.();
+  viewers.delete(host);
+  previous?.remove();
   const card = document.createElement('section');
   card.className = 'chat-asset';
   card.setAttribute('aria-label', String(asset.name || '3D-modell'));
@@ -50,10 +54,31 @@ export async function renderChatAsset(host, asset) {
 
   const url = assetUrl(asset.path);
   if (!url) { meta.textContent = 'Modellen kunde inte öppnas'; return; }
+  const controller = new AbortController();
+  let observer;
+  card._cancelLoad = () => { observer?.disconnect(); controller.abort(); };
+  meta.textContent = '3D-modell · väntar på visning';
+  if (typeof IntersectionObserver === 'function') await new Promise(resolve => {
+    observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); resolve(); }
+    }, { rootMargin: '160px' });
+    controller.signal.addEventListener('abort', resolve, { once: true });
+    observer.observe(card);
+  });
+  if (controller.signal.aborted || !card.isConnected) return;
+  meta.textContent = 'Laddar 3D-modell…';
+  card.setAttribute('aria-busy', 'true');
   try {
-    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error('ASSET_READ_FAILED');
     const bytes = await response.arrayBuffer();
+    if (controller.signal.aborted || !card.isConnected) return;
+    if (typeof asset.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(asset.sha256)) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const actual = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+      if (actual !== asset.sha256.toLowerCase()) throw new Error('ASSET_REVISION_MISMATCH');
+    }
+    if (controller.signal.aborted || !card.isConnected) return;
     const viewport = createViewport(canvas);
     if (!viewport?.available) throw new Error('WEBGL_UNAVAILABLE');
     const loaded = viewport.load(bytes);
@@ -61,7 +86,23 @@ export async function renderChatAsset(host, asset) {
     viewport.setClip(names.includes('Idle') ? 'Idle' : names[0]);
     viewers.get(host)?.dispose?.();
     viewers.set(host, viewport);
-    for (const name of names.filter(item => ['Idle', 'Walk', 'Attack', 'HeavyAttack', 'Hit', 'Death'].includes(item)).slice(0, 6)) {
+    if (typeof IntersectionObserver === 'function') {
+      const visibility = new IntersectionObserver(entries => {
+        if (!card.isConnected) { visibility.disconnect(); viewport.dispose(); return; }
+        viewport.setVisible(entries.some(entry => entry.isIntersecting));
+      });
+      visibility.observe(canvas);
+      const cancel = card._cancelLoad;
+      card._cancelLoad = () => { visibility.disconnect(); cancel?.(); };
+      const removal = new MutationObserver(() => {
+        if (!card.isConnected) { removal.disconnect(); visibility.disconnect(); viewport.dispose(); }
+      });
+      removal.observe(document.body, { childList: true, subtree: true });
+      const cleanup = card._cancelLoad;
+      card._cancelLoad = () => { removal.disconnect(); cleanup?.(); };
+    }
+
+    for (const name of [...new Set(names)].slice(0, 64)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'chat-asset-clip';
@@ -73,7 +114,8 @@ export async function renderChatAsset(host, asset) {
       if (name === 'Idle' || (!names.includes('Idle') && name === names[0])) button.setAttribute('aria-pressed', 'true');
       clips.append(button);
     }
+    meta.textContent = '3D-modell · version ' + String(asset.version || 1);
   } catch {
-    meta.textContent = '3D-vyn kunde inte visa den sparade modellen';
-  }
+    if (!controller.signal.aborted) meta.textContent = '3D-vyn kunde inte visa den sparade modellen';
+  } finally { card.removeAttribute('aria-busy'); }
 }

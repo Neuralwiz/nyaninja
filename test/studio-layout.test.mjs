@@ -5,6 +5,7 @@ import { Script } from "node:vm";
 
 const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 const appScript = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const mobileViewportScript = await readFile(new URL("../demo/studio/mobile-viewport.js", import.meta.url), "utf8");
 const creditsScript = await readFile(new URL("../demo/studio/credits.js", import.meta.url), "utf8");
 const chatCssSource = await readFile(new URL("../demo/studio/chat/chat.css", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
@@ -130,12 +131,10 @@ test("chat image embeds accept only first-party or Wikimedia media hosts", () =>
   assert.match(appScript, /clearTimeout\(body\._renderTimer\)/, "the final answer cancels a pending draft render");
 });
 
-test("Studio SSE framing preserves multi-line data and ignores comments", () => {
-  const start = appScript.indexOf("function parseSseFrame(");
-  const end = appScript.indexOf("\nasync function streamChat(", start);
-  assert.ok(start >= 0 && end > start, "the browser stream parser is present");
-  const sandbox = {};
-  new Script(appScript.slice(start, end) + "\nglobalThis.parseSseFrame = parseSseFrame;").runInNewContext(sandbox);
+test("Studio SSE framing preserves multi-line data and ignores comments", async () => {
+  const { parseSseFrame } = await import("../demo/studio/chat-stream.js");
+  assert.ok(appScript.includes('await import("./chat-stream.js")'), "the browser uses the shared stream parser");
+  const sandbox = { parseSseFrame };
   const parsed = sandbox.parseSseFrame(": keepalive\r\n\r\nevent: delta\r\ndata: {\"text\":\"chunked\",\r\ndata: \"seq\":7}\r\n\r\n");
   assert.equal(parsed.event, "delta");
   assert.deepEqual(JSON.parse(parsed.data), { text: "chunked", seq: 7 });
@@ -358,12 +357,13 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.equal(decl(".operator", "bottom", "(max-width: 700px)"), "var(--kb)", "the phone chat ends on the keyboard");
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
   assert.match(html, /closeProjectPreview\(\);\$\("#studioToggle"\)\.focus\(\)/);
-  assert.match(html, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
-  assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
-  assert.ok(html.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
+  assert.ok(appScript.includes('import("./mobile-viewport.js").then(({installMobileViewport})=>installMobileViewport())'));
+  assert.match(mobileViewportScript, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
+  assert.match(mobileViewportScript, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
+  assert.ok(mobileViewportScript.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
   assert.match(cssSource, /\.toast \{[\s\S]*bottom: calc\(100% - var\(--vvbottom, 100%\) \+ 92px \+ var\(--studio-safe-bottom\)\)/, "toast stays above the composer and the visual viewport");
-  assert.match(html, /const activeEditable=document\.activeElement\?\.matches\?\.\("input,textarea,select,\[contenteditable=true\]"\)/, "keyboard detection also checks actual DOM focus");
-  assert.match(html, /const open=\(focusedEditable\|\|activeEditable\)&&kb>80/, "keyboard mode requires editable focus and a reduced viewport");
+  assert.match(mobileViewportScript, /const activeEditable=document\.activeElement\?\.matches\?\.\("input,textarea,select,\[contenteditable=true\]"\)/, "keyboard detection also checks actual DOM focus");
+  assert.match(mobileViewportScript, /const open=\(focusedEditable\|\|activeEditable\)&&kb>80/, "keyboard mode requires editable focus and a reduced viewport");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
@@ -812,8 +812,11 @@ test("The chat composer supports accessible native image selection on phones", (
   assert.match(markup, /id="attachScreenshot"[^>]*aria-label="Bifoga bild eller skärmbild"/);
   assert.match(markup, /id="chatImageInput" hidden type="file" accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(appScript, /\$\("#attachScreenshot"\)\.addEventListener\("click",\(\)=>\$\("#chatImageInput"\)\.click\(\)\)/);
-  assert.match(appScript, /\$\("#chatImageInput"\)\.addEventListener\("change",async event=>/);
-  assert.match(appScript, /setAttachment\(await compressScreenshot\(file\),file\.name\)/);
+  assert.match(appScript, /\$\("#chatImageInput"\)\.addEventListener\("change",event=>/);
+  assert.match(appScript, /void prepareChatAttachment\(file,file\.name,/);
+  assert.match(appScript, /const current=\(\)=>generation===attachmentGeneration&&project===projectId&&mission===activeMissionId/);
+  assert.match(appScript, /const image=await compressScreenshot\(file\);if\(!current\(\)\)return;setAttachment\(image,name\)/);
+  assert.match(appScript, /function clearAttachment\(\)\{attachmentGeneration\+\+/);
   assert.match(appScript, /if\(attach\)attach\.disabled=busy/);
   assert.match(appScript, /function clearAttachment\(\)[\s\S]*?picker\.value=""/);
   assert.match(cssSource, /\.attach-screenshot:disabled/);
