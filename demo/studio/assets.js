@@ -27,6 +27,10 @@ function textNode(tag,className,value){
 function askToEdit(asset){
   const input=$("#commandInput");
   if(!input)return;
+  if(asset.sourceProjectId!==context()?.projectId){
+    $("#assetLibraryStatus").textContent="Öppna modellens ursprungsprojekt innan du ber om en ändring.";
+    return;
+  }
   input.value=String(asset.role||"").startsWith("chat-asset:")
     ?"Ändra modellen "+asset.assetId+"."
     :"Hjälp mig att förbättra asseten "+asset.assetId+" ("+asset.path+"). Granska först hur den används i det aktuella projektet och föreslå en ändring innan du genererar eller skriver över något.";
@@ -62,7 +66,7 @@ function render(payload){
     const details=textNode("div","asset-card-details","");
     const chatName=String(asset.role||"").startsWith("chat-asset:")?String(asset.role).split(":").slice(15).join(":"):"";
     const title=textNode("strong","asset-card-title",chatName||asset.role||asset.assetId);
-    const meta=textNode("span","asset-card-meta",formatBytes(asset.size)+(asset.version!=null?" · version "+asset.version:""));
+    const meta=textNode("span","asset-card-meta",formatBytes(asset.size)+(asset.version!=null?" · version "+asset.version:"")+(asset.sourceProjectTitle?" · "+asset.sourceProjectTitle:""));
     const more=document.createElement("details");more.className="asset-card-more";
     const summary=document.createElement("summary");summary.textContent="Detaljer";
     const identity=textNode("span","asset-card-identity",asset.assetId);
@@ -114,10 +118,14 @@ async function load(){
         if(project.id===ctx.projectId)throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
         return {assets:[],budget:null};
       }
-      return payload;
+      return {...payload,assets:Array.isArray(payload.assets)?payload.assets.map(asset=>({...asset,sourceProjectId:project.id,sourceProjectTitle:project.title})):[]};
     }));
     const assets=pages.flatMap(page=>Array.isArray(page.assets)?page.assets:[]);
     const payload={assets,budget:pages[0]?.budget||null};
+    if(context()?.projectId!==ctx.projectId){
+      status.textContent="Projektet ändrades. Uppdatera biblioteket för att fortsätta.";
+      return;
+    }
     render(payload);
   }catch(error){
     const message=error.message==="PROJECT_ACCESS_DENIED"||error.message==="PROJECT_ACCESS_COOKIE_REQUIRED"
