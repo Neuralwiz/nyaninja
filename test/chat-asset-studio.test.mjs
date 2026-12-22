@@ -73,7 +73,7 @@ test('each chat change stores a new version and keeps the previous asset id', as
     else saved.push(row);
     return row;
   };
-  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const created = await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   assert.equal(created.handled, true);
   assert.equal(created.chatAsset.version, 1);
   assert.equal(created.chatAsset.doctor, 'passed');
@@ -83,7 +83,7 @@ test('each chat change stores a new version and keeps the previous asset id', as
   assert.equal(saved[0].expectedSha256, null);
 
   const modified = await produceChatAsset({
-    message: 'Gör honom dubbelt så stor och ge honom fyra armar.',
+    action: 'modify', message: 'Gör honom dubbelt så stor och ge honom fyra armar.',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
@@ -97,7 +97,7 @@ test('each chat change stores a new version and keeps the previous asset id', as
   assert.match(saved[1].role, /:4:/);
 
   const heavier = await produceChatAsset({
-    message: 'Gör rörelserna tyngre och mer hotfulla.',
+    action: 'modify', message: 'Gör rörelserna tyngre och mer hotfulla.',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
@@ -117,7 +117,7 @@ test('each chat change stores a new version and keeps the previous asset id', as
 
   const older = saved[0];
   const targeted = await produceChatAsset({
-    message: 'Ändra modellen ' + older.assetId + ' och gör den mindre.',
+    action: 'modify', message: 'Ändra modellen ' + older.assetId + ' och gör den mindre.',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
@@ -133,7 +133,7 @@ test('an unrelated later message leaves the focused asset revision available', a
     saved.push(row);
     return row;
   };
-  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const created = await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   assert.equal(created.chatAsset.version, 1);
   const unrelated = await produceChatAsset({
     message: 'Sammanfatta läget kort.',
@@ -144,7 +144,7 @@ test('an unrelated later message leaves the focused asset revision available', a
   assert.equal(unrelated, null);
   assert.equal(saved.length, 1);
   const modified = await produceChatAsset({
-    message: 'Gör honom dubbelt så stor och ge honom fyra armar.',
+    action: 'modify', message: 'Gör honom dubbelt så stor och ge honom fyra armar.',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
@@ -166,7 +166,7 @@ test('using a stored model binds the exact hash into the matching open game', as
     else saved.push(row);
     return row;
   };
-  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const created = await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   const files = [{ path: 'index.html', content: '<html><body><canvas id="game"></canvas><script src="game.js"></script></body></html>' }];
   const bound = await produceChatAsset({
     message: 'Använd den sparade bossen i Askvakt.',
@@ -268,7 +268,7 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
     else files.push({ path: input.path, content: input.content });
     return { path: input.path, sha256: createHash('sha256').update(input.content).digest('hex'), version: 1 };
   };
-  const first = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const first = await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   const boundFirst = await produceChatAsset({
     message: 'Använd den sparade bossen i Askvakt.',
     assets: saved,
@@ -282,7 +282,7 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
   assert.equal(boundFirst.chatAsset.bound, true);
 
   const second = await produceChatAsset({
-    message: 'Skapa en tentakelvarelse med 10 tentakler',
+    action: 'create', message: 'Skapa en tentakelvarelse med 10 tentakler',
     assets: saved,
     projectId: 'a'.repeat(32),
     putProjectAsset
@@ -369,7 +369,7 @@ test('project identity uses whole tokens, and a website without a game surface i
     saved.push(row);
     return row;
   };
-  await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   const website = await produceChatAsset({
     message: 'Använd den sparade bossen i Askvakt.',
     assets: saved,
@@ -395,7 +395,7 @@ test('a partial workspace write can be retried without dropping the first file',
     else saved.push(row);
     return row;
   };
-  const created = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
+  const created = await produceChatAsset({ action: 'create', message: BOSS, assets: [], projectId: 'a'.repeat(32), putProjectAsset });
   let writes = 0;
   const failed = await bindChatAssetToOpenGame({
     focus: { ...saved[0], projectId: 'a'.repeat(32) },
@@ -462,11 +462,10 @@ test('the Operator factory tool stores a model without a hardcoded game title', 
     brief: BOSS,
     action: 'create', recipePrototype: true
   });
-  assert.equal(created.chatAsset.name, 'The Abyssal Sovereign');
-  assert.equal(saved.length, 1);
-  assert.equal(chatAssetFromToolReceipts([{
-    kind: 'tool', name: 'chat_asset_produce', status: 'ok', output: created
-  }]).assetId, created.chatAsset.assetId);});
+  assert.equal(created.status, 'not_run');
+  assert.equal(created.continueMission, true);
+  assert.equal(saved.length, 0);
+});
 
 test('chat history restores the stored model card with the assistant answer', () => {
   const messages = projectChatMessagesFromEvents([
@@ -479,4 +478,12 @@ test('chat history restores the stored model card with the assistant answer', ()
   ]);
   assert.equal(messages[1].chatAsset.path, 'public/assets/models/mdl-abc.glb');
   assert.equal(messages[1].chatAsset.name, 'The Abyssal Sovereign');
+});
+
+ test('implicit recipe classification never writes a substitute model', async () => {
+  const result = await produceChatAsset({ message: BOSS, assets: [], projectId: 'a'.repeat(32),
+    putProjectAsset: async () => { throw Error('UNEXPECTED_WRITE'); } });
+  assert.equal(result.reason, 'GENERAL_CONSTRUCTION_REQUIRED');
+  assert.equal(result.continueMission, true);
+  assert.equal(result.chatAsset, null);
 });
