@@ -10,7 +10,7 @@ It is not a second agent, template engine, design scorer or project journal.
 
 1. `workspace_analyze_product_experience` still inspects source. Source inspection is not flow proof.
 2. `project_build` builds the exact workspace snapshot and opens the signed artifact in Browser Run.
-3. On a website or web-app turn, the same build runs `src/adapters/browser/product-flow-probe.mjs` against that artifact. The probe types, clicks, reloads and changes viewport.
+3. On a website or web-app turn, the current `project_build` path calls `runAdaptiveProductProbe` in `worker-api.mjs`. The older `product-flow-probe.mjs` notes fixture remains a focused regression path, not the general production selector contract.
 4. `src/reality/product-reality-loop.mjs` judges the observations fail-closed, isolates failed claims to source lines, and attacks the judge with controlled mutations.
 5. `projectFeedback` returns `productReality` to the same Operator. A later workspace revision makes earlier product evidence stale.
 6. The progress ledger treats a passed command build with failed or partial product flows as incomplete.
@@ -31,7 +31,7 @@ Ninja and Planka remain reference sources. They are not runtime dependencies.
 
 ## Fail-closed product claims
 
-The owner goal is reduced to observable claims such as `create`, `persist`, `complete`, `filter`, `navigate`, `delete` and `responsive`.
+The fixture contract uses observable claims such as `create`, `persist`, `complete`, `filter`, `navigate`, `delete` and `responsive`.
 
 - Persistence requires a real reload.
 - Responsive proof requires phone and desktop observations with `overflow: false`.
@@ -44,7 +44,7 @@ Visual comparison uses an identity fingerprint for one viewport and one interact
 
 Design experiments compare isolated workspaces on measured flows, overflow, contrast issues, requirement gaps and paint timing through the existing `compareExperiment` helper. Candidates that share the baseline workspace, or that are not isolated, stay `not_run`. Promotion still requires independent verification.
 
-## Proof
+## Reproducible fixture proof (not a current test result)
 
 ```bash
 node --test test/product-reality-loop.test.mjs
@@ -60,4 +60,4 @@ That proof is fixture evidence for the connected chain. It is not a live Operato
 - The original notes probe remains as regression evidence. `project_build` now runs Adaptive Product Intelligence, which discovers live forms and APIs instead of requiring note selectors. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
 - Server-backed products need a reachable `terminal_job` preview at `http://preview.internal/` before persistence and isolation can be proven. A static artifact alone leaves those invariants unproven.
 - Live Delegated Intelligence measurement on production `cb620c7f` observed the flawed Ateljé Tasks workspace, then stopped with `COST_CEILING_EXCEEDED` before repair while grant budget remained. See [Adaptive Product Intelligence](adaptive-product-intelligence.md).
-- Production deploy still requires the exact-head CI gate. A local proof or a merged source change is not a live Worker version.
+- Production deploy still requires the exact-head CI gate. The adaptive probe's feedback is advisory and does not replace independent Mission verification. A local proof or a merged source change is not a live Worker version.
