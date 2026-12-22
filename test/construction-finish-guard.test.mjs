@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { constructionFinishGuard, constructionState } from '../src/core/construction-finish-guard.mjs';
+import { constructionFinishGuard, constructionState, constructionFeedback } from '../src/core/construction-finish-guard.mjs';
 const options = {goal:'Skapa en interaktiv 3D-modell med gånganimation',available:true};
 test('model delivery requires a stored candidate, not a promise or failed tool',()=>{
   assert.equal(constructionFinishGuard([],options).reason,'MODEL_DELIVERY_INCOMPLETE');
@@ -22,4 +22,18 @@ test('inspection evidence is revision-bound and cannot prove visual or physical 
   assert.equal(constructionFinishGuard([a,inspection,b],opts).reason,'MODEL_INSPECTION_INCOMPLETE');
   assert.equal(constructionState([a,inspection,b]).inspection,null);
   assert.equal(constructionState([a,inspection]).physicalValidity,'not_verified');
+});
+
+test('construction feedback distinguishes failed transport from stored revision and preserves uncertainty',()=>{
+  const failed={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',reason:'ASSET_GRAPH_INVALID',diagnostic:'joint hierarchy'}};
+  const feedback=constructionFeedback([failed],options.goal);
+  assert.equal(feedback.next,'resolve_diagnostic_or_change_method');
+  assert.equal(feedback.lastFailure.diagnostic,'joint hierarchy');
+  assert.equal(feedback.candidate,null);
+  const stored={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:'a',sha256:'a'.repeat(64)}}};
+  const next=constructionFeedback([failed,stored],options.goal);
+  assert.equal(next.next,'inspect_current_revision');
+  assert.equal(next.lastFailure,null);
+  assert.equal(next.visualQuality,'not_verified');
+  assert.equal(constructionFeedback([], 'Simulera ett fysikexperiment'),null);
 });
