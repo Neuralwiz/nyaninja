@@ -480,3 +480,26 @@ test('chat history restores the stored model card with the assistant answer', ()
   assert.equal(messages[1].chatAsset.path, 'public/assets/models/mdl-abc.glb');
   assert.equal(messages[1].chatAsset.name, 'The Abyssal Sovereign');
 });
+
+test('creative strategy rejects unsupported mandatory requirements and probes unknowns before prototyping', async () => {
+  const tools = createChatAssetTools({
+    projectId: 'a'.repeat(32),
+    projectCoordinator: { async listProjectAssets() { return []; }, async putProjectAsset() { throw new Error('UNEXPECTED_WRITE'); } }
+  });
+  const review = tools.find(tool => tool.name === 'chat_asset_strategy_review');
+  const requirements = [{ id: 'novel-geometry', required: true }, { id: 'motion', required: true }];
+  const approaches = [
+    { id: 'legacy', available: true, coverage: [{ requirementId: 'novel-geometry', status: 'unsupported', evidence: 'Observed capability limit' }] },
+    { id: 'general', available: true, coverage: [{ requirementId: 'novel-geometry', status: 'supported', evidence: 'Observed geometry probe' }] },
+    { id: 'external', available: false, coverage: requirements.map(r => ({ requirementId: r.id, status: 'supported', evidence: 'Declared capability' })) }
+  ];
+  const result = await review.execute({ requirements, approaches });
+  assert.equal(result.ranked[0].id, 'general');
+  assert.equal(result.next, 'probe_capability');
+  assert.equal(result.independentVerification, 'not_run');
+  assert.equal((await review.execute({ requirements, approaches: [approaches[0], approaches[2]] })).next, 'discover_alternative');
+  approaches[1].coverage.push({ requirementId: 'motion', status: 'supported', evidence: 'Observed motion probe' });
+  assert.equal((await review.execute({ requirements, approaches })).next, 'prototype');
+  approaches[1].coverage[1].evidence = '';
+  assert.equal((await review.execute({ requirements, approaches })).next, 'probe_capability');
+});
