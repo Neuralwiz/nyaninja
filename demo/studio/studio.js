@@ -538,13 +538,24 @@ function setMissionLocation(missionId=null){
 // Reload keeps the confirmed open conversation. A first visit still opens the start screen.
 // Restoring history is a read; it never starts a paid model run.
 const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
+function missionBoundToOtherProject(missionId){
+ try{
+  return knownProjects().some(item=>item.id!==projectId&&(
+   localStorage.getItem("nyaninja.mission.v1:"+item.id)===missionId||
+   localStorage.getItem("nyaninja.mission.v1:"+item.id+":confirmed")===missionId
+  ));
+ }catch{return false;}
+}
 let activeMissionId=(()=>{try{
  const prior=localStorage.getItem(missionStorageKey),confirmed=localStorage.getItem(missionConfirmationKey);
- if(requestedStartupMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestedStartupMissionId)){
+ // A ?mission= deep link must belong to this project. A leftover Mission id from another
+ // game in the same conversation must never be written onto the newly opened project.
+ if(requestedStartupMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestedStartupMissionId)&&!missionBoundToOtherProject(requestedStartupMissionId)){
   localStorage.setItem(missionStorageKey,requestedStartupMissionId);
   localStorage.setItem(missionConfirmationKey,requestedStartupMissionId);
   return requestedStartupMissionId;
  }
+ if(requestedStartupMissionId)setMissionLocation(prior&&confirmed===prior?prior:null);
  if(prior&&confirmed===prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior)){
   setMissionLocation(prior);
   return prior;
