@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { constructionFinishGuard, constructionState, constructionFeedback } from '../src/core/construction-finish-guard.mjs';
+const options = {goal:'Skapa en interaktiv 3D-modell med gånganimation',available:true};
+test('model delivery requires a stored candidate, not a promise or failed tool',()=>{
+  assert.equal(constructionFinishGuard([],options).reason,'MODEL_DELIVERY_INCOMPLETE');
+  const row = {kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',continueMission:true}};
+  assert.ok(constructionFinishGuard([row],options));
+  assert.ok(constructionFinishGuard([{...row,output:{status:'candidate_stored'}}],options));
+  assert.equal(constructionFinishGuard([{...row,output:{status:'candidate_stored',chatAsset:{assetId:'candidate-1',sha256:'a'.repeat(64)}}}],options),null);
+  assert.equal(constructionFinishGuard([],{goal:'Simulera ett fysikexperiment',available:true}),null);
+  assert.equal(constructionFinishGuard([],{goal:'Hur skapar man en modell?',available:true}),null);
+});
+
+test('inspection evidence is revision-bound and cannot prove visual or physical quality',()=>{
+  const opts={...options,goal:options.goal+' och inspektera resultatet'};
+  const candidate=(id,hash)=>({kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:hash}}});
+  const a=candidate('a','a'.repeat(64)), b=candidate('b','b'.repeat(64));
+  const inspection={kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:'a',sha256:'a'.repeat(64)}};
+  assert.equal(constructionFinishGuard([a],opts).reason,'MODEL_INSPECTION_INCOMPLETE');
+  assert.equal(constructionFinishGuard([a,inspection],opts),null);
+  assert.equal(constructionFinishGuard([a,inspection,b],opts).reason,'MODEL_INSPECTION_INCOMPLETE');
+  assert.equal(constructionState([a,inspection,b]).inspection,null);
+  assert.equal(constructionState([a,inspection]).physicalValidity,'not_verified');
+});
+
+test('construction feedback distinguishes failed transport from stored revision and preserves uncertainty',()=>{
+  const failed={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',reason:'ASSET_GRAPH_INVALID',diagnostic:'joint hierarchy'}};
+  const feedback=constructionFeedback([failed],options.goal);
+  assert.equal(feedback.next,'resolve_diagnostic_or_change_method');
+  assert.equal(feedback.lastFailure.diagnostic,'joint hierarchy');
+  assert.equal(feedback.candidate,null);
+  const stored={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:'a',sha256:'a'.repeat(64)}}};
+  const next=constructionFeedback([failed,stored],options.goal);
+  assert.equal(next.next,'inspect_current_revision');
+  assert.equal(next.lastFailure,null);
+  assert.equal(next.visualQuality,'not_verified');
+  assert.equal(constructionFeedback([], 'Simulera ett fysikexperiment'),null);
+});
+
+test('tool hints respect registered capabilities and repeated failures',()=>{
+  const failed={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',reason:'ASSET_GRAPH_INVALID'}};
+  const available=['chat_asset_compile_graph','engine_runtime_probe'];
+  const first=constructionFeedback([failed],options.goal,available);
+  assert.deepEqual(first.toolHints,['chat_asset_compile_graph']);
+  const repeated=constructionFeedback([failed,failed],options.goal,available);
+  assert.equal(repeated.repeatedFailure,true);
+  assert.equal(repeated.next,'change_method_or_resolve_missing_prerequisite');
+  assert.deepEqual(repeated.toolHints,['engine_runtime_probe']);
+  assert.deepEqual(constructionFeedback([failed,failed],options.goal,[]).toolHints,[]);
+});
+
+test('evolution feedback advances from exact revision inspection to measurement and scheduling',()=>{
+  const candidate=(id,parentId)=>({kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:id.repeat(64),parentId}}});
+  const rows=[candidate('a',null),candidate('b','a'),{kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:'b',sha256:'b'.repeat(64)}}];
+  const tools=['chat_asset_measure_revisions','chat_asset_design_frontier','chat_asset_evolution_schedule'];
+  assert.deepEqual(constructionFeedback(rows,options.goal,tools).toolHints,['chat_asset_measure_revisions']);
+  rows.push({kind:'tool',name:'chat_asset_measure_revisions',status:'ok',output:{measurementVerification:'direct_byte_observation',measurements:[{assetId:'b',sha256:'b'.repeat(64)}]}});
+  const feedback=constructionFeedback(rows,options.goal,tools);
+  assert.deepEqual(feedback.toolHints,['chat_asset_design_frontier','chat_asset_evolution_schedule']);
+  assert.equal(feedback.evolution.executionAuthorized,false);
+  assert.equal(feedback.evolution.revisionCount,2);
+  assert.equal(constructionFeedback([...rows,candidate('c','b')],options.goal,tools).evolution.measuredCurrent,false);
+});

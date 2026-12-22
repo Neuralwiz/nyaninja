@@ -15,6 +15,7 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
+import { constructionFeedback, constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -5317,8 +5318,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       } catch {}
     }
+    // Recover only the same mission's last published candidate, and check current inventory.
+    const previousCandidate = (missionContext?.events ?? []).filter(event =>
+      event.type === 'mission.agent_run_completed' || event.payload?.chatAsset).map(event => event.payload?.chatAsset)
+      .filter(asset => asset?.assetId && /^[a-f0-9]{64}$/.test(asset.sha256 ?? '')).at(-1);
+    const recoveredCandidate = previousCandidate && chatProjectAssets.find(asset =>
+      asset.assetId === previousCandidate.assetId && asset.sha256 === previousCandidate.sha256 &&
+      asset.contentType === 'model/gltf-binary');
     continuationResumeNote = [
-      'OWNER ASKED TO CONTINUE the same Mission. Resume from the saved checkpoint, journal receipts, workspace, decisions and remaining plan. Do not restart completed work, repeat identical observations, or treat this message as a new goal.',
+      recoveredCandidate ? 'CONSTRUCTION CHECKPOINT (inventory match, bytes not yet reverified): ' +
+        JSON.stringify({assetId:recoveredCandidate.assetId,sha256:recoveredCandidate.sha256}) +
+        '. Inspect this exact revision before continuing; do not recreate it or reuse old verification as current proof.' : '',      'OWNER ASKED TO CONTINUE the same Mission. Resume from the saved checkpoint, journal receipts, workspace, decisions and remaining plan. Do not restart completed work, repeat identical observations, or treat this message as a new goal.',
       authorizationNote,
       dagFocus ? 'TRUSTED MISSION CONTINUATION FOCUS (observation, not permission): ' + JSON.stringify({
         planDigest: dagFocus.planDigest,
@@ -5437,14 +5447,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch {}
       }
       const current = observation ?? base?.observationChain ?? null;
-      if (!base && !current) return null;
-      if (!current) return base;
+      const construction = constructionFeedback(rows, policyMessage, [
+        'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph',
+        'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
+        'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
+      ].filter(name => registry.get(name)));
+      if (!base && !current && !construction) return null;
+      if (!current && !construction) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, observation: current };
+      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}) };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
-    finishGuard: resourcePlan.promptScope === 'simple' ? null : async (rows, context) => {
+    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
+      const constructionGuard = constructionFinishGuard(rows, { goal: policyMessage, available: Boolean(registry.get('chat_asset_compile_graph')) });
+      if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
       if (engineering) {
@@ -5523,8 +5540,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   if (result?.chatAsset && !suggestions.length) {
     suggestions = result.chatAsset.bound
-      ? ['Fortsätt utveckla spelet med den här modellen', 'Gör rörelserna tyngre och mer hotfulla']
-      : ['Gör den dubbelt så stor och ge den fyra armar', 'Gör rörelserna tyngre och mer hotfulla', 'Använd den i spelet'];
+      ? ['Fortsätt utveckla spelet med den här modellen', 'Inspektera modellens funktion i spelet']
+      : ['Inspektera den här modellens aktuella revision', 'Fortsätt förbättra modellen utifrån mina ursprungliga krav', 'Visa vilka egenskaper som ännu inte verifierats'];
   }
   // Resolve the final state once, before persisting the answer. A different
   // workspace writer or an R2-only change may have advanced during playtesting.
