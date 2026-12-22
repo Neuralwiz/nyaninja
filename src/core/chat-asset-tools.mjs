@@ -185,7 +185,16 @@ export function createChatAssetTools({
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
         const brief = { schema: 'nyaninja-reference-brief/v1', projectId, reference: { assetId, sha256 }, observations, preserve, differentiate, acceptance };
-        return { ...brief, briefSha256: createHash('sha256').update(JSON.stringify(brief)).digest('hex'), observationEvidence: 'agent_reported', visualComparison: 'not_run', persistence: 'not_run' };
+        return { ...brief, briefSha256: createHash('sha256').update(JSON.stringify(brief)).digest('hex'), observationEvidence: 'agent_reported', visualComparison: 'not_run', persistence: 'not_run',
+          referenceImage: ['image/png','image/jpeg','image/webp'].includes(asset.contentType) && bytes.byteLength <= 900000 ? 'data:' + asset.contentType + ';base64,' + Buffer.from(bytes).toString('base64') : null };
+      },
+      toModelOutput: ({ output }) => {
+        const { referenceImage, ...summary } = output ?? {};
+        return [{ type: 'input_text', text: 'Reference brief (agent-reported observations). Recheck against the actual image when supplied. ' + JSON.stringify(summary) }, ...(referenceImage ? [{ type: 'input_image', image_url: referenceImage }] : [])];
+      },
+      toReceiptOutput: ({ output }) => {
+        const { referenceImage, ...summary } = output ?? {};
+        return { ...summary, referenceImageSupplied: Boolean(referenceImage) };
       }
     },
     {
