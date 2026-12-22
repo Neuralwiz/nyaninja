@@ -160,6 +160,35 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_reference_brief',
+      description: 'Create a revision-bound original design brief from an exact stored raster reference and observed visual characteristics. Returns a portable brief for construction and comparison; does not itself analyze pixels or persist the brief.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: {
+        assetId: { type: 'string', minLength: 1, maxLength: 64 },
+        observations: { type: 'string', minLength: 1, maxLength: 6000 },
+        preserve: { type: 'string', minLength: 1, maxLength: 3000 },
+        differentiate: { type: 'string', minLength: 1, maxLength: 3000 },
+        acceptance: { type: 'string', minLength: 1, maxLength: 3000 }
+      }, required: ['assetId','observations','preserve','differentiate','acceptance'], additionalProperties: false },
+      execute: async ({ assetId, observations, preserve, differentiate, acceptance }) => {
+        for (const [value,limit] of [[assetId,64],[observations,6000],[preserve,3000],[differentiate,3000],[acceptance,3000]]) {
+          if (typeof value !== 'string' || !value.trim() || value.length > limit) fail('REFERENCE_BRIEF_INVALID');
+        }
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const asset = inventory.find(a => a.assetId === assetId);
+        if (!asset || !['image/png','image/jpeg','image/webp','image/avif'].includes(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+        const bytes = await read(asset);
+        if (bytes.byteLength > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const brief = { schema: 'nyaninja-reference-brief/v1', projectId, reference: { assetId, sha256 }, observations, preserve, differentiate, acceptance };
+        return { ...brief, briefSha256: createHash('sha256').update(JSON.stringify(brief)).digest('hex'), observationEvidence: 'agent_reported', visualComparison: 'not_run', persistence: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_engine_plan',
       description: 'Resolve a proposed simulation scene against exact project GLB revisions and return a Godot construction plan. Does not execute or export Godot.',
       risk: 'read',
