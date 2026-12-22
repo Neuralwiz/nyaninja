@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {buildDiscoveryAtlas} from './engineering-discovery-atlas.mjs';
+import {buildDiscoveryAtlas,createDiscoveryAtlasTool} from './engineering-discovery-atlas.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const fraction=x=>Number.isFinite(x)&&x>=0&&x<=1;
@@ -23,4 +23,10 @@ export function planDiscoveryExperiments({atlasInput,proposals,budgetMicros,atte
  }
  const body={schema:'nyaninja/discovery-plan/v1',atlasSha256:atlas.atlasSha256,experimentSha256:atlas.experimentSha256,budgetMicros,estimatedSpendMicros:budgetMicros-remaining,remainingMicros:remaining,selected,deferred,method:'declared_information_uncertainty_novelty_per_cost',assessment:'operator_declared_estimates',executionAuthorized:false};
  return {...body,planSha256:hash(body)};
+}
+
+export function createCuriosityTool({emit}){
+ const atlasSchema=createDiscoveryAtlasTool({emit}).inputSchema;
+ const str={type:'string'},num={type:'number'};
+ return {name:'engineering_curiosity_plan',description:'Rebuild a discovery atlas from supplied observations and prioritize novel experiments by declared information value, uncertainty and estimated cost. Planning only; no execution or budget authorization.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{atlasInput:atlasSchema,budgetMicros:{type:'integer',minimum:0,maximum:10000000},attemptedFingerprints:{type:'array',maxItems:1024,items:str},proposals:{type:'array',maxItems:128,items:{type:'object',properties:{id:str,designSha256:str,protocolSha256:str,costMicros:{type:'integer',minimum:1},uncertainty:num,informationValue:num,targetCell:{type:'array',minItems:2,maxItems:2,items:{type:'integer'}}},required:['id','designSha256','protocolSha256','costMicros','uncertainty','informationValue','targetCell'],additionalProperties:false}}},required:['atlasInput','budgetMicros','proposals'],additionalProperties:false},execute:async input=>{const r=planDiscoveryExperiments(input);emit({type:'engineering.discovery_plan_observed',planSha256:r.planSha256,atlasSha256:r.atlasSha256,executionAuthorized:false});return {status:'passed',...r};}};
 }
