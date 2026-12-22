@@ -200,12 +200,17 @@ export function createChatAssetTools({
       description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof.',
       risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
       inputSchema: { type: 'object', properties: {
-        graph: { type: 'object', description: 'nyaninja.asset-graph/v1; name, cell, materials, joints, primitives (capsule, ellipsoid, oriented box), clips with Euler tracks in radians.' },
+        graph: { type: 'object', description: 'Required fields: schema exactly nyaninja.asset-graph/v1, name, cell 0.025–0.25, materials [{name,color:[r,g,b],metallic,roughness}], joints [{name,head:[x,y,z],parent:-1 for first joint, earlier index otherwise}], primitives [{kind,joint,material,k:0, plus capsule a,b,ra,rb OR ellipsoid c,r OR box c,h,round}], clips [{name,duration,loop,tracks:[{joint,euler:[[0,0,0],[0,0,0]]}]}]. All indices zero-based, all vectors numeric triples, all tracks same keyframe count. Empty clips allowed. No fixed anatomy. Start with coarse cell and refine within 400000 voxel budget.', required: ['schema','name','cell','materials','joints','primitives','clips'] },
         baselineId: { type: 'string', minLength: 1, maxLength: 64 }
       }, required: ['graph'], additionalProperties: false },
       execute: async ({ graph, baselineId }) => {
         const { buildAssetRevision } = await import('../asset3d/asset-revision.ts');
-        const candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph });
+        let candidate;
+        try { candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph }); }
+        catch (error) {
+          if (!String(error?.message).startsWith('ASSET_GRAPH_INVALID:')) throw error;
+          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, next: 'Correct the graph against the tool schema or select another construction capability; do not conclude the mission.' };
+        }
         const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
         const motion = inspectMotion(candidate.bytes);
         if (typeof projectCoordinator.writeWorkspaceFile !== 'function' || typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_GRAPH_STORAGE_UNAVAILABLE');
