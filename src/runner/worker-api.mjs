@@ -125,6 +125,7 @@ import {
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { loadPriorMissionReceipts } from '../core/mission-run-continuity.mjs';
+import { createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import {
   composeSourceKnowledgeState,
@@ -4652,6 +4653,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() })
     });
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator })) registry.register(tool);
   }
 
 
@@ -4846,9 +4848,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
   };
   if (projectCoordinator && projectOwned && missionId) {
-    const executionBindings = optionalMissionBindings(env, 'MISSION_TOOL_BINDINGS_JSON');
-    const verifierBindings = optionalMissionBindings(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON');
-    if (executionBindings && verifierBindings) {
+    const productionBindings = resolveProductionMissionBindings(env);
+    const executionBindings = optionalMissionBindings(env, 'MISSION_TOOL_BINDINGS_JSON') ?? productionBindings.executionBindings;
+    const verifierBindings = optionalMissionBindings(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON') ?? productionBindings.verifierBindings;
+    if (executionBindings && verifierBindings &&
+        typeof projectCoordinator.createOwnerPermit === 'function' &&
+        typeof projectCoordinator.consumeOwnerPermit === 'function') {
       const verifier = createRegistryMissionVerifier({
         registry,
         verifierBindings,

@@ -38,10 +38,13 @@ import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
 import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs';
 import { continuationCheckpointSequence, createMissionContinuationCheckpoint, decideMissionContinuation } from '../core/mission-supervisor.mjs';
+import { resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
-  if (typeof encoded !== 'string' || !encoded.trim()) return null;
+  if (typeof encoded !== 'string' || !encoded.trim()) {
+    return resolveProductionMissionBindings(env).capabilityProfiles;
+  }
   let profiles;
   try { profiles = JSON.parse(encoded); }
   catch { throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID'); }
@@ -81,7 +84,10 @@ function requireVerifierExecutionAttestationFromEnvironment(env) {
 
 function missionBindingsFromEnvironment(env, key) {
   const encoded = env[key];
-  if (encoded == null || encoded === '') return null;
+  if (encoded == null || encoded === '') {
+    const defaults = resolveProductionMissionBindings(env);
+    return key === 'MISSION_TOOL_BINDINGS_JSON' ? defaults.executionBindings : defaults.verifierBindings;
+  }
   if (typeof encoded !== 'string' || encoded.length > 64 * 1024) throw new Error(key + '_INVALID');
   let bindings;
   try { bindings = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
