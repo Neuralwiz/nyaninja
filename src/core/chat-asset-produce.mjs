@@ -186,6 +186,15 @@ export async function produceChatAsset({
     });
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (intent.action === 'modify' && focus && sha256 === focus.sha256) {
+    return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Receptgeneratorn gav exakt samma modell. Undersök en annan konstruktionsmetod och verifiera en verklig förbättring innan en ny version sparas.',
+      chatAsset: publicAsset(focus, parseRole(focus.role)),
+      continueMission: true
+    };
+  }
   const version = intent.action === 'modify' && focus ? (parseRole(focus.role).version + 1) : 1;
   const parentId = intent.action === 'modify' && focus ? focus.assetId : null;
   const assetId = ('mdl-' + sha256.slice(0, 16)).slice(0, 64);
