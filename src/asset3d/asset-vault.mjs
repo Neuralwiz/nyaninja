@@ -28,6 +28,18 @@ export function createAssetVault({projectId,bucket,coordinator}){
   if(result?.committed!==true||result.versionId!==r.versionId||result.glbSha256!==r.glbSha256)throw Error('ASSET_COMMIT_UNCONFIRMED');
   return result;
  },
+ async readGraph({projectId:p,assetId:a,versionId:v}){
+  scope(p,a);if(!digest(v))throw Error('ASSET_VERSION_INVALID');
+  const record=await coordinator.readAssetRevision({projectId:p,assetId:a,versionId:v});
+  const r=record?.revision;
+  if(r?.projectId!==p||r.assetId!==a||r.versionId!==v||!digest(r.graphSha256)||!digest(r.glbSha256))throw Error('ASSET_REVISION_UNAVAILABLE');
+  if(await sha(new TextEncoder().encode(JSON.stringify([p,a,r.parentVersionId,r.graphSha256,r.glbSha256])))!==v)throw Error('ASSET_DIGEST_MISMATCH');
+  const object=await bucket.get(key(a,v)+'.json');
+  if(!object||!Number.isSafeInteger(object.size)||object.size<1||object.size>2*1024*1024)throw Error('ASSET_GRAPH_UNAVAILABLE');
+  const bytes=new Uint8Array(await object.arrayBuffer());
+  if(bytes.length!==object.size||await sha(bytes)!==r.graphSha256)throw Error('ASSET_DIGEST_MISMATCH');
+  return {graph:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),revision:{...r}};
+ },
  async readBytes({projectId:p,assetId:a,versionId:v}){
   scope(p,a);if(!digest(v))throw Error('ASSET_VERSION_INVALID');
   const record=await coordinator.readAssetRevision({projectId:p,assetId:a,versionId:v});
