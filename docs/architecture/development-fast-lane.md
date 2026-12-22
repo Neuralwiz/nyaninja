@@ -28,9 +28,9 @@ The comprehensive Browser Game Proof is deliberately not a generic test for ever
 ## Queue and runner efficiency
 
 - CI and Browser Proof use per-ref concurrency with `cancel-in-progress: true`: a newer commit supersedes an obsolete run on the same ref. Never cancel a run merely to hide a failure; the newer SHA must receive its own required checks.
-- Documentation-only changes are ignored by the CI workflow. Cloudflare's build policy already skips docs/test-only changes, so they should not wait in the production build queue.
+- Documentation-only changes are ignored by the CI workflow. Cloudflare's build policy already skips docs/test-only changes, so they normally do not enter the production build queue. If a test-only fix unblocks an earlier failed release, follow the manual exact-SHA recovery procedure in [Production Worker operations](../operations/production-worker.md).
 - Browser Proof is the expensive, end-to-end tier. It runs for relevant browser/game/Studio paths, not broad changes to the monolithic Worker API or its unit tests. Run it manually for cross-cutting changes that warrant it.
-- Do not add a second full `npm test` run to Cloudflare Builds. GitHub's exact-SHA `verify` check is the authoritative test gate; Cloudflare performs the bundle/deploy work after the gate.
+- Do not add a second full `npm test` run to Cloudflare Builds. `scripts/await-github-ci.mjs` requires the exact-SHA primary `verify` check and evaluates the latest applicable main workflows; a failed additional workflow blocks deployment. Cloudflare performs bundle/deploy work only after that gate.
 - If a main commit changes no files, GitHub starts no workflow. After a short grace period the deploy gate accepts that unchanged tree. A commit that changed files still fails closed when its verify workflow never appears.
 - Do not start overlapping manual deploys or rerun a stale commit. The deploy verifier must confirm HEAD equals latest `origin/main` and production cannot move backwards.
 - Prefer cached, pinned dependencies and existing CI artifacts. Do not add new workflows or external services unless they reduce total queue time or materially improve isolation/evidence.
@@ -52,7 +52,7 @@ Each extraction must preserve public exports, route behavior, authorization orde
 
 ## Current modularization progress
 
-The first cohesive extraction is `src/runner/artifact-browser-contract.mjs`: URL construction, browser inspection program generation, artifact inspection summarization, playable-artifact event validation, and build-event-to-SSE status projection now live outside `worker-api.mjs`. Existing imports from `worker-api.mjs` remain compatible through named re-exports. Existing Worker API tests continue to exercise these public contracts. This is intentionally a low-risk first seam; the chat and repair request handlers remain in the monolith and must be decomposed separately behind focused contract tests.
+One existing cohesive extraction is `src/runner/artifact-browser-contract.mjs`: URL construction, browser inspection program generation, artifact inspection summarization, playable-artifact event validation, and build-event-to-SSE status projection now live outside `worker-api.mjs`. Existing imports from `worker-api.mjs` remain compatible through named re-exports. Existing Worker API tests continue to exercise these public contracts. Other extracted seams include GitHub project routes, chat policy, chat HTTP contracts and project-memory/activity projections. These are existing boundaries to reuse; the chat and repair request handlers remain in the monolith and must be decomposed separately behind focused contract tests.
 
 ## Mission / Runner / Verification convergence
 
