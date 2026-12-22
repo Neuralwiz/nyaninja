@@ -90,5 +90,17 @@ jobs:
       - name: Validate Genome Scan JSON
         run: node scripts/genome-scan.mjs > /tmp/nyaninja-genome.json && node -e "JSON.parse(require('node:fs').readFileSync('/tmp/nyaninja-genome.json','utf8'))"
 
+      - name: Summarize verification outcome
+        if: always()
+        run: |
+          {
+            echo '## Verification receipt'
+            echo '- Commit: `${{ github.sha }}`'
+            echo '- Run: ${{ github.run_id }} (attempt ${{ github.run_attempt }})'
+            echo '- Job outcome: ${{ job.status }}'
+            echo '- Timing details: [workflow jobs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})'
+            echo '- Production deployment: not verified by this job'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # Cloudflare Workers Builds on `main` wait for this exact `verify` check before deploying;
       # the build does not repeat the full test suite (see AGENTS.md).
