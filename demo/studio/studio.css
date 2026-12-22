@@ -2066,6 +2066,9 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .live-keyboard button:disabled { background: var(--ink-3); color: var(--text-3); }
 /* Live View + software keyboard: beat preview-expanded's inset:0 so the remote
    field stays inside the visual viewport even when Safari has panned the page. */
+html.keyboard-open .studio .scene:has(.browser-live.active),
+html.keyboard-open .studio.preview-expanded .scene:has(.browser-live.active),
+html.keyboard-open .studio.preview-active .scene:has(.browser-live.active),
 html.keyboard-open .studio.studio-open .scene:has(.browser-live.active),
 html.keyboard-open .studio.studio-open.preview-expanded .scene:has(.browser-live.active),
 html.keyboard-open .studio.studio-open.preview-active .scene:has(.browser-live.active) {
