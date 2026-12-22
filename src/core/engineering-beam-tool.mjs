@@ -21,3 +21,20 @@ export function createBeamScreeningTool({emit}){
  const number={type:'number'};
  return {name:'engineering_beam_screening',description:'Compare rectangular cantilever beam dimensions using analytical linear elastic bending under a static tip load. SI units. Rank feasible mass and deflection tradeoffs. Not FEA or structural certification; use only for exploratory screening.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{lengthM:number,loadN:number,youngPa:number,densityKgM3:number,maxStressPa:number,maxDeflectionM:number,candidates:{type:'array',minItems:1,maxItems:64,items:{type:'object',properties:{id:{type:'string'},widthM:number,heightM:number},required:['id','widthM','heightM'],additionalProperties:false}}},required:['lengthM','loadN','youngPa','densityKgM3','maxStressPa','maxDeflectionM','candidates'],additionalProperties:false},execute:async input=>{const r=runBeamScreening(input);emit({type:'engineering.beam_screening_observed',evidenceSha256:r.evidenceSha256,admission:'analytical_screening_only'});return {status:'passed',...r};}};
 }
+
+export function searchBeamDesignSpace({widthRangeM,heightRangeM,steps,...conditions}){
+ if(!Number.isInteger(steps)||steps<2||steps>32||![widthRangeM,heightRangeM].every(r=>Array.isArray(r)&&r.length===2&&r.every(Number.isFinite)&&r[0]>0&&r[1]>r[0]))throw Error('BEAM_SEARCH_INVALID');
+ const candidates=[];
+ for(let i=0;i<steps;i++)for(let j=0;j<steps;j++)candidates.push({id:'grid-'+i+'-'+j,widthM:widthRangeM[0]+(widthRangeM[1]-widthRangeM[0])*i/(steps-1),heightM:heightRangeM[0]+(heightRangeM[1]-heightRangeM[0])*j/(steps-1)});
+ const results=[];
+ for(let i=0;i<candidates.length;i+=64)results.push(...runBeamScreening({...conditions,candidates:candidates.slice(i,i+64)}).results);
+ const feasible=results.filter(r=>r.feasible).sort((a,b)=>a.massKg-b.massKg||a.deflectionM-b.deflectionM||a.id.localeCompare(b.id));
+ const frontier=[];let best=Infinity;
+ for(const r of feasible)if(r.deflectionM<best){frontier.push(r);best=r.deflectionM;}
+ const evidence={schema:'nyaninja/beam-search/v1',conditions,widthRangeM,heightRangeM,steps,evaluated:results.length,feasibleCount:feasible.length,lightest:feasible[0]??null,frontier,method:'bounded_uniform_grid',globalOptimality:'not_established',physicalValidation:'not_run'};
+ return {...evidence,evidenceSha256:createHash('sha256').update(JSON.stringify(evidence)).digest('hex')};
+}
+export function createBeamSearchTool({emit}){
+ const number={type:'number'},range={type:'array',minItems:2,maxItems:2,items:number};
+ return {name:'engineering_beam_search',description:'Search up to 1024 rectangular cantilever dimensions with deterministic analytical screening. Return lightest feasible sampled design and mass-deflection frontier. Not a global optimum or physical validation.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{lengthM:number,loadN:number,youngPa:number,densityKgM3:number,maxStressPa:number,maxDeflectionM:number,widthRangeM:range,heightRangeM:range,steps:{type:'integer',minimum:2,maximum:32}},required:['lengthM','loadN','youngPa','densityKgM3','maxStressPa','maxDeflectionM','widthRangeM','heightRangeM','steps'],additionalProperties:false},execute:async input=>{const r=searchBeamDesignSpace(input);emit({type:'engineering.beam_search_observed',evidenceSha256:r.evidenceSha256,admission:'analytical_screening_only'});return {status:'passed',...r};}};
+}
