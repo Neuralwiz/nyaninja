@@ -93,7 +93,8 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
           content = typeof read?.content === 'string' ? read.content : '';
           cache?.set(fileCacheKey, content);
         }
-      } catch {
+      } catch (error) {
+        if (error?.message === 'GITHUB_RATE_LIMITED') throw error;
         continue;
       }
       scannedFiles += 1;
