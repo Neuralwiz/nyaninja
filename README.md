@@ -55,7 +55,7 @@ For the exact contract and maturity of a subsystem, use its linked architecture 
 - **Cloudflare Worker:** `nyaninja-repair-control`
 - **Production URL:** [https://nyaninja.cryptchat.chat](https://nyaninja.cryptchat.chat)
 - **Worker entry point:** `src/runner/worker.mjs`
-- **Runtime:** Node.js `>=22.16` for local development and tests; production runs on Cloudflare Workers.
+- **Runtime:** Node.js `>=22.18` for local development and tests; production runs on Cloudflare Workers.
 
 The Worker script name is a legacy operational identifier for NyaNinja, not a second product. Do not rename it or create another NyaNinja/agent Worker as a shortcut. Its Durable Object namespaces hold persistent state.
 
@@ -87,7 +87,7 @@ Follow [Fast, safe development and verification](docs/architecture/development-f
 
 ## Deployment
 
-A push to `main` is the normal Cloudflare Workers Builds deployment path, gated by the exact-commit CI checks. Documentation-only changes intentionally do not create a new Worker version.
+A push to `main` is the normal Cloudflare Workers Builds deployment path, gated by the exact-commit CI checks. Documentation-only changes intentionally do not create a new Worker version. Test-only fixes may also be excluded by Workers Builds path filters; see the production operations contract for exact-commit recovery.
 
 Use the repository's deployment verifier after a code deployment:
 
