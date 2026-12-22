@@ -55,3 +55,9 @@ NYANINJA_PROJECT_ID=... NYANINJA_AGENT_GRANT=... \
 ```
 
 The owner project key remains available for minting grants. Neither credential is a Worker secret and neither must be committed.
+
+Production `nyaninja.cryptchat.chat` sits behind Cloudflare Access. The clients send `redirect: 'manual'` and treat an Access login redirect or HTML body as `PRODUCTION_ACCESS_REQUIRED`. That outcome is `blocked` / `liveModelAutonomy: not_run`. A login page is not a chat receipt, credit balance or verification result.
+
+Machine-to-machine callers also send Cloudflare Access service authentication when `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` are present. The current NyaNinja Access application allows only the owner One-Time PIN identity. A dedicated service token and a Service Auth policy that includes only that token are required before delegated chat can reach the Worker. Existing service tokens for other applications must not be reused. `/health` remains the public bypass. Chat, credits, replay and MCP still require the project key or a delegated grant after Access succeeds.
+
+`npm run mission:channel-preflight` reports whether the Access token, project credentials and credits probe are ready. It never prints secret values. Owner workspace routes still require the owner Access email assertion; a service token does not open the Studio workspace.

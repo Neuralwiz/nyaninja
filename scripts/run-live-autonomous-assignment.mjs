@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { accessServiceAuthHeaders, classifyProductionHttpFailure } from '../src/runner/production-http.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'artifacts/live-autonomous-assignment.json');
@@ -59,9 +60,11 @@ async function readHealth() {
 async function postChat({ message: text, missionId: id, clientMessageId }) {
   const response = await fetch(chatUrl, {
     method: 'POST',
+    redirect: 'manual',
     headers: {
       'content-type': 'application/json',
-      'x-nyaninja-project-key': projectKey
+      'x-nyaninja-project-key': projectKey,
+      ...accessServiceAuthHeaders()
     },
     body: JSON.stringify({
       clientMessageId,
@@ -75,7 +78,13 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
     })
   });
   const stream = await response.text();
-  return { response, done: parseDone(stream), stream };
+  const accessFailure = classifyProductionHttpFailure({
+    status: response.status,
+    headers: response.headers,
+    bodyText: stream,
+    redirected: response.redirected === true
+  });
+  return { response, done: accessFailure ? null : parseDone(stream), stream: accessFailure ? '' : stream, accessFailure };
 }
 
 const started = Date.now();
@@ -140,7 +149,7 @@ if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
     progress: done?.progress ?? null,
     runCostUsd: Number.isFinite(done?.runCostUsd) ? done.runCostUsd : done?.progress?.costUsd ?? null,
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
-    reason: live ? null : redact(done?.reason || first.stream).slice(0, 240),
+    reason: live ? null : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
     elapsedMs: Date.now() - started
   });
   if (!live) process.exitCode = 1;

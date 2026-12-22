@@ -32,6 +32,9 @@ Before every model call the same Operator loop also recomputes a `mission.intell
 - Experience compounding that measurably lowers cost or failure rate against a frozen baseline.
 - Production deployment of this decision path.
 - A live owner-approved GitHub writeback. Publishing still requires a contents-write grant and an owner permit, and it never updates the default branch.
+- Delegated production missions from this development environment. Chat and MCP on `nyaninja.cryptchat.chat` currently fail closed at Cloudflare Access without an owner session or service token.
+
+Investigation observers now locate registered tool `name` fields as well as JavaScript declarations, skip comment-only mentions, and report `fileCount` plus `truncated` when a source list exceeds 100 files. `scripts/run-coevolution-iteration.mjs` pins the evaluated commit, reruns bounded investigations with independent verification, and keeps live model autonomy `not_run` unless a delegated grant actually executes.
 
 ## Next gates
 

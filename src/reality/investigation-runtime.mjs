@@ -14,14 +14,20 @@ const ROUTE = /\b(GET|POST|PUT|PATCH|DELETE)\s+(\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,
 const URL_RE = /https?:\/\/[^\s]+/i;
 const SYMBOL = /\b(?:class|function|handler|symbol)\s+([A-Za-z_][A-Za-z0-9_]{2,80})\b/i;
 const NAMED_SYMBOL = /\b([A-Za-z_][A-Za-z0-9_]{2,80})\s+(?:class|function|handler|symbol)\b/;
-const FIND_SYMBOL = /\bFind(?:\s+the)?\s+([A-Za-z_][A-Za-z0-9_]{2,80})\b/;
+const FIND_SYMBOL = /\bFind(?:\s+the)?\s+(?:(?:class|function|handler|symbol)\s+)?([A-Za-z_][A-Za-z0-9_]{2,80})\b/;
+const FIND_KEYWORDS = new Set(['class', 'function', 'handler', 'symbol']);
+const LIST_BOUND = 100;
 
 export function identifyInvestigationObject(goal) {
   if (typeof goal !== 'string' || !goal.trim() || goal.length > 4000) fail('INVESTIGATION_GOAL_INVALID');
   const text = goal.trim();
   const url = text.match(URL_RE)?.[0] ?? null;
   const route = text.match(ROUTE);
-  const symbol = text.match(SYMBOL)?.[1] ?? text.match(NAMED_SYMBOL)?.[1] ?? text.match(FIND_SYMBOL)?.[1] ?? null;
+  const found = text.match(FIND_SYMBOL)?.[1] ?? null;
+  const symbol = (found && !FIND_KEYWORDS.has(found.toLowerCase()) ? found : null)
+    ?? text.match(SYMBOL)?.[1]
+    ?? text.match(NAMED_SYMBOL)?.[1]
+    ?? null;
   if (url) {
     let path = '/';
     try { path = new URL(url).pathname || '/'; } catch { path = '/'; }
@@ -97,32 +103,16 @@ export function createWorkspaceSourceObserver({ listFiles, readFile } = {}) {
       return readWorkspaceText(readFile, cleaned);
     },
     async list(prefix = 'src/') {
-      const files = (await walk(prefix)).slice(0, 100);
-      return { prefix, files, digest: digest(files) };
+      return boundedListing(prefix, await walk(prefix));
     },
     async search(query, prefix = 'src/') {
       if (typeof query !== 'string' || query.trim().length < 3) throw new Error('INVESTIGATION_QUERY_INVALID');
-      const needle = query.toLowerCase();
-      const files = await walk(prefix);
-      const matches = [];
-      let scannedFiles = 0;
-      for (const path of files) {
-        if (!/\.(?:mjs|js|ts|json|md)$/.test(path)) continue;
-        let content = '';
-        try { content = (await readWorkspaceText(readFile, path)).content; } catch { continue; }
-        scannedFiles += 1;
-        const lines = content.split(/\r?\n/);
-        for (let index = 0; index < lines.length; index += 1) {
-          if (!lines[index].toLowerCase().includes(needle)) continue;
-          const textLine = lines[index].trim().slice(0, 240);
-          const definition = new RegExp('(?:class|function|const|let|var)\\s+' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(lines[index]);
-          matches.push({ path, line: index + 1, text: textLine, definition });
-        }
-      }
-      matches.sort((left, right) => Number(right.definition) - Number(left.definition) ||
-        left.path.localeCompare(right.path) || left.line - right.line);
-      const ranked = matches.slice(0, 12);
-      return { query, prefix, scannedFiles, matches: ranked, digest: digest(ranked) };
+      const found = await collectSearchMatches({
+        files: await walk(prefix),
+        query,
+        readContent: async path => (await readWorkspaceText(readFile, path)).content
+      });
+      return { ...found, prefix };
     }
   });
 }
@@ -157,34 +147,72 @@ export function createLocalSourceObserver({ root } = {}) {
       return { path: relative(base, absolute).split(sep).join('/'), content, digest: digest(content) };
     },
     async list(prefix = 'src/') {
-      const files = (await walk(prefix)).slice(0, 100);
-      return { prefix, files, digest: digest(files) };
+      return boundedListing(prefix, await walk(prefix));
     },
     async search(query, prefix = 'src/') {
       if (typeof query !== 'string' || query.trim().length < 3) throw new Error('INVESTIGATION_QUERY_INVALID');
-      const needle = query.toLowerCase();
-      const files = await walk(prefix);
-      const matches = [];
-      let scannedFiles = 0;
-      for (const path of files) {
-        if (!/\.(?:mjs|js|ts|json|md)$/.test(path)) continue;
-        let content = '';
-        try { content = await readFile(safeJoin(base, path), 'utf8'); } catch { continue; }
-        scannedFiles += 1;
-      const lines = content.split(/\r?\n/);
-      for (let index = 0; index < lines.length; index += 1) {
-        if (!lines[index].toLowerCase().includes(needle)) continue;
-        const textLine = lines[index].trim().slice(0, 240);
-        const definition = new RegExp('(?:class|function|const|let|var)\\s+' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(lines[index]);
-        matches.push({ path, line: index + 1, text: textLine, definition });
-      }
-    }
-    matches.sort((left, right) => Number(right.definition) - Number(left.definition) ||
-      left.path.localeCompare(right.path) || left.line - right.line);
-    const ranked = matches.slice(0, 12);
-    return { query, prefix, scannedFiles, matches: ranked, digest: digest(ranked) };
+      const found = await collectSearchMatches({
+        files: await walk(prefix),
+        query,
+        readContent: path => readFile(safeJoin(base, path), 'utf8')
+      });
+      return { ...found, prefix };
     }
   });
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isCommentLine(line) {
+  return /^\s*(?:\/\/|\/\*|\*)/.test(line);
+}
+
+export function lineDefinesInvestigatedSymbol(line, query) {
+  if (typeof line !== 'string' || typeof query !== 'string' || query.trim().length < 3) return false;
+  const escaped = escapeRegExp(query);
+  if (new RegExp('(?:class|function|const|let|var)\\s+' + escaped + '\\b').test(line)) return true;
+  if (isCommentLine(line)) return false;
+  return new RegExp('\\bname:\\s*[\'"]' + escaped + '[\'"]').test(line);
+}
+
+function boundedListing(prefix, files) {
+  const listed = files.slice(0, LIST_BOUND);
+  return {
+    prefix,
+    files: listed,
+    fileCount: files.length,
+    truncated: files.length > listed.length,
+    digest: digest(listed)
+  };
+}
+
+async function collectSearchMatches({ files, query, readContent }) {
+  const needle = query.toLowerCase();
+  const matches = [];
+  let scannedFiles = 0;
+  for (const path of files) {
+    if (!/\.(?:mjs|js|ts|json|md)$/.test(path)) continue;
+    let content = '';
+    try { content = await readContent(path); } catch { continue; }
+    scannedFiles += 1;
+    const lines = content.split(/\r?\n/);
+    for (let index = 0; index < lines.length; index += 1) {
+      if (!lines[index].toLowerCase().includes(needle)) continue;
+      const textLine = lines[index].trim().slice(0, 240);
+      matches.push({
+        path,
+        line: index + 1,
+        text: textLine,
+        definition: lineDefinesInvestigatedSymbol(lines[index], query)
+      });
+    }
+  }
+  matches.sort((left, right) => Number(right.definition) - Number(left.definition) ||
+    left.path.localeCompare(right.path) || left.line - right.line);
+  const ranked = matches.slice(0, 12);
+  return { query, scannedFiles, matches: ranked, digest: digest(ranked) };
 }
 
 async function journalTool(journal, name, status, input, output) {
@@ -201,7 +229,9 @@ async function matchImplementsObject(observer, match, object) {
     if (!line || line.slice(0, 240) !== match.text) return false;
     if (object.kind === 'source_symbol') {
       const declaration = line.match(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:class|function|const|let|var)\s+([\w$]+)/);
-      return declaration?.[1] === object.locator;
+      if (declaration?.[1] === object.locator) return true;
+      if (isCommentLine(line)) return false;
+      return new RegExp('\\bname:\\s*[\'"]' + escapeRegExp(object.locator) + '[\'"]').test(line);
     }
     const condition = line.match(/^(?:else\s+)?if\s*\(([^()]*)\)/)?.[1];
     if (!condition || condition.includes('||')) return false;
@@ -321,7 +351,9 @@ export async function runInvestigation({
       spend();
       const listing = await observer.list('src/');
       const listReceipt = await journalTool(journal, 'source_list', 'ok', { prefix: 'src/' }, {
-        fileCount: listing.files.length, digest: listing.digest
+        fileCount: listing.fileCount ?? listing.files.length,
+        truncated: listing.truncated === true,
+        digest: listing.digest
       });
       receipts.push(listReceipt);
       return finish({

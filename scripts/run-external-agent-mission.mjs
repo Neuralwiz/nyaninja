@@ -7,6 +7,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessServiceAuthHeaders, classifyProductionHttpFailure, readProductionResponse } from '../src/runner/production-http.mjs';
 
 const origin = process.env.NYANINJA_ORIGIN || 'https://nyaninja.cryptchat.chat';
 const projectId = process.env.NYANINJA_PROJECT_ID;
@@ -31,13 +32,16 @@ const headers = {
   'content-type': 'application/json',
   accept: 'application/json',
   'x-nyaninja-delegation-depth': '1',
+  ...accessServiceAuthHeaders(),
   ...(agentGrant ? { 'x-nyaninja-agent-grant': agentGrant } : { 'x-nyaninja-project-key': projectKey })
 };
 
 async function readJson(path) {
-  const response = await fetch(origin + path, { headers });
-  const body = await response.json();
-  return { status: response.status, body };
+  const response = await fetch(origin + path, { headers, redirect: 'manual' });
+  const parsed = await readProductionResponse(response);
+  if (parsed.failure === 'PRODUCTION_ACCESS_REQUIRED') throw new Error('PRODUCTION_ACCESS_REQUIRED');
+  if (parsed.failure) throw new Error(parsed.failure);
+  return { status: parsed.status, body: parsed.body };
 }
 
 mkdirSync(outDir, { recursive: true });
@@ -53,7 +57,19 @@ if (!force && existsSync(priorPath)) {
   }
 }
 
-const creditsBefore = await readJson('/api/credits?projectId=' + projectId);
+let creditsBefore;
+try {
+  creditsBefore = await readJson('/api/credits?projectId=' + projectId);
+} catch (error) {
+  const reason = String(error?.message || 'CREDITS_UNAVAILABLE');
+  const blocked = {
+    origin, projectId, message, status: 'blocked', liveModelAutonomy: 'not_run',
+    reason, outcomeVerification: 'not_run'
+  };
+  writeFileSync(outDir + '/summary.json', JSON.stringify(blocked, null, 2) + '\n');
+  console.log(JSON.stringify(blocked, null, 2));
+  process.exit(reason === 'PRODUCTION_ACCESS_REQUIRED' ? 2 : 1);
+}
 if (creditsBefore.status !== 200) throw new Error(creditsBefore.body?.error || 'CREDITS_UNAVAILABLE');
 if (typeof creditsBefore.body.remainingUsd === 'number' && creditsBefore.body.remainingUsd < maxSpendUsd) {
   throw new Error('EXTERNAL_AGENT_BUDGET_INSUFFICIENT');
@@ -67,12 +83,24 @@ const timer = setTimeout(() => controller.abort(), timeoutMs);
 const startedAt = Date.now();
 const chat = await fetch(origin + '/api/chat', {
   method: 'POST',
+  redirect: 'manual',
   headers: { ...headers, accept: 'text/event-stream' },
   body: JSON.stringify({
     message, projectId, missionId, clientMessageId, stream: true, webSearch: false, delegationDepth: 1
   }),
   signal: controller.signal
 });
+const chatPreview = chat.ok ? '' : await chat.clone().text();
+const chatAccess = classifyProductionHttpFailure({
+  status: chat.status,
+  headers: chat.headers,
+  bodyText: chatPreview,
+  redirected: chat.redirected === true
+});
+if (chatAccess) {
+  clearTimeout(timer);
+  throw new Error(chatAccess);
+}
 if (!chat.ok) {
   clearTimeout(timer);
   throw new Error('CHAT_HTTP_' + chat.status);
