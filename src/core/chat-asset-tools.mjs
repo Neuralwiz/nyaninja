@@ -64,6 +64,7 @@ function toolResult(produced) {
   }
   return {
     status: produced.status,
+    continueMission: produced.continueMission === true,
     answer: produced.answer,
     chatAsset: produced.chatAsset ?? null,
     bind: produced.bind ?? null,
