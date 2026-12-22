@@ -3901,7 +3901,9 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
   const visibleTop=Math.max(0,Math.round(vv.offsetTop));
   const visibleBottom=Math.round(vv.offsetTop+vv.height);
   const kb=Math.max(0,Math.round(layoutHeight-vv.height));
-  const open=focusedEditable&&kb>80;
+  // A delayed blur from the previous editor must not override the current native field.
+  const activeEditable=document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]");
+  const open=(focusedEditable||activeEditable)&&kb>80;
   root.style.setProperty("--kb",(open?kb:0)+"px");
   root.style.setProperty("--vvh",Math.round(vv.height)+"px");
   root.style.setProperty("--vvbottom",visibleBottom+"px");
@@ -3923,7 +3925,9 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
   setTimeout(schedule,350);
  });
  document.addEventListener("focusout",()=>{
+  clearTimeout(focusRelease);
   focusRelease=setTimeout(()=>{
+   if(document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]"))return;
    focusedEditable=false;schedule();
    // Rebase only after the keyboard has had time to close.
    setTimeout(()=>{if(!focusedEditable){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();}},220);
