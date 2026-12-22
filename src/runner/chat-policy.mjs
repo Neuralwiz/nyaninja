@@ -129,6 +129,13 @@ export function isOwnProductSourceRequest(message = '') {
     /\b(?:nyaninja|egen(?:\s+kodbas\w*)?|own codebase|your own|din egen)\b/i.test(value);
 }
 
+// Construction and executable experiments must not be reduced to public research.
+export function isConstructionExecutionRequest(message = '') {
+  const value = String(message ?? '');
+  return /\b(?:konstruera|simulera|modellera|bygg|skapa|implementera|construct|simulate|build|create|implement|generate)\b/i.test(value) &&
+    /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*)\b/i.test(value);
+}
+
 function isStandalonePublicResearch(message = '') {
   const value = String(message ?? '');
   return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
@@ -139,7 +146,7 @@ function isStandalonePublicResearch(message = '') {
 function missionKeepsEngineeringCatalog(ownerGoal = '') {
   const goal = String(ownerGoal ?? '').trim();
   if (!goal) return false;
-  if (isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal)) return true;
+  if (isConstructionExecutionRequest(goal) || isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal)) return true;
   return /\b(?:audit|refactor|debug|debugging|implement|implementation|codebase|repository|workspace|website|web\s*app|webapp|hemsida|projekt|project files?)\b/i.test(goal);
 }
 
@@ -163,7 +170,7 @@ export function isGameSimulationRequest(message = '', { ownerGoal = '' } = {}) {
 
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '', { ownerGoal = '' } = {}) {
-  if (isBrowserExecutionRequest(message)) return false;
+  if (isBrowserExecutionRequest(message) || isConstructionExecutionRequest(message)) return false;
   if (!isStandalonePublicResearch(message)) return false;
   // A follow-up such as "jämför de två filerna" must not strip workspace, build,
   // browser or GitHub tools from an already bound game, repository or browser mission.
@@ -221,7 +228,7 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
-  if (isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
@@ -239,7 +246,7 @@ export function isSimpleConversation(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 160) return false;
   if (isDirectKnowledgeQuestion(value)) return true;
-  if (isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion|inspect|investigate|debug)\b/i.test(value)) return false;
   return /^(?:hi|hello|hey|hej|hallå|thanks|thank you|tack|ok|okej)\b/i.test(value) ||
@@ -306,7 +313,7 @@ export function composeAdaptiveResourcePlan({
   // An open engineering Mission keeps the full catalog for short defect follow-ups.
   const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&
     !isDirectKnowledgeQuestion(message) && !isSimpleConversation(message);
-  const repairLike = openEngineeringMission || isRepositoryEngineeringRequest(policyMessage) ||
+  const repairLike = openEngineeringMission || isConstructionExecutionRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
     isGameTaskRequest(policyMessage) || isBrowserExecutionRequest(policyMessage) ||
     /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg)\b/i.test(policyMessage);
   const compact = tightBudget && !simple && !inspect && !research && !repairLike;
