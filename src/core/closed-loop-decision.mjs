@@ -1,3 +1,4 @@
+import { currentJournalActions } from './cognitive-attention.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
@@ -157,13 +158,8 @@ function lastToolReceipt(receipts) {
 
 function pendingUnknownWrite(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  for (let index = rows.length - 1; index >= 0; index--) {
-    const row = rows[index];
-    if (row?.kind !== 'tool') continue;
-    if (row.status === 'unknown' && row.output?.effectRisk && row.output.effectRisk !== 'read') return row;
-    if (row.status === 'ok' || row.status === 'failed' || row.status === 'blocked') return null;
-  }
-  return null;
+  return currentJournalActions(rows).filter(row => row.pendingEffect)
+    .sort((a, b) => b.index - a.index)[0]?.entry ?? null;
 }
 
 /**
