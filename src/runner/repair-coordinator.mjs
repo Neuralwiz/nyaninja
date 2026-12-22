@@ -655,10 +655,11 @@ export class RepairCoordinator extends DurableObject {
       return { claimed: false, reason: 'MISSION_CONTINUATION_CLAIM_ALREADY_SETTLED' };
     }
     const lease = await this.missionRunLeaseStore.get({ missionId });
-    if (!lease || lease.status !== 'completed' || lease.runId !== previousRunId ||
+    if (!lease || !['completed', 'unknown'].includes(lease.status) || lease.runId !== previousRunId ||
         lease.attemptId !== previousAttemptId || lease.generation !== previousGeneration) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
     }
+    await this.missionTaskStore.reconcileExpiredLeases({ now, limit: 1000 });
     const taskStates = await this.getMissionTaskStates({ projectId, missionId, planDigest });
     const events = await this.listMissionEvents({ projectId, missionId, limit: 500 });
     const sequence = continuationCheckpointSequence({ lastSeq: mission.lastSeq, events });
@@ -688,6 +689,7 @@ export class RepairCoordinator extends DurableObject {
   assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
+  abandonInterruptedMissionRun(input) { return this.missionRunLeaseStore.abandonInterrupted(input); }
   assertMissionRunFence(input = {}) {
     // Callers may forward the durable fence identity without a clock. The store
     // still requires one, so the coordinator stamps the current time.

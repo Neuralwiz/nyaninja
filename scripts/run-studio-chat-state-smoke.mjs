@@ -846,7 +846,7 @@ check('owner release targets the same Mission that started the run', handoffRele
 await page.waitForFunction(() => document.querySelector('.browser-handoff')?.dataset.state === 'released', null, { timeout: 5000 });
 await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 5000 });
 const releasedCard = await page.locator('.browser-handoff').evaluate(card => ({ title: card._title.textContent, status: card._status.textContent }));
-check('Studio confirms control returned to NyaNinja in the same session', releasedCard.title === 'Du är klar · NyaNinja fortsätter' && /samma webbläsarsession/.test(releasedCard.status), JSON.stringify(releasedCard));
+check('Studio confirms control returned to NyaNinja in the same session', releasedCard.title === 'Verifierat · NyaNinja fortsätter' && /samma webbläsarsession/.test(releasedCard.status), JSON.stringify(releasedCard));
 check('double confirmation only releases once and removes the live frame', log.filter(entry => entry.startsWith('handoff:release:')).length === 1 &&
   await page.locator('#projectPreviewFrame').evaluate(frame => frame.src === 'about:blank' && !frame.sandbox.contains('allow-same-origin')));
 await page.screenshot({ path: resolve(OUTPUT, 'handoff-released.png') });

@@ -163,7 +163,7 @@ export function decideMissionContinuation({
     return decision('blocked', 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
   }
   if (!isRecord(runFence) || runFence.missionId !== mission.missionId ||
-      !['completed'].includes(runFence.status) ||
+      !['completed', 'unknown'].includes(runFence.status) ||
       typeof runFence.runId !== 'string' || !runFence.runId.trim() ||
       typeof runFence.attemptId !== 'string' || !runFence.attemptId.trim() ||
       !Number.isSafeInteger(runFence.generation) || runFence.generation < 1) {

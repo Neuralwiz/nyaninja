@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createChatLiveRunHost } from '../core/chat-live-run.mjs';
+import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { handleXaiChat, publicRepairControlEnvironment } from './worker-api.mjs';
 
 /**
@@ -47,9 +48,30 @@ export class NyaNinjaChatRunHost extends DurableObject {
     if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
         authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now ||
         authorization.planDigest !== mission.planDigest) return;
-    const previous = await project.getMissionRunLease({ missionId });
-    if (!previous || previous.status !== 'completed' || !previous.runId || !previous.attemptId ||
-        !Number.isSafeInteger(previous.generation)) return;
+    let previous = await project.getMissionRunLease({ missionId });
+    if (!previous?.runId || !previous.attemptId || !Number.isSafeInteger(previous.generation)) return;
+    if (previous.status === 'running') {
+      if (typeof project.abandonInterruptedMissionRun !== 'function') return { retry: true };
+      const abandoned = await project.abandonInterruptedMissionRun({
+        missionId, runId: previous.runId, attemptId: previous.attemptId, generation: previous.generation,
+        now, terminationProof: {
+          schema: 'nyaninja/live-run-termination-proof/v1',
+          missionId, previousHostEpoch: previous.hostEpoch ?? null,
+          previousRunId: previous.runId, previousAttemptId: previous.attemptId,
+          observedStatus: 'idle', hostObservedIdle: true, observedAt: now,
+          nonce: crypto.randomUUID()
+        }
+      });
+      if (abandoned?.abandoned !== true) return { retry: abandoned?.reason === 'MISSION_RUN_STILL_LIVE' };
+      previous = await project.getMissionRunLease({ missionId });
+    }
+    if (!previous || !['completed', 'unknown'].includes(previous.status)) return;
+    const taskStates = await project.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+    const focus = buildMissionContinuationFocus({ mission, taskStates });
+    if (focus.reality?.frontier?.status === 'verify' || focus.reality?.frontier?.reason === 'MISSION_TASKS_STILL_RUNNING') {
+      return { retry: true };
+    }
+    if (!focus.nextReadyTasks.length) return;
     const budgetSnapshot = typeof project.getMissionModelCostBudget === 'function'
       ? await project.getMissionModelCostBudget({ missionId }) : null;
     const remainingModelCostMicroUsd = Math.min(
@@ -110,7 +132,8 @@ export class NyaNinjaChatRunHost extends DurableObject {
           projectId, missionId, token: handoff.token,
           authorizationId: authorization.authorizationId,
           planDigest: mission.planDigest, claimId, runId, attemptId,
-          generation: claim.generation
+          generation: claim.generation,
+          previousRunId: previous.runId
         }
       })
     }));
@@ -187,7 +210,8 @@ export class NyaNinjaChatRunHost extends DurableObject {
           maxRunMs,
           continuationDeadlineAt: lease.continuationDeadlineAt,
           maxToolCalls: authorization.maxToolCalls,
-          maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
+          maxModelCostMicroUsd: authorization.maxModelCostMicroUsd,
+          previousRunId: typeof grant.previousRunId === 'string' ? grant.previousRunId : null
         };
         const hostedContinuation = !input?.headers?.['x-nyaninja-project-key'];
         return this.host.start({

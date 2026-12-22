@@ -180,15 +180,16 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
       const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
       finished = { status, at: now() };
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake: status === 'completed' });
-      // A completed owner-authorized Mission may wake once. Paused, stopped and failed runs stay idle.
+      // A completed owner-authorized Mission may wake once. Stopped and failed runs stay idle.
       await setAlarm(status === 'completed' ? finished.at + 2_000 : finished.at + rules.retainMs);
       endAll(finished.status);
       return;
     }
-    // The stream ended without an answer (the run was cut). It is NOT relaunched: it stays paused until the owner continues.
+    // The stream ended without an answer. The same POST is never replayed. An owner-authorized
+    // Mission may later continue from a settled checkpoint; an unauthorized pause stays idle.
     finished = { status: 'paused', at: now() };
-    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
-    await setAlarm(finished.at + rules.retainMs);
+    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at, continuationWake: true, continuationWakeAttempts: 0 });
+    await setAlarm(finished.at + 2_000);
     endAll('paused');
   }
 
@@ -404,17 +405,24 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
         }
         if (pump) { await setAlarm(Math.min(now() + rules.watchdogMs, Number.isFinite(record.deadlineAt) ? record.deadlineAt : Infinity)); return; }
         finished = { status: 'paused', at: now() };
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at, continuationWake: true, continuationWakeAttempts: 0 });
         endAll('paused');
-        await setAlarm(finished.at + rules.retainMs);
+        await setAlarm(finished.at + 2_000);
         return;
       }
       const finishedAt = record.finishedAt ?? 0;
-      if (record.status === 'completed' && record.continuationWake === true && typeof continueAuthorized === 'function') {
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, continuationWake: false });
-        try { await continueAuthorized(); } catch {}
+      if (['completed', 'paused'].includes(record.status) && record.continuationWake === true && typeof continueAuthorized === 'function') {
+        const attempts = Number.isSafeInteger(record.continuationWakeAttempts) ? record.continuationWakeAttempts : 0;
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, continuationWake: false, continuationWakeAttempts: attempts + 1 });
+        let wake = null;
+        try { wake = await continueAuthorized(); } catch { wake = null; }
         const latest = await storage.get(LIVE_RUN_RECORD_KEY);
         if (latest?.status === 'running' || pump || starting) return;
+        if (wake?.retry === true && attempts + 1 < 16 && latest && ['completed', 'paused'].includes(latest.status)) {
+          await storage.put(LIVE_RUN_RECORD_KEY, { ...latest, continuationWake: true, continuationWakeAttempts: attempts + 1 });
+          await setAlarm(now() + 15_000);
+          return;
+        }
       }
       if (now() - finishedAt >= rules.retainMs) {
         await storage.delete(LIVE_RUN_RECORD_KEY);

@@ -17,6 +17,7 @@ import {
 export async function createProjectNyaNinjaRuntime({
   runId,
   coordinator,
+  checkpointResumeRunId = null,
   ...runtimeOptions
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
@@ -25,9 +26,23 @@ export async function createProjectNyaNinjaRuntime({
   const checkpointCoordinatorReady = [
     'getAgentCheckpoint', 'saveAgentCheckpoint', 'clearAgentCheckpoint'
   ].every(method => typeof coordinator?.[method] === 'function');
-  const agentCheckpointStore = checkpointCoordinatorReady
+  let agentCheckpointStore = checkpointCoordinatorReady
     ? createRemoteDurableObjectAgentCheckpointStore({ coordinator })
     : null;
+  const durableCheckpointStore = agentCheckpointStore;
+  agentCheckpointStore = durableCheckpointStore && typeof checkpointResumeRunId === 'string' && checkpointResumeRunId
+    ? Object.freeze({
+      async get({ runId: currentRunId } = {}) {
+        const current = await durableCheckpointStore.get({ runId: currentRunId });
+        if (current) return current;
+        const prior = await durableCheckpointStore.get({ runId: checkpointResumeRunId });
+        if (!prior?.checkpoint) return null;
+        return { ...prior, version: 0, checkpoint: { ...prior.checkpoint, runId: currentRunId } };
+      },
+      save(input) { return durableCheckpointStore.save(input); },
+      clear(input) { return durableCheckpointStore.clear(input); }
+    })
+    : durableCheckpointStore;
   const missionTaskCoordinatorReady = [
     'getMissionTaskStates', 'claimMissionTask', 'settleMissionTask', 'renewMissionTaskLease'
   ].every(method => typeof coordinator?.[method] === 'function');

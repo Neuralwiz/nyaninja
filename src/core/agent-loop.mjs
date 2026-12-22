@@ -147,7 +147,7 @@ function compactToolMessage(message,limit) {
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
+ runId,previousRunId=null,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
@@ -1153,15 +1153,24 @@ export async function runAgent({
      continue;
     }
    }
-   const idempotencyMaterial = workspaceRevision !== null
-    ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
-    : runId + ':' + tool.name + ':' + serializedArguments;
+   const idempotencyMaterialFor = scopedRunId => workspaceRevision !== null
+    ? scopedRunId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
+    : scopedRunId + ':' + tool.name + ':' + serializedArguments;
    const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
-   const idempotencyMaterialScoped = idempotencyMaterial + callScope;
+   const idempotencyMaterialScoped = idempotencyMaterialFor(runId) + callScope;
    // Resolve pre-upgrade operations before using the richer identity. An old
    // interrupted effect must never be treated as permission to run it again.
    let key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
+   if(!prior&&typeof previousRunId==='string'&&previousRunId&&previousRunId!==runId){
+    const priorScoped=idempotencyMaterialFor(previousRunId)+callScope;
+    const priorKey='act_'+digest(priorScoped).slice(0,32);
+    prior=await idempotency.get(priorKey);
+    if(!prior&&inputDigest!==null){
+     prior=await idempotency.get('act_'+digest(priorScoped+':inputs:'+inputDigest).slice(0,32));
+    }
+    if(prior)key=prior.operationId&&/^[A-Za-z0-9_-]{1,160}$/.test(prior.operationId)?prior.operationId:priorKey;
+   }
    if (inputDigest !== null && !prior) {
     key='act_'+digest(idempotencyMaterialScoped + ':inputs:' + inputDigest).slice(0,32);
     prior=await idempotency.get(key);

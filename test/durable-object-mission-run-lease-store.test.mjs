@@ -449,6 +449,38 @@ test('continuation heartbeat cannot extend beyond the remaining authorized runti
   }), { renewed: false });
 });
 
+test('an interrupted running lease can continue only after idle proof or expiry', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  await claim(store, { now: 1_000 });
+  await continuationAuthorization(store);
+  const live = await store.abandonInterrupted({ ...identity, generation: 1, now: 1_500 });
+  assert.equal(live.abandoned, false);
+  assert.equal(live.reason, 'MISSION_RUN_STILL_LIVE');
+  const refused = await store.claimContinuation(continuationClaim({ now: 1_500 }));
+  assert.equal(refused.reason, 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH');
+
+  const current = await store.get({ missionId: identity.missionId });
+  const abandoned = await store.abandonInterrupted({
+    ...identity, generation: 1, now: 1_600, terminationProof: proofFor(current, 1_600)
+  });
+  assert.equal(abandoned.abandoned, true);
+  assert.equal((await store.get({ missionId: identity.missionId })).status, 'unknown');
+  const continued = await store.claimContinuation(continuationClaim({ now: 1_700 }));
+  assert.equal(continued.claimed, true);
+  const duplicate = await store.claimContinuation(continuationClaim({ now: 1_800 }));
+  assert.equal(duplicate.reused, true);
+});
+
+test('an expired interrupted lease settles unknown and does not revive the old generation', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  await claim(store, { now: 1_000 });
+  const abandoned = await store.abandonInterrupted({ ...identity, generation: 1, now: 11_001 });
+  assert.equal(abandoned.abandoned, true);
+  assert.equal((await store.get({ missionId: identity.missionId })).status, 'unknown');
+  const again = await store.abandonInterrupted({ ...identity, generation: 1, now: 11_002 });
+  assert.equal(again.reused, true);
+});
+
 test('Mission erasure removes its persisted continuation authorization', async () => {
   const store = createDurableObjectMissionRunLeaseStore({ storage: storage() });
   await continuationAuthorization(store);

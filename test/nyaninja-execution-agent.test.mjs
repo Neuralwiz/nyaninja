@@ -66,7 +66,8 @@ test('chat wires Linux, browser and user-only handoff tools without exposing Liv
   assert.match(source, /BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE/);
   assert.match(source, /status: 'failed'/);
   assert.match(source, /waiting: true, missionId/);
-  assert.match(source, /return \{ handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date\.now\(\) - started, pageUrl: target\.pageUrl, title: target\.title, reason \}/);
+  assert.match(source, /handoffRequired: true,[\s\S]*status: verification\.status === 'handoff_declined' \? 'declined' : 'released'/);
+  assert.match(source, /pageUrl: verification\.afterUrl \?\? target\.pageUrl/);
   assert.doesNotMatch(source, /return \{[^}]*url: target\.url/);
 });
 

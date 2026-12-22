@@ -441,7 +441,7 @@ test('the watchdog marks an expired run timed out after a host reset instead of 
   assert.equal(host.state().live, false);
 });
 
-test('a completed run may request one authorized continuation; a paused run stays idle', async () => {
+test('a completed or paused run may request one authorized continuation; a duplicate alarm stays idle', async () => {
   let wakes = 0;
   const run = fakeRun();
   const storage = memoryStorage();
@@ -483,8 +483,11 @@ test('a completed run may request one authorized continuation; a paused run stay
   pausedRun.end();
   await settle(12);
   assert.equal((await pausedStorage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+  assert.equal((await pausedStorage.get(LIVE_RUN_RECORD_KEY)).continuationWake, true);
   await pausedHost.alarm();
-  assert.equal(pausedWakes, 0);
+  assert.equal(pausedWakes, 1);
+  await pausedHost.alarm();
+  assert.equal(pausedWakes, 1, 'the paused wakeup is consumed once');
   await pausedLive.cancel();
 });
 
