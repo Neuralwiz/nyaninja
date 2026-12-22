@@ -457,16 +457,33 @@ export function createChatAssetTools({
           return { assetId: asset.assetId, sha256, contentType: asset.contentType, size: bytes.byteLength };
         };
         const model = await verify(candidate);
-        const views = [];
+        const views = [], modelImages = [];
+        let imageBytes = 0;
         const seen = new Set();
         for (const id of new Set(viewIds)) {
           const asset = inventory.find(a => a.assetId === id && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
           if (!asset) fail('RENDER_VIEW_UNAVAILABLE');
           const view = await verify(asset);
-          if (!seen.has(view.sha256)) { seen.add(view.sha256); views.push(view); }
+          if (!seen.has(view.sha256)) {
+            seen.add(view.sha256); views.push(view);
+            if (['image/png','image/jpeg','image/webp'].includes(asset.contentType) && view.size <= 900000 && imageBytes + view.size <= 2400000) {
+              const pixels = await read(asset);
+              if (createHash('sha256').update(pixels).digest('hex') !== view.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+              imageBytes += pixels.byteLength;
+              modelImages.push({ assetId: view.assetId, sha256: view.sha256, url: 'data:' + asset.contentType + ';base64,' + Buffer.from(pixels).toString('base64') });
+            }
+          }
         }
         const manifest = { schema: 'nyaninja-render-evidence/v1', projectId, model, views };
-        return { ...manifest, evidenceSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), inputEvidence: 'verified', renderingProvenance: 'not_run', visualQuality: 'not_run' };
+        return { ...manifest, evidenceSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), inputEvidence: 'verified', renderingProvenance: 'not_run', visualQuality: 'not_run', modelImages };
+      },
+      toModelOutput: ({ output }) => {
+        const { modelImages = [], ...summary } = output ?? {};
+        return [{ type: 'input_text', text: 'Inspect the attached actual raster views. Their file identities are verified, but their rendering provenance is not. Do not claim inspection of omitted views. ' + JSON.stringify(summary) }, ...modelImages.flatMap(image => [{ type: 'input_text', text: 'View ' + image.assetId + ' SHA-256 ' + image.sha256 }, { type: 'input_image', image_url: image.url }])];
+      },
+      toReceiptOutput: ({ output }) => {
+        const { modelImages = [], ...summary } = output ?? {};
+        return { ...summary, suppliedViewIds: modelImages.map(image => image.assetId) };
       }
     },
     {
