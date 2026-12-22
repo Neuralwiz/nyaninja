@@ -33,6 +33,7 @@ async function challengeWithDeadline(specialist, input, parentSignal, timeoutMs)
   if (parentSignal) {
     abortListener = () => abort('SUBNINJA_CHALLENGE_ABORTED');
     parentSignal.addEventListener('abort', abortListener, { once: true });
+    if (parentSignal.aborted) abortListener();
   }
   timer = setTimeout(() => abort('SUBNINJA_CHALLENGE_TIMEOUT'), timeoutMs);
   try {
@@ -77,7 +78,7 @@ export function createSubNinjaBridge({
       const results = await Promise.all(selected.map(async specialist => {
         try {
           const result = await challengeWithDeadline(specialist, {
-            runId, pattern: clone(pattern), context: boundedContext
+            runId, pattern: clone(pattern), context: clone(boundedContext)
           }, signal, timeoutMs);
           const findings = {
             counterexamples: Array.isArray(result?.counterexamples) ? result.counterexamples.slice(0, 8).map(String) : [],
