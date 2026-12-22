@@ -9,6 +9,9 @@ test('validator cannot pass missing evidence or changed bytes',async()=>{
  assert.equal((await verifyAssetRevision(candidate,async()=>({issues:{numErrors:1}}))).status,'failed');
  assert.equal((await verifyAssetRevision(candidate,async()=>({issues:{numErrors:0,truncated:true}}))).status,'not_run');
  assert.equal((await verifyAssetRevision(candidate,async()=>({issues:{numErrors:0}}))).status,'passed');
+ const mutated=await verifyAssetRevision(candidate,async input=>{input[0]=9;return {issues:{numErrors:0}};});
+ assert.deepEqual(mutated,{status:'failed',reason:'validator_mutated_bytes'});
+ assert.equal(bytes[0],1);
  bytes[0]=4;
  assert.equal((await verifyAssetRevision(candidate,async()=>({issues:{numErrors:0}}))).status,'failed');
 });
