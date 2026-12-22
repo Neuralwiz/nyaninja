@@ -22,6 +22,7 @@ import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
+import { createBeamScreeningTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
 import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
 import { createAdaptiveDiscoveryCycleTool } from '../core/adaptive-discovery-cycle-tool.mjs';
@@ -3628,6 +3629,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }));
     registry.register(createWorldExperimentTool({ emit }));
     registry.register(createEngineeringScreeningTool({ emit }));
+    registry.register(createBeamScreeningTool({ emit }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
