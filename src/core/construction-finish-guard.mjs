@@ -47,6 +47,22 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
     ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
        diagnostic:String(lastAttempt.output?.diagnostic ?? '').slice(0,500)} : null;
   const available = new Set(availableTools);
+  const revisions = new Map();
+  for (const row of rows) {
+    const asset = row.output?.chatAsset;
+    if (row.kind === 'tool' && row.status === 'ok' && deliveryTools.has(row.name) &&
+        row.output.status === 'candidate_stored' && asset?.assetId && /^[a-f0-9]{64}$/.test(asset.sha256 ?? ''))
+      revisions.set(asset.assetId, asset.sha256);
+  }
+  const measured = rows.filter(row => row.kind === 'tool' && row.status === 'ok' &&
+    row.name === 'chat_asset_measure_revisions' && row.output?.measurementVerification === 'direct_byte_observation' &&
+    row.output.measurements?.some(m => m.assetId === candidate?.assetId && m.sha256 === candidate?.sha256)).at(-1);
+  const schedule = rows.filter(row => row.kind === 'tool' && row.status === 'ok' &&
+    row.name === 'chat_asset_evolution_schedule' && row.output?.status === 'passed').at(-1);
+  const evolution = {revisionCount:revisions.size, measuredCurrent:Boolean(measured),
+    scheduled:Math.min(24,schedule?.output?.selected?.length ?? 0),
+    estimatedSpendMicros:schedule?.output?.estimatedSpendMicros ?? null,
+    executionAuthorized:false};
   const attempts = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).slice(-3);
   const repeatedFailure = Boolean(failure && attempts.length >= 2 &&
     attempts.slice(-2).every(r => r.name === failure.tool &&
@@ -55,10 +71,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence',...(candidate.parentId ? ['chat_asset_measure_revisions','chat_asset_experiment_delta'] : []),'chat_asset_revision_brief'];
+    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence',...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
+    evolution,
     selectionPolicy:'Hints are not authorization. Choose using owner requirements, actual inputs, tool contracts and budget. Do not repeat an unchanged failed call.',
     candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
     inspection:state.inspection ? 'observed' : 'not_run',
