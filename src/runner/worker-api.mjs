@@ -2016,6 +2016,29 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   if (executionAgent && projectCoordinator) {
     registry.register({
+      name: 'engine_runtime_probe',
+      description: 'Probe installed creative engine executables in the existing Linux execution computer. Reports actual command output and exit status, not rendering or simulation conformance. Use before selecting a construction engine; absent engines are not available through this computer.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute','workspace.read'], effects: ['process'],
+      inputSchema: { type: 'object', properties: {
+        executable: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' }
+      }, required: ['executable'], additionalProperties: false },
+      execute: async ({ executable }) => {
+        if (typeof executable !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(executable)) throw Error('ENGINE_EXECUTABLE_INVALID');
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        await assertCurrentMissionRunFence();
+        const command = "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
+        const result = await executionAgent.executeTerminal({ command, timeoutSeconds: 25, session: false }, snapshot, [], currentMissionRunFence());
+        return { executable, exitCode: result.exitCode, stdout: String(result.stdout ?? '').slice(0,4000), stderr: String(result.stderr ?? '').slice(0,2000),
+          runtimeProbe: result.exitCode === 0 ? 'passed' : 'not_confirmed',
+          conformance: 'not_run', executionAuthorized: false };
+      }
+    });
+  }
+
+  if (executionAgent && projectCoordinator) {
+    registry.register({
       name: 'terminal_exec',
       description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
