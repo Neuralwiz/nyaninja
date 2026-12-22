@@ -17,7 +17,7 @@ function fail(code) {
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (receipt.name === 'chat_asset_produce' || receipt.name === 'chat_asset_bind') &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;
@@ -194,8 +194,17 @@ export function createChatAssetTools({
         if (!existing) await projectCoordinator.putProjectAsset({ projectId, assetId, path,
           kind: 'model', scope: 'product', role: 'Experimental GLB candidate', contentType: 'model/gltf-binary',
           bytes: new Uint8Array(bytes), expectedSha256: null });
+        const stored = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!stored || stored.sha256 !== sha256 || !read) fail('CHAT_ASSET_STORED_REVISION_UNAVAILABLE');
+        const persisted = await read(stored);
+        if (createHash('sha256').update(persisted).digest('hex') !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const chatAsset = { assetId, path, sha256, name: 'Experimental model', version: stored.version ?? 1,
+          parentId: baselineId ?? null, clips: report.clips, triangles: report.triangles, joints: report.joints, doctor: report.status };
+        if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
-          payloadPath, payloadSha256, structuralEvidence: report, generationProof: 'not_run', visualEvidence: 'not_run' };
+          chatAsset, continueMission: true, payloadPath, payloadSha256, structuralEvidence: report,
+          generationProof: 'not_run', visualEvidence: 'not_run' };
       }
     },
     {
