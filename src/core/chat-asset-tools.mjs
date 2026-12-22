@@ -203,9 +203,11 @@ export function createChatAssetTools({
           targetPath: 'models/' + sha256 + '.glb', resourceId: String(i + 1)
         }));
         const scene = [
-          '[gd_scene load_steps=' + (resources.length + 1) + ' format=3]',
+          '[gd_scene load_steps=' + (resources.length + 2) + ' format=3]',
+          '[ext_resource type="Script" path="res://inspection_stage.gd" id="inspection"]',
           ...resources.map(a => '[ext_resource type="PackedScene" path="res://' + a.targetPath + '" id="' + a.resourceId + '"]'),
           '[node name="Construct" type="Node3D"]',
+          'script = ExtResource("inspection")',
           ...nodes.flatMap(n => [
             '[node name="' + n.id + '" parent="." instance=ExtResource("' + resources.find(a => a.assetId === n.assetId).resourceId + '")]',
             'position = Vector3(' + n.position.join(', ') + ')'
@@ -228,7 +230,40 @@ export function createChatAssetTools({
           ''
         ].join('\n');
         const configuredProject = project.replace('[rendering]', '[autoload]\nSimulationClock="*res://simulation_clock.gd"\n\n[rendering]');
+        const inspectionStage = [
+          'extends Node3D',
+          'func _ready() -> void:',
+          '\tvar bounds := AABB()',
+          '\tvar found := false',
+          '\tfor item in find_children("*", "MeshInstance3D", true, false):',
+          '\t\tvar mesh := item as MeshInstance3D',
+          '\t\tif mesh.mesh == null:',
+          '\t\t\tcontinue',
+          '\t\tvar box := mesh.global_transform * mesh.get_aabb()',
+          '\t\tbounds = bounds.merge(box) if found else box',
+          '\t\tfound = true',
+          '\tvar center := bounds.get_center() if found else Vector3.ZERO',
+          '\tvar radius := maxf(bounds.size.length() * 0.5, 0.1)',
+          '\tvar camera := Camera3D.new()',
+          '\tadd_child(camera)',
+          '\tcamera.global_position = center + Vector3(1.0, 0.65, 1.4).normalized() * radius * 3.5',
+          '\tcamera.near = maxf(radius * 0.001, 0.001)',
+          '\tcamera.far = maxf(radius * 20.0, 10.0)',
+          '\tcamera.look_at(center)',
+          '\tcamera.make_current()',
+          '\tvar key := DirectionalLight3D.new()',
+          '\tadd_child(key)',
+          '\tkey.rotation_degrees = Vector3(-45, -35, 0)',
+          '\tkey.light_energy = 1.2',
+          '\tkey.shadow_enabled = true',
+          '\tvar fill := DirectionalLight3D.new()',
+          '\tadd_child(fill)',
+          '\tfill.rotation_degrees = Vector3(-25, 145, 0)',
+          '\tfill.light_energy = 0.65',
+          ''
+        ].join('\n');
         const sourceFiles = [{ path: 'project.godot', content: configuredProject }, { path: 'main.tscn', content: scene },
+          { path: 'inspection_stage.gd', content: inspectionStage },
           { path: 'simulation_clock.gd', content: simulationClock }]
           .map(file => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
         return { ...plan, planSha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
