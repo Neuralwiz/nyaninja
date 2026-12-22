@@ -62,10 +62,12 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
   }
   const cacheKey = String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
-  let snapshot = cache?.get(cacheKey) ?? null;
+  // Mutable refs must be resolved again; only exact commits can reuse an index.
+  const immutableRef = typeof ref === 'string' && /^[a-f0-9]{40}$/i.test(ref);
+  let snapshot = immutableRef ? (cache?.get(cacheKey) ?? null) : null;
   if (!snapshot) {
     snapshot = await createIndex({ repository, ref });
-    cache?.set(cacheKey, snapshot);
+    if (immutableRef) cache?.set(cacheKey, snapshot);
     if (snapshot?.manifest?.resolvedCommitSha) {
       cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);
     }
