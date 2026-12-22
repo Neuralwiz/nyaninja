@@ -258,6 +258,7 @@ jobs:
             npm run proof:bundle -- --adapter-conformance artifacts/self-repair-adapter-conformance.json
           else
             npm run proof:bundle -- --adapter-conformance artifacts/self-repair-adapter-conformance.json --unsigned
+            echo "### External proof certification: NOT CERTIFIED (unsigned bundle)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload final proof receipts
         uses: actions/upload-artifact@v4
@@ -275,6 +276,9 @@ jobs:
   portable-proof-verification:
     name: Verify signed proof bundle on a clean machine
     needs: git-promotion-and-rollback
+    # External certification is opt-in via the signing identity. Once configured,
+    # missing trust roots or invalid signatures still fail closed.
+    if: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID != '' || vars.NYANINJA_PROOF_TRUSTED_PUBLIC_KEY != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     permissions:
