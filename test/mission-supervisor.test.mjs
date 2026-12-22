@@ -87,6 +87,12 @@ test('continues only when a verified checkpoint, explicit opt-in, reconciled Run
   assert.equal(result.generationToSupersede, 3);
 });
 
+test('an interrupted unknown run fence may continue when the task frontier is still ready', () => {
+  const result = decide({ runFence: runFence({ status: 'unknown' }) });
+  assert.equal(result.status, 'continue');
+  assert.equal(result.reason, 'READY_TASKS_AVAILABLE');
+});
+
 test('does not continue when autonomous continuation has not been explicitly authorized', () => {
   const result = decide({ authorization: null });
   assert.equal(result.status, 'wait');
