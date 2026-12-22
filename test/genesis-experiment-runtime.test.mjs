@@ -14,9 +14,12 @@ test('Genesis improves feasible baseline within unique design budget and reprodu
 });
 test('Operator capability emits bound evidence without claiming independent validation',async()=>{
  const events=[];
- const tool=createGenesisExperimentTool({emit:e=>events.push(e)});
+ const tool=createGenesisExperimentTool({emit:e=>events.push(e),projectId:'project'});
  const r=await tool.execute(input);
  assert.equal(r.status,'passed');
  assert.equal(events[0].evolutionSha256,r.evolutionSha256);
+ assert.equal(r.worldState.projectId,'project');
+ assert.equal(events[0].worldSha256,r.worldState.worldSha256);
+ assert.ok(r.solverEvaluations>r.evaluations);
  assert.equal(events[0].independentVerification,'not_run');
 });
