@@ -26,6 +26,8 @@
 
 Before modifying implementation, inspect the current revision, actual entry point, relevant callers and callees, state ownership, policy and existing tests. Follow the affected execution path; use runtime observations or a reproducible failure when available. Documentation, prior conversations and model summaries are not substitutes for source inspection. Do not infer missing functionality from an old plan or add a replacement before locating the existing implementation. Report unverified links in the chain explicitly. Update documentation only after establishing what changed and what was verified.
 
+Work in a closed evidence loop: reproduce or inspect the failing behavior, locate the responsible code, make the smallest sufficient change, run the relevant regression checks, then inspect the exact resulting commit and required CI. Do not start unrelated improvements while the current fix is unverified. If execution is unavailable, state the blocker and distinguish a proposed or pushed patch from a verified fix. Use targeted source searches and read callers before broad scans; do not reread unchanged files without a new question. Preserve owner intent and unrelated behavior. Historical documents are optional context, not a work queue.
+
 ## Documentation discipline
 
 - Treat source code, tests, Wrangler configuration and the active CI workflow as implementation evidence. A README, roadmap, design document or old commit is not proof that a feature is connected or live.
