@@ -76,13 +76,23 @@ export function sampleNodePose(doc,bin,animationIndex,t,cache=new Map()){
  const nodes=doc.nodes||[],local=nodes.map(n=>({t:n.translation||[0,0,0],r:n.rotation||[0,0,0,1],s:n.scale||[1,1,1]}));
  const anim=animationIndex===null?null:doc.animations?.[animationIndex];
  for(const ch of anim?.channels||[]){
+  if(!['rotation','translation','scale'].includes(ch.target.path))throw Error('UNSUPPORTED_ANIMATION_TARGET');
   const sampler=anim.samplers[ch.sampler],key=animationIndex+':'+ch.sampler;
   if(!cache.has(key))cache.set(key,{input:readAccessor(doc,bin,sampler.input),output:readAccessor(doc,bin,sampler.output)});
   const {input,output}=cache.get(key),n=ch.target.path==='rotation'?4:3;
   let i=0;while(i<input.length-2&&input[i+1]<t)i++;
   const span=input[i+1]-input[i],k=input.length<2||span<=0?0:Math.min(1,Math.max(0,(t-input[i])/span));
   const a=[...output.subarray(i*n,i*n+n)],b=input.length<2?a:[...output.subarray((i+1)*n,(i+1)*n+n)];
-  const value=n===4?slerp(a,b,k):a.map((x,j)=>x+(b[j]-x)*k);
+  const mode=sampler.interpolation||'LINEAR';
+  let value;
+  if(mode==='STEP')value=k>=1?b:a;
+  else if(mode==='LINEAR')value=n===4?slerp(a,b,k):a.map((x,j)=>x+(b[j]-x)*k);
+  else if(mode==='CUBICSPLINE'){
+   const at=(frame,slot,j)=>output[(frame*3+slot)*n+j];
+   const next=Math.min(i+1,input.length-1),u=k,u2=u*u,u3=u2*u;
+   value=Array.from({length:n},(_,j)=>(2*u3-3*u2+1)*at(i,1,j)+(u3-2*u2+u)*(span||0)*at(i,2,j)+(-2*u3+3*u2)*at(next,1,j)+(u3-u2)*(span||0)*at(next,0,j));
+   if(n===4){const length=Math.hypot(...value);if(!length)throw Error('INVALID_ROTATION');value=value.map(x=>x/length);}
+  }else throw Error('UNSUPPORTED_INTERPOLATION');
   const target=local[ch.target.node];if(!target)continue;
   if(ch.target.path==='rotation')target.r=value;else if(ch.target.path==='translation')target.t=value;else if(ch.target.path==='scale')target.s=value;
  }
