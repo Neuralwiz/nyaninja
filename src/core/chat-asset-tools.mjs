@@ -135,13 +135,23 @@ export function createChatAssetTools({
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
         if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
         const references = [];
+        const verifiedObjects = new Map();
+        let totalBytes = 0;
         for (const id of [...new Set(assetIds)]) {
           const asset = inventory.find(a => a.assetId === id);
           if (!asset || !['image/png','image/jpeg','image/webp','image/avif','model/gltf-binary'].includes(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
-          const bytes = await read(asset);
-          const sha256 = createHash('sha256').update(bytes).digest('hex');
-          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
-          references.push({ assetId: id, sha256, path: asset.path, contentType: asset.contentType, size: bytes.byteLength });
+          const objectKey = asset.objectKey;
+          let verified = objectKey ? verifiedObjects.get(objectKey) : null;
+          if (!verified) {
+            if (Number.isFinite(asset.size) && asset.size > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+            const bytes = await read(asset);
+            totalBytes += bytes.byteLength;
+            if (totalBytes > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
+            verified = { sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.byteLength };
+            if (objectKey) verifiedObjects.set(objectKey, verified);
+          }
+          if (verified.sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          references.push({ assetId: id, sha256: verified.sha256, path: asset.path, contentType: asset.contentType, size: verified.size });
         }
         const manifest = { schema: 'nyaninja-visual-reference/v1', projectId, question, references };
         return { ...manifest, referenceKey: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
