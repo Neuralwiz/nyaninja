@@ -41,6 +41,9 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
+      - name: Check source syntax
+        run: node --experimental-vm-modules scripts/check-syntax.mjs
+
       - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |
           if command -v bwrap >/dev/null 2>&1; then
@@ -83,9 +86,6 @@ jobs:
           retention-days: 14
       - name: Validate Genome Scan JSON
         run: node scripts/genome-scan.mjs > /tmp/nyaninja-genome.json && node -e "JSON.parse(require('node:fs').readFileSync('/tmp/nyaninja-genome.json','utf8'))"
-      - name: Check source syntax
-        run: node --experimental-vm-modules scripts/check-syntax.mjs
-
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
