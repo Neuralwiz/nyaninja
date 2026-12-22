@@ -449,3 +449,33 @@ test('locked continuation stream fails closed on a conflicting mission frame', (
   assert.match(stream, /if\(lockMission&&typeof payload\.missionId==="string"&&payload\.missionId!==missionId\)\{\s*liveCursor=null;throw new Error\("MISSION_CONTINUATION_STREAM_MISMATCH"\)/);
   assert.match(stream, /finally\{clearInterval\(stallTimer\);signal\?\.removeEventListener\("abort",abortStream\);reader\.cancel\(\)/);
 });
+
+
+test('workspace overview never launches a saved game or preview', () => {
+  const body = source.split('openOverview(){')[1].split('},focusSearch()')[0];
+  const calls = [];
+  const run = new Function('panel', '$', 'setTab', body);
+  run(() => ({}), () => ({hidden:true}), value => calls.push(value));
+  run(() => ({}), () => ({hidden:false}), value => calls.push(value));
+  assert.deepEqual(calls, ['files','progress']);
+});
+
+
+test('saved game autoplay is scoped to the explicitly selected project', () => {
+  const line = source.split('\n').find(value => value.startsWith('try{const autoplay=Number('));
+  const run = new Function('sessionStorage','projectId','setTimeout','showProjectPreview',line);
+  for (const owner of ['other','current']) {
+    const values = new Map([['nyaninja.autoplay','7'],['nyaninja.autoplay-project',owner]]);
+    const calls = [];
+    run({getItem:key=>values.get(key)??null,removeItem:key=>values.delete(key)},'current',fn=>fn(),(...args)=>calls.push(args));
+    assert.equal(calls.length,owner==='current'?1:0);
+    assert.equal(values.size,0);
+  }
+});
+
+
+test('leaving workspace preview invalidates pending captures and diagnostics', () => {
+  const body = source.split('function hidePreviewOverlay(){')[1].split('function setTab(next)')[0];
+  assert.match(body, /previewGeneration\+\+;cancelPreviewCapture\(\);clearPreviewInspectionOffer\(\)/);
+  assert.match(body, /clearTimeout\(runtimeErrorTimer\);pendingRuntimeError=null/);
+});
