@@ -146,6 +146,44 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_compare_revisions',
+      description: 'Compare two exact stored GLB revisions using verified bytes. Reports structural changes and animation additions/removals, not artistic improvement. Use the baseline and candidate IDs from the current project.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          baselineId: { type: 'string', minLength: 1, maxLength: 64 },
+          candidateId: { type: 'string', minLength: 1, maxLength: 64 }
+        },
+        required: ['baselineId', 'candidateId'],
+        additionalProperties: false
+      },
+      execute: async ({ baselineId, candidateId }) => {
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const inspect = async id => {
+          const asset = assets.find(item => item.assetId === id && item.contentType === 'model/gltf-binary');
+          if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+          const bytes = await read(asset);
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          return { assetId: id, sha256, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character' }) };
+        };
+        const baseline = await inspect(baselineId);
+        const candidate = await inspect(candidateId);
+        return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
+          delta: { triangles: candidate.report.triangles - baseline.report.triangles,
+            joints: candidate.report.joints - baseline.report.joints,
+            addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
+            removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
+          visualEvidence: 'not_run', improvement: 'not_verified' };
+      }
+    },
+    {
       name: 'chat_asset_produce',
       description: 'Use the bounded procedural Asset Factory to create, revise, save or compare a rigged GLB. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
