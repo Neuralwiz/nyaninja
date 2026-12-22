@@ -111,9 +111,17 @@ export async function runMissionTaskGraph({
       const timer = setTimeout(abort, Math.min(taskTimeoutMs, remaining()));
       let verification;
       try {
-        const stopped = new Promise((_, reject) => controller.signal.addEventListener('abort', () => reject(new Error('TIMEOUT')), { once: true }));
-        const raw = await Promise.race([verifyTask({ ...identity, task: clone(compiledPlan.tasks.find(t => t.id === taskId)),
-          result: clone(result), resultDigest, signal: controller.signal }), stopped]);
+        const stopped = new Promise((_, reject) => {
+          const stop = () => reject(new Error('TIMEOUT'));
+          if (controller.signal.aborted) stop();
+          else controller.signal.addEventListener('abort', stop, { once: true });
+        });
+        if (signal?.aborted) controller.abort();
+        const raw = await Promise.race([Promise.resolve().then(() => {
+          if (controller.signal.aborted) throw new Error('TIMEOUT');
+          return verifyTask({ ...identity, task: clone(compiledPlan.tasks.find(t => t.id === taskId)),
+            result: clone(result), resultDigest, signal: controller.signal });
+        }), stopped]);
         verification = raw?.resultDigest === resultDigest && ['passed', 'failed', 'not_run'].includes(raw.status)
           ? boundedRecord(raw, 'MISSION_TASK_VERIFICATION_INVALID')
           : { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID', resultDigest };
