@@ -17,6 +17,8 @@ RUN blender --background --factory-startup --version
 
 # Isolated Python environment; no GUI or GPU required for physics stepping.
 RUN python3 -m venv /opt/mujoco && /opt/mujoco/bin/pip install --no-cache-dir 'mujoco==3.3.5'
+COPY mujoco-experiment.py /usr/local/bin/mujoco-experiment.py
+RUN /opt/mujoco/bin/python -m py_compile /usr/local/bin/mujoco-experiment.py
 COPY mujoco-runtime-smoke.py /usr/local/bin/mujoco-runtime-smoke.py
 RUN /opt/mujoco/bin/python /usr/local/bin/mujoco-runtime-smoke.py
 
