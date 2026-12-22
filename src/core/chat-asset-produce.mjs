@@ -96,6 +96,13 @@ export async function produceChatAsset({
     ? { action, project: requestedProject ?? classified?.project ?? null, subject: classified?.subject }
     : classified;
   if (!intent) return null;
+  // Implicit text classification is a legacy hint, never permission to generate
+  // a recipe. Open-ended construction belongs to the Operator's capability path.
+  if (!action && ['create', 'modify', 'unsupported'].includes(intent.action)) {
+    return { handled: true, status: 'not_run', reason: 'GENERAL_CONSTRUCTION_REQUIRED',
+      answer: 'Välj konstruktionsmetod utifrån hela uppdraget och tillgängliga kapaciteter. Ingen receptmodell har skapats.',
+      chatAsset: null, continueMission: true };
+  }
   if (classified?.action === 'unsupported' && (intent.action === 'create' || intent.action === 'modify')) {
     return {
       handled: true,

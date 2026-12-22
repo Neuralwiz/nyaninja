@@ -4704,36 +4704,39 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
   const originalFetch = globalThis.fetch;
   const calls = { count: 0, bodies: [] };
   const saved = [];
+  const graphFiles = new Map();
+  const objects = new Map();
   const coordinator = {
     ...stub,
     async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
     async listProjectAssets() { return saved; },
     async putProjectAsset(input) {
-      const row = { ...input, sha256: 'd'.repeat(64), version: 1, updatedAt: new Date().toISOString() };
+      const row = { ...input, sha256: createHash('sha256').update(input.bytes).digest('hex'), version: 1, updatedAt: new Date().toISOString() };
+      row.objectKey = 'obj-' + row.sha256;
+      objects.set(row.objectKey, input.bytes);
       saved.push(row);
       return row;
     },
-    async getProjectAsset() { return saved[0] ?? null; },
+    async getProjectAsset({assetId}) { return saved.find(row => row.assetId === assetId) ?? null; },
+    async writeWorkspaceFile(input) { graphFiles.set(input.path,input.content); return {sha256:createHash('sha256').update(input.content).digest('hex')}; },
+    async readWorkspaceFile({path}) { const content=graphFiles.get(path); return content === undefined ? null : {content,sha256:createHash('sha256').update(content).digest('hex')}; },
     async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
     async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
   };
   journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
-  globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
-    brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-    action: 'create', recipePrototype: true
-  }, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
+  globalThis.fetch = chatAssetOperatorFetch('chat_asset_compile_graph', {graph:{schema:'nyaninja.asset-graph/v1',name:'The Abyssal Sovereign',cell:0.15,materials:[{name:'metal',color:[0.3,0.2,0.1],metallic:0.5,roughness:0.5}],joints:[{name:'root',head:[0,0,0],parent:-1}],primitives:[{kind:'ellipsoid',joint:0,material:0,k:0,c:[0,0,0],r:[0.5,0.6,0.5]}],clips:[]}}, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
   try {
     const res = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.142' },
       body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
         message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
         clientMessageId: 'chat-asset-boss-turn-0001', webSearch: false })
-    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}) },
+    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}), get: async key => { const bytes=objects.get(key); return bytes ? {arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)} : null; } },
       REPAIR_COORDINATOR: { getByName: () => coordinator } });
     const stream = await res.text();
     assert.equal(res.status, 200);
     assert.equal(calls.count > 0, true);
-    assert.equal(calls.bodies[0].tools.some(tool => tool.name === 'chat_asset_produce'), true);
+    assert.equal(calls.bodies[0].tools.some(tool => tool.name === 'chat_asset_compile_graph'), true);
     assert.equal(saved.length, 1);
     assert.match(stream, /The Abyssal Sovereign/);
     assert.match(stream, /"chatAsset":\{/);
@@ -4746,31 +4749,34 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
 test('an asset follow-up still revises the focused model after an unrelated mission', async () => {
   const originalFetch = globalThis.fetch;
   const saved = [];
+  const graphFiles = new Map();
+  const objects = new Map();
   const calls = { count: 0, bodies: [] };
   const coordinator = {
     ...stub,
     async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
     async listProjectAssets() { return saved; },
     async putProjectAsset(input) {
-      const row = { ...input, sha256: createHash('sha256').update(String(saved.length + 1)).digest('hex'), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+      const row = { ...input, sha256: createHash('sha256').update(input.bytes).digest('hex'), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+      row.objectKey = 'obj-' + row.sha256;
+      objects.set(row.objectKey, input.bytes);
       saved.push(row);
       return row;
     },
-    async getProjectAsset() { return saved.at(-1) ?? null; },
+    async getProjectAsset({assetId}) { return saved.find(row => row.assetId === assetId) ?? null; },
+    async writeWorkspaceFile(input) { graphFiles.set(input.path,input.content); return {sha256:createHash('sha256').update(input.content).digest('hex')}; },
+    async readWorkspaceFile({path}) { const content=graphFiles.get(path); return content === undefined ? null : {content,sha256:createHash('sha256').update(content).digest('hex')}; },
     async getWorkspaceReferenceSnapshot() { return { revision: 1, files: [] }; },
     async deleteProjectAsset() { throw new Error('UNEXPECTED_ASSET_DELETE'); }
   };
   const chat = (missionId, message, clientMessageId) => handleRepairControlRequest(new Request('https://repair.example/api/chat', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.143' },
     body: JSON.stringify({ projectId: 'e'.repeat(32), missionId, message, clientMessageId, webSearch: false })
-  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}) },
+  }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true, GAME_ASSETS: { put: async () => ({}), get: async key => { const bytes=objects.get(key); return bytes ? {arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)} : null; } },
     REPAIR_COORDINATOR: { getByName: () => coordinator } });
   try {
     calls.count = 0; calls.bodies = [];
-    globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
-      brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-      action: 'create', recipePrototype: true
-    }, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
+    globalThis.fetch = chatAssetOperatorFetch('chat_asset_compile_graph', {graph:{schema:'nyaninja.asset-graph/v1',name:'The Abyssal Sovereign',cell:0.15,materials:[{name:'metal',color:[0.3,0.2,0.1],metallic:0.5,roughness:0.5}],joints:[{name:'root',head:[0,0,0],parent:-1}],primitives:[{kind:'ellipsoid',joint:0,material:0,k:0,c:[0,0,0],r:[0.5,0.6,0.5]}],clips:[]}}, 'The Abyssal Sovereign är sparad som en riggad modell.', calls);
     const created = await chat('a'.repeat(32), 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.', 'chat-asset-followup-create-01');
     const createdStream = await created.text();
     assert.equal(created.status, 200);
@@ -4794,19 +4800,16 @@ test('an asset follow-up still revises the focused model after an unrelated miss
     assert.doesNotMatch(unrelatedStream, /"chatAsset":\{/);
 
     calls.count = 0; calls.bodies = [];
-    globalThis.fetch = chatAssetOperatorFetch('chat_asset_produce', {
-      brief: 'Gör honom dubbelt så stor och ge honom fyra armar.',
-      action: 'modify', recipePrototype: true
-    }, 'Modellen är reviderad.', calls);
+    globalThis.fetch = chatAssetOperatorFetch('chat_asset_compile_graph', {graph:{schema:'nyaninja.asset-graph/v1',name:'The Abyssal Sovereign',cell:0.15,materials:[{name:'metal',color:[0.3,0.2,0.1],metallic:0.5,roughness:0.5}],joints:[{name:'root',head:[0,0,0],parent:-1}],primitives:[{kind:'ellipsoid',joint:0,material:0,k:0,c:[0,0,0],r:[0.8,0.6,0.5]}],clips:[]},baselineId:createdId}, 'Modellen är reviderad.', calls);
     const revised = await chat('c'.repeat(32), 'Gör honom dubbelt så stor och ge honom fyra armar.', 'chat-asset-followup-revise-01');
     const revisedStream = await revised.text();
     assert.equal(revised.status, 200);
     assert.equal(saved.length, 2);
     assert.equal(saved[1].assetId === createdId, false);
-    assert.match(saved[1].role, new RegExp(':' + createdId + ':'));
+    assert.match(saved[1].role, new RegExp(':parent=' + createdId + ':'));
     assert.match(revisedStream, /"chatAsset":\{/);
-    assert.match(revisedStream, /"version":2/);
-    assert.match(revisedStream, /"arms":4/);
+    assert.match(revisedStream, new RegExp('"parentId":"' + createdId + '"'));
+    assert.notEqual(saved[0].sha256, saved[1].sha256);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -4847,19 +4850,12 @@ test('a stored chat model is bound into the matching open game without claiming 
     action: 'create', recipePrototype: true
   }, 'The Abyssal Sovereign är sparad.', createCalls);
   try {
-    const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.143' },
-      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
-        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-        clientMessageId: 'chat-asset-boss-turn-0002', webSearch: false })
-    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
-      GAME_ASSETS: { put: async () => ({}), get: async key => {
-        const bytes = objects.get(key);
-        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
-      } },
-      REPAIR_COORDINATOR: { getByName: () => coordinator } });
-    assert.equal(created.status, 200);
-    await created.text();
+    // Seed a pre-existing legacy asset; binding must remain compatible with saved models.
+    const { produceChatAsset } = await import('../src/core/chat-asset-produce.mjs');
+    const seeded = await produceChatAsset({ action: 'create',
+      message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+      assets: [], projectId: 'e'.repeat(32), putProjectAsset: input => coordinator.putProjectAsset(input) });
+    assert.ok(seeded.chatAsset);
     assert.equal(saved.length, 1);
     journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
     const bindCalls = { count: 0, bodies: [] };
@@ -4927,19 +4923,12 @@ test('a bind request that also asks to continue developing stays on the Operator
       brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
       action: 'create', recipePrototype: true
     }, 'The Abyssal Sovereign är sparad.', createCalls);
-    const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.145' },
-      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
-        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-        clientMessageId: 'chat-asset-boss-turn-0003', webSearch: false })
-    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
-      GAME_ASSETS: { put: async () => ({}), get: async key => {
-        const bytes = objects.get(key);
-        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
-      } },
-      REPAIR_COORDINATOR: { getByName: () => coordinator } });
-    assert.equal(created.status, 200);
-    await created.text();
+    // Seed a pre-existing legacy asset; binding must remain compatible with saved models.
+    const { produceChatAsset } = await import('../src/core/chat-asset-produce.mjs');
+    const seeded = await produceChatAsset({ action: 'create',
+      message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+      assets: [], projectId: 'e'.repeat(32), putProjectAsset: input => coordinator.putProjectAsset(input) });
+    assert.ok(seeded.chatAsset);
     assert.equal(saved.length, 1);
     journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
     const bindCalls = { count: 0, bodies: [] };

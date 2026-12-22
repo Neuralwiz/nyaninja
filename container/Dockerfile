@@ -15,6 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 RUN blender --background --factory-startup --version
 
+COPY engine-export-glb.py /usr/local/bin/engine-export-glb.py
+RUN python3 /usr/local/bin/engine-export-glb.py --help
+
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
