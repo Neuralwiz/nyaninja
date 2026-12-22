@@ -10,7 +10,7 @@ export interface AssetGraph {
  materials: MaterialDef[];
  joints: Joint[];
  primitives: ForgePrim[];
- clips: {name:string; duration:number; tracks:{joint:number; euler:Vec3[]}[]}[];
+ clips: {name:string; duration:number; loop?:boolean; rootMotion?:Vec3[]; tracks:{joint:number; euler:Vec3[]}[]}[];
 }
 const fail=(reason:string):never=>{throw new Error('ASSET_GRAPH_INVALID: '+reason);};
 const finite=(n:unknown,min:number,max:number):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=min&&n<=max;
@@ -33,13 +33,17 @@ export function compileAssetGraph(g:AssetGraph):Uint8Array {
   if(!p.sub){solid++;for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],a[k]-r[k]-.06,b[k]-r[k]-.06);hi[k]=Math.max(hi[k],a[k]+r[k]+.06,b[k]+r[k]+.06);}}
  }
  if(!solid||hi.reduce((n,v,k)=>n*(Math.ceil((v-lo[k])/g.cell)+1),1)>400000)fail('voxel budget');
+ const clipNames=new Set<string>();
  const clips:AnimationClipData[]=g.clips.map(c=>{
   if(!c||!name(c.name)||!finite(c.duration,.1,12)||!g.joints.length||!Array.isArray(c.tracks)||!c.tracks.length||c.tracks.length>g.joints.length)fail('clip');
+  if(clipNames.has(c.name)||(c.loop!==undefined&&typeof c.loop!=='boolean'))fail('clip identity');
+  clipNames.add(c.name);
   const count=c.tracks[0]?.euler?.length;
   if(!Number.isInteger(count)||count<2||count>120)fail('keyframe budget');
+  if(c.rootMotion!==undefined&&(!Array.isArray(c.rootMotion)||c.rootMotion.length!==count||!c.rootMotion.every(v=>vec(v,-8,8))))fail('root motion');
   const used=new Set<number>();
-  const tracks=c.tracks.map(t=>{if(!t||!Number.isInteger(t.joint)||t.joint<0||t.joint>=g.joints.length||used.has(t.joint)||!Array.isArray(t.euler)||t.euler.length!==count||!t.euler.every(v=>vec(v,-Math.PI*2,Math.PI*2)))fail('track');used.add(t.joint);return {joint:t.joint,rotations:new Float32Array(t.euler.flatMap(v=>FORGE_KIT.quatFromEuler(...v)))};});
-  return {name:c.name,duration:c.duration,fps:(count-1)/c.duration,loop:false,times:Float32Array.from({length:count},(_,i)=>i*c.duration/(count-1)),tracks,hips:new Float32Array(count*3),speed:0,events:[],tags:[]};
+  const tracks=c.tracks.map(t=>{if(!t||!Number.isInteger(t.joint)||t.joint<0||t.joint>=g.joints.length||used.has(t.joint)||!Array.isArray(t.euler)||t.euler.length!==count||!t.euler.every(v=>vec(v,-Math.PI*2,Math.PI*2)))fail('track');used.add(t.joint);const rotations=new Float32Array(t.euler.flatMap(v=>FORGE_KIT.quatFromEuler(...v)));for(let i=4;i<rotations.length;i+=4){let dot=0;for(let k=0;k<4;k++)dot+=rotations[i+k]*rotations[i-4+k];if(dot<0)for(let k=0;k<4;k++)rotations[i+k]*=-1;}return {joint:t.joint,rotations};});
+  return {name:c.name,duration:c.duration,fps:(count-1)/c.duration,loop:c.loop===true,times:Float32Array.from({length:count},(_,i)=>i*c.duration/(count-1)),tracks,hips:c.rootMotion?new Float32Array(c.rootMotion.flat()):new Float32Array(count*3),speed:0,events:[],tags:[]};
  });
  const part=FORGE_KIT.sculpt(g.name,g.primitives,g.cell,Math.max(1,g.joints.length));
  if(!part.positions.length||!part.groups.some(x=>x.indices.length))fail('empty geometry');
