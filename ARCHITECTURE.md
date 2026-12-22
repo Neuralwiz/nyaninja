@@ -47,7 +47,7 @@ This file records the small set of system-wide architecture invariants. It is no
 - `docs/architecture/product-reality-loop.md` owns product observation and repair proof boundaries; `adaptive-product-intelligence.md` describes the adaptive implementation.
 - `docs/architecture/autonomous-engineering-integration-plan.md` owns integration acceptance criteria, not work ordering.
 - `docs/strategy/engineering-core-focus-2026-12-21.md` owns active priorities; the collaboration charter owns long-term research and collaboration principles. Its original game-first sequence is historical.
-- `docs/architecture/implementation-roadmap.md` and `reality-closed-loop-intelligence.md` are historical planning/research references, not implementation queues.
+- Superseded December 3 planning and research are retained in [Git history](https://github.com/Neuralwiz/nyaninja/tree/e5f75c3b4c2fde3712771c6b0a4f788f3eba63f6/docs/architecture), not active implementation instructions.
 - Dated audits, capability maps and roadmaps are point-in-time records. Their dates and inspected SHAs define their scope; they must not be treated as current state without a fresh source, test and deployment check.
 
 When documents disagree, prefer current executable code and its tests for implementation, the named operational contracts for their respective domains, and the newest verified evidence for status. A design document never proves that a capability is connected or deployed. Update an existing authoritative document rather than creating another index or parallel plan.
