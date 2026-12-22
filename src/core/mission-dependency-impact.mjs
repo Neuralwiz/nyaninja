@@ -73,6 +73,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
     base.set(path, file.content);
   }
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 24) throw new Error('MISSION_IMPACT_EDITS_INVALID');
+  const beforeGraph = graphFor(base);
   const changedPaths = [];
   for (const edit of edits) {
     if (!isRecord(edit) || !['create', 'replace', 'delete'].includes(edit.op)) throw new Error('MISSION_IMPACT_EDIT_INVALID');
@@ -87,13 +88,14 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   }
   if (new Set(changedPaths).size !== changedPaths.length) throw new Error('MISSION_IMPACT_DUPLICATE_EDIT');
   const graph = graphFor(base), direct = new Set(), transitive = new Set();
-  for (const target of changedPaths) for (const dependent of graph.importedBy.get(target) ?? []) {
+  const dependentsOf = target => new Set([...(beforeGraph.importedBy.get(target) ?? []), ...(graph.importedBy.get(target) ?? [])]);
+  for (const target of changedPaths) for (const dependent of dependentsOf(target)) {
     direct.add(dependent); transitive.add(dependent);
   }
   const queue = [...direct];
   while (queue.length) {
     const current = queue.shift();
-    for (const dependent of graph.importedBy.get(current) ?? []) {
+    for (const dependent of dependentsOf(current)) {
       if (!transitive.has(dependent) && !changedPaths.includes(dependent)) {
         transitive.add(dependent); queue.push(dependent);
       }

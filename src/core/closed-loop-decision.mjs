@@ -1,3 +1,4 @@
+import { currentJournalActions } from './cognitive-attention.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
@@ -157,13 +158,18 @@ function lastToolReceipt(receipts) {
 
 function pendingUnknownWrite(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  for (let index = rows.length - 1; index >= 0; index--) {
-    const row = rows[index];
-    if (row?.kind !== 'tool') continue;
-    if (row.status === 'unknown' && row.output?.effectRisk && row.output.effectRisk !== 'read') return row;
-    if (row.status === 'ok' || row.status === 'failed' || row.status === 'blocked') return null;
+  const pending = currentJournalActions(rows).filter(row => row.pendingEffect);
+  // Legacy or incomplete receipts cannot be safely matched to a recovery.
+  // Keep them unresolved rather than silently dropping an ambiguous effect.
+  for (const [index, entry] of rows.entries()) {
+    if (entry?.kind === 'tool' && ['unknown', 'in_progress'].includes(entry.status) &&
+        entry.output?.effectRisk && entry.output.effectRisk !== 'read' &&
+        (typeof entry.output.idempotencyKey !== 'string' || typeof entry.id !== 'string' ||
+         typeof entry.hash !== 'string' || !/^[a-f0-9]{64}$/.test(entry.hash))) {
+      pending.push({entry, index});
+    }
   }
-  return null;
+  return pending.sort((a, b) => b.index - a.index)[0]?.entry ?? null;
 }
 
 /**
@@ -223,7 +229,6 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
   else if (stalled >= 3) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
-  else if (open.length) nextAction = 'advance_plan';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
@@ -244,6 +249,7 @@ export function composeMissionIntelligence({
     nextAction = 'diagnose';
   }
   else if (verification.status === 'failed') nextAction = 'diagnose';
+  else if (open.length) nextAction = 'advance_plan';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
 

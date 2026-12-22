@@ -95,7 +95,7 @@ test('mission intelligence stays fail-closed and keeps an open plan from looking
     workspaceRevision: 4
   });
   assert.equal(snapshot.schema, 'nyaninja/mission-intelligence/v1');
-  assert.equal(snapshot.execute.nextAction, 'advance_plan');
+  assert.equal(snapshot.execute.nextAction, 'verify');
   assert.equal(snapshot.verify.status, 'not_run');
   assert.equal(snapshot.authority.claimsSuccess, false);
   assert.equal(snapshot.authority.authorizesTools, false);

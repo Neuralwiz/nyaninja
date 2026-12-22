@@ -38,3 +38,11 @@ test('impact analysis rejects traversal, duplicate edits and edits against the w
     { path: 'new.mjs', op: 'replace', content: 'x' }
   ] }), /MISSION_IMPACT_EDIT_BASE_MISMATCH/);
 });
+
+test('deleting a dependency retains its former callers and affected tests', () => {
+  const impact = analyzeMissionDependencyImpact({files, edits:[{path:'lib/runtime.mjs',op:'delete'}]});
+  assert.deepEqual(impact.directDependents,['lib/core.mjs','test/runtime.test.mjs']);
+  assert.ok(impact.transitiveDependents.includes('src/entry.mjs'));
+  assert.ok(impact.affectedTests.includes('test/entry.test.mjs'));
+  assert.ok(impact.unresolvedImports.some(item=>item.from==='lib/core.mjs'));
+});

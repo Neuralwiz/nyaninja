@@ -4,10 +4,9 @@
  * and not proof. A later mutation, revision or commit change invalidates a
  * conclusion that was bound to the previous identity.
  */
-import { composeObservationWorkingSet } from './investigation-target.mjs';
+import { composeObservationWorkingSet, classifyEngineeringCheck } from './investigation-target.mjs';
 
 export const CAUSAL_HYPOTHESIS_SCHEMA = 'nyaninja/causal-hypothesis-set/v1';
-const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
 const MUTATION_TOOLS = new Set([
   'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
   'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
@@ -22,18 +21,8 @@ const STATUSES = new Set(['open', 'investigating', 'supported', 'refuted', 'conf
 const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function checkFailed(entry) {
-  if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name)) return false;
-  return entry.status !== 'ok' || entry.output?.status === 'failed' ||
-    (Number.isSafeInteger(entry.output?.exitCode) && entry.output.exitCode !== 0);
-}
-
-function checkPassed(entry) {
-  if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name) || entry.status !== 'ok') return false;
-  if (entry.output?.status === 'failed') return false;
-  if (Number.isSafeInteger(entry.output?.exitCode) && entry.output.exitCode !== 0) return false;
-  return true;
-}
+const checkFailed = entry => classifyEngineeringCheck(entry) === 'failed';
+const checkPassed = entry => classifyEngineeringCheck(entry) === 'passed';
 
 function locatorOf(entry) {
   return clip(entry?.output?.path ?? entry?.input?.path ?? entry?.input?.query ?? entry?.output?.query, 240);
@@ -214,8 +203,8 @@ export function composeCausalHypothesisSet({
       upsert(hypotheses, {
         id: 'last_change_fixes_failure',
         claim: 'The last source change fixes the failing check.',
-        status: independentPassed(rows) ? 'confirmed' : 'supported',
-        nextProbe: independentPassed(rows) ? 'review' : 'verify',
+        status: independentPassed(rows.slice(rows.indexOf(lastWrite) + 1)) ? 'confirmed' : 'supported',
+        nextProbe: independentPassed(rows.slice(rows.indexOf(lastWrite) + 1)) ? 'review' : 'verify',
         revision: observations.identity.workspaceRevision,
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
