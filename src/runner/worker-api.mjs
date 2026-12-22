@@ -5450,7 +5450,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const construction = constructionFeedback(rows, policyMessage, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
-        'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_revision_brief'
+        'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
       ].filter(name => registry.get(name)));
       if (!base && !current && !construction) return null;
       if (!current && !construction) return base;
