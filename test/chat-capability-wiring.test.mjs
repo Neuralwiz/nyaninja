@@ -10,7 +10,9 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /githubReadCapabilities\.has\(value\)/);
   assert.match(source, /github\.snapshot\.write/);
   assert.match(source, /authorizeGitHubWorkspaceMaterialize/);
-  assert.match(source, /runStoredGitHubWorkspaceMaterialization/);
+  const githubRoutes = await readFile(new URL('../src/runner/github-project-routes.mjs', import.meta.url), 'utf8');
+  assert.match(source, /handleGitHubProjectRoutes\(request, env, url, parts, projectId, \{ authorizeProjectPreview, response, readJson \}\)/);
+  assert.match(githubRoutes, /runStoredGitHubWorkspaceMaterialization/);
   assert.match(source, /isPublicResearchRequest\(policyMessage, \{ ownerGoal \}\)/);
   assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);
   assert.match(source, /workspaceRevision: chatWorkspaceRevision \?\? projectMemoryContext\?\.workspaceRevision \?\? null/);
