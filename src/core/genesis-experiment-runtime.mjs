@@ -24,9 +24,11 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
   const result=runBeamDiscovery({conditions,baseline:{id:best.id,widthM:best.widthM,heightM:best.heightM},candidates,axes});
   evaluations+=candidates.length;all.push(...candidates);
   const winner=result.screening.results.filter(r=>r.feasible).sort((a,b)=>a.massKg-b.massKg||a.deflectionM-b.deflectionM)[0];
+  const candidateChecks=result.screening.results.map(candidate=>verifyBeamResult(conditions,candidate));
+  if(candidateChecks.some(check=>!check.passed))throw Error('GENESIS_CANDIDATE_VERIFICATION_FAILED');
   const check=verifyBeamResult(conditions,winner);
   if(!check.passed)throw Error('GENESIS_GENERATION_VERIFICATION_FAILED');
-  const generation={generation:g,contractSha256,previousGenerationSha256,baseline:best,winner,candidates:result.screening.results,feedbackSha256:result.feedbackSha256,screeningSha256:result.screening.evidenceSha256,verificationSha256:check.verificationSha256,evaluations};
+  const generation={generation:g,contractSha256,previousGenerationSha256,baseline:best,winner,candidates:result.screening.results,feedbackSha256:result.feedbackSha256,screeningSha256:result.screening.evidenceSha256,verificationSha256:check.verificationSha256,candidateVerificationSha256:hash(candidateChecks),evaluations};
   previousGenerationSha256=hash(generation);
   history.push({...generation,generationSha256:previousGenerationSha256});
   best=winner;
@@ -54,11 +56,13 @@ export function verifyGenesisHistory(report){
  for(const entry of report.history){
   const {generationSha256,...generation}=entry;
   if(hash(generation)!==generationSha256||entry.previousGenerationSha256!==previous||entry.contractSha256!==report.contractSha256||hash(entry.baseline)!==hash(best)||!Number.isInteger(entry.generation)||entry.generation<=lastGeneration||!Array.isArray(entry.candidates)||entry.candidates.length<2||entry.candidates.length>5||!entry.winner?.feasible||entry.winner.massKg>best.massKg||!entry.candidates.some(c=>hash(c)===hash(entry.winner)))return false;
+  const checks=entry.candidates.map(candidate=>verifyBeamResult(report.contract.conditions,candidate));
+  if(checks.some(check=>!check.passed)||hash(checks)!==entry.candidateVerificationSha256||verifyBeamResult(report.contract.conditions,entry.winner).verificationSha256!==entry.verificationSha256)return false;
   evaluations+=entry.candidates.length-1;
   if(entry.evaluations!==evaluations||evaluations>report.evaluationBudget)return false;
   previous=generationSha256;best=entry.winner;lastGeneration=entry.generation;
  }
- return previous===report.historyHeadSha256&&hash(best)===hash(report.best)&&evaluations===report.evaluations;
+ return verifyBeamResult(report.contract.conditions,report.initial).passed&&verifyBeamResult(report.contract.conditions,report.best).passed&&previous===report.historyHeadSha256&&hash(best)===hash(report.best)&&evaluations===report.evaluations;
 }
 
 export function projectGenesisWorld(projectId,report){
