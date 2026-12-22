@@ -2884,7 +2884,7 @@ function renderSuggestions(assistant,suggestions){
  assistant.querySelector(":scope > .turn-suggestions")?.remove();
  const seen=new Set();
  const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string").map(item=>item.trim()).filter(item=>{
-  const key=item.normalize("NFKC").toLocaleLowerCase().replace(/[\\p{P}\\s]+/gu," ").trim();
+  const key=item.normalize("NFKC").toLocaleLowerCase().replace(/[\p{P}\s]+/gu," ").trim();
   if(!key||item.length>80||seen.has(key))return false;
   seen.add(key);return true;
  }).slice(0,3);
