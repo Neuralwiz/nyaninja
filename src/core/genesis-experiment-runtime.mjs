@@ -7,7 +7,8 @@ const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBudget=32}){
  if(!Number.isInteger(generations)||generations<1||generations>16||!Number.isInteger(evaluationBudget)||evaluationBudget<2||evaluationBudget>64)throw Error('GENESIS_BUDGET_INVALID');
  if(!baseline||/^g\d+_\d+$/.test(baseline.id))throw Error('GENESIS_RESERVED_BASELINE_ID');
- const contractSha256=hash({conditions,baseline,axes,generations,evaluationBudget});
+ const contract={conditions,baseline,axes,generations,evaluationBudget};
+ const contractSha256=hash(contract);
  const initial=runBeamScreening({...conditions,candidates:[baseline]});
  if(!initial.results[0].feasible)throw Error('GENESIS_FEASIBLE_BASELINE_REQUIRED');
  let best=initial.results[0],evaluations=1,previousGenerationSha256=contractSha256;
@@ -34,21 +35,21 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
  const replay=runBeamScreening({...conditions,candidates:[{id:best.id,widthM:best.widthM,heightM:best.heightM}]});
  const replayMatches=JSON.stringify(replay.results[0])===JSON.stringify(best);
  const formulaCheck=verifyBeamResult(conditions,best);
- const body={schema:'nyaninja/genesis-beam-evolution/v1',formulaCheck,contractSha256,historyHeadSha256:previousGenerationSha256,initial:initial.results[0],best,evaluations,evaluationBudget,solverAccounting:'budget counts unique design evaluations; archive reconstruction and replay add bounded solver work',history,atlas:final?.atlas??null,replayMatches,replaySha256:replay.evidenceSha256,verification:'same_solver_replay',physicalValidation:'not_run',independentVerification:'not_run',globalOptimality:'not_established'};
+ const body={schema:'nyaninja/genesis-beam-evolution/v1',formulaCheck,contract,contractSha256,historyHeadSha256:previousGenerationSha256,initial:initial.results[0],best,evaluations,evaluationBudget,solverEvaluations:evaluations+history.length+(final?evaluations:0)+1,solverAccounting:'evaluationBudget limits unique designs; solverEvaluations includes repeated baseline, archive and replay',history,atlas:final?.atlas??null,replayMatches,replaySha256:replay.evidenceSha256,verification:'same_solver_replay',physicalValidation:'not_run',independentVerification:'not_run',globalOptimality:'not_established'};
  return {...body,evolutionSha256:hash(body)};
 }
 
-export function createGenesisExperimentTool({emit}){
+export function createGenesisExperimentTool({emit,projectId}){
  const beam=createBeamScreeningTool({emit}).inputSchema;
  const {candidates,...conditions}=beam.properties;
  const number={type:'number'};
- return {name:'genesis_beam_evolution',description:'Run bounded deterministic beam design evolution from a feasible baseline. Mass minimization with stress and deflection constraints, archive and same-solver replay. Analytical only; no independent physical validation.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{conditions:{type:'object',properties:conditions,required:Object.keys(conditions),additionalProperties:false},baseline:candidates.items,axes:{type:'array',minItems:2,maxItems:2,items:{type:'object',properties:{metric:{type:'string'},unit:{type:'string'},min:number,max:number,bins:{type:'integer',minimum:2,maximum:32}},required:['metric','unit','min','max','bins'],additionalProperties:false}},generations:{type:'integer',minimum:1,maximum:16},evaluationBudget:{type:'integer',minimum:2,maximum:64}},required:['conditions','baseline','axes','generations','evaluationBudget'],additionalProperties:false},execute:async input=>{const r=evolveBeam(input);emit({type:'engineering.genesis_evolution_observed',evolutionSha256:r.evolutionSha256,contractSha256:r.contractSha256,replayMatches:r.replayMatches,independentVerification:r.independentVerification});return {status:r.replayMatches&&r.formulaCheck.passed&&verifyGenesisHistory(r)?'passed':'failed',...r};}};
+ return {name:'genesis_beam_evolution',description:'Run bounded deterministic beam design evolution from a feasible baseline. Mass minimization with stress and deflection constraints, archive and same-solver replay. Analytical only; no independent physical validation.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{conditions:{type:'object',properties:conditions,required:Object.keys(conditions),additionalProperties:false},baseline:candidates.items,axes:{type:'array',minItems:2,maxItems:2,items:{type:'object',properties:{metric:{type:'string'},unit:{type:'string'},min:number,max:number,bins:{type:'integer',minimum:2,maximum:32}},required:['metric','unit','min','max','bins'],additionalProperties:false}},generations:{type:'integer',minimum:1,maximum:16},evaluationBudget:{type:'integer',minimum:2,maximum:64}},required:['conditions','baseline','axes','generations','evaluationBudget'],additionalProperties:false},execute:async input=>{const r=evolveBeam(input);const passed=r.replayMatches&&r.formulaCheck.passed&&verifyGenesisHistory(r);const worldState=passed&&projectId?projectGenesisWorld(projectId,r):null;emit({type:'engineering.genesis_evolution_observed',evolutionSha256:r.evolutionSha256,contractSha256:r.contractSha256,replayMatches:r.replayMatches,worldSha256:worldState?.worldSha256??null,independentVerification:r.independentVerification});return {status:passed?'passed':'failed',...r,worldState};}};
 }
 
 export function verifyGenesisHistory(report){
  if(!report||!Array.isArray(report.history)||report.history.length>16)return false;
  const {evolutionSha256,...body}=report;
- if(hash(body)!==evolutionSha256)return false;
+ if(hash(body)!==evolutionSha256||!report.contract||hash(report.contract)!==report.contractSha256||report.contract.evaluationBudget!==report.evaluationBudget)return false;
  let previous=report.contractSha256,best=report.initial,evaluations=1,lastGeneration=-1;
  for(const entry of report.history){
   const {generationSha256,...generation}=entry;
