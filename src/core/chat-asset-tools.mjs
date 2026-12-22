@@ -31,7 +31,7 @@ export function chatAssetFromToolReceipts(receipts) {
 export function chatAssetCapabilityNote(assets, message = '') {
   const focus = chatAssetFocusFromInventory(assets, message);
   return [
-    'CHAT 3D FACTORY. Standalone rigged GLB models are created with chat_asset_produce and bound into the open game with chat_asset_bind.',
+    'CHAT 3D CONSTRUCTION. Prefer chat_asset_compile_graph for original standalone models. chat_asset_produce is a legacy recipe prototype and revision tool; chat_asset_bind binds supported stored models into the open game.',
     'Choose those tools from the owner request and the stored inventory. Do not invent a second asset store.',
     'The built-in factory is a bounded procedural generator, not a universal mesh synthesis engine. Do not force novel designs into its supported archetypes or claim unsupported details were generated.',
     'Reference-to-3D: when the owner attaches an image and requests a similar but distinct model, treat the actual image as visual evidence, not a text-only factory preset. Extract observed silhouette, proportions, shape language, materials, palette, surface detail, articulation and quality target; distinguish visible facts from inferred hidden geometry. Derive an original construction brief preserving the requested style and changing distinctive design elements. Discover available construction capabilities, build an editable candidate, import the actual GLB, inspect geometry and render multiple views when possible. Compare the rendered candidate against the reference-derived brief and iterate on material discrepancies within budget. Do not equate structural validity with artistic fidelity, substitute a generic recipe without disclosure, or claim image analysis or visual comparison without actual evidence. Present the verified candidate inline with its limitations and available animations.',
@@ -77,6 +77,8 @@ function toolResult(produced) {
   }
   return {
     status: produced.status,
+    reason: produced.reason,
+    unsupported: produced.unsupported,
     continueMission: produced.continueMission === true,
     answer: produced.answer,
     chatAsset: produced.chatAsset ?? null,
@@ -630,7 +632,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_produce',
-      description: 'Use the bounded procedural Asset Factory to create, revise, save or compare a rigged GLB. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
+      description: 'Use the bounded procedural Asset Factory for deliberately selected recipe prototypes, or revise, save or compare existing recipe GLBs. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
@@ -639,13 +641,18 @@ export function createChatAssetTools({
         type: 'object',
         properties: {
           brief: { type: 'string', minLength: 1, maxLength: 1200 },
-          action: { type: 'string', enum: ['create', 'modify', 'save', 'compare'] }
+          action: { type: 'string', enum: ['create', 'modify', 'save', 'compare'] },
+          recipePrototype: { type: 'boolean', description: 'True only when deliberately producing a bounded legacy recipe prototype, not an original open-ended design.' }
         },
         required: ['brief', 'action'],
         additionalProperties: false
       },
-      execute: async ({ brief, action }) => {
+      execute: async ({ brief, action, recipePrototype = false }) => {
         if (typeof brief !== 'string' || !ACTIONS.has(action)) fail('CHAT_ASSET_PRODUCE_INPUT_INVALID');
+        if (action === 'create' && recipePrototype !== true) return {
+          status: 'not_run', reason: 'GENERAL_CONSTRUCTION_PREFERRED', chatAsset: null, continueMission: true,
+          answer: 'Use chat_asset_compile_graph for original construction, or another suitable available construction capability. The legacy factory is for deliberately selected recipe prototypes only.'
+        };
         return run({ brief, action });
       }
     },
