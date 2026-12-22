@@ -160,7 +160,9 @@ export class RepairCoordinator extends DurableObject {
     });
     this.projectSecretVault = createProjectSecretVault({
       storage: ctx.storage,
-      encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
+      encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY,
+      previousEncryptionKey: env.CONNECTION_VAULT_PREVIOUS_ENCRYPTION_KEY,
+      keyId: env.CONNECTION_VAULT_KEY_ID || 'primary'
     });
     this.githubOAuthStateStore = createGitHubOAuthStateStore({ storage: ctx.storage });
     this.githubRepositorySnapshotStore = createGitHubRepositorySnapshotStore({ storage: ctx.storage });
@@ -561,6 +563,7 @@ export class RepairCoordinator extends DurableObject {
   getProjectSecrets(input) { return this.projectSecretVault.getMany(input); }
   putProjectSecret(input) { return this.projectSecretVault.put(input); }
   deleteProjectSecret(input) { return this.projectSecretVault.delete(input); }
+  rotateProjectSecrets(input) { return this.projectSecretVault.rotateProjectSecrets(input); }
   issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
   authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }

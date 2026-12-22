@@ -1,4 +1,4 @@
-import { scrubSecretValues } from "../core/secret-redaction.mjs";
+import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
@@ -584,8 +584,20 @@ export class NyaNinjaExecutionAgent extends Agent {
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
       const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
-      workspaceFiles = collected.files;
-      workspaceRejectedPaths = Array.isArray(collected.rejectedPaths) ? collected.rejectedPaths : [];
+      workspaceRejectedPaths = Array.isArray(collected.rejectedPaths) ? [...collected.rejectedPaths] : [];
+      if (injectedSecretValues.length > 0 && Array.isArray(collected.files)) {
+        const needles = buildSecretScrubList(injectedSecretValues);
+        workspaceFiles = collected.files.filter(file => {
+          const text = typeof file?.content === "string" ? file.content : "";
+          if (needles.some(needle => text.includes(needle))) {
+            if (typeof file?.path === "string") workspaceRejectedPaths.push(file.path);
+            return false;
+          }
+          return true;
+        });
+      } else {
+        workspaceFiles = collected.files;
+      }
       workspaceExportComplete = collected.complete === true;
       await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, workspaceFiles.map(file => file.path));
     } catch (error) {
@@ -1198,59 +1210,3 @@ export class NyaNinjaExecutionAgent extends Agent {
         }
         // The recovered observation is the one allowed retry. Running it again
         // would look like a recovery loop and spend another Browser Run call.
-        return recovered;
-      } catch (error) {
-        return { status: "error", error: this.browserExecutionError(error) };
-      } finally { guard?.close(); }
-    });
-  }
-
-  async getBrowserTabScope({ missionFence } = {}) {
-    return this.browserTabScopeStore.get({ missionFence });
-  }
-
-  async setBrowserTabScope({ scope, missionFence } = {}) {
-    return this.browserTabScopeStore.set({ scope, missionFence });
-  }
-
-  async clearBrowserTabScope({ missionFence } = {}) {
-    return this.browserTabScopeStore.clear({ missionFence });
-  }
-
-  getBrowserLiveView({ missionFence } = {}) {
-    return this.runBrowserExclusive(async () => {
-      let guard = null;
-      try {
-        guard = await this.createMissionFenceGuard(missionFence);
-        const scope = await this.browserTabScopeStore.get({ missionFence });
-        if (!scope) return { targets: [], expiresInMs: null };
-        const restored = await this.executeBrowserProgram(buildTabsProgram({
-          op: "restore", targetId: scope.activeTargetId ?? scope.rootTargetId, scope, quick: true
-        }), guard);
-        const payload = restored?.status === "completed" ? restored.result?.nyaninja : null;
-        if (!payload || payload.error || !payload.scope) {
-          if (payload?.error === "BROWSER_TAB_SCOPE_LOST" || payload?.error === "BROWSER_TAB_SCOPE_UNAVAILABLE") {
-            await this.browserTabScopeStore.clear({ missionFence });
-          }
-          return { targets: [], expiresInMs: null };
-        }
-        await this.browserTabScopeStore.set({ scope: payload.scope, missionFence });
-        const view = await this.browser.liveView({ mode: "tab" });
-        await guard.assertCurrent();
-        if (!view) return null;
-        const targets = filterBrowserLiveViewTargets(
-          view.targets, payload.url, payload.scope.activeTargetId
-        ).map(target => ({
-          title: String(target.title ?? "").slice(0, 180),
-          pageUrl: target.pageUrl.slice(0, 2000),
-          url: target.url
-        }));
-        return { targets, expiresInMs: view.expiresInMs };
-      } catch {
-        return { targets: [], expiresInMs: null };
-      } finally { guard?.close(); }
-    });
-  }
-}
-
-export { validateTerminalInput, safeWorkspacePath };

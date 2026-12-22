@@ -270,6 +270,56 @@ export function composeCausalHypothesisSet({
     }
   }
 
+  // Track operational expected-vs-observed state hypotheses (ops_http & cloudflare_ops)
+  for (const entry of rows) {
+    if (entry?.kind !== 'tool' || entry.status !== 'ok') continue;
+    const output = isRecord(entry.output) ? entry.output : {};
+    const obs = isRecord(output.observation) ? output.observation : null;
+    if (entry.name === 'ops_http') {
+      const host = clip(obs?.host, 120);
+      const pathPart = clip(obs?.path, 160) ?? '/';
+      const expected = Number.isInteger(output.expectedStatus) ? output.expectedStatus : (Number.isInteger(obs?.expectedStatus) ? obs.expectedStatus : null);
+      const observed = Number.isInteger(output.status) ? output.status : (Number.isInteger(obs?.status) ? obs.status : null);
+      if (host && expected !== null && observed !== null) {
+        const id = 'ops_state:' + host + pathPart;
+        const matched = observed === expected;
+        upsert(hypotheses, {
+          id,
+          claim: matched
+            ? 'Operational endpoint https://' + host + pathPart + ' matches expected HTTP ' + expected
+            : 'Operational endpoint https://' + host + pathPart + ' returned HTTP ' + observed + ' instead of expected ' + expected,
+          status: matched ? 'confirmed' : 'investigating',
+          receiptIds: entry.id ? [clip(entry.id, 40)] : [],
+          nextProbe: matched ? null : 'ops_http'
+        });
+      }
+    } else if (entry.name === 'cloudflare_ops') {
+      const action = clip(output.action ?? obs?.action ?? entry.input?.action, 64);
+      if (action === 'create_service_token' || action === 'attach_service_auth_policy') {
+        upsert(hypotheses, {
+          id: 'ops_change:' + action,
+          claim: 'Cloudflare ops mutation ' + action + ' requires live ops_http verification',
+          status: 'investigating',
+          receiptIds: entry.id ? [clip(entry.id, 40)] : [],
+          nextProbe: 'ops_http'
+        });
+      } else if (action) {
+        for (const [id, item] of hypotheses.entries()) {
+          if (id.startsWith('ops_change:') && item.status === 'investigating') {
+            upsert(hypotheses, { ...item, status: 'supported', receiptIds: entry.id ? [clip(entry.id, 40)] : [], nextProbe: 'ops_http' });
+          }
+        }
+      }
+    }
+    if (entry.name === 'ops_http' && output.matchedExpected === true) {
+      for (const [id, item] of hypotheses.entries()) {
+        if (id.startsWith('ops_change:') && (item.status === 'investigating' || item.status === 'supported')) {
+          upsert(hypotheses, { ...item, status: 'confirmed', receiptIds: entry.id ? [clip(entry.id, 40)] : [], nextProbe: null });
+        }
+      }
+    }
+  }
+
   const ranked = [...hypotheses.values()].sort((left, right) => {
     const rank = status => ({ investigating: 0, open: 1, supported: 2, confirmed: 3, invalidated: 4, refuted: 5 }[status] ?? 6);
     return rank(left.status) - rank(right.status) || left.id.localeCompare(right.id);

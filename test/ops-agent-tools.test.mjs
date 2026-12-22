@@ -66,8 +66,8 @@ test('secrets_list returns secret metadata only and never leaks values', async (
 test('ops_http injects vault headers below the model, blocks SSRF, and scrubs echoed secrets', async () => {
   const coordinator = createMockCoordinator(KEY);
   const clientSecret = 'csec-live-ultra-secret-value-9999';
-  await coordinator.putProjectSecret({ projectId: PROJECT_ID, name: 'CF_ACCESS_CLIENT_ID', value: 'cid-abc.access' });
-  await coordinator.putProjectSecret({ projectId: PROJECT_ID, name: 'CF_ACCESS_CLIENT_SECRET', value: clientSecret });
+  await coordinator.putProjectSecret({ projectId: PROJECT_ID, name: 'CF_ACCESS_CLIENT_ID', value: 'cid-abc.access', allowedHosts: ['nyaninja.cryptchat.chat'] });
+  await coordinator.putProjectSecret({ projectId: PROJECT_ID, name: 'CF_ACCESS_CLIENT_SECRET', value: clientSecret, allowedHosts: ['nyaninja.cryptchat.chat'] });
 
   const fakeFetch = async (url, init) => {
     if (init.headers['CF-Access-Client-Secret'] === clientSecret) {

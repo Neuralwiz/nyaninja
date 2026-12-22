@@ -41,9 +41,10 @@ const EDIT_KEEP = new Set([
 const ACTION_BOOST = Object.freeze({
   diagnose: new Set([
     'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
-    'workspace_search', 'workspace_read_file', 'workspace_list_files', 'product_source_checkout'
+    'workspace_search', 'workspace_read_file', 'workspace_list_files', 'product_source_checkout',
+    'secrets_list', 'ops_http', 'cloudflare_ops'
   ]),
-  verify: new Set(['project_build', 'terminal_exec', 'github_writeback_verify', 'mission_requirement_status']),
+  verify: new Set(['project_build', 'terminal_exec', 'github_writeback_verify', 'mission_requirement_status', 'ops_http', 'cloudflare_ops']),
   observe: new Set([
     'workspace_read_file', 'workspace_search', 'workspace_list_files',
     'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout'
@@ -58,7 +59,9 @@ const GAP_BOOST = Object.freeze({
   check_failed: new Set(['workspace_search', 'workspace_read_file', 'terminal_exec', 'project_build']),
   check_missing_after_write: ACTION_BOOST.verify,
   stale_observations_need_reread: ACTION_BOOST.observe,
-  checkout_missing_for_large_repository: new Set(['product_source_checkout', 'github_diagnose_source'])
+  checkout_missing_for_large_repository: new Set(['product_source_checkout', 'github_diagnose_source']),
+  ops_http_status_mismatch: new Set(['ops_http', 'cloudflare_ops', 'secrets_list']),
+  ops_mutation_unverified: new Set(['ops_http', 'cloudflare_ops'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons) {

@@ -1111,6 +1111,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const projectCoordinator = durableJournalReady && requestedProjectId && (typeof executionKey === 'string' || agentGrant)
     ? coordinator(env, projectId) : null;
   const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant));
+  const ownerDirectAccess = Boolean(requestedProjectId && typeof executionKey === 'string' && !agentGrant);
+  const grantScopes = new Set(Array.isArray(agentGrant?.scopes) ? agentGrant.scopes : []);
+  const opsReadPermitted = ownerDirectAccess || grantScopes.has('ops.read');
+  const opsCloudflareWritePermitted = ownerDirectAccess || grantScopes.has('ops.cloudflare.write');
   const executionNamespaceId = typeof providedExecutionNamespaceId === 'string' && /^exec-[a-f0-9]{64}$/.test(providedExecutionNamespaceId)
     ? providedExecutionNamespaceId
     : requestedProjectId && typeof executionKey === 'string'
@@ -2188,12 +2192,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })) registry.register(tool);
   }
 
-  if (projectCoordinator && projectOwned &&
+  if (projectCoordinator && opsReadPermitted &&
       typeof projectCoordinator.projectSecretVaultAvailable === 'function' &&
       typeof projectCoordinator.listProjectSecrets === 'function') {
     for (const tool of createOpsAgentTools({
       coordinator: projectCoordinator,
-      projectId
+      projectId,
+      allowCloudflareWrite: opsCloudflareWritePermitted
     })) registry.register(tool);
   }
 
@@ -2239,11 +2244,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let secretEnv = null;
         let injectedSecretValues = [];
         if (Array.isArray(input.secretNames) && input.secretNames.length > 0) {
-          if (!projectOwned || typeof projectCoordinator.projectSecretVaultAvailable !== 'function' ||
+          if (!ownerDirectAccess) {
+            throw new Error('DELEGATED_AGENT_GRANT_SECRET_EXEC_FORBIDDEN');
+          }
+          if (typeof projectCoordinator.projectSecretVaultAvailable !== 'function' ||
               !(await projectCoordinator.projectSecretVaultAvailable())) {
             throw new Error('PROJECT_SECRET_VAULT_KEY_UNAVAILABLE');
           }
-          const loadedSecrets = await projectCoordinator.getProjectSecrets({ projectId, names: input.secretNames });
+          const loadedSecrets = await projectCoordinator.getProjectSecrets({
+            projectId,
+            names: input.secretNames,
+            purpose: 'terminal_exec'
+          });
           secretEnv = loadedSecrets.env;
           injectedSecretValues = loadedSecrets.secretValues;
         }
@@ -4722,7 +4734,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...OPS_HTTP_CAPABILITIES,
       ...OPS_CLOUDFLARE_READ_CAPABILITIES
     ]);
-    if (projectCoordinator && projectOwned && tool.risk === 'read' && capabilities.size > 0 &&
+    if (projectCoordinator && opsReadPermitted && tool.risk === 'read' && capabilities.size > 0 &&
         [...capabilities].every(value => opsReadCapabilities.has(value))) {
       return { allowed: true };
     }
@@ -4730,7 +4742,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...OPS_CLOUDFLARE_READ_CAPABILITIES,
       ...OPS_CLOUDFLARE_WRITE_CAPABILITIES
     ]);
-    if (projectCoordinator && projectOwned && tool.name === 'cloudflare_ops' && tool.risk === 'write' &&
+    if (projectCoordinator && opsCloudflareWritePermitted && tool.name === 'cloudflare_ops' && tool.risk === 'write' &&
         capabilities.size > 0 && [...capabilities].every(value => opsCloudflareCapabilities.has(value))) {
       return { allowed: true };
     }
@@ -7417,6 +7429,9 @@ export async function handleRepairControlRequest(request, env) {
       return await handleGitHubProjectRoutes(request, env, url, parts, projectId);
     }
     if (parts[3] === 'secrets') {
+      if (request.headers.get('x-nyaninja-agent-grant')) {
+        return response(403, { ok: false, error: 'DELEGATED_AGENT_GRANT_SECRETS_FORBIDDEN' });
+      }
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       const project = access.project;
@@ -7426,6 +7441,18 @@ export async function handleRepairControlRequest(request, env) {
       if (parts.length === 4 && request.method === 'GET') {
         const secrets = await project.listProjectSecrets({ projectId });
         return response(200, { ok: true, count: secrets.length, secrets });
+      }
+      if (parts.length === 5 && parts[4] === 'rotate' && request.method === 'POST') {
+        if (typeof project.rotateProjectSecrets !== 'function') {
+          return response(503, { ok: false, error: 'PROJECT_SECRET_ROTATION_UNAVAILABLE' });
+        }
+        try {
+          const rotated = await project.rotateProjectSecrets({ projectId });
+          return response(200, rotated);
+        } catch (error) {
+          const code = String(error?.message ?? 'PROJECT_SECRET_ROTATION_FAILED');
+          return response(statusForError(code), { ok: false, error: code });
+        }
       }
       if (parts.length === 5 && request.method === 'PUT') {
         const name = decodeURIComponent(parts[4] ?? '');
@@ -7440,7 +7467,9 @@ export async function handleRepairControlRequest(request, env) {
             value: body?.value,
             description: body?.description ?? null,
             source: 'owner',
-            expiresAt: body?.expiresAt ?? null
+            expiresAt: body?.expiresAt ?? null,
+            allowTerminalExec: body?.allowTerminalExec === true,
+            allowedHosts: Array.isArray(body?.allowedHosts) ? body.allowedHosts : []
           });
           return response(200, { ok: true, secret: stored });
         } catch (error) {

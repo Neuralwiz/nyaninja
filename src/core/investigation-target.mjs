@@ -276,6 +276,7 @@ const WORKSPACE_MUTATION_TOOLS = new Set([
   'product_source_save_patch'
 ]);
 const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
+const OPS_CLOUDFLARE_WRITE_ACTIONS = new Set(['create_service_token', 'attach_service_auth_policy']);
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{7,64}$/i;
 const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
@@ -356,6 +357,71 @@ function searchObservation(entry) {
   };
 }
 
+function opsObservation(entry) {
+  if (entry?.kind !== 'tool' || entry.status !== 'ok') return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const obs = isRecord(output.observation) ? output.observation : null;
+  if (entry.name === 'ops_http') {
+    const host = clip(obs?.host, 120) ?? (() => { try { return new URL(output.url ?? entry.input?.url ?? '').hostname.toLowerCase(); } catch { return null; } })();
+    if (!host) return null;
+    const path = clip(obs?.path, 160) ?? '/';
+    const status = Number.isInteger(output.status) ? output.status : (Number.isInteger(obs?.status) ? obs.status : null);
+    const expectedStatus = Number.isInteger(output.expectedStatus) ? output.expectedStatus : (Number.isInteger(obs?.expectedStatus) ? obs.expectedStatus : null);
+    const matchedExpected = typeof output.matchedExpected === 'boolean' ? output.matchedExpected : (expectedStatus !== null && status !== null ? status === expectedStatus : null);
+    const method = clip(output.method ?? obs?.method ?? 'GET', 12) ?? 'GET';
+    const usedSecretsCount = Array.isArray(output.usedSecrets) ? output.usedSecrets.length : (Number.isInteger(obs?.usedSecretsCount) ? obs.usedSecretsCount : 0);
+    return {
+      kind: 'ops_http',
+      tool: 'ops_http',
+      path: host + path,
+      host,
+      status,
+      expectedStatus,
+      matchedExpected,
+      redirected: output.redirected === true || obs?.redirected === true,
+      usedSecretsCount,
+      receiptId: clip(entry.id, 40),
+      excerpt: method + ' https://' + host + path + ' -> HTTP ' + (status ?? '?') + (expectedStatus !== null ? ' (expected ' + expectedStatus + ')' : ''),
+      identity: 'ops:http:' + method + ':' + host + path + ':auth=' + (usedSecretsCount > 0 ? '1' : '0')
+    };
+  }
+  if (entry.name === 'cloudflare_ops') {
+    const action = clip(output.action ?? obs?.action ?? entry.input?.action, 64);
+    if (!action) return null;
+    const target = clip(output.scriptName ?? output.appId ?? obs?.scriptName ?? obs?.appId, 120);
+    return {
+      kind: 'ops_cloudflare',
+      tool: 'cloudflare_ops',
+      path: target ? action + ':' + target : action,
+      action,
+      isWrite: OPS_CLOUDFLARE_WRITE_ACTIONS.has(action),
+      count: Number.isInteger(output.count) ? output.count : (Number.isInteger(obs?.count) ? obs.count : null),
+      activeVersionTag: clip(obs?.activeVersionTag, 64),
+      receiptId: clip(entry.id, 40),
+      excerpt: 'cloudflare_ops ' + action + (target ? ' (' + target + ')' : '') + (obs?.activeVersionTag ? ' version ' + obs.activeVersionTag : ''),
+      identity: 'ops:cf:' + action + ':' + (target ?? 'account')
+    };
+  }
+  if (entry.name === 'secrets_list') {
+    const readyNames = Array.isArray(obs?.readyNames)
+      ? obs.readyNames.filter(n => typeof n === 'string').slice(0, 32)
+      : Array.isArray(output.secrets)
+        ? output.secrets.map(s => s?.name).filter(n => typeof n === 'string').slice(0, 32)
+        : [];
+    return {
+      kind: 'ops_secrets',
+      tool: 'secrets_list',
+      path: 'vault:secrets',
+      count: readyNames.length,
+      readyNames,
+      receiptId: clip(entry.id, 40),
+      excerpt: 'vault secrets ready: ' + readyNames.length + (readyNames.length ? ' [' + readyNames.slice(0, 8).join(', ') + ']' : ''),
+      identity: 'ops:secrets:list'
+    };
+  }
+  return null;
+}
+
 function mutatedPaths(entry) {
   if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) return [];
   if (!['ok', 'unknown'].includes(entry.status)) return [];
@@ -419,7 +485,7 @@ export function composeObservationWorkingSet({
   }
 
   for (const entry of rows) {
-    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry);
+    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry);
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
@@ -475,6 +541,27 @@ export function composeObservationWorkingSet({
   if (lastCheckout && lastCheckout.status === 'ok' && Number.isSafeInteger(lastCheckout.output?.dirtyFiles) &&
       lastCheckout.output.dirtyFiles > 0) {
     knowledgeGaps.push('checkout_dirty_uncommitted');
+  }
+  // Ops expected-vs-observed checks and unverified ops mutations
+  const latestOpsHttpByTarget = new Map();
+  let lastOpsMutationIdx = -1;
+  let lastOpsVerifyIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const obs = opsObservation(rows[i]);
+    if (!obs) continue;
+    if (obs.kind === 'ops_http') {
+      latestOpsHttpByTarget.set(obs.identity, obs);
+      lastOpsVerifyIdx = i;
+    } else if (obs.kind === 'ops_cloudflare') {
+      if (obs.isWrite) lastOpsMutationIdx = i;
+      else lastOpsVerifyIdx = i;
+    }
+  }
+  if ([...latestOpsHttpByTarget.values()].some(obs => obs.matchedExpected === false)) {
+    knowledgeGaps.push('ops_http_status_mismatch');
+  }
+  if (lastOpsMutationIdx >= 0 && lastOpsVerifyIdx < lastOpsMutationIdx) {
+    knowledgeGaps.push('ops_mutation_unverified');
   }
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
