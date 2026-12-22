@@ -19,7 +19,7 @@ export function createAssetGraphTool({projectId,store,validateBytes}){
   if(format.status!=='passed')return {status:format.status,revision:candidate.revision,format,persistence:'not_run',visual:'not_run'};
   const dna=await deriveAssetDNA(candidate);
   let motion;
-  try{motion=inspectMotion(candidate.bytes);}catch(error){return {status:'not_run',revision:candidate.revision,format,motion:{status:'not_run',reason:String(error?.message||error).slice(0,160)},persistence:'not_run',visual:'not_run'};}
+  try{motion={...inspectMotion(candidate.bytes),revision:{...candidate.revision}};}catch(error){return {status:'not_run',revision:candidate.revision,format,motion:{status:'not_run',reason:String(error?.message||error).slice(0,160)},persistence:'not_run',visual:'not_run'};}
   const result=await store.commitRevision({projectId,assetId,expectedParent,candidate,format,dna,motion});
   if(result?.versionId!==candidate.revision.versionId||result?.glbSha256!==candidate.revision.glbSha256||result?.committed!==true)throw Error('ASSET_COMMIT_UNCONFIRMED');
   return {status:'passed',revision:candidate.revision,format,dna,motion,persistence:'passed',visual:'not_run',animation:'not_run'};
