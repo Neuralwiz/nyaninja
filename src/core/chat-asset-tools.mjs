@@ -202,6 +202,36 @@ export function createChatAssetTools({
       }
     },
     {
+      name:'chat_asset_revise_graph',
+      description:'Apply bounded replacements to an exact editable baseline graph and compile a new candidate using the existing pipeline. Preserve untouched geometry and indices. Use read_graph first; never guess baseline hashes. No automatic visual improvement claim.',
+      risk:'write',version:'1.0.0',capabilities:['workspace.read','workspace.write'],effects:['workspace.write'],
+      inputSchema:{type:'object',properties:{
+        baselineId:{type:'string',maxLength:64},baselineSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},graphSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
+        changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{path:{type:'array',minItems:1,maxItems:8,items:{type:'string',maxLength:80}},value:{}},required:['path','value'],additionalProperties:false}}
+      },required:['baselineId','baselineSha256','graphSha256','changes'],additionalProperties:false},
+      execute:async({baselineId,baselineSha256,graphSha256,changes})=>{
+        const tools=createChatAssetTools({projectCoordinator,projectId,ownerGoal,bucket,emit,getMissionRunFence});
+        const source=await tools.find(t=>t.name==='chat_asset_read_graph').execute({assetId:baselineId});
+        if(source.status!=='passed'||source.sha256!==baselineSha256||source.graphSha256!==graphSha256)fail('GRAPH_REVISION_BASELINE_MISMATCH');
+        if(!Array.isArray(changes)||!changes.length||changes.length>32||JSON.stringify(changes).length>64000)fail('GRAPH_REVISION_CHANGE_LIMIT');
+        const graph=JSON.parse(JSON.stringify(source.graph));
+        for(const change of changes){
+          const p=change.path;
+          if(!Array.isArray(p)||!p.length||p.length>8||!['name','cell','materials','joints','primitives','clips'].includes(p[0])||p.some(k=>typeof k!=='string'||['__proto__','prototype','constructor','length'].includes(k)))fail('GRAPH_REVISION_PATH_INVALID');
+          let target=graph;
+          for(const k of p.slice(0,-1)){
+            if(!target||typeof target!=='object'||!Object.hasOwn(target,k))fail('GRAPH_REVISION_PATH_MISSING');
+            target=target[k];
+          }
+          const key=p.at(-1);
+          if(!target||typeof target!=='object'||!Object.hasOwn(target,key)||!Object.hasOwn(change,'value'))fail('GRAPH_REVISION_PATH_MISSING');
+          target[key]=JSON.parse(JSON.stringify(change.value));
+        }
+        if(JSON.stringify(graph)===JSON.stringify(source.graph))return {status:'not_run',reason:'GRAPH_REVISION_UNCHANGED',continueMission:true};
+        return tools.find(t=>t.name==='chat_asset_compile_graph').execute({graph,baselineId});
+      }
+    },
+    {
       name:'chat_asset_graph_budget',
       description:'Cheap deterministic preflight for graph spatial resolution. Supply conservative full solid bounds including smoothing margin. Returns voxel count and smallest permitted cell estimate; not a full graph validation or a model.',
       risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
