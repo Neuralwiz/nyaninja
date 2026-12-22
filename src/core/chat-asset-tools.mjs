@@ -5,6 +5,9 @@
  */
 import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-produce.mjs';
 
+import { createHash } from 'node:crypto';
+import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
 
 function fail(code) {
@@ -115,6 +118,33 @@ export function createChatAssetTools({
   };
 
   return [
+    {
+      name: 'chat_asset_inspect',
+      description: 'Read the exact stored GLB revision and verify its SHA-256, then inspect structural diagnostics, triangle count, rig and animation clips. Use before open-ended improvements. This is structural evidence, not visual quality evidence.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: { assetId: { type: 'string', minLength: 1, maxLength: 64 } },
+        required: ['assetId'],
+        additionalProperties: false
+      },
+      execute: async ({ assetId }) => {
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const asset = assets.find(item => item.assetId === assetId && item.contentType === 'model/gltf-binary');
+        if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const bytes = await read(asset);
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        return { assetId, sha256, path: asset.path, role: asset.role, size: bytes.byteLength,
+          structuralEvidence: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character' }),
+          visualEvidence: 'not_run' };
+      }
+    },
     {
       name: 'chat_asset_produce',
       description: 'Use the bounded procedural Asset Factory to create, revise, save or compare a rigged GLB. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
