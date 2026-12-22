@@ -516,7 +516,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_inspect',
-      description: 'Read the exact stored GLB revision and verify its SHA-256, then inspect structural diagnostics, triangle count, rig and animation clips. Use before open-ended improvements. This is structural evidence, not visual quality evidence.',
+      description: 'Read the exact stored GLB revision and verify its SHA-256, then inspect structural diagnostics, triangle count, rig and animation clips. Use before open-ended improvements. Includes exported material channels and measured joint motion where supported. This is structural evidence, not visual quality evidence.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ['workspace.read'],
@@ -536,7 +536,25 @@ export function createChatAssetTools({
         const bytes = await read(asset);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const { readGlb } = await import('../../demo/studio/asset3d/asset-gltf-core.js');
+        const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
+        const { doc } = readGlb(bytes);
+        const materials = (doc.materials ?? []).map(m => ({
+          name: m.name ?? null,
+          baseColorTexture: m.pbrMetallicRoughness?.baseColorTexture?.index ?? null,
+          metallicRoughnessTexture: m.pbrMetallicRoughness?.metallicRoughnessTexture?.index ?? null,
+          normalTexture: m.normalTexture?.index ?? null,
+          emissiveTexture: m.emissiveTexture?.index ?? null,
+          metallic: m.pbrMetallicRoughness?.metallicFactor ?? 1,
+          roughness: m.pbrMetallicRoughness?.roughnessFactor ?? 1,
+          extensions: Object.keys(m.extensions ?? {})
+        }));
+        let motionEvidence;
+        try { motionEvidence = inspectMotion(bytes); }
+        catch (error) { motionEvidence = { status: 'not_run', reason: String(error.message).slice(0,160) }; }
         return { assetId, sha256, path: asset.path, role: asset.role, size: bytes.byteLength,
+          materialEvidence: { count: materials.length, materials: materials.slice(0,64), truncated: materials.length > 64, textures: doc.textures?.length ?? 0, images: doc.images?.length ?? 0, visualQuality: 'not_run' },
+          motionEvidence: { ...motionEvidence, glbSha256: sha256 },
           structuralEvidence: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }),
           visualEvidence: 'not_run' };
       }
