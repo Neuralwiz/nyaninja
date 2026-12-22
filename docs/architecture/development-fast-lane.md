@@ -2,7 +2,7 @@
 
 ## Goal
 
-Keep direct-to-main development fast without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only the exact main commit whose authoritative checks passed.
+Keep direct-to-main development fast without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only an eligible main commit whose authoritative checks passed. Later documentation-only commits can legitimately leave the deployed runtime tag behind main; compare changed paths and deployment evidence before diagnosing drift.
 
 ## Default integration model
 
@@ -74,7 +74,7 @@ Every implementation update should report:
 - exact commit SHA and files changed;
 - checks passed, failed, skipped and still running;
 - whether the full Browser Proof was required and run;
-- whether Cloudflare built/deployed that exact SHA;
+- whether Cloudflare built/deployed that exact SHA, or whether the change is intentionally excluded by build path filters;
 - live `/health` tag and smoke result;
 - known maturity boundaries and next concrete step.
 
