@@ -26,7 +26,7 @@
 
 - Treat source code, tests, Wrangler configuration and the active CI workflow as implementation evidence. A README, roadmap, design document or old commit is not proof that a feature is connected or live.
 - Keep `README.md` concise and user-facing. Put operational rules here, security boundaries in `SECURITY.md`, and detailed architecture/contracts in the relevant `docs/` document.
-- Before changing a documented capability, verify its current entry point, adapter/bindings, tests and deployment prerequisites. Label designed, implemented, connected, tested, live and independently verified as distinct states.
+- Before changing a documented capability, verify its current entry point, adapter/bindings, tests and deployment prerequisites. Label designed, implemented, connected, tested, live and independently verified as distinct states. A pending PR is not main; a source reference is not runtime evidence. Date historical inventories and record the inspected SHA. Prefer a short current contract plus links to historical evidence over repeated roadmaps. Never remove unique security, migration or acceptance constraints merely to shorten a document.
 - When behavior changes, update the smallest authoritative document(s) in the same change. Remove stale claims rather than appending another competing explanation.
 - Documentation-only changes must not claim a production deployment or a new runtime version.
 
@@ -41,6 +41,6 @@
 ## Development speed and verification tiers
 
 - Routine implementation commits go directly to `main` in small, independently revertible units; use PRs for external review, held changes or risky migrations, not as a mandatory merge ceremony.
-- Do not weaken the exact-SHA `verify` deploy gate. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
+- Do not weaken the exact-SHA deploy gate: the primary `verify` check and applicable latest main workflows must satisfy `scripts/await-github-ci.mjs`. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
 - Keep artifact URL validation, browser inspection, and build-event presentation logic in `src/runner/artifact-browser-contract.mjs`; preserve the `worker-api.mjs` named exports until callers have been migrated deliberately. Changes to this module must run Browser Game Proof.
