@@ -323,7 +323,7 @@ test('production deploy-tag smoke can identify the latest deployable commit from
 test('terminal export failure cannot throw on an out-of-scope collector variable after command execution', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(source, /let workspaceFiles = \[\], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = \[\]/);
-  assert.match(source, /workspaceRejectedPaths = Array\.isArray\(collected\.rejectedPaths\) \? collected\.rejectedPaths : \[\]/);
+  assert.match(source, /workspaceRejectedPaths = Array\.isArray\(collected\.rejectedPaths\) \? \[?\.\.\.collected\.rejectedPaths\]? : \[\]/);
   assert.match(source, /workspaceRejectedPaths,\s*workspaceExportComplete/);
   assert.doesNotMatch(source, /workspaceRejectedPaths:\s*collected\.rejectedPaths/);
 });
