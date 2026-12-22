@@ -125,3 +125,85 @@ export function createBrowserResumeUrlStore({ storage, assertMissionRunFence, no
     }
   };
 }
+
+const HANDOFF_ID = /^handoff_[a-f0-9]{32}$/;
+
+function compactTakeover(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const handoffId = typeof value.handoffId === "string" && HANDOFF_ID.test(value.handoffId) ? value.handoffId : null;
+  if (!handoffId) return null;
+  const clip = (text, max) => typeof text === "string" ? text.trim().slice(0, max) : null;
+  return {
+    schema: "nyaninja/browser-takeover-checkpoint/v1",
+    status: value.status === "released" || value.status === "declined" ? value.status : "waiting",
+    handoffId,
+    resumePoint: clip(value.resumePoint, 120),
+    expectedPostCondition: clip(value.expectedPostCondition, 200),
+    domain: clip(value.domain, 120),
+    idpDomain: clip(value.idpDomain, 120),
+    tabId: clip(value.tabId, 80),
+    url: normalizeBrowserResumeUrl(value.url),
+    observationDigest: typeof value.observationDigest === "string" && /^[a-f0-9]{64}$/.test(value.observationDigest)
+      ? value.observationDigest : null
+  };
+}
+
+/** Mission-fenced Human Takeover checkpoint. Never stores Live View URLs, cookies or secrets. */
+export function createBrowserTakeoverStore({ storage, assertMissionRunFence, now = () => Date.now(), ttlMs = DEFAULT_TTL_MS } = {}) {
+  if (typeof storage?.get !== "function" || typeof storage?.put !== "function" ||
+      typeof storage?.delete !== "function" || typeof assertMissionRunFence !== "function" ||
+      typeof now !== "function" || !Number.isSafeInteger(ttlMs) || ttlMs < 60_000 || ttlMs > 24 * 60 * 60 * 1000) {
+    throw new Error("BROWSER_TAKEOVER_STORE_INVALID");
+  }
+  let queue = Promise.resolve();
+  const serialize = operation => {
+    const result = queue.then(operation);
+    queue = result.catch(() => undefined);
+    return result;
+  };
+  const keyFor = (projectId, missionId) => "nyaninja:browser-takeover:v1:" +
+    createHash("sha256").update(projectId + ":" + missionId).digest("hex");
+
+  return {
+    get({ missionFence } = {}) {
+      return serialize(async () => {
+        if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
+        await assertMissionRunFence(missionFence);
+        const key = keyFor(missionFence.projectId, missionFence.missionId);
+        const record = await storage.get(key);
+        if (!record) return null;
+        if (record.version !== 1 || record.projectId !== missionFence.projectId ||
+            record.missionId !== missionFence.missionId || !Number.isSafeInteger(record.expiresAt) ||
+            record.expiresAt <= now()) {
+          await storage.delete(key);
+          return null;
+        }
+        if (record.generation > missionFence.generation) throw new Error("BROWSER_TAKEOVER_STALE_FENCE");
+        return compactTakeover(record.takeover);
+      });
+    },
+    set({ takeover, missionFence } = {}) {
+      return serialize(async () => {
+        if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
+        const normalized = compactTakeover(takeover);
+        if (!normalized) throw new Error("BROWSER_TAKEOVER_INVALID");
+        await assertMissionRunFence(missionFence);
+        const timestamp = now();
+        await storage.put(keyFor(missionFence.projectId, missionFence.missionId), {
+          version: 1, projectId: missionFence.projectId, missionId: missionFence.missionId,
+          runId: missionFence.runId, attemptId: missionFence.attemptId, generation: missionFence.generation,
+          takeover: normalized, updatedAt: timestamp, expiresAt: timestamp + ttlMs
+        });
+        return normalized;
+      });
+    },
+    clear({ missionFence } = {}) {
+      return serialize(async () => {
+        if (!validFence(missionFence)) throw new Error("MISSION_RUN_FENCE_REQUIRED");
+        await assertMissionRunFence(missionFence);
+        await storage.delete(keyFor(missionFence.projectId, missionFence.missionId));
+        return { cleared: true };
+      });
+    }
+  };
+}

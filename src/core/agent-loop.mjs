@@ -162,6 +162,7 @@ export async function runAgent({
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,handoffContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
  let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null;
+ let lastBrowserTakeover=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null,remapWorkspace=false;
@@ -239,6 +240,16 @@ export async function runAgent({
    lastPlanProgressSignature=/^[a-f0-9]{64}$/.test(checkpoint.lastPlanProgressSignature??'')?checkpoint.lastPlanProgressSignature:null;
    timeNoteSent=checkpoint.timeNoteSent===true;
    lastStepStart=Number.isSafeInteger(checkpoint.lastStepStart)?checkpoint.lastStepStart:baseMessages.length;
+   lastBrowserTakeover=checkpoint.browserTakeover&&typeof checkpoint.browserTakeover==='object'?checkpoint.browserTakeover:null;
+  }
+ }
+ if(lastBrowserTakeover?.handoffId&&/^handoff_[a-f0-9]{32}$/.test(lastBrowserTakeover.handoffId)){
+  const takeoverNote='RESUMED BROWSER TAKEOVER: reuse handoffId '+lastBrowserTakeover.handoffId+
+   (lastBrowserTakeover.resumePoint?' and resume point "'+String(lastBrowserTakeover.resumePoint).slice(0,120)+'"':'')+
+   '. Do not start a new handoff, do not replay the previous browser click or navigation, and re-observe the same session after the owner returns control.';
+  if(!messages.some(message=>message?.role==='system'&&message.content===takeoverNote)){
+   messages.push({role:'system',content:takeoverNote});
+   baseMessages.push({role:'system',content:takeoverNote});
   }
  }
  // References are derived from current evidence. A checkpoint may contain
@@ -471,7 +482,7 @@ export async function runAgent({
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,activeBudgetMs-(now()-activeStartedAt));
- const saveCheckpoint=async step=>{
+ const saveCheckpoint=async(step,extra=null)=>{
   if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
   let workspaceRevision=null;
@@ -483,14 +494,16 @@ export async function runAgent({
    }
   }
   const valueAt=level=>{
-   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission});
+   const sourceMessages=extra?.midStep===true?messages.slice(0,Math.max(0,lastStepStart)):messages;
+   const savedMessages=checkpointMessages(sourceMessages,level,{base:baseMessages,mission});
    return {
-    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
+    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:extra?.midStep===true?step:step+1,goalDigest,workspaceRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
-    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
+    mission:mission?structuredClone(mission):null,toolCalls:extra?.midStep===true?Math.max(0,toolCalls-1):toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
-    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,handoffContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
-    remainingActiveMs:remainingRunMs(),runCostUsd
+    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,handoffContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(sourceMessages.length-lastStepStart)),
+    remainingActiveMs:remainingRunMs(),runCostUsd,
+    browserTakeover:extra?.browserTakeover??lastBrowserTakeover??null
    };
   };
   let saved=null;
@@ -1329,7 +1342,18 @@ export async function runAgent({
     activeBudgetResumed=true;
     emit({type:'agent.active_budget_resumed',tool:tool.name,pausedMs,remainingActiveMs:remainingRunMs()});
    };
-   if(pausesRunBudget)emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
+   if(pausesRunBudget){
+    lastBrowserTakeover={
+     status:'waiting',
+     handoffId:typeof call.arguments?.handoffId==='string'?call.arguments.handoffId:null,
+     resumePoint:typeof call.arguments?.resumePoint==='string'?call.arguments.resumePoint.slice(0,120):null,
+     expectedPostCondition:typeof call.arguments?.expectedPostCondition==='string'?call.arguments.expectedPostCondition.slice(0,200):null,
+     domain:typeof call.arguments?.domain==='string'?call.arguments.domain.slice(0,120):null
+    };
+    try { await saveCheckpoint(step,{midStep:true,browserTakeover:lastBrowserTakeover}); }
+    catch(error) { emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')}); }
+    emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
+   }
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{
     runId,step,toolCallIndex:toolCalls,signal:controller.signal,onEvent:emit,
     // Stable across recovery of this exact logical tool call; adapters should pass it to
@@ -1382,6 +1406,11 @@ export async function runAgent({
     } catch { modelContent=bounded({output:receiptOutput,receipt:receipt.id,modelOutput:'TRANSFORM_FAILED'}); }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
+    if(tool.name==='browser_handoff'){
+     lastBrowserTakeover=output?.status==='still_waiting'&&typeof output.handoffId==='string'
+      ? {status:'waiting',handoffId:output.handoffId,resumePoint:output.takeover?.resumePoint??null,expectedPostCondition:output.takeover?.expectedPostCondition??null,domain:output.takeover?.domain??null}
+      : null;
+    }
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
     const knowledge=formatSourceKnowledgeInstruction(composeSourceKnowledgeState(allReceipts));
     if(knowledge&&['github_inspect_public_source','github_inspect_source'].includes(tool.name))

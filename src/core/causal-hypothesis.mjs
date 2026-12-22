@@ -39,6 +39,22 @@ function locatorOf(entry) {
   return clip(entry?.output?.path ?? entry?.input?.path ?? entry?.input?.query ?? entry?.output?.query, 240);
 }
 
+function consecutiveFailedBrowser(rows) {
+  let count = 0;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const entry = rows[index];
+    if (entry?.kind !== 'tool') continue;
+    if (!['browser_act', 'browser_act_sequence'].includes(entry.name)) {
+      if (entry.name === 'browser_snapshot') break;
+      continue;
+    }
+    if (['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed'].includes(entry.output?.status) ||
+        entry.output?.prediction?.status === 'mismatch') count += 1;
+    else break;
+  }
+  return count;
+}
+
 function upsert(map, hypothesis) {
   const prior = map.get(hypothesis.id);
   map.set(hypothesis.id, Object.freeze({
@@ -332,6 +348,8 @@ export function composeCausalHypothesisSet({
       const recovered = output.reason === 'BROWSER_SESSION_RECOVERED' || output.reason === 'BROWSER_SESSION_UNAVAILABLE';
       const domain = clip(auth?.domain, 120) ?? 'active';
       const idpDomain = clip(auth?.idpDomain, 120);
+      const actionFailed = ['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed'].includes(output.status);
+      const predictionMismatch = output.prediction?.status === 'mismatch';
       if (auth?.state === 'blank_or_lost_tab' || recovered) {
         upsert(hypotheses, {
           id: 'browser_tab_context',
@@ -368,6 +386,42 @@ export function composeCausalHypothesisSet({
             receiptIds: receiptId ? [receiptId] : []
           });
         }
+      }
+      if (actionFailed || predictionMismatch) {
+        upsert(hypotheses, {
+          id: 'browser_action_assumption',
+          claim: predictionMismatch
+            ? 'The last browser action did not produce the expected page change; the prior assumption is unconfirmed.'
+            : 'The last browser action failed (' + (clip(output.status, 24) ?? 'failed') + '); the previous target or strategy is not established.',
+          status: 'open',
+          nextProbe: consecutiveFailedBrowser(rows) >= 2 ? 'change_strategy' : 'browser_snapshot',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      } else if (entry.name === 'browser_snapshot' && output.status === 'ok' && hypotheses.has('browser_action_assumption')) {
+        upsert(hypotheses, {
+          id: 'browser_action_assumption',
+          claim: 'A fresh browser observation replaced the previous failed action assumption.',
+          status: 'supported',
+          nextProbe: 'browser_act',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      }
+      if (output.changes?.url === true || output.attention?.reason === 'WIDE_CHANGE' || output.attention?.reason === 'VIEWPORT_CHANGED') {
+        upsert(hypotheses, {
+          id: 'browser_page_change',
+          claim: 'The page layout or URL changed after the last significant browser action; re-observe before acting on old refs.',
+          status: 'open',
+          nextProbe: 'browser_snapshot',
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      } else if (entry.name === 'browser_snapshot' && hypotheses.has('browser_page_change') && output.status === 'ok') {
+        upsert(hypotheses, {
+          id: 'browser_page_change',
+          claim: 'Fresh snapshot captured the changed page state.',
+          status: 'confirmed',
+          nextProbe: null,
+          receiptIds: receiptId ? [receiptId] : []
+        });
       }
     } else if (entry.name === 'browser_handoff') {
       const verification = isRecord(output.verification) ? output.verification : null;
@@ -408,11 +462,56 @@ export function composeCausalHypothesisSet({
       receiptIds: []
     });
   }
+  if (observations.knowledgeGaps.includes('browser_action_loop') || observations.knowledgeGaps.includes('browser_prediction_mismatch')) {
+    upsert(hypotheses, {
+      id: 'browser_strategy',
+      claim: 'Repeated or mismatched browser actions mean the current page strategy is wrong; inspect and choose a different approach.',
+      status: 'open',
+      nextProbe: observations.knowledgeGaps.includes('browser_action_loop') ? 'change_strategy' : 'browser_snapshot',
+      receiptIds: []
+    });
+  }
+  if (observations.computer?.escalation?.needsHandoff) {
+    upsert(hypotheses, {
+      id: 'browser_signin_ladder',
+      claim: 'Sign-in ladder requires ' + observations.computer.escalation.step + ' (' + observations.computer.escalation.reason + ').',
+      status: 'open',
+      nextProbe: observations.computer.escalation.action === 'use_host_pinned_vault' ? 'secrets_list' : 'browser_handoff',
+      receiptIds: []
+    });
+  } else if (observations.computer?.escalation?.step === 'vault_credentials') {
+    upsert(hypotheses, {
+      id: 'browser_signin_ladder',
+      claim: 'Host-pinned vault credentials are available for the current sign-in page; use them below the model.',
+      status: 'open',
+      nextProbe: 'secrets_list',
+      receiptIds: []
+    });
+  }
+  const lastTerminal = [...rows].reverse().find(entry => entry?.kind === 'tool' && ['terminal_exec', 'terminal_job', 'run_tests'].includes(entry.name));
+  if (lastTerminal && (lastTerminal.status !== 'ok' || lastTerminal.output?.success === false ||
+      (Number.isSafeInteger(lastTerminal.output?.exitCode) && lastTerminal.output.exitCode !== 0))) {
+    upsert(hypotheses, {
+      id: 'terminal_check',
+      claim: 'The last terminal observation failed; inspect the command result before repeating the same side effect.',
+      status: 'open',
+      nextProbe: 'terminal_exec',
+      receiptIds: lastTerminal.id ? [clip(lastTerminal.id, 40)] : []
+    });
+  } else if (lastTerminal && hypotheses.has('terminal_check')) {
+    upsert(hypotheses, {
+      id: 'terminal_check',
+      claim: 'The last terminal observation completed without a failing exit code.',
+      status: 'supported',
+      nextProbe: null,
+      receiptIds: lastTerminal.id ? [clip(lastTerminal.id, 40)] : []
+    });
+  }
 
   const ranked = [...hypotheses.values()].sort((left, right) => {
     const rank = status => ({ investigating: 0, open: 1, supported: 2, confirmed: 3, invalidated: 4, refuted: 5 }[status] ?? 6);
     return rank(left.status) - rank(right.status) || left.id.localeCompare(right.id);
-  }).slice(0, 6);
+  }).slice(0, 8);
   const active = ranked.find(item => ['investigating', 'open', 'supported'].includes(item.status)) ?? ranked[0] ?? null;
   const refuted = ranked.filter(item => item.status === 'refuted').map(item => item.id);
   const nextProbe = repeatedFailedChecks >= 1 && active?.status !== 'confirmed'

@@ -1,0 +1,330 @@
+/**
+ * Receipt-derived computer observations for the existing Operator working set.
+ * This is not a memory store, not permission and not proof.
+ */
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
+const SHA256 = /^[a-f0-9]{64}$/;
+const BROWSER_OBSERVE_TOOLS = new Set(['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_read']);
+const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', 'browser_upload']);
+const TERMINAL_TOOLS = new Set(['terminal_exec', 'terminal_job', 'run_tests']);
+const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
+
+function digestOf(output) {
+  const digest = output?.observation?.digest ?? output?.worldState?.digest ?? output?.observationDigest ?? null;
+  return SHA256.test(digest ?? '') ? digest : null;
+}
+
+function screenshotDigestOf(output) {
+  const digest = output?.observation?.screenshotDigest ?? output?.screenshot?.digest ?? null;
+  return SHA256.test(digest ?? '') ? digest : null;
+}
+
+export function browserComputerObservation(entry) {
+  if (entry?.kind !== 'tool') return null;
+  const output = isRecord(entry.output) ? entry.output : null;
+  if (!output) return null;
+  if (BROWSER_OBSERVE_TOOLS.has(entry.name)) {
+    const auth = isRecord(output.authState) ? output.authState : null;
+    const reason = clip(output.reason, 80);
+    const recovered = reason === 'BROWSER_SESSION_RECOVERED' || reason === 'BROWSER_SESSION_UNAVAILABLE';
+    const url = clip(auth?.url ?? output.url ?? output.snapshot?.url ?? output.observation?.url, 200);
+    const state = clip(auth?.state, 40) ?? (recovered ? 'blank_or_lost_tab' : null);
+    const digest = digestOf(output);
+    const screenshotDigest = screenshotDigestOf(output);
+    if (!state && !url && !recovered && !digest) return null;
+    const domain = clip(auth?.domain, 120);
+    const idpDomain = clip(auth?.idpDomain, 120);
+    const requiresTakeover = auth?.requiresTakeover === true;
+    const actionStatus = clip(output.status, 32);
+    const prediction = clip(output.prediction?.status, 24);
+    const attention = clip(output.attention?.reason ?? output.attention?.level, 40);
+    const modalities = isRecord(output.observation?.modalities) ? output.observation.modalities : null;
+    const changed = output.changes?.url === true || output.changes?.title === true ||
+      (typeof output.changes?.textDigest === 'string' && output.changes.textDigest.length > 0);
+    const excerptParts = [
+      state ?? actionStatus ?? 'observed',
+      domain ? '@ ' + domain : null,
+      idpDomain ? 'via ' + idpDomain : null,
+      recovered ? '(' + reason + ')' : null,
+      digest ? 'obs ' + digest.slice(0, 12) : null,
+      screenshotDigest ? 'shot ' + screenshotDigest.slice(0, 12) : null,
+      modalities?.dom_accessibility === 'observed' ? 'dom' : null,
+      prediction && prediction !== 'not_run' ? 'pred ' + prediction : null,
+      attention ? 'attn ' + attention : null
+    ].filter(Boolean);
+    return {
+      kind: 'browser_state',
+      tool: entry.name,
+      path: domain ?? url ?? 'browser:active',
+      url,
+      domain,
+      idpDomain,
+      authState: state,
+      requiresTakeover,
+      dismissible: auth?.dismissible === true,
+      recovered,
+      reason,
+      digest,
+      screenshotDigest,
+      actionStatus,
+      prediction,
+      attention,
+      changed: changed === true,
+      modalities: modalities ? {
+        screenshot: modalities.screenshot ?? 'not_run',
+        dom_accessibility: modalities.dom_accessibility ?? 'not_run',
+        pixels: modalities.pixels ?? 'not_run',
+        console: modalities.console ?? 'not_run',
+        browser_state: modalities.browser_state ?? 'not_run'
+      } : null,
+      elementCount: Number.isSafeInteger(output.observation?.elementCount) ? output.observation.elementCount : null,
+      receiptId: clip(entry.id, 40),
+      excerpt: excerptParts.join(' '),
+      identity: 'browser:' + (domain ?? 'active') + ':' + (state ?? digest ?? url ?? 'page')
+    };
+  }
+  if (entry.name === 'browser_handoff') {
+    const verification = isRecord(output.verification) ? output.verification : null;
+    const takeover = isRecord(output.takeover) ? output.takeover : null;
+    const status = clip(verification?.status ?? output.status, 48);
+    if (!status) return null;
+    const domain = clip(takeover?.domain ?? verification?.afterDomain ?? verification?.beforeDomain, 120);
+    const idpDomain = clip(takeover?.idpDomain, 120);
+    return {
+      kind: 'browser_handoff',
+      tool: 'browser_handoff',
+      path: domain ? 'handoff:' + domain : 'handoff:browser',
+      domain,
+      idpDomain,
+      handoffId: clip(output.handoffId, 40),
+      resumePoint: clip(takeover?.resumePoint, 120),
+      expectedPostCondition: clip(takeover?.expectedPostCondition, 200),
+      tabId: clip(takeover?.tabId, 80),
+      handoffStatus: clip(output.status, 32),
+      verificationStatus: clip(verification?.status, 40),
+      cleared: verification?.cleared === true,
+      reason: clip(verification?.reason ?? takeover?.reason ?? output.reason, 80),
+      receiptId: clip(entry.id, 40),
+      excerpt: 'handoff ' + status + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : ''),
+      identity: 'browser:handoff:' + (domain ?? 'active')
+    };
+  }
+  return null;
+}
+
+export function terminalComputerObservation(entry) {
+  if (entry?.kind !== 'tool' || !TERMINAL_TOOLS.has(entry.name)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const command = clip(entry.input?.command ?? entry.input?.script ?? output.command, 120);
+  const exitCode = Number.isSafeInteger(output.exitCode) ? output.exitCode : null;
+  const failed = entry.status !== 'ok' || output.status === 'failed' || output.success === false ||
+    (exitCode !== null && exitCode !== 0);
+  const excerpt = clip(
+    [entry.name, command, exitCode !== null ? 'exit ' + exitCode : null, failed ? 'failed' : 'ok']
+      .filter(Boolean).join(' '),
+    180
+  );
+  return {
+    kind: 'terminal_result',
+    tool: entry.name,
+    path: command ?? entry.name,
+    command,
+    exitCode,
+    failed,
+    workspaceRevision: Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null,
+    receiptId: clip(entry.id, 40),
+    excerpt,
+    identity: 'terminal:' + entry.name + ':' + (command ?? 'session')
+  };
+}
+
+function hostMatches(host, pattern) {
+  if (!host || typeof pattern !== 'string') return false;
+  const clean = pattern.trim().toLowerCase().replace(/^www\./, '');
+  if (!clean) return false;
+  if (clean.startsWith('*.')) {
+    const suffix = clean.slice(2);
+    return host === suffix || host.endsWith('.' + suffix);
+  }
+  return host === clean;
+}
+
+function evaluateReceiptEscalation({ authState, vaultSecrets = [], priorAttempts = 0, priorHandoffDeclined = false } = {}) {
+  if (!authState) {
+    return { step: 'observe_first', action: 'browser_snapshot', needsHandoff: false, reason: 'AUTH_STATE_UNOBSERVED', matchedSecretNames: [] };
+  }
+  if (authState.state === 'signed_in') {
+    return { step: 'reuse_session', action: 'continue', needsHandoff: false, reason: 'ACTIVE_SESSION_VALID', matchedSecretNames: [] };
+  }
+  if (authState.state === 'blank_or_lost_tab') {
+    return { step: 'recover_tab', action: 'recover_tab', needsHandoff: false, reason: 'TAB_SCOPE_OR_URL_LOST', matchedSecretNames: [] };
+  }
+  if (authState.state === 'dismissible_notice') {
+    return { step: 'dismiss_notice', action: 'dismiss_notice', needsHandoff: false, reason: 'DISMISSIBLE_NOTICE_NOT_BLOCKER', matchedSecretNames: [] };
+  }
+  if (priorHandoffDeclined) {
+    return { step: 'stop_declined', action: 'stop_gracefully', needsHandoff: false, reason: 'OWNER_DECLINED_HANDOFF', matchedSecretNames: [] };
+  }
+  if (priorAttempts >= 3) {
+    return { step: 'anti_loop_stop', action: 'stop_and_report', needsHandoff: false, reason: 'REPEATED_AUTH_LOOP_DETECTED', matchedSecretNames: [] };
+  }
+  if ((authState.state === 'needs_sign_in' || authState.state === 'session_expired') && priorAttempts < 2) {
+    const matched = vaultSecrets
+      .filter(entry => (entry.allowedHosts ?? []).some(host => hostMatches(authState.domain, host)))
+      .map(entry => entry.name)
+      .filter(Boolean);
+    if (matched.length) {
+      return { step: 'vault_credentials', action: 'use_host_pinned_vault', needsHandoff: false, reason: 'HOST_PINNED_VAULT_AVAILABLE', matchedSecretNames: matched };
+    }
+  }
+  if (authState.state === 'otp_or_2fa') {
+    return { step: 'otp_bounded_retry', action: 'browser_handoff', needsHandoff: true, reason: 'OTP_VERIFICATION_REQUIRED', matchedSecretNames: [] };
+  }
+  return { step: 'human_takeover', action: 'browser_handoff', needsHandoff: true, reason: 'HUMAN_TAKEOVER_REQUIRED', matchedSecretNames: [] };
+}
+
+function vaultSecretsFromReceipts(rows) {
+  const latest = [...rows].reverse().find(entry =>
+    entry?.kind === 'tool' && entry.name === 'secrets_list' && entry.status === 'ok' && isRecord(entry.output)
+  );
+  if (!latest) return [];
+  const secrets = Array.isArray(latest.output.secrets) ? latest.output.secrets : [];
+  return secrets.slice(0, 32).map(entry => ({
+    name: typeof entry?.name === 'string' ? entry.name : null,
+    allowedHosts: Array.isArray(entry?.allowedHosts) ? entry.allowedHosts.filter(host => typeof host === 'string').slice(0, 8) : []
+  })).filter(entry => entry.name);
+}
+
+export function composeComputerKnowledge({ receipts = [] } = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const knowledgeGaps = [];
+  let latestBrowser = null;
+  let latestHandoff = null;
+  let latestSnapshot = null;
+  let latestMutation = null;
+  let latestFailedAction = null;
+  let consecutiveFailedActions = 0;
+  const authAttemptCounts = new Map();
+
+  for (let i = 0; i < rows.length; i++) {
+    const entry = rows[i];
+    const bObs = browserComputerObservation(entry);
+    if (bObs?.kind === 'browser_state') {
+      latestBrowser = { ...bObs, index: i };
+      if (bObs.tool === 'browser_snapshot') latestSnapshot = { ...bObs, index: i };
+      if (BROWSER_MUTATION_TOOLS.has(bObs.tool) || FAILED_BROWSER_STATUSES.has(bObs.actionStatus)) {
+        latestMutation = { ...bObs, index: i };
+      }
+      if (FAILED_BROWSER_STATUSES.has(bObs.actionStatus) || bObs.prediction === 'mismatch') {
+        latestFailedAction = { ...bObs, index: i };
+        consecutiveFailedActions += 1;
+      } else if (bObs.tool === 'browser_snapshot' || bObs.actionStatus === 'ok') {
+        consecutiveFailedActions = 0;
+        latestFailedAction = latestFailedAction && latestFailedAction.index > i ? latestFailedAction : null;
+      }
+      if (bObs.requiresTakeover || bObs.authState === 'blank_or_lost_tab' || bObs.recovered) {
+        const key = (bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
+        authAttemptCounts.set(key, (authAttemptCounts.get(key) ?? 0) + 1);
+      } else if (bObs.authState === 'signed_in') {
+        for (const key of [...authAttemptCounts.keys()]) {
+          if (key.startsWith((bObs.domain ?? 'active') + ':')) authAttemptCounts.delete(key);
+        }
+      }
+    } else if (bObs?.kind === 'browser_handoff') {
+      latestHandoff = { ...bObs, index: i };
+      if (bObs.verificationStatus === 'handoff_verified_cleared') {
+        for (const key of [...authAttemptCounts.keys()]) {
+          if (!bObs.domain || key.startsWith(bObs.domain + ':')) authAttemptCounts.delete(key);
+        }
+      }
+    }
+  }
+
+  const handoffDeclined = latestHandoff?.verificationStatus === 'handoff_declined';
+  const handoffClearedAfterBrowser = Boolean(
+    latestHandoff?.verificationStatus === 'handoff_verified_cleared' &&
+    (!latestBrowser || latestHandoff.index >= latestBrowser.index)
+  );
+  if (handoffDeclined) {
+    knowledgeGaps.push('browser_handoff_declined');
+  } else {
+    if (latestBrowser && (latestBrowser.authState === 'blank_or_lost_tab' || latestBrowser.recovered) && !handoffClearedAfterBrowser) {
+      knowledgeGaps.push('browser_tab_lost');
+    }
+    if (latestHandoff?.verificationStatus === 'handoff_still_blocked' &&
+        !(latestBrowser?.authState === 'signed_in' && latestBrowser.index > latestHandoff.index)) {
+      knowledgeGaps.push('browser_handoff_still_blocked');
+    }
+    if (latestHandoff?.handoffStatus === 'still_waiting') {
+      knowledgeGaps.push('browser_handoff_waiting');
+    }
+    if ([...authAttemptCounts.values()].some(count => count >= 3)) {
+      knowledgeGaps.push('browser_auth_loop');
+    }
+    if (latestBrowser?.requiresTakeover && !handoffClearedAfterBrowser) {
+      knowledgeGaps.push('browser_auth_blocked');
+    }
+  }
+
+  if (latestMutation && (!latestSnapshot || latestSnapshot.index < latestMutation.index) &&
+      latestMutation.tool !== 'browser_snapshot') {
+    knowledgeGaps.push('browser_observation_stale_after_act');
+  }
+  if (latestMutation?.prediction === 'mismatch' || latestFailedAction?.prediction === 'mismatch') {
+    knowledgeGaps.push('browser_prediction_mismatch');
+  }
+  if (latestFailedAction && (!latestSnapshot || latestFailedAction.index >= (latestSnapshot.index ?? -1))) {
+    knowledgeGaps.push('browser_action_failed');
+  }
+  if (consecutiveFailedActions >= 2) {
+    knowledgeGaps.push('browser_action_loop');
+  }
+  if (latestMutation?.changed && latestSnapshot && latestSnapshot.index < latestMutation.index) {
+    knowledgeGaps.push('browser_page_changed');
+  }
+
+  const latestTerminal = [...rows].reverse().map((entry, offset) => ({
+    obs: terminalComputerObservation(entry),
+    index: rows.length - 1 - offset
+  })).find(item => item.obs);
+  if (latestTerminal?.obs?.failed) knowledgeGaps.push('terminal_check_failed');
+
+  const latestAuth = latestBrowser?.authState ? {
+    state: latestBrowser.authState,
+    domain: latestBrowser.domain,
+    idpDomain: latestBrowser.idpDomain,
+    requiresTakeover: latestBrowser.requiresTakeover,
+    url: latestBrowser.url
+  } : null;
+  const priorAuthAttempts = rows.filter(entry =>
+    entry?.kind === 'tool' && ['browser_act', 'browser_handoff'].includes(entry.name) &&
+    (entry.output?.authState?.requiresTakeover === true || entry.output?.status === 'still_waiting' ||
+      entry.output?.verification?.status === 'handoff_still_blocked')
+  ).length;
+  const escalation = latestAuth ? evaluateReceiptEscalation({
+    authState: latestAuth,
+    vaultSecrets: vaultSecretsFromReceipts(rows),
+    priorAttempts: priorAuthAttempts,
+    priorHandoffDeclined: handoffDeclined
+  }) : null;
+
+  return {
+    knowledgeGaps,
+    latestBrowser,
+    latestHandoff,
+    latestSnapshot,
+    latestMutation,
+    escalation,
+    consecutiveFailedActions
+  };
+}
+
+export function browserObservationStaleReason(observation, latest) {
+  if (!observation || observation.kind !== 'browser_state' || !latest) return null;
+  if (observation.receiptId && latest.receiptId && observation.receiptId === latest.receiptId) return null;
+  if (observation.url && latest.url && observation.url !== latest.url) return 'browser_page_changed';
+  if (observation.digest && latest.digest && observation.digest !== latest.digest) return 'browser_observation_changed';
+  if (observation.authState && latest.authState && observation.authState !== latest.authState) return 'browser_auth_changed';
+  return null;
+}

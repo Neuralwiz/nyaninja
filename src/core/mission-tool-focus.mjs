@@ -47,10 +47,11 @@ const ACTION_BOOST = Object.freeze({
   verify: new Set(['project_build', 'terminal_exec', 'github_writeback_verify', 'mission_requirement_status', 'ops_http', 'cloudflare_ops']),
   observe: new Set([
     'workspace_read_file', 'workspace_search', 'workspace_list_files',
-    'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout'
+    'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout',
+    'browser_snapshot', 'browser_devtools', 'browser_tabs'
   ]),
   reuse_observations: new Set(['update_plan', 'workspace_search', 'github_inspect_public_source']),
-  change_strategy: new Set(['workspace_search', 'github_inspect_public_source', 'update_plan', 'product_source_checkout']),
+  change_strategy: new Set(['workspace_search', 'github_inspect_public_source', 'update_plan', 'product_source_checkout', 'browser_snapshot', 'browser_find', 'browser_tabs']),
   advance_plan: new Set(['update_plan'])
 });
 const GAP_BOOST = Object.freeze({
@@ -65,7 +66,14 @@ const GAP_BOOST = Object.freeze({
   browser_tab_lost: new Set(['browser_snapshot', 'browser_tabs']),
   browser_auth_blocked: new Set(['secrets_list', 'browser_handoff', 'browser_snapshot']),
   browser_auth_loop: new Set(['browser_snapshot', 'browser_handoff']),
-  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff'])
+  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff']),
+  browser_handoff_waiting: new Set(['browser_handoff']),
+  browser_observation_stale_after_act: new Set(['browser_snapshot']),
+  browser_page_changed: new Set(['browser_snapshot']),
+  browser_prediction_mismatch: new Set(['browser_snapshot', 'browser_devtools']),
+  browser_action_failed: new Set(['browser_snapshot', 'browser_find']),
+  browser_action_loop: new Set(['browser_snapshot', 'browser_find', 'browser_tabs']),
+  terminal_check_failed: new Set(['terminal_exec', 'workspace_read_file', 'project_build'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons) {
@@ -114,6 +122,10 @@ export function focusMissionTools(tools, {
     boosted.add('github_inspect_public_source');
   }
   if (intelligence.hypotheses?.nextProbe === 'workspace_read_file') boosted.add('workspace_read_file');
+  if (intelligence.hypotheses?.nextProbe === 'browser_snapshot') boosted.add('browser_snapshot');
+  if (intelligence.hypotheses?.nextProbe === 'browser_handoff') boosted.add('browser_handoff');
+  if (intelligence.hypotheses?.nextProbe === 'secrets_list') boosted.add('secrets_list');
+  if (intelligence.hypotheses?.nextProbe === 'terminal_exec') boosted.add('terminal_exec');
   if (intelligence.hypotheses?.nextProbe === 'run_tests' || intelligence.hypotheses?.nextProbe === 'verify') {
     boosted.add('run_tests');
     boosted.add('project_build');

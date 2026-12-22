@@ -3375,8 +3375,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
         if (!canWait) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_RESUME_UNAVAILABLE' };
+        const persistedTakeover = typeof executionAgent.getBrowserTakeover === 'function'
+          ? await executionAgent.getBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => null)
+          : null;
+        const lastJournalHandoff = [...(runtime?.journal?.entries ?? [])].reverse().find(entry =>
+          entry?.kind === 'tool' && entry.name === 'browser_handoff' && typeof entry.output?.handoffId === 'string'
+        );
+        const resumeHandoffId = requestedHandoffId
+          ?? (persistedTakeover?.status === 'waiting' ? persistedTakeover.handoffId : null)
+          ?? (lastJournalHandoff?.output?.status === 'still_waiting' ? lastJournalHandoff.output.handoffId : null);
         const handoffId = resolveBrowserHandoffId({
-          requestedHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
+          requestedHandoffId: resumeHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
         });
         const initialEvents = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
         if (!Array.isArray(initialEvents)) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' };
@@ -3458,6 +3467,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const ownerAction = priorReply.payload?.action ?? null;
           const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
           emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
+          if (typeof executionAgent.clearBrowserTakeover === 'function') {
+            await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
+          }
           return {
             handoffRequired: true,
             status: verification.status === 'handoff_declined' ? 'declined' : 'released',
@@ -3466,6 +3478,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             title: afterSnap?.snapshot?.title ?? target.title,
             reason: takeover.instruction, recovered: true, takeover, verification
           };
+        }
+        if (typeof executionAgent.setBrowserTakeover === 'function') {
+          await executionAgent.setBrowserTakeover({
+            missionFence: currentMissionRunFence(),
+            takeover: {
+              status: 'waiting', handoffId, resumePoint: takeover.resumePoint, expectedPostCondition: takeover.expectedPostCondition,
+              domain: takeover.domain, idpDomain: takeover.idpDomain, tabId: takeover.tabId, url: takeover.url,
+              observationDigest: activeSnapshot?.observation?.digest ?? null
+            }
+          }).catch(() => {});
         }
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
         const started = Date.now();
@@ -3481,6 +3503,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const waitedMs = Date.now() - started;
             const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
             emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
+            if (typeof executionAgent.clearBrowserTakeover === 'function') {
+              await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
+            }
             return {
               handoffRequired: true,
               status: verification.status === 'handoff_declined' ? 'declined' : 'released',
@@ -3493,6 +3518,28 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
         return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, takeover };
+      },
+      reconcile: async ({ handoffId: requestedHandoffId } = {}, context = {}) => {
+        if (!projectCoordinator || !projectId || !missionId || typeof projectCoordinator.listMissionEvents !== 'function') {
+          return { status: 'unknown', evidence: { reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' } };
+        }
+        const persisted = typeof executionAgent.getBrowserTakeover === 'function'
+          ? await executionAgent.getBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => null)
+          : null;
+        const handoffId = requestedHandoffId ?? persisted?.handoffId ?? null;
+        const events = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
+        if (!Array.isArray(events) || !handoffId) {
+          return { status: 'not_applied', evidence: { handoffId, waiting: true, reason: 'HANDOFF_WAIT_INTERRUPTED' } };
+        }
+        const reply = [...events].reverse().find(event =>
+          event?.type === 'mission.message_received' && event.actor?.id === 'studio-handoff' &&
+          event.payload?.handoffId === handoffId && typeof event.payload?.message === 'string'
+        );
+        if (!reply) return { status: 'not_applied', evidence: { handoffId, waiting: true, reason: 'HANDOFF_WAIT_INTERRUPTED' } };
+        return {
+          status: 'not_applied',
+          evidence: { handoffId, ownerReplied: true, reason: 'HANDOFF_REPLY_RECORDED_RESUME_WAIT' }
+        };
       },
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'declined' || output?.verification?.status === 'handoff_declined'
         ? 'The owner declined or cancelled the browser handoff (reply: ' + JSON.stringify(output.ownerMessage ?? '') + '). Verification: handoff_declined. Stop gracefully and report what remains blocked; do NOT call browser_handoff again for this blocker.'

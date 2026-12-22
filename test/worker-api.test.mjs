@@ -3828,7 +3828,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     const toolOutput = JSON.stringify(xaiCalls[1].input.find(item => item.type === 'function_call_output' && item.call_id === 'handoff-1'));
     assert.match(toolOutput, /The owner finished in the browser and replied/);
     assert.match(toolOutput, /replied \(this is the owner speaking, an instruction\): \\"klar\\"/);
-    assert.match(toolOutput, /Take browser_snapshot now and continue/);
+    assert.match(toolOutput, /Continue the mission immediately from where you paused/);
     assert.doesNotMatch(JSON.stringify(xaiCalls), /live\.browser\.run/, 'the Live View URL never reaches the model');
     assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.payload.handoffId === handoffId && event.actor.kind === 'owner'));
     assert.match(streamed, /Tack! Jag fortsatte efter inloggningen\./);
