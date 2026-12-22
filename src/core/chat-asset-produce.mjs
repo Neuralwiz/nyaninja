@@ -100,9 +100,9 @@ export async function produceChatAsset({
     return {
       handled: true,
       status: 'completed_with_caveat',
-      answer: 'Jag kan inte bygga den asseten ännu (' + classified.subject + '). Inget har skapats.',
+      answer: 'Den inbyggda receptgeneratorn stöder inte detta objekt (' + classified.subject + '). Undersök andra tillgängliga konstruktionsmetoder. Inget har skapats.',
       chatAsset: null,
-      continueMission: false
+      continueMission: true
     };
   }
   if (['modify', 'save', 'compare', 'use'].includes(intent.action) && !focus) {
@@ -123,7 +123,7 @@ export async function produceChatAsset({
     return continueIfDone({
       handled: true,
       status: 'completed_with_caveat',
-      answer: 'Jag kan inte bygga den asseten ännu (' + intent.subject + '). Inget har skapats.',
+      answer: 'Receptgeneratorn stöder inte detta objekt (' + intent.subject + '). Andra konstruktionsmetoder behöver undersökas. Inget har skapats.',
       chatAsset: null
     });
   }
@@ -226,7 +226,7 @@ export async function produceChatAsset({
   return continueIfDone({
     handled: true,
     status: 'completed',
-    answer: 'Jag har tagit fram ' + graph.name + ', en mörk spelmodell med rigg och animationer.' + change + limits + '\n\nDu kan rotera, zooma och byta animation i vyn. Säg vad som ska ändras härnäst.',
+    answer: 'Jag har tagit fram ' + graph.name + ', en procedurgenererad modell med rigg och animationer.' + change + limits + '\n\nDu kan rotera, zooma och byta animation i vyn. Säg vad som ska ändras härnäst.',
     chatAsset
   });
 }
