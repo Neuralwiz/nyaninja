@@ -119,6 +119,12 @@ export function focusMissionTools(tools, {
     boosted.add('project_build');
     boosted.add('terminal_exec');
   }
+  // Prefer the existing atomic edit tool once the current hypothesis calls for a patch.
+  // Ranking is advisory; the original capability and revision gates remain authoritative.
+  if (intelligence.hypotheses?.nextProbe === 'workspace_apply_edits' ||
+      intelligence.hypotheses?.nextProbe === 'workspace_write_file') {
+    boosted.add('workspace_apply_edits');
+  }
   const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
   for (const row of recent) {

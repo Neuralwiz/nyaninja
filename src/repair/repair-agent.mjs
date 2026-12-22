@@ -314,6 +314,22 @@ export async function runRepairAgent({
     throw new Error('REPAIR_SNAPSHOT_SCOPE_INVALID');
   }
 
+  // Optional caller-owned intent scope narrows existing write authority; it never expands it.
+  const intentScope = repairContext?.intentScope;
+  if (intentScope != null) {
+    if (!Array.isArray(intentScope.allowedPaths) || !intentScope.allowedPaths.length ||
+        intentScope.goalDigest !== sha256(goal) ||
+        (intentScope.workspaceRevision ?? null) !== workspaceRevision ||
+        (intentScope.sourceCommitSha ?? null) !== sourceCommitSha) {
+      throw new Error('REPAIR_INTENT_SCOPE_MISMATCH');
+    }
+    const allowed = new Set(intentScope.allowedPaths.map(normalizeProjectPath));
+    const preserved = new Set((intentScope.preservePaths ?? []).map(normalizeProjectPath));
+    for (let i = writePaths.length - 1; i >= 0; i--) {
+      if (!allowed.has(writePaths[i]) || preserved.has(writePaths[i])) writePaths.splice(i, 1);
+    }
+    if (!writePaths.length) throw new Error('REPAIR_INTENT_SCOPE_EMPTY');
+  }
   const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: writePaths };
   let baselineFiles;
   if (Array.isArray(snapshotFiles)) {
@@ -452,6 +468,7 @@ export async function runRepairAgent({
     constraints: {
       maxCandidates,
       allowedWritePaths: writePaths,
+      intentRules: 'Repair only the requested outcome. Preserve unrelated behavior. Abstain if the target is ambiguous; passing tests alone does not establish semantic success.',
       workspaceFiles: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })),
       protectedPaths: getProtectedPaths(),
       editFormat: 'exact-match-replacement',
