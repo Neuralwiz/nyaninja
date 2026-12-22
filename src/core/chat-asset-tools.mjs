@@ -212,10 +212,28 @@ export function createChatAssetTools({
           ])
         ].join('\n\n') + '\n';
         const project = 'config_version=5\n\n[application]\nconfig/name="NyaNinja Construct"\nrun/main_scene="res://main.tscn"\n\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n';
-        const sourceFiles = [{ path: 'project.godot', content: project }, { path: 'main.tscn', content: scene }]
+        // Adapted from VOWROT's hitstop controller: local simulation gates,
+        // never global Engine.time_scale. Monotonic time prevents self-freeze.
+        const simulationClock = [
+          'extends Node',
+          'var _until_usec: int = 0',
+          'func freeze(ms: float) -> void:',
+          '\tif not is_finite(ms) or ms <= 0.0:',
+          '\t\treturn',
+          '\t_until_usec = maxi(_until_usec, Time.get_ticks_usec() + int(minf(ms, 60000.0) * 1000.0))',
+          'func is_frozen() -> bool:',
+          '\treturn Time.get_ticks_usec() < _until_usec',
+          'func reset() -> void:',
+          '\t_until_usec = 0',
+          ''
+        ].join('\n');
+        const configuredProject = project.replace('[rendering]', '[autoload]\nSimulationClock="*res://simulation_clock.gd"\n\n[rendering]');
+        const sourceFiles = [{ path: 'project.godot', content: configuredProject }, { path: 'main.tscn', content: scene },
+          { path: 'simulation_clock.gd', content: simulationClock }]
           .map(file => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
         return { ...plan, planSha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
-          sourceFiles, resources, status: 'source_generated', engineReady: false, runtimeEvidence: 'not_run', visualEvidence: 'not_run',
+          sourceFiles, resources, sourceManifestSha256: createHash('sha256').update(JSON.stringify({ files: sourceFiles.map(({path,sha256}) => ({path,sha256})), resources })).digest('hex'),
+          status: 'source_generated', engineReady: false, runtimeEvidence: 'not_run', visualEvidence: 'not_run',
           next: 'Discover the Godot editor and matching export templates using existing terminal tools. Generate original project source, import pinned GLBs, execute tests and verify web export before claiming success.' };
       }
     },
