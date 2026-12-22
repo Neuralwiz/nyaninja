@@ -2958,7 +2958,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             inputsExecuted: output.exploration.inputsExecuted, steps: output.exploration.steps
           }) + '\n'
           : '';
-        const text = explorationText + ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
+        const productVisualReview = productTurn ? 'PRODUCT VISUAL CRITIC: Evaluate the actual attached render against the owner brief and existing product identity, not a universal aesthetic. Assess composition, hierarchy, typography, spacing rhythm, imagery, density and interaction affordances where relevant. Identify the strongest existing qualities to preserve and the highest-impact visible weakness; explain its likely source cause as a hypothesis, then inspect source before editing. Propose a materially different direction only when the brief or evidence warrants it. Compare the next exact artifact at the same viewport and state; do not claim improvement without comparable evidence. If no image is attached, aesthetic review is not_run. Never treat this review as independent verification or a numeric aesthetic score.\n' : '';
+        const text = productVisualReview + explorationText + ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
