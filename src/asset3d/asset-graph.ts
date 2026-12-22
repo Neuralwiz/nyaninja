@@ -34,7 +34,17 @@ export function compileAssetGraph(g:AssetGraph):Uint8Array {
  }
  if(!solid)fail('voxel budget: at least one additive primitive required');
  const voxels=hi.reduce((n,v,k)=>n*(Math.ceil((v-lo[k])/g.cell)+1),1);
- if(voxels>400000)fail('voxel budget: '+voxels+' cells exceeds 400000 at cell='+g.cell+'; increase cell size within [0.025,0.25] or reduce bounds');
+ if(voxels>400000){
+  const count=(cell:number)=>hi.reduce((n,v,k)=>n*(Math.ceil((v-lo[k])/cell)+1),1);
+  let suggestion='reduce bounds or split the construction';
+  if(count(.25)<=400000){
+   let lower=g.cell,upper=.25;
+   for(let i=0;i<32;i++){const mid=(lower+upper)/2;if(count(mid)>400000)lower=mid;else upper=mid;}
+   const safe=Math.min(.25,Math.ceil(upper*10000)/10000);
+   suggestion='set cell to '+safe+' for '+count(safe)+' estimated cells; this reduces geometric resolution';
+  }
+  fail('voxel budget: '+voxels+' cells exceeds 400000 at cell='+g.cell+'; '+suggestion);
+ }
  const clipNames=new Set<string>();
  const clips:AnimationClipData[]=g.clips.map((c,ci)=>{
   if(!c||!name(c.name)||!finite(c.duration,.1,12)||!g.joints.length||!Array.isArray(c.tracks)||!c.tracks.length||c.tracks.length>g.joints.length)fail('clip');
