@@ -49,7 +49,11 @@ export async function loadPriorMissionReceipts({
       typeof projectId !== 'string' || typeof missionId !== 'string') {
     return Object.freeze([]);
   }
-  const events = await coordinator.listMissionEvents({ projectId, missionId });
+  let events;
+  try { events = await coordinator.listMissionEvents({ projectId, missionId }); } catch {
+    // Historical evidence is optional; a transient history failure must not prevent a fresh run.
+    return Object.freeze([]);
+  }
   const runIds = [...new Set((Array.isArray(events) ? events : [])
     .filter(event => event?.type === 'mission.agent_run_started')
     .map(event => event?.payload?.runId)
