@@ -1,4 +1,4 @@
-import {readGlb, sampleNodePose} from '../../demo/studio/asset3d/asset-gltf-core.js';
+import {readGlb, readAccessor, sampleNodePose} from '../../demo/studio/asset3d/asset-gltf-core.js';
 // Measure the exported artifact, not the model's description of its motion.
 export function inspectMotion(bytes,{samples=33}={}){
  if(!Number.isInteger(samples)||samples<3||samples>65)throw Error('MOTION_SAMPLE_LIMIT');
@@ -9,7 +9,14 @@ export function inspectMotion(bytes,{samples=33}={}){
  const reports=[];
  for(let index=0;index<animations.length;index++){
   const clip=animations[index];
-  const duration=Math.max(0,...clip.samplers.map(s=>doc.accessors[s.input]?.max?.[0]??0));
+  if(clip.samplers.length>129||clip.channels.length>129)throw Error('MOTION_COMPLEXITY_LIMIT');
+  const duration=Math.max(0,...clip.samplers.map(s=>{
+   const a=doc.accessors[s.input];
+   if(a?.type!=='SCALAR'||a.componentType!==5126||a.count>120)throw Error('MOTION_TIME_ACCESSOR_INVALID');
+   const times=readAccessor(doc,bin,s.input);
+   for(let i=0;i<times.length;i++)if(!Number.isFinite(times[i])||times[i]<0||(i&&times[i]<=times[i-1]))throw Error('MOTION_TIME_INVALID');
+   return times[times.length-1];
+  }));
   if(!Number.isFinite(duration)||duration<=0||duration>12){reports.push({name:clip.name,status:'not_run',reason:'duration_unavailable'});continue;}
   const cache=new Map(),frames=[];
   for(let i=0;i<samples;i++){
