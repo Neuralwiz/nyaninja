@@ -798,6 +798,33 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_design_frontier',
+      description: 'Compare distinct stored construction candidates across owner-derived measurable dimensions. Returns a Pareto frontier, not an artistic verdict. Metrics are operator-declared; verified storage is not verified measurement. Preserve alternatives instead of collapsing quality into one score.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: {type:'object',properties:{
+        dimensions:{type:'array',minItems:1,maxItems:8,items:{type:'object',properties:{id:{type:'string',maxLength:64},direction:{type:'string',enum:['min','max']}},required:['id','direction'],additionalProperties:false}},
+        candidates:{type:'array',minItems:2,maxItems:8,items:{type:'object',properties:{assetId:{type:'string',maxLength:64},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},metrics:{type:'array',maxItems:8,items:{type:'object',properties:{id:{type:'string',maxLength:64},value:{type:'number'}},required:['id','value'],additionalProperties:false}}},required:['assetId','sha256','metrics'],additionalProperties:false}}
+      },required:['dimensions','candidates'],additionalProperties:false},
+      execute: async ({dimensions,candidates}) => {
+        if (!Array.isArray(dimensions)||dimensions.length<1||dimensions.length>8||!Array.isArray(candidates)||candidates.length<2||candidates.length>8) fail('DESIGN_FRONTIER_LIMIT');
+        const ids=new Set(dimensions.map(d=>d.id));
+        if(ids.size!==dimensions.length||dimensions.some(d=>!d.id||!['min','max'].includes(d.direction))||new Set(candidates.map(c=>c.assetId)).size!==candidates.length) fail('DESIGN_FRONTIER_INVALID');
+        const complete=[], incomplete=[];
+        for(const c of candidates){
+          const asset=await projectCoordinator.getProjectAsset({projectId,assetId:c.assetId});
+          if(!asset||asset.contentType!=='model/gltf-binary'||asset.sha256!==c.sha256) fail('DESIGN_FRONTIER_REVISION_MISMATCH');
+          if(!Array.isArray(c.metrics)||c.metrics.length>8||new Set(c.metrics.map(m=>m.id)).size!==c.metrics.length||c.metrics.some(m=>!ids.has(m.id)||!Number.isFinite(m.value))) fail('DESIGN_FRONTIER_METRICS_INVALID');
+          const values=new Map(c.metrics.map(m=>[m.id,m.value]));
+          const missing=dimensions.filter(d=>!values.has(d.id)).map(d=>d.id);
+          if(missing.length) incomplete.push({assetId:c.assetId,sha256:c.sha256,missing});
+          else complete.push({...c,values});
+        }
+        const dominates=(a,b)=>dimensions.every(d=>d.direction==='max'?a.values.get(d.id)>=b.values.get(d.id):a.values.get(d.id)<=b.values.get(d.id))&&dimensions.some(d=>d.direction==='max'?a.values.get(d.id)>b.values.get(d.id):a.values.get(d.id)<b.values.get(d.id));
+        const frontier=complete.filter(b=>!complete.some(a=>a!==b&&dominates(a,b))).map(({values,...c})=>c);
+        return {status:'passed',dimensions,frontier,incomplete,assessment:'operator_declared',revisionIdentity:'inventory_matched',measurementVerification:'not_run',visualQuality:'not_run',next:incomplete.length?'measure_missing_dimensions':'evaluate_frontier_with_independent_evidence'};
+      }
+    },
+    {
       name: 'chat_asset_strategy_review',
       description: 'Rank available construction approaches against owner-derived requirements and observed capability gaps. Supply evidence for coverage; unknown coverage is not success. This is a planning review, not independent quality verification or authorization to execute.',
       risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
