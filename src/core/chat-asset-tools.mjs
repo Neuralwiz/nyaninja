@@ -176,8 +176,18 @@ export function createChatAssetTools({
         const candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph });
         const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
         const motion = inspectMotion(candidate.bytes);
+        if (typeof projectCoordinator.writeWorkspaceFile !== 'function' || typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_GRAPH_STORAGE_UNAVAILABLE');
+        const graphSha256 = candidate.revision.graphSha256;
+        const graphPath = 'assets/construction/' + graphSha256 + '.json';
+        const files = await readWorkspaceFiles(projectCoordinator);
+        if (!files.some(file => file.path === graphPath)) {
+          await projectCoordinator.writeWorkspaceFile({ path: graphPath, content: candidate.graphJson, expectedSha256: null,
+            ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
+        }
+        const storedGraph = await projectCoordinator.readWorkspaceFile({ path: graphPath, offset: 0, maxChars: 1 });
+        if (storedGraph?.sha256 !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
         return storeCandidate({ bytes: candidate.bytes, baselineId, candidateName: graph.name,
-          sourceEvidence: { graphSha256: candidate.revision.graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
+          sourceEvidence: { graphPath, graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
           generationProof: 'compiled' });
       }
     },
