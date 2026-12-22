@@ -1567,11 +1567,9 @@ const workspacePanel=(()=>{
  }
  return {refresh,recordTerminal,restoreFromActivity,show,setProgressAvailable,openOverview(){
   panel().hidden=false;
-  if(!$("#progressPanel").hidden&&!previewSessionActive()){setTab("progress");return;}
-  const hasPreview=files.some(file=>file.path==="index.html");
-  if(previewBelongsToCurrentProject()){setTab("preview");return;}
-  setTab(hasPreview?"preview":"files");
-  if(hasPreview&&Number.isSafeInteger(workspaceRevision)&&workspaceRevision>=1)showProjectPreview(workspaceRevision);
+  // Workspace navigation must never launch an artifact.
+  if(!$("#progressPanel").hidden){setTab("progress");return;}
+  setTab("files");
  },focusSearch(){show("files");renderFiles();$("#workspaceFileSearch")?.focus();}};
 })();
 function restoreChatTerminal(assistant,activity){
