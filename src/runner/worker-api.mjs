@@ -5318,8 +5318,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       } catch {}
     }
+    // Recover only the same mission's last published candidate, and check current inventory.
+    const previousCandidate = (missionContext?.events ?? []).filter(event =>
+      event.type === 'mission.agent_run_completed' || event.payload?.chatAsset).map(event => event.payload?.chatAsset)
+      .filter(asset => asset?.assetId && /^[a-f0-9]{64}$/.test(asset.sha256 ?? '')).at(-1);
+    const recoveredCandidate = previousCandidate && chatProjectAssets.find(asset =>
+      asset.assetId === previousCandidate.assetId && asset.sha256 === previousCandidate.sha256 &&
+      asset.contentType === 'model/gltf-binary');
     continuationResumeNote = [
-      'OWNER ASKED TO CONTINUE the same Mission. Resume from the saved checkpoint, journal receipts, workspace, decisions and remaining plan. Do not restart completed work, repeat identical observations, or treat this message as a new goal.',
+      recoveredCandidate ? 'CONSTRUCTION CHECKPOINT (inventory match, bytes not yet reverified): ' +
+        JSON.stringify({assetId:recoveredCandidate.assetId,sha256:recoveredCandidate.sha256}) +
+        '. Inspect this exact revision before continuing; do not recreate it or reuse old verification as current proof.' : '',      'OWNER ASKED TO CONTINUE the same Mission. Resume from the saved checkpoint, journal receipts, workspace, decisions and remaining plan. Do not restart completed work, repeat identical observations, or treat this message as a new goal.',
       authorizationNote,
       dagFocus ? 'TRUSTED MISSION CONTINUATION FOCUS (observation, not permission): ' + JSON.stringify({
         planDigest: dagFocus.planDigest,
