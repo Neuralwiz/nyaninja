@@ -2958,7 +2958,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             inputsExecuted: output.exploration.inputsExecuted, steps: output.exploration.steps
           }) + '\n'
           : '';
-        const text = explorationText + ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
+        const gameVisualReview = output?.claimLedger || output?.exploration
+          ? 'GAME VISUAL REALITY REVIEW: Treat the owner brief and existing Game Bible as the art direction, not a generic genre template. Inspect actual rendered frames for silhouette, focal hierarchy, depth, lighting, material coherence, scale, camera framing, environmental storytelling, HUD occlusion and readability during movement. Trace each visible defect to the exact asset ID/binding or scene/render/animation source before changing it. Compare idle, locomotion, attack and recovery frames when available; missing temporal evidence means animation quality is not_run, not passed. Prefer fixing placement, lighting, pivot, material or animation timing before spending on replacement art. A generated concept image is not a rigged 3D model or proof of a working animation. Preserve working mechanics and compare the next exact artifact under matching camera, viewport and gameplay state. Use the existing asset audit and playtest ledger to reject regressions; do not claim artistic quality or gameplay verification from a single screenshot.\\n'
+          : '';
+        const text = gameVisualReview + explorationText + ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
