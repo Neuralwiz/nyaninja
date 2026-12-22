@@ -158,8 +158,18 @@ function lastToolReceipt(receipts) {
 
 function pendingUnknownWrite(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  return currentJournalActions(rows).filter(row => row.pendingEffect)
-    .sort((a, b) => b.index - a.index)[0]?.entry ?? null;
+  const pending = currentJournalActions(rows).filter(row => row.pendingEffect);
+  // Legacy or incomplete receipts cannot be safely matched to a recovery.
+  // Keep them unresolved rather than silently dropping an ambiguous effect.
+  for (const [index, entry] of rows.entries()) {
+    if (entry?.kind === 'tool' && ['unknown', 'in_progress'].includes(entry.status) &&
+        entry.output?.effectRisk && entry.output.effectRisk !== 'read' &&
+        (typeof entry.output.idempotencyKey !== 'string' || typeof entry.id !== 'string' ||
+         typeof entry.hash !== 'string' || !/^[a-f0-9]{64}$/.test(entry.hash))) {
+      pending.push({entry, index});
+    }
+  }
+  return pending.sort((a, b) => b.index - a.index)[0]?.entry ?? null;
 }
 
 /**
