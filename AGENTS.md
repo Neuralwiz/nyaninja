@@ -22,6 +22,10 @@
 - Every cross-project reuse must document the exact source commit/files, NyaNinja destination path, reuse decision, contract/security mapping, tests and removal of any superseded path. If an existing NyaNinja path already provides the outcome, repair or extend it instead.
 - Do not delete the legacy Agent repository, Worker, custom domain or Durable Object data until the separate retirement gates in the canonical document are satisfied.
 
+## Source-first investigation (mandatory)
+
+Before modifying implementation, inspect the current revision, actual entry point, relevant callers and callees, state ownership, policy and existing tests. Follow the affected execution path; use runtime observations or a reproducible failure when available. Documentation, prior conversations and model summaries are not substitutes for source inspection. Do not infer missing functionality from an old plan or add a replacement before locating the existing implementation. Report unverified links in the chain explicitly. Update documentation only after establishing what changed and what was verified.
+
 ## Documentation discipline
 
 - Treat source code, tests, Wrangler configuration and the active CI workflow as implementation evidence. A README, roadmap, design document or old commit is not proof that a feature is connected or live.
