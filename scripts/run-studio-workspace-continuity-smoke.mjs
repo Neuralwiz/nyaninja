@@ -196,7 +196,7 @@ async function openDevice(viewport, seed) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(base, { waitUntil: 'load' });
+  await page.goto(base + (seed.missionId ? '?mission=' + encodeURIComponent(seed.missionId) : ''), { waitUntil: 'load' });
   return { context, page, errors };
 }
 
@@ -209,8 +209,10 @@ check('the computer opens the shared conversation', true);
 const phone = await openDevice({ width: 390, height: 844 }, {
   projectId: phoneProject, projectKey: phoneKey, title: 'Telefonspel', missionId: 'mission-phone-1'
 });
+check('the phone retains its own selected project on startup', await phone.page.evaluate(id => localStorage.getItem('nyaninja.project.v1') === id, phoneProject));
+await phone.page.goto(base + '?projectId=' + desktopProject + '&mission=' + encodeURIComponent(sharedMission), { waitUntil: 'load' });
 await phone.page.waitForFunction(projectId => localStorage.getItem('nyaninja.project.v1') === projectId && document.querySelector('#chatLog')?.textContent.includes('Tornet står i journalen.'), desktopProject, { timeout: 15000 });
-check('the phone with its own local project opens the computer conversation', true);
+check('the phone explicitly opens the shared computer conversation', true);
 check('the phone keeps its earlier local project in the list', await phone.page.evaluate(id => JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]').some(item => item.id === id), phoneProject));
 await phone.page.screenshot({ path: resolve(OUTPUT, 'phone-shared-mission.png') });
 
