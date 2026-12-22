@@ -1,5 +1,6 @@
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { continuityReceipts } from './mission-run-continuity.mjs';
 
 /**
  * Working memory for long agent missions (80–100 steps).
@@ -198,7 +199,8 @@ export function receiptDigest(receipts, limit = 60) {
 }
 
 /** Compact brief that replaces the conversation when the context is rebuilt. */
-export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit' } = {}) {
+export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit', priorReceipts = [] } = {}) {
+  const evidence = continuityReceipts(priorReceipts, receipts);
   return [
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
       'Receipts listed here record observed outcomes, including failures and blocked actions. Do not treat failed or partial reads as completed work. Revalidate observations when the revision changes; continue from the next open plan step.',
@@ -211,8 +213,8 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
       : []),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
     'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)'),
-    formatObservationWorkingSet(composeObservationWorkingSet({ receipts })),
-    formatCausalHypothesisSet(composeCausalHypothesisSet({ receipts }))
+    formatObservationWorkingSet(composeObservationWorkingSet({ receipts: evidence })),
+    formatCausalHypothesisSet(composeCausalHypothesisSet({ receipts: evidence }))
   ].filter(Boolean).join('\n\n');
 }
 

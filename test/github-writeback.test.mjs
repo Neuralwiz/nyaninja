@@ -287,8 +287,15 @@ test('public GitHub provider exposes no write methods', () => {
 
 test('owner chat can expose writeback while delegated grants stay read-only', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const tools = await readFile(new URL('../src/runner/github-agent-tools.mjs', import.meta.url), 'utf8');
   assert.match(source, /!agentGrant && missionId && missionRunStarted \? \['github.writeback'\]/);
   assert.match(source, /delegatedGrantChatCapabilities\(agentGrant\)/);
   assert.match(source, /DELEGATED_AGENT_SCOPE_DENIED/);
   assert.match(source, /OPS_CLOUDFLARE_WRITE_CAPABILITIES/);
+  assert.match(source, /product_source_checkout/);
+  assert.match(source, /product_source_save_patch/);
+  assert.match(source, /loadPriorMissionReceipts/);
+  assert.match(tools, /github_writeback_prepare/);
+  assert.match(tools, /github_writeback_publish/);
+  assert.match(tools, /github_writeback_verify/);
 });

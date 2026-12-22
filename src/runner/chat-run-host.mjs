@@ -13,15 +13,113 @@ export class NyaNinjaChatRunHost extends DurableObject {
     this.repairCoordinator = env.REPAIR_COORDINATOR;
     this.host = createChatLiveRunHost({
       storage: ctx.storage,
-      runChat: ({ url, headers, body, epoch, hostDeadlineAt, recoveryProof, missionContinuation }) => handleXaiChat(
+      runChat: ({ url, headers, body, epoch, hostDeadlineAt, recoveryProof, missionContinuation, hostedContinuation = false }) => handleXaiChat(
         new Request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }),
         publicRepairControlEnvironment(env),
         // The host launches a run only when none is running for this mission (see chat-live-run start()).
-        { hostedRun: true, hostedRunEpoch: epoch, hostDeadlineAt, hostedRunRecoveryProof: recoveryProof, missionContinuation }
+        { hostedRun: true, hostedRunEpoch: epoch, hostDeadlineAt, hostedRunRecoveryProof: recoveryProof, missionContinuation, hostedContinuation }
       ),
       setAlarm: at => ctx.storage.setAlarm(at),
-      waitUntil: promise => ctx.waitUntil(promise)
+      waitUntil: promise => ctx.waitUntil(promise),
+      continueAuthorized: () => this.continueAuthorizedMission()
     });
+  }
+
+  missionIdentity() {
+    const name = typeof this.ctx?.id?.name === 'string' ? this.ctx.id.name : '';
+    const split = name.indexOf(':');
+    if (split < 1) return null;
+    const projectId = name.slice(0, split);
+    const missionId = name.slice(split + 1);
+    if (!/^[a-f0-9]{32}$/.test(projectId) || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return null;
+    return { projectId, missionId };
+  }
+
+  async continueAuthorizedMission() {
+    const identity = this.missionIdentity();
+    if (!identity || typeof this.repairCoordinator?.getByName !== 'function') return;
+    const { projectId, missionId } = identity;
+    const project = this.repairCoordinator.getByName(projectId);
+    const now = Date.now();
+    const mission = await project.getMission({ projectId, missionId });
+    if (!mission?.planDigest || !mission.compiledPlan) return;
+    const authorization = await project.getMissionContinuationAuthorization({ missionId, now });
+    if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+        authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now ||
+        authorization.planDigest !== mission.planDigest) return;
+    const previous = await project.getMissionRunLease({ missionId });
+    if (!previous || previous.status !== 'completed' || !previous.runId || !previous.attemptId ||
+        !Number.isSafeInteger(previous.generation)) return;
+    const budgetSnapshot = typeof project.getMissionModelCostBudget === 'function'
+      ? await project.getMissionModelCostBudget({ missionId }) : null;
+    const remainingModelCostMicroUsd = Math.min(
+      authorization.maxModelCostMicroUsd,
+      Number.isSafeInteger(budgetSnapshot?.remainingMicroUsd) ? budgetSnapshot.remainingMicroUsd : 0
+    );
+    if (remainingModelCostMicroUsd <= 0 || authorization.maxRunMs < 1_000 || authorization.maxToolCalls < 1) return;
+    const claimId = crypto.randomUUID();
+    const runId = 'mission-' + crypto.randomUUID();
+    const attemptId = crypto.randomUUID();
+    const claim = await project.claimMissionContinuation({
+      projectId, missionId, authorizationId: authorization.authorizationId,
+      planDigest: mission.planDigest, claimId,
+      previousRunId: previous.runId, previousAttemptId: previous.attemptId,
+      previousGeneration: previous.generation, runId, attemptId,
+      budget: {
+        remainingRunMs: authorization.maxRunMs,
+        remainingToolCalls: authorization.maxToolCalls,
+        remainingModelCostMicroUsd,
+        requiresPaidModel: true
+      },
+      now
+    });
+    if (!claim?.claimed) return;
+    const handoff = await project.issueMissionContinuationHandoff({
+      projectId, missionId, authorizationId: authorization.authorizationId,
+      planDigest: mission.planDigest, claimId, runId, attemptId,
+      generation: claim.generation, now
+    });
+    if (!handoff?.issued) {
+      await project.settleMissionRun({
+        missionId, runId, attemptId, generation: claim.generation, status: 'unknown', now: Date.now()
+      });
+      return;
+    }
+    const events = await project.listMissionEvents({ projectId, missionId });
+    const originalGoal = events.find(event =>
+      event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string'
+    )?.payload.goal ?? mission.goal;
+    if (typeof originalGoal !== 'string' || !originalGoal.trim() || originalGoal.length > 4000) {
+      await project.revokeMissionContinuationHandoff({ projectId, claimId });
+      await project.settleMissionRun({
+        missionId, runId, attemptId, generation: claim.generation, status: 'unknown', now: Date.now()
+      });
+      return;
+    }
+    const continued = await this.fetch(new Request('https://live-run/continue', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        url: 'https://nyaninja.internal/api/chat',
+        headers: { 'cf-connecting-ip': 'hosted-continuation' },
+        body: {
+          projectId, missionId, message: originalGoal,
+          clientMessageId: 'mission-continuation-' + claimId
+        },
+        handoff: {
+          projectId, missionId, token: handoff.token,
+          authorizationId: authorization.authorizationId,
+          planDigest: mission.planDigest, claimId, runId, attemptId,
+          generation: claim.generation
+        }
+      })
+    }));
+    if (!continued.ok) {
+      await project.revokeMissionContinuationHandoff({ projectId, claimId });
+      await project.settleMissionRun({
+        missionId, runId, attemptId, generation: claim.generation, status: 'unknown', now: Date.now()
+      });
+    }
   }
 
   async fetch(request) {
@@ -91,8 +189,9 @@ export class NyaNinjaChatRunHost extends DurableObject {
           maxToolCalls: authorization.maxToolCalls,
           maxModelCostMicroUsd: authorization.maxModelCostMicroUsd
         };
+        const hostedContinuation = !input?.headers?.['x-nyaninja-project-key'];
         return this.host.start({
-          url: input.url, headers: input.headers, body, continuation
+          url: input.url, headers: input.headers, body, continuation, hostedContinuation
         });
       } catch (error) {
         return new Response(JSON.stringify({
