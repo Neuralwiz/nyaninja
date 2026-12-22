@@ -13,16 +13,17 @@ export async function executeReadOnlyTerminalBatch({
   const results = new Array(commands.length);
   let nextIndex = 0;
   const runOne = async item => {
+    let process = null;
     try {
       if (signal?.aborted) throw new Error('MISSION_RUN_FENCE_REJECTED');
       await assertCurrent();
-      const process = await container.exec([
+      process = await container.exec([
         'setsid', 'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
         item.executable, ...item.argv
       ], { cwd: item.cwd, ...(signal ? { signal } : {}) });
       const stopGroup = () => {
         try { process.kill(9); } catch {}
-        void terminateProcessGroup(process.pid);
+        void Promise.resolve().then(() => terminateProcessGroup(process.pid)).catch(() => {});
       };
       signal?.addEventListener('abort', stopGroup, { once: true });
       if (signal?.aborted) stopGroup();
@@ -43,6 +44,10 @@ export async function executeReadOnlyTerminalBatch({
         ...(exitCode === 124 ? { timedOut: true } : {})
       };
     } catch (error) {
+      if (process) {
+        try { process.kill(9); } catch {}
+        try { await terminateProcessGroup(process.pid); } catch {}
+      }
       const code = String(signal?.aborted ? 'MISSION_RUN_FENCE_REJECTED' : error?.message ?? error?.code ?? 'TERMINAL_BATCH_COMMAND_FAILED');
       return {
         id: item.id, command: item.command, cwd: item.cwd,
@@ -61,6 +66,8 @@ export async function executeReadOnlyTerminalBatch({
   await Promise.all(Array.from({ length: Math.min(maxParallelism, commands.length) }, worker));
   return {
     status: results.every(item => item.success) ? 'completed' : 'partial',
+    successfulCount: results.filter(item => item.success).length,
+    failedCount: results.filter(item => !item.success).length,
     commandCount: results.length,
     commands: results
   };
