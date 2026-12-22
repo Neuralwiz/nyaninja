@@ -1212,22 +1212,32 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     assert.match(result.headers.get('set-cookie') || '', /HttpOnly; SameSite=Strict/);
     const stream = await result.text();
     const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
-    assert.deepEqual(events.map(item => item.type), [
+    const activity = events.filter(item => item.type === 'mission.agent_activity');
+    const lifecycle = events.filter(item => item.type !== 'mission.agent_activity');
+    assert.deepEqual(lifecycle.map(item => item.type), [
       'mission.accepted', 'mission.understanding_started', 'mission.agent_run_started',
-      'mission.agent_activity', 'mission.agent_run_completed', 'mission.assistant_response'
+      'mission.agent_run_completed', 'mission.assistant_response'
     ]);
+    assert.ok(activity.length > 0);
     assert.ok(events.every(item => item.missionId === missionId));
-    assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
-    assert.equal(events[0].actor.id, 'studio-chat');
-    assert.equal(events[2].payload.runId, events[3].payload.runId);
-    assert.equal(events[3].payload.attemptId, events[2].payload.attemptId);
-    assert.equal(events[3].payload.firstActivityIndex, 1);
-    assert.equal(events[3].payload.lastActivityIndex, events[3].payload.items.length);
-    assert.equal(events[4].payload.runId, events[2].payload.runId);
-    assert.equal(events[4].payload.status, 'completed');
-    assert.equal(events[5].payload.runId, events[5].causationId);
-    assert.equal(events[5].payload.status, 'completed');
-    assert.match(events[5].payload.message, /first playable slice/);
+    assert.equal(lifecycle[0].payload.goal, 'Create an original dark fantasy game prototype.');
+    assert.equal(lifecycle[0].actor.id, 'studio-chat');
+    let nextIndex = 1;
+    for (const batch of activity) {
+      assert.ok(events.indexOf(batch) > events.indexOf(lifecycle[2]));
+      assert.ok(events.indexOf(batch) < events.indexOf(lifecycle[3]));
+      assert.equal(batch.payload.runId, lifecycle[2].payload.runId);
+      assert.equal(batch.payload.attemptId, lifecycle[2].payload.attemptId);
+      assert.equal(batch.payload.firstActivityIndex, nextIndex);
+      assert.ok(batch.payload.items.length > 0 && batch.payload.items.length <= 4);
+      for (const item of batch.payload.items) assert.equal(item.index, nextIndex++);
+      assert.equal(batch.payload.lastActivityIndex, nextIndex - 1);
+    }
+    assert.equal(lifecycle[3].payload.runId, lifecycle[2].payload.runId);
+    assert.equal(lifecycle[3].payload.status, 'completed');
+    assert.equal(lifecycle[4].payload.runId, lifecycle[4].causationId);
+    assert.equal(lifecycle[4].payload.status, 'completed');
+    assert.match(lifecycle[4].payload.message, /first playable slice/);
     assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
     assert.match(stream, /"missionResponsePersisted":true/);
     assert.match(stream, /"status":"completed"/);

@@ -23,6 +23,11 @@ import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
+import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
+import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
+import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
+import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
+import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
 import { createWorldExperimentTool } from '../core/world-experiment-tool.mjs';
 import { createAdaptiveDiscoveryCycleTool } from '../core/adaptive-discovery-cycle-tool.mjs';
 import { createPerceptionExperimentTool } from '../core/perception-experiment-tool.mjs';
@@ -3627,6 +3632,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     }));
     registry.register(createWorldExperimentTool({ emit }));
+    registry.register(createEngineeringScreeningTool({ emit }));
+    registry.register(createBeamScreeningTool({ emit }));
+    registry.register(createBeamSearchTool({ emit }));
+    registry.register(createDiscoveryAtlasTool({ emit }));
+    registry.register(createCuriosityTool({ emit }));
+    registry.register(createGenesisExperimentTool({ emit, projectId: requestedProjectId }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
