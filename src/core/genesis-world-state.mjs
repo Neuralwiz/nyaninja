@@ -37,6 +37,17 @@ export function compareWorldStates(previous,next){
  const old=new Map(a.nodes.map(n=>[n.id,n])),current=new Map(b.nodes.map(n=>[n.id,n]));
  const changed=b.nodes.filter(n=>!old.has(n.id)||old.get(n.id).sha256!==n.sha256||hash(old.get(n.id).dependencies)!==hash(n.dependencies)||old.get(n.id).kind!==n.kind).map(n=>n.id);
  const removed=a.nodes.filter(n=>!current.has(n.id)).map(n=>n.id);
- const body={schema:'nyaninja/world-transition/v1',previousSha256:a.worldSha256,nextSha256:b.worldSha256,changed,removed,requiresRevalidation:b.nodes.filter(n=>n.status==='stale').map(n=>({id:n.id,reasons:n.reasons})),executionAuthorized:false};
+ const invalidated=new Map(b.nodes.filter(n=>n.status==='stale').map(n=>[n.id,[...n.reasons]]));
+ const changedSet=new Set(changed);
+ let progress=true;
+ while(progress){
+  progress=false;
+  for(const n of b.nodes){
+   if(!old.has(n.id)||changedSet.has(n.id)||invalidated.has(n.id))continue;
+   const reasons=n.dependencies.filter(d=>changedSet.has(d.id)||invalidated.has(d.id)).map(d=>({id:d.id,reason:'dependency_revision_changed'}));
+   if(reasons.length){invalidated.set(n.id,reasons);progress=true;}
+  }
+ }
+ const body={schema:'nyaninja/world-transition/v1',previousSha256:a.worldSha256,nextSha256:b.worldSha256,changed,removed,requiresRevalidation:[...invalidated].sort((a,b)=>order(a[0],b[0])).map(([id,reasons])=>({id,reasons})),executionAuthorized:false};
  return {...body,transitionSha256:hash(body)};
 }
