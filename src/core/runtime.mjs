@@ -744,6 +744,7 @@ export function createNyaNinjaRuntime({
       const result = await runAgent({
         ...input,
         runId: input?.runId ?? runId,
+        previousRunId: input?.previousRunId ?? null,
         journal: sharedJournal,
         idempotency: input?.idempotency ?? idempotency ?? undefined,
         checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,

@@ -46,11 +46,11 @@ Reuse the existing path. Repair and connect gaps; do not invent parallel stages.
 | Owner intent | Studio chat → `runNyaNinjaChat` / `chat-policy.mjs` | Live when Worker + credentials are configured |
 | Project / Mission identity | Project Durable Object + mission events | Durable when receipt signing and project key exist |
 | Context / working memory | Mission events, project memory, `update_plan`, checkpoints | Connected; cross-run lessons still weak |
-| Planning | Agent-loop `update_plan` | Production coding planner. Committed Mission DAG remains conditional on bindings |
+| Planning | Agent-loop `update_plan` | Production coding planner. Committed Mission DAG uses reviewed workspace bindings when the owner permit coordinator is present |
 | Tools | ToolRegistry assembled in chat handler | Filtered by scope, policy and availability |
 | Execution | Execution container terminal, workspace CAS, GitHub tools, Browser Run | Connected with workspace-size and grant limits |
-| Verification | Receipts, answer policy, engineering finish guard, writeback verify | Independent DAG verifier still unbound in production config |
-| Recovery | `chat-mission-recovery`, checkpoints, stall detection, live-run host | Owner-message / grant continuation; alarm auto-resume still open (#134) |
+| Verification | Receipts, answer policy, engineering finish guard, writeback verify | Candidate ships independent workspace re-read verifiers; live production proof remains undeployed |
+| Recovery | `chat-mission-recovery`, checkpoints, stall detection, live-run host | One authorized compiled-plan continuation can wake; ordinary interrupt still needs owner `fortsätt` (#134) |
 | Learning | Project memory lessons, causal lesson schema, experience consolidation | Observation-heavy; next-mission tool choice still weakly affected |
 
 ## Integration gaps (evidence-backed)
@@ -63,8 +63,8 @@ Severity reflects impact on autonomous coding of real repositories, including Ny
 | P0 | No completed live self-engineering acceptance with verified PR + CI evidence | issue #415; writeback tools exist on `main` | Finish acceptance on existing tools; update issue text that still claims no PR lifecycle |
 | P0 | No end-to-end non-game journal-verified delivery from ordinary chat | issue #59 | One acceptance Mission through the existing Operator path |
 | P1 | Intent regex misses ordinary defect reports, so coding turns can lose the engineering catalog | `isRepositoryEngineeringRequest` in `chat-policy.mjs` | Broaden classifiers; keep catalog when Mission goal is engineering |
-| P1 | Mission DAG / independent task verifier / Runner bindings absent from production Wrangler vars | `wrangler.jsonc`; `mission-core-integration-map.md` | Leave dark until one #59 acceptance needs them; do not invent a third planner |
-| P1 | Alarm does not wake the agent loop after interrupt | issue #134; `chat-live-run.mjs` | Grant-bound alarm continuation on existing host |
+| P0 | Mission DAG stayed dark because production chat never received capability profiles, executor bindings or independent verifier tools | `worker-environment.mjs`, `worker-api.mjs`, `repair-coordinator.mjs` | Candidate connects the existing Commander path with reviewed workspace bindings and independent re-read verifiers; env JSON remains an override. Live production proof is still `not_run` |
+| P1 | Alarm does not wake the agent loop after interrupt | issue #134; `chat-live-run.mjs` | Candidate wakes one authorized compiled-plan continuation; ordinary Studio interrupt/resume remains owner-driven |
 | P1 | Cross-run causal lessons hydrate only the current run journal | `causal-learning.mjs`, `journal.mjs` | Persist admitted lessons via existing project-memory `lesson` kind |
 | P2 | `worker-api.mjs` still owns chat composition | ~8.8k lines | Extract factories per `mission-core-integration-map.md`; no second runtime |
 

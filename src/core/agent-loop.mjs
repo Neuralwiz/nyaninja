@@ -13,6 +13,7 @@ import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptive
 import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
+import {continuityReceipts} from './mission-run-continuity.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -146,10 +147,10 @@ function compactToolMessage(message,limit) {
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
+ runId,previousRunId=null,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
- voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
  resumeNote=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
@@ -157,6 +158,7 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
+ const evidenceReceipts=()=>continuityReceipts(priorMissionReceipts,allReceipts);
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
@@ -631,7 +633,7 @@ export async function runAgent({
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
     const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
     if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
-    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started});
+    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts});
     messages.length=0;
     messages.push(...baseMessages,{role:'system',content:brief},...recent);
     lastStepStart=baseMessages.length+1;
@@ -674,7 +676,7 @@ export async function runAgent({
     const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
     const buildCall=async(pressure,compactLevel,narrow)=>{
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons}));
+     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:evidenceReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
@@ -702,7 +704,7 @@ export async function runAgent({
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
      // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
-     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
+     const feedback=await projectFeedback?.(evidenceReceipts(),workspaceRevision);
      if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
      const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null;
      const capability=predictCapabilityBlockers({
@@ -711,7 +713,7 @@ export async function runAgent({
       remainingUsd:remainingNow
      });
      const intelligence=composeMissionIntelligence({
-      receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
+      receipts:allReceipts,priorReceipts:priorMissionReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
       workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
       remainingUsd:remainingNow,
       capability,repository,sourceCommitSha,priorVerifiedLessons
@@ -849,7 +851,7 @@ export async function runAgent({
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      const intelligence=composeMissionIntelligence({
-      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons
+      receipts:allReceipts,priorReceipts:priorMissionReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons
      });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
@@ -1151,15 +1153,24 @@ export async function runAgent({
      continue;
     }
    }
-   const idempotencyMaterial = workspaceRevision !== null
-    ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
-    : runId + ':' + tool.name + ':' + serializedArguments;
+   const idempotencyMaterialFor = scopedRunId => workspaceRevision !== null
+    ? scopedRunId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
+    : scopedRunId + ':' + tool.name + ':' + serializedArguments;
    const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
-   const idempotencyMaterialScoped = idempotencyMaterial + callScope;
+   const idempotencyMaterialScoped = idempotencyMaterialFor(runId) + callScope;
    // Resolve pre-upgrade operations before using the richer identity. An old
    // interrupted effect must never be treated as permission to run it again.
    let key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
+   if(!prior&&typeof previousRunId==='string'&&previousRunId&&previousRunId!==runId){
+    const priorScoped=idempotencyMaterialFor(previousRunId)+callScope;
+    const priorKey='act_'+digest(priorScoped).slice(0,32);
+    prior=await idempotency.get(priorKey);
+    if(!prior&&inputDigest!==null){
+     prior=await idempotency.get('act_'+digest(priorScoped+':inputs:'+inputDigest).slice(0,32));
+    }
+    if(prior)key=prior.operationId&&/^[A-Za-z0-9_-]{1,160}$/.test(prior.operationId)?prior.operationId:priorKey;
+   }
    if (inputDigest !== null && !prior) {
     key='act_'+digest(idempotencyMaterialScoped + ':inputs:' + inputDigest).slice(0,32);
     prior=await idempotency.get(key);
@@ -1471,7 +1482,7 @@ export async function runAgent({
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
     const intelligence=composeMissionIntelligence({
-     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons
+     receipts:allReceipts,priorReceipts:priorMissionReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons
     });
     messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
      formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});
