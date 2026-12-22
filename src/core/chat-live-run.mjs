@@ -5,11 +5,11 @@
 // the retry for minutes. Here the run is a stream the host reads itself. Browsers only subscribe:
 // they replay the events they missed (by seq, within one epoch) and then follow live.
 //
-// Nothing here may spend model credits on its own. A run starts only from an explicit POST /start
-// (a message the owner sent). If the host is reset (deploy, runtime update) or the run is cut, the
-// run is marked "paused": viewing it, the watchdog alarm and page loads never relaunch it. The owner
-// resumes by sending/continuing explicitly, and the server's mission recovery then reuses every
-// journaled tool result, so nothing runs twice.
+// A new owner message starts a run through POST /start. Viewing, page loads and a live
+// watchdog never relaunch work. If the host is reset or the run is cut, the run is marked
+// "paused". After a completed or paused record, one owner-authorized compiled-plan
+// continuation may wake; stopped, failed and timed-out runs stay idle. Recovery reuses
+// journaled tool results, so a completed or unknown effect is not executed again.
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
@@ -83,8 +83,11 @@ function requestConflict(message = 'Det här meddelande-ID:t har redan använts 
  * @param {(at:number) => Promise<void>|void} deps.setAlarm
  * @param {(promise:Promise<unknown>) => void} deps.waitUntil
  */
-export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, now = () => Date.now(), randomId = () => crypto.randomUUID(), rules = LIVE_RUN_RULES } = {}) {
+export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, continueAuthorized = null, now = () => Date.now(), randomId = () => crypto.randomUUID(), rules = LIVE_RUN_RULES } = {}) {
   if (!storage || typeof runChat !== 'function' || typeof setAlarm !== 'function' || typeof waitUntil !== 'function') {
+    throw new Error('LIVE_RUN_HOST_DEPENDENCIES_INVALID');
+  }
+  if (continueAuthorized != null && typeof continueAuthorized !== 'function') {
     throw new Error('LIVE_RUN_HOST_DEPENDENCIES_INVALID');
   }
   const encoder = new TextEncoder();
@@ -176,20 +179,22 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     if (stopped || terminal === 'done' || terminal === 'error') {
       const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
       finished = { status, at: now() };
-      await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at });
-      await setAlarm(finished.at + rules.retainMs);
+      await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake: status === 'completed' });
+      // A completed owner-authorized Mission may wake once. Stopped and failed runs stay idle.
+      await setAlarm(status === 'completed' ? finished.at + 2_000 : finished.at + rules.retainMs);
       endAll(finished.status);
       return;
     }
-    // The stream ended without an answer (the run was cut). It is NOT relaunched: it stays paused until the owner continues.
+    // The stream ended without an answer. The same POST is never replayed. An owner-authorized
+    // Mission may later continue from a settled checkpoint; an unauthorized pause stays idle.
     finished = { status: 'paused', at: now() };
-    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
-    await setAlarm(finished.at + rules.retainMs);
+    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at, continuationWake: true, continuationWakeAttempts: 0 });
+    await setAlarm(finished.at + 2_000);
     endAll('paused');
   }
 
   /** A model run begins only from an owner message or an exact, consumed Mission continuation grant. */
-  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null }) {
+  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null, hostedContinuation = false }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
@@ -201,7 +206,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     await storage.put(LIVE_RUN_RECORD_KEY, next);
     await setAlarm(Math.min(now() + rules.watchdogMs, next.deadlineAt));
     let response;
-    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, hostDeadlineAt: next.deadlineAt, recoveryProof: recoveryProof ?? null, missionContinuation: continuation }); }
+    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, hostDeadlineAt: next.deadlineAt, recoveryProof: recoveryProof ?? null, missionContinuation: continuation, hostedContinuation: hostedContinuation === true }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
     if (!isEventStream(response)) {
       // Rejected before any agent step (auth, validation, rate limit): nothing to keep alive.
@@ -246,7 +251,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
 
   return {
     /** Starts a run, or attaches to the identical one already running. Returns the subscriber stream or the rejection. */
-    async start({ url, headers, body, continuation = null }) {
+    async start({ url, headers, body, continuation = null, hostedContinuation = false }) {
       if (!body || typeof body.message !== 'string') return json(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
       if (continuation != null && (
         continuation.schema !== 'nyaninja/mission-chat-continuation/v1' ||
@@ -322,7 +327,8 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint,
         recoveryProof,
-        continuation
+        continuation,
+        hostedContinuation: hostedContinuation === true
       }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }))
         .then(result => ({ ...result, epoch }));
       const result = await reservation.promise;
@@ -374,8 +380,10 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       return json(200, { ok: true, forgotten: true });
     },
     /**
-     * Watchdog. It never starts model work: a run whose host was reset is marked paused, and finished or
-     * paused runs are forgotten after the replay window.
+     * Watchdog. A live run is never relaunched here. A host reset marks the run paused.
+     * After a completed or paused record, one owner-authorized compiled-plan continuation
+     * may wake; stopped, failed and timed-out runs stay idle. Finished records are forgotten
+     * after the replay window.
      */
     async alarm() {
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
@@ -399,12 +407,25 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         }
         if (pump) { await setAlarm(Math.min(now() + rules.watchdogMs, Number.isFinite(record.deadlineAt) ? record.deadlineAt : Infinity)); return; }
         finished = { status: 'paused', at: now() };
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at, continuationWake: true, continuationWakeAttempts: 0 });
         endAll('paused');
-        await setAlarm(finished.at + rules.retainMs);
+        await setAlarm(finished.at + 2_000);
         return;
       }
       const finishedAt = record.finishedAt ?? 0;
+      if (['completed', 'paused'].includes(record.status) && record.continuationWake === true && typeof continueAuthorized === 'function') {
+        const attempts = Number.isSafeInteger(record.continuationWakeAttempts) ? record.continuationWakeAttempts : 0;
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, continuationWake: false, continuationWakeAttempts: attempts + 1 });
+        let wake = null;
+        try { wake = await continueAuthorized(); } catch { wake = null; }
+        const latest = await storage.get(LIVE_RUN_RECORD_KEY);
+        if (latest?.status === 'running' || pump || starting) return;
+        if (wake?.retry === true && attempts + 1 < 16 && latest && ['completed', 'paused'].includes(latest.status)) {
+          await storage.put(LIVE_RUN_RECORD_KEY, { ...latest, continuationWake: true, continuationWakeAttempts: attempts + 1 });
+          await setAlarm(now() + 15_000);
+          return;
+        }
+      }
       if (now() - finishedAt >= rules.retainMs) {
         await storage.delete(LIVE_RUN_RECORD_KEY);
         if (!pump) { frames = []; replayBytes = 0; replayFloor = 0; finished = null; epoch = null; seq = 0; }
