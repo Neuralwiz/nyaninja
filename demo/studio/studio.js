@@ -1997,7 +1997,7 @@ function endHandoffWaiting(state,verification=null){
  if(card?.isConnected&&state){
   card.dataset.state=state;
   const vStatus=verification?.status||null;
-  card._title.textContent=vStatus==="handoff_declined"?"Överlämning avbruten":vStatus==="handoff_still_blocked"?"Blockerare kvarstår · NyaNinja granskar":state==="released"?"Verifierat · NyaNinja fortsätter":state==="sent"?"Bekräftelsen är skickad":"Överlämningen avslutades";
+  card._title.textContent=vStatus==="handoff_declined"?"Överlämning avbruten":vStatus==="handoff_still_blocked"?"Blockerare kvarstår · NyaNinja granskar":state==="released"?"Du är klar · NyaNinja fortsätter":state==="sent"?"Bekräftelsen är skickad":"Överlämningen avslutades";
   card._message.textContent=verification?.summary||(state==="released"?"Webbläsaren är tillbaka hos NyaNinja.":state==="sent"?"Ditt svar har tagits emot.":"Körningen avslutades medan den väntade på dig.");
   card._status.textContent=vStatus==="handoff_declined"?"NyaNinja pausar utan att fråga igen.":vStatus==="handoff_still_blocked"?"NyaNinja inspekterar fliken innan nästa steg.":state==="released"?"NyaNinja fortsätter i samma webbläsarsession.":"";
   card._actions.replaceChildren();

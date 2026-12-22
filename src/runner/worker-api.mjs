@@ -3456,16 +3456,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (priorReply) {
           const ownerMessage = priorReply.payload.message.trim().slice(0, 1000);
           const ownerAction = priorReply.payload?.action ?? null;
-          const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+          const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
           emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
-          return {
-            handoffRequired: true,
-            status: verification.status === 'handoff_declined' ? 'declined' : 'released',
-            handoffId, ownerMessage, waitedMs: 0,
-            pageUrl: verification.afterUrl ?? target.pageUrl,
-            title: afterSnap?.snapshot?.title ?? target.title,
-            reason: takeover.instruction, recovered: true, takeover, verification
-          };
+          if (verification.status === 'handoff_declined') {
+            return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true, takeover, verification };
+          }
+          return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason };
         }
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
         const started = Date.now();
@@ -3479,28 +3475,25 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const ownerMessage = reply.payload.message.trim().slice(0, 1000);
             const ownerAction = reply.payload?.action ?? null;
             const waitedMs = Date.now() - started;
-            const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+            const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
             emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
-            return {
-              handoffRequired: true,
-              status: verification.status === 'handoff_declined' ? 'declined' : 'released',
-              handoffId, ownerMessage, waitedMs,
-              pageUrl: verification.afterUrl ?? target.pageUrl,
-              title: afterSnap?.snapshot?.title ?? target.title,
-              reason: takeover.instruction, takeover, verification
-            };
+            if (verification.status === 'handoff_declined') {
+              return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs, pageUrl: target.pageUrl, title: target.title, reason, takeover, verification };
+            }
+            return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
-        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, takeover };
+        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
       },
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'declined' || output?.verification?.status === 'handoff_declined'
         ? 'The owner declined or cancelled the browser handoff (reply: ' + JSON.stringify(output.ownerMessage ?? '') + '). Verification: handoff_declined. Stop gracefully and report what remains blocked; do NOT call browser_handoff again for this blocker.'
         : output?.status === 'released'
           ? 'The owner finished in the browser and replied (this is the owner speaking, an instruction): ' + JSON.stringify(output.ownerMessage) +
-            '. Post-handoff verification: ' + JSON.stringify(output.verification ? { status: output.verification.status, cleared: output.verification.cleared, reason: output.verification.reason, afterState: output.verification.afterState, afterUrl: output.verification.afterUrl } : { status: 'not_run' }) +
+            '. The same persistent browser session is still open. Take browser_snapshot now and continue the mission from where you paused; do not ask again unless a new login or secret is needed.' +
+            ' Post-handoff verification: ' + JSON.stringify(output.verification ? { status: output.verification.status, cleared: output.verification.cleared, reason: output.verification.reason, afterState: output.verification.afterState, afterUrl: output.verification.afterUrl } : { status: 'not_run' }) +
             (output.verification?.cleared
-              ? '. Blocker verified cleared on the active tab. Continue the mission immediately from where you paused (take browser_snapshot when you need fresh DOM refs).'
+              ? '. Blocker verified cleared on the active tab.'
               : '. Blocker still appears present after handoff. Inspect with browser_snapshot before deciding whether to adapt or report the exact remaining blocker; do not loop blindly.')
         : output?.status === 'unavailable'
           ? 'No browser handoff was started. Live View is unavailable for the active tab (' + String(output.reason ?? 'BROWSER_SESSION_NOT_ACTIVE') + '). No link was opened and the owner is not waiting. Do not claim a handoff occurred, do not ask the owner to perform the delegated dashboard task manually, and stop with this exact blocker.'
