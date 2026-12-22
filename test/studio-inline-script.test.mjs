@@ -308,6 +308,8 @@ test('explicit new game and project prompts switch to a clean project before the
   assert.match(source, /function startScreenActive\(\)\{return !\$\("#chatLog"\)\?\.classList\.contains\("active"\);\}/);
   assert.match(source, /const title=startScreenActive\(\)\?"":stored;/);
   assert.match(source, /switchProject\(id,\{newChat:true,draft:prompt\}\)/);
+  assert.match(source, /function missionBoundToOtherProject\(missionId\)/);
+  assert.match(source, /A leftover Mission id from another/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.project\.v1"\)!==id/);
   assert.match(source, /pending\.projectId!==projectId/);
   assert.match(source, /if\(!image&&previewSessionActive\(\)&&\(continuesCurrentProject\(message\)\|\|refersToCurrentGame\(message\)\)\)image=await captureOpenPreviewShot\(\);/);
