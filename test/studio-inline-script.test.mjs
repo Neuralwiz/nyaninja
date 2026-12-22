@@ -291,6 +291,10 @@ test('explicit new game and project prompts switch to a clean project before the
   const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
   assert.equal(previewApi.submitNewProjectPrompt('Bygg en enkel startsida'), true);
   assert.deepEqual(previewCalls, []);
+  assert.equal(previewApi.submitNewProjectPrompt('Kontrollera min anslutna GitHub-identitet och hämta senaste commit på main i Neuralwiz/nyaninja.'), false);
+  assert.deepEqual(previewCalls, ['switch']);
+  assert.equal(previewApi.submitNewProjectPrompt('Lägg till github.com/example/repo som länk i spelet'), true);
+  assert.deepEqual(previewCalls, ['switch']);
   const freshStart = source.indexOf('function startsFreshGameFromStartScreen(');
   const freshEnd = source.indexOf('function leftoverNamedProjectOnStartScreen(', freshStart);
   assert.ok(freshStart >= 0 && freshEnd > freshStart);
