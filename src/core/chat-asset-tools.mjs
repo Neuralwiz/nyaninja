@@ -121,6 +121,51 @@ export function createChatAssetTools({
 
   return [
     {
+      name: 'chat_asset_engine_plan',
+      description: 'Resolve a proposed simulation scene against exact project GLB revisions and return a Godot construction plan. Does not execute or export Godot.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          instances: { type: 'array', minItems: 1, maxItems: 32, items: {
+            type: 'object', properties: {
+              assetId: { type: 'string', minLength: 1, maxLength: 64 },
+              position: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } }
+            }, required: ['assetId', 'position'], additionalProperties: false
+          }}
+        }, required: ['instances'], additionalProperties: false
+      },
+      execute: async ({ instances }) => {
+        if (!Array.isArray(instances) || !instances.length || instances.length > 32) fail('ENGINE_INSTANCES_INVALID');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const verified = new Map();
+        const nodes = [];
+        for (const instance of instances) {
+          if (!Array.isArray(instance.position) || instance.position.length !== 3 ||
+              !instance.position.every(n => Number.isFinite(n) && Math.abs(n) <= 100000)) fail('ENGINE_TRANSFORM_INVALID');
+          const asset = inventory.find(a => a.assetId === instance.assetId && a.contentType === 'model/gltf-binary');
+          if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+          if (!verified.has(asset.assetId)) {
+            const bytes = await read(asset);
+            const sha256 = createHash('sha256').update(bytes).digest('hex');
+            if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+            verified.set(asset.assetId, sha256);
+          }
+          nodes.push({ id: 'instance_' + nodes.length, assetId: asset.assetId, sha256: verified.get(asset.assetId),
+            path: asset.path, position: instance.position, engineClass: 'PackedScene' });
+        }
+        const plan = { schema: 'nyaninja-engine-plan/v1', projectId, engine: 'godot', nodes };
+        return { ...plan, planSha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
+          status: 'planned', engineReady: false, runtimeEvidence: 'not_run', visualEvidence: 'not_run',
+          next: 'Discover the Godot editor and matching export templates using existing terminal tools. Generate original project source, import pinned GLBs, execute tests and verify web export before claiming success.' };
+      }
+    },
+    {
       name: 'chat_asset_inspect',
       description: 'Read the exact stored GLB revision and verify its SHA-256, then inspect structural diagnostics, triangle count, rig and animation clips. Use before open-ended improvements. This is structural evidence, not visual quality evidence.',
       risk: 'read',
