@@ -3636,7 +3636,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createBeamSearchTool({ emit }));
     registry.register(createDiscoveryAtlasTool({ emit }));
     registry.register(createCuriosityTool({ emit }));
-    registry.register(createGenesisExperimentTool({ emit }));
+    registry.register(createGenesisExperimentTool({ emit, projectId: requestedProjectId }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
