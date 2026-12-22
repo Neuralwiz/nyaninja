@@ -37,6 +37,21 @@ test('workspace reads stay retained until the file hash, revision or mutation ch
   assert.equal(mutated.retained.length, 0);
   assert.equal(mutated.invalidated[0].staleReason, 'workspace_revision_changed');
   assert.ok(mutated.knowledgeGaps.includes('check_missing_after_write'));
+
+  const reread = composeObservationWorkingSet({
+    receipts: [first, {
+      id: 'r2', seq: 2, kind: 'tool', name: 'workspace_write_file', status: 'ok',
+      input: { path: 'src/route-segment.mjs' },
+      output: { path: 'src/route-segment.mjs', sha256: 'b'.repeat(64), workspaceRevision: 3 }
+    }, {
+      id: 'r3', seq: 3, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/route-segment.mjs' },
+      output: { path: 'src/route-segment.mjs', sha256: 'b'.repeat(64), version: 2, offset: 0, workspaceRevision: 3, content: 'export function normalizeRouteSegment' }
+    }],
+    workspaceRevision: 3
+  });
+  assert.equal(reread.retained.length, 1);
+  assert.equal(reread.retained[0].receiptId, 'r3');
 });
 
 test('identical repeated reads are radar events and later reads replace the retained receipt', () => {
