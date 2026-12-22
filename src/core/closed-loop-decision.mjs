@@ -223,7 +223,6 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
   else if (stalled >= 3) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
-  else if (open.length) nextAction = 'advance_plan';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
@@ -244,6 +243,7 @@ export function composeMissionIntelligence({
     nextAction = 'diagnose';
   }
   else if (verification.status === 'failed') nextAction = 'diagnose';
+  else if (open.length) nextAction = 'advance_plan';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
 
