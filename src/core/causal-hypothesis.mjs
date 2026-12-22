@@ -30,9 +30,9 @@ function checkFailed(entry) {
 
 function checkPassed(entry) {
   if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name) || entry.status !== 'ok') return false;
-  if (entry.output?.status === 'failed') return false;
-  if (Number.isSafeInteger(entry.output?.exitCode) && entry.output.exitCode !== 0) return false;
-  return true;
+  if (['failed', 'unknown', 'not_run', 'blocked', 'running', 'queued'].includes(entry.output?.status) || entry.output?.ok === false) return false;
+  if (Number.isSafeInteger(entry.output?.exitCode)) return entry.output.exitCode === 0;
+  return entry.output?.status === 'passed' || entry.output?.ok === true;
 }
 
 function locatorOf(entry) {
@@ -214,8 +214,8 @@ export function composeCausalHypothesisSet({
       upsert(hypotheses, {
         id: 'last_change_fixes_failure',
         claim: 'The last source change fixes the failing check.',
-        status: independentPassed(rows) ? 'confirmed' : 'supported',
-        nextProbe: independentPassed(rows) ? 'review' : 'verify',
+        status: independentPassed(rows.slice(rows.indexOf(lastWrite) + 1)) ? 'confirmed' : 'supported',
+        nextProbe: independentPassed(rows.slice(rows.indexOf(lastWrite) + 1)) ? 'review' : 'verify',
         revision: observations.identity.workspaceRevision,
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
