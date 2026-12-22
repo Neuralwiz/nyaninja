@@ -798,6 +798,29 @@ export function createChatAssetTools({
       }
     },
     {
+      name:'chat_asset_measure_revisions',
+      description:'Measure exact stored GLB revisions directly from bytes using the same deterministic structural evaluator. Compare resource complexity without operator-supplied scores. These measurements do not establish visual quality, runtime performance or physical validity.',
+      risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
+      inputSchema:{type:'object',properties:{candidates:{type:'array',minItems:2,maxItems:4,items:{type:'object',properties:{assetId:{type:'string',maxLength:64},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['assetId','sha256'],additionalProperties:false}}},required:['candidates'],additionalProperties:false},
+      execute:async({candidates})=>{
+        if(!Array.isArray(candidates)||candidates.length<2||candidates.length>4||new Set(candidates.map(c=>c.assetId)).size!==candidates.length)fail('MEASUREMENT_CANDIDATES_INVALID');
+        const read=readProjectAssetBytes(projectCoordinator,projectId,bucket);
+        if(!read)fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const {readGlb}=await import('../../demo/studio/asset3d/asset-gltf-core.js');
+        const measurements=[];
+        for(const c of candidates){
+          const asset=await projectCoordinator.getProjectAsset({projectId,assetId:c.assetId});
+          if(!asset||asset.contentType!=='model/gltf-binary'||asset.sha256!==c.sha256)fail('MEASUREMENT_REVISION_MISMATCH');
+          const bytes=await read(asset);
+          if(bytes.byteLength>8*1024*1024||createHash('sha256').update(bytes).digest('hex')!==c.sha256)fail('MEASUREMENT_BYTES_INVALID');
+          const {doc}=readGlb(bytes);
+          measurements.push({assetId:c.assetId,sha256:c.sha256,metrics:{bytes:bytes.byteLength,meshes:doc.meshes?.length??0,nodes:doc.nodes?.length??0,materials:doc.materials?.length??0,textures:doc.textures?.length??0,animations:doc.animations?.length??0}});
+        }
+        const evidence={schema:'nyaninja/structural-measurements/v1',projectId,measurements};
+        return {status:'passed',...evidence,evidenceSha256:createHash('sha256').update(JSON.stringify(evidence)).digest('hex'),measurementVerification:'direct_byte_observation',visualQuality:'not_run',physicalValidity:'not_run',runtimePerformance:'not_run'};
+      }
+    },
+    {
       name: 'chat_asset_experiment_delta',
       description: 'Evaluate a falsifiable construction hypothesis using matched baseline and treatment measurements. Metrics are supplied by Operator, not independently verified. Missing or mismatched conditions must not be interpreted as improvement.',
       risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
