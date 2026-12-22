@@ -502,6 +502,13 @@ function startsIndependentWebMission(message){
 }
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
+ // An explicitly targeted repository task must not inherit an unrelated game preview.
+ const repositoryTarget=/\b(?:github\.com\/)?[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\b/i.test(String(message||""));
+ const repositoryWork=/\b(?:github|repository|repo|pull requests?|commits?|main|ci)\b/i.test(String(message||""));
+ if(!pendingHandoff&&previewSessionActive()&&repositoryTarget&&repositoryWork&&!refersToCurrentGame(message)&&!promptNamesCurrentProject(message)){
+  if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
+  startNewProject({prompt:message});return false;
+ }
  // A new creative game request must fork even when Askvakt (or any prior game) is open
  // with chat, mission or preview active — unless the owner continues/repairs/names it.
  if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message))){
