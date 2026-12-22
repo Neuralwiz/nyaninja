@@ -502,6 +502,20 @@ test('transient model failure is recovered automatically without replaying tools
  assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
 });
 
+test('provider cooldown beyond inline retry ceiling never triggers an early request', async () => {
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;const error=new Error('XAI_RATE_LIMITED');error.retryable=true;error.retryAfterMs=60000;throw error;}};
+ const result=await runAgent({
+  runId:'run-provider-long-cooldown',goal:'Respect provider cooldown',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(calls,1);
+ assert.equal(events.some(event=>event.type==='agent.model_retry'),false);
+});
+
 test('ambiguous paid provider failures are not automatically retried', async () => {
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;const error=new Error('XAI_NETWORK_ERROR');error.retryable=false;throw error;}};
