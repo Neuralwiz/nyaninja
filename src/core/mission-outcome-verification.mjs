@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
@@ -49,11 +50,12 @@ export function latestIndependentVerification(entries) {
 
 function toolEvidence(entries) {
   const tools = (Array.isArray(entries) ? entries : []).filter(entry => entry?.kind === 'tool');
+  const categories = tools.map(classifyToolOutcome);
   return {
     toolReceiptCount: tools.length,
-    successfulTools: tools.filter(entry => entry.status === 'ok').length,
-    unknownTools: tools.filter(entry => entry.status === 'unknown').length,
-    failedTools: tools.filter(entry => entry.status === 'failed' || entry.status === 'blocked').length
+    successfulTools: categories.filter(category => category === 'success').length,
+    unknownTools: categories.filter(category => category === 'unknown').length,
+    failedTools: categories.filter(category => category === 'failure').length
   };
 }
 

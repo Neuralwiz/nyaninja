@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from '../core/tool-outcome-classification.mjs';
 import { createHash } from 'node:crypto';
 import { latestIndependentVerification } from '../core/mission-outcome-verification.mjs';
 import { canonicalJson } from '../core/journal.mjs';
@@ -23,14 +24,7 @@ function classifyEntry(entry) {
       ['mission.task_completed', 'mission.task_reverified'].includes(entry.name))) {
     return classify(latestIndependentVerification([entry]).status);
   }
-  const transport = classify(entry.status);
-  // A successful tool invocation does not override an explicit unsuccessful outcome.
-  if (entry.kind === 'tool' && transport === 'success' && isRecord(entry.output)) {
-    const outcome = classify(entry.output.status);
-    if (outcome === 'failure' || outcome === 'unknown') return outcome;
-    if (entry.output.continueMission === true && outcome !== 'success') return 'unknown';
-  }
-  return transport;
+  return entry.kind === 'tool' ? classifyToolOutcome(entry) : classify(entry.status);
 }
 
 function experienceWindow(entries, limit) {
@@ -46,7 +40,7 @@ function experienceWindow(entries, limit) {
   const attribution = [...entries].reverse().find(row =>
     row?.kind === 'cognition' && row.name === 'cognition.skill_attribution') ?? null;
   const sourceDigest = digest({
-    classificationVersion: 2,
+    classificationVersion: 3,
     sourceRefs,
     friction: friction.map(row => row.hash),
     attribution: attribution?.hash ?? null
