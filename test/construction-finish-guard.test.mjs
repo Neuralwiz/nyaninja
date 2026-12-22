@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { constructionFinishGuard } from '../src/core/construction-finish-guard.mjs';
+import { constructionFinishGuard, constructionState } from '../src/core/construction-finish-guard.mjs';
 const options = {goal:'Skapa en interaktiv 3D-modell med gånganimation',available:true};
 test('model delivery requires a stored candidate, not a promise or failed tool',()=>{
   assert.equal(constructionFinishGuard([],options).reason,'MODEL_DELIVERY_INCOMPLETE');
@@ -10,4 +10,16 @@ test('model delivery requires a stored candidate, not a promise or failed tool',
   assert.equal(constructionFinishGuard([{...row,output:{status:'candidate_stored',chatAsset:{assetId:'candidate-1',sha256:'a'.repeat(64)}}}],options),null);
   assert.equal(constructionFinishGuard([],{goal:'Simulera ett fysikexperiment',available:true}),null);
   assert.equal(constructionFinishGuard([],{goal:'Hur skapar man en modell?',available:true}),null);
+});
+
+test('inspection evidence is revision-bound and cannot prove visual or physical quality',()=>{
+  const opts={...options,goal:options.goal+' och inspektera resultatet'};
+  const candidate=(id,hash)=>({kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:hash}}});
+  const a=candidate('a','a'.repeat(64)), b=candidate('b','b'.repeat(64));
+  const inspection={kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:'a',sha256:'a'.repeat(64)}};
+  assert.equal(constructionFinishGuard([a],opts).reason,'MODEL_INSPECTION_INCOMPLETE');
+  assert.equal(constructionFinishGuard([a,inspection],opts),null);
+  assert.equal(constructionFinishGuard([a,inspection,b],opts).reason,'MODEL_INSPECTION_INCOMPLETE');
+  assert.equal(constructionState([a,inspection,b]).inspection,null);
+  assert.equal(constructionState([a,inspection]).physicalValidity,'not_verified');
 });
