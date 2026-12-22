@@ -46,10 +46,14 @@ test('HTTP edge forwards non-secret Mission binding configuration', () => {
   const exposed = publicRepairControlEnvironment({
     MISSION_CAPABILITY_PROFILES_JSON: '[{"id":"workspace.read"}]',
     MISSION_TOOL_BINDINGS_JSON: '[{"toolName":"workspace_read_file"}]',
-    MISSION_TASK_VERIFIER_BINDINGS_JSON: '[{"toolName":"mission_verify_workspace_read"}]'
+    MISSION_TASK_VERIFIER_BINDINGS_JSON: '[{"toolName":"mission_verify_workspace_read"}]',
+    MISSION_RUNNER_CAPABILITY_BINDINGS_JSON: '[{"capabilityId":"repo.edit"}]',
+    MISSION_BOT_PROFILES_JSON: '[{"id":"researcher"}]'
   });
   assert.equal(exposed.MISSION_TOOL_BINDINGS_JSON, '[{"toolName":"workspace_read_file"}]');
   assert.equal(exposed.MISSION_TASK_VERIFIER_BINDINGS_JSON, '[{"toolName":"mission_verify_workspace_read"}]');
+  assert.equal(exposed.MISSION_RUNNER_CAPABILITY_BINDINGS_JSON, '[{"capabilityId":"repo.edit"}]');
+  assert.equal(exposed.MISSION_BOT_PROFILES_JSON, '[{"id":"researcher"}]');
 });
 
 test('independent workspace verifiers re-read the artifact and reject a substituted digest', async () => {
