@@ -16,7 +16,7 @@ export function chatAssetFocusFromInventory(assets, message = '') {
     .filter(asset => asset && asset.contentType === 'model/gltf-binary')
     .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
   const named = typeof message === 'string' ? rows.find(asset => typeof asset.assetId === 'string' && message.includes(asset.assetId)) : null;
-  return named || rows.find(asset => String(asset.role || '').startsWith(ROLE_PREFIX)) || null;
+  return named || rows.find(asset => String(asset.role || '').startsWith(ROLE_PREFIX) || String(asset.assetId || '').startsWith('candidate-')) || null;
 }
 
 const PALETTE_KEYS = ['armor', 'cloth', 'skin', 'trim', 'glow'];
