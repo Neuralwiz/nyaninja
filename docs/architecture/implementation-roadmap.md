@@ -36,7 +36,9 @@ The differentiator is not the number of agents or models. It is the system's abi
 
 ---
 
-## 1. Repository reality: what exists at the inspected snapshot
+## 1. Historical repository reality (2026-12-03; not current)
+
+**Do not use the following inventory to determine missing capabilities today.** The current runtime factory hydrates a remote Durable Object journal and conditionally composes durable stores; the Worker contains model and browser integration paths. These source facts supersede the corresponding historical absence claims, but do not establish live deployment. Start with [Mission Core integration map](mission-core-integration-map.md), [Closed-loop intelligence map](closed-loop-intelligence-map.md), and the [active engineering focus](../strategy/engineering-core-focus-2026-12-21.md). Preserve this section only as decision history.
 
 The plan starts from the actual source tree, not from the intended architecture.
 
@@ -57,13 +59,13 @@ The plan starts from the actual source tree, not from the intended architecture.
 | Product model | `schemas/product-twin.schema.json` | Schema exists; full ProductTwin lifecycle, compiler and source/runtime reconciliation are not yet implemented |
 | Tool registry | `src/core/tool-registry.mjs` | Input schema is exposed but validation must be enforced at the trusted executor boundary |
 
-### Important status clarification
+### Historical status clarification at the original snapshot
 
 The SQLite-backed Durable Object store adapter and Cloudflare Worker/DO control-plane source already exist. The missing pieces are **deployment and live verification**, and **wiring durable storage into the Operator journal and mission lifecycle**. Do not describe this as “no durable adapter exists”; do not describe it as “durable Operator is complete” either.
 
 Likewise, a local Ollama proof and a Playwright fixture are real executable slices, but neither establishes a production model service or a general browser/reality pipeline.
 
-### Snapshot validation commands
+### Historical snapshot validation commands (check current package scripts before running)
 
 Run these against the exact commit before implementation and preserve the outputs:
 
