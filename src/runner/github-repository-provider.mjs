@@ -67,8 +67,9 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     });
     if (allowNotFound && response.status === 404) return null;
     if (response.status === 401) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_TOKEN_REAUTH_REQUIRED');
+    if (response.status === 429) fail('GITHUB_RATE_LIMITED');
     if (response.status === 403) {
-      if (response.headers.get('x-ratelimit-remaining') === '0') fail('GITHUB_RATE_LIMITED');
+      if (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.get('retry-after') != null) fail('GITHUB_RATE_LIMITED');
       fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_PERMISSION_DENIED');
     }
     if (response.status === 404) fail(publicAccess === true ? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' : 'GITHUB_RESOURCE_NOT_FOUND');
