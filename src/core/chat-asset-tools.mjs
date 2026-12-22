@@ -798,6 +798,38 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_experiment_delta',
+      description: 'Evaluate a falsifiable construction hypothesis using matched baseline and treatment measurements. Metrics are supplied by Operator, not independently verified. Missing or mismatched conditions must not be interpreted as improvement.',
+      risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
+      inputSchema:{type:'object',properties:{
+        baselineId:{type:'string',maxLength:64},candidateId:{type:'string',maxLength:64},
+        baselineSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},candidateSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
+        hypothesis:{type:'string',minLength:1,maxLength:1000},
+        observations:{type:'array',minItems:1,maxItems:16,items:{type:'object',properties:{
+          metric:{type:'string',maxLength:64},unit:{type:'string',maxLength:64},conditionDigest:{type:'string',pattern:'^[a-f0-9]{64}$'},
+          baseline:{type:'number'},candidate:{type:'number'},minimumDelta:{type:'number',minimum:0},direction:{type:'string',enum:['min','max']}
+        },required:['metric','unit','conditionDigest','baseline','candidate','minimumDelta','direction'],additionalProperties:false}}
+      },required:['baselineId','candidateId','baselineSha256','candidateSha256','hypothesis','observations'],additionalProperties:false},
+      execute:async input=>{
+        if(input.baselineId===input.candidateId||input.baselineSha256===input.candidateSha256)fail('EXPERIMENT_REQUIRES_DISTINCT_REVISIONS');
+        for(const [assetId,sha256] of [[input.baselineId,input.baselineSha256],[input.candidateId,input.candidateSha256]]){
+          const asset=await projectCoordinator.getProjectAsset({projectId,assetId});
+          if(!asset||asset.contentType!=='model/gltf-binary'||asset.sha256!==sha256)fail('EXPERIMENT_REVISION_MISMATCH');
+        }
+        if(!Array.isArray(input.observations)||!input.observations.length||input.observations.length>16)fail('EXPERIMENT_OBSERVATION_LIMIT');
+        const seen=new Set();
+        const results=input.observations.map(o=>{
+          const key=JSON.stringify([o.metric,o.unit,o.conditionDigest]);
+          if(seen.has(key)||!o.metric||!o.unit||!/^[a-f0-9]{64}$/.test(o.conditionDigest)||!['min','max'].includes(o.direction)||![o.baseline,o.candidate,o.minimumDelta].every(Number.isFinite)||o.minimumDelta<0)fail('EXPERIMENT_OBSERVATION_INVALID');
+          seen.add(key);
+          const delta=(o.candidate-o.baseline)*(o.direction==='max'?1:-1);
+          if(!Number.isFinite(delta))fail('EXPERIMENT_DELTA_INVALID');
+          return {...o,delta,thresholdMet:delta>=o.minimumDelta};
+        });
+        return {status:'passed',hypothesis:input.hypothesis,baselineSha256:input.baselineSha256,candidateSha256:input.candidateSha256,results,declaredThresholdsMet:results.every(o=>o.thresholdMet),assessment:'operator_declared',conditionVerification:'not_run',measurementVerification:'not_run',causalConclusion:'not_established',next:'independently_reproduce_measurements'};
+      }
+    },
+    {
       name: 'chat_asset_design_frontier',
       description: 'Compare distinct stored construction candidates across owner-derived measurable dimensions. Returns a Pareto frontier, not an artistic verdict. Metrics are operator-declared; verified storage is not verified measurement. Preserve alternatives instead of collapsing quality into one score.',
       risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
