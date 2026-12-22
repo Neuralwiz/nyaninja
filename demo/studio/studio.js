@@ -1651,9 +1651,12 @@ function renderAgentScreenshot(assistant,payload){
   ?"Webbläsaren kunde inte nå sidan"
   :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsaren";
  const src="data:"+mediaType+";base64,"+data;
- if(assistant._lastAgentScreenshot===src)return;
- assistant._lastAgentScreenshot=src;
- updateWebView(assistant,{src,caption,pageUrl:typeof payload.pageUrl==="string"?payload.pageUrl:""});
+ const pageUrl=typeof payload.pageUrl==="string"?payload.pageUrl:"";
+ const previous=assistant._lastVisualObservation;
+ // Identical pixels on a different page are not the same observation.
+ if(previous?.src===src&&previous.pageUrl===pageUrl&&previous.caption===caption)return;
+ assistant._lastVisualObservation={src,pageUrl,caption};
+ updateWebView(assistant,{src,caption,pageUrl});
  const turn=assistant?._turn;
  // The picture belongs to the browser step that took it, as a small thumbnail on that row,
  // and to the one web view in the conversation, which updates in place.
