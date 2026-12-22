@@ -5417,6 +5417,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })).digest('hex');
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
+    priorVerifiedLessons: (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
+      record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
+      record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
+    ).slice(0, 3),
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,

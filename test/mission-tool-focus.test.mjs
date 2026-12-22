@@ -134,3 +134,46 @@ test('repair budget pressure keeps the workspace, browser and build chain', () =
   }
   assert.equal(focused.includes('game_asset_generate'), false);
 });
+
+test('knowledge gaps and repeated reads reorder the catalog without granting tools', () => {
+  const tools = [
+    { name: 'game_asset_generate', capabilities: ['asset.generate'], description: 'Generate an image.' },
+    { name: 'workspace_read_file', capabilities: ['workspace.read'], description: 'Read a project file.' },
+    { name: 'project_build', capabilities: ['workspace.read'], description: 'Build the project.' },
+    { name: 'github_inspect_public_source', capabilities: ['github.repositories.read'], description: 'Read confirmed-public GitHub source.' },
+    { name: 'product_source_checkout', capabilities: ['github.repositories.read'], description: 'Checkout a large repository.' },
+    { name: 'update_plan', capabilities: ['mission.plan.commit'], description: 'Update the mission plan.' }
+  ];
+  const afterWrite = focusMissionTools(tools, {
+    goal: 'Repair the failing route',
+    mission: { plan: [] },
+    receipts: [{
+      id: 'w1', seq: 1, kind: 'tool', name: 'workspace_write_file', status: 'ok',
+      input: { path: 'src/a.mjs' }, output: { path: 'src/a.mjs' }
+    }]
+  }).map(tool => tool.name);
+  assert.equal(afterWrite[0], 'project_build');
+  assert.equal(afterWrite.includes('game_asset_generate'), true);
+
+  const sha = 'a'.repeat(64);
+  const repeated = [
+    {
+      id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/a.mjs' },
+      output: { path: 'src/a.mjs', sha256: sha, content: 'same', workspaceRevision: 1 }
+    },
+    {
+      id: 'r2', seq: 2, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/a.mjs' },
+      output: { path: 'src/a.mjs', sha256: sha, content: 'same', workspaceRevision: 1 }
+    }
+  ];
+  const reused = focusMissionTools(tools, {
+    goal: 'Repair the failing route',
+    mission: { plan: [] },
+    receipts: repeated,
+    workspaceRevision: 1
+  }).map(tool => tool.name);
+  assert.notEqual(reused[0], 'workspace_read_file');
+  assert.equal(reused.includes('workspace_read_file'), true);
+});

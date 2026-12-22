@@ -181,7 +181,8 @@ export function composeMissionIntelligence({
   remainingUsd = null,
   capability = null,
   repository = null,
-  sourceCommitSha = null
+  sourceCommitSha = null,
+  priorVerifiedLessons = []
 } = {}) {
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
@@ -201,6 +202,15 @@ export function composeMissionIntelligence({
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
       'github_inspect_public_source', 'github_inspect_source'].includes(lastTool.name) &&
     observations.retained.some(item => item.receiptId && item.receiptId === lastTool.id));
+  const priorLessons = (Array.isArray(priorVerifiedLessons) ? priorVerifiedLessons : [])
+    .filter(lesson => lesson && (lesson.schema === 'nyaninja/verified-experience-memory/v1' ||
+      lesson.metadata?.schema === 'nyaninja/verified-experience-memory/v1') &&
+      (lesson.verificationStatus === 'passed' || lesson.metadata?.verificationStatus === 'passed'))
+    .slice(0, 3)
+    .map(lesson => ({
+      conclusion: text(lesson.conclusion ?? lesson.metadata?.conclusion ?? lesson.text, 160),
+      resultDigest: text(lesson.resultDigest ?? lesson.metadata?.resultDigest, 64)
+    }));
 
   let nextAction = 'observe';
   if (unknownWrite) nextAction = 'reconcile';
@@ -239,7 +249,8 @@ export function composeMissionIntelligence({
       retainedObservationCount: observations.radar.retainedCount,
       invalidatedObservationCount: observations.radar.invalidatedCount,
       repeatedIdenticalReads: observations.radar.repeatedIdenticalReads,
-      knowledgeGaps: observations.knowledgeGaps
+      knowledgeGaps: observations.knowledgeGaps,
+      priorVerifiedLessonCount: priorLessons.length
     },
     observations,
     understand: {
@@ -260,7 +271,10 @@ export function composeMissionIntelligence({
     },
     verify: verification,
     learn: {
-      status: verification.status === 'passed' ? 'eligible_after_verification' : 'not_eligible'
+      status: verification.status === 'passed' ? 'eligible_after_verification'
+        : priorLessons.length ? 'prior_verified_lesson_available' : 'not_eligible',
+      priorVerifiedLessonCount: priorLessons.length,
+      priorVerifiedLessons: priorLessons
     },
     continue: continuation && typeof continuation.status === 'string'
       ? { status: text(continuation.status, 40), reason: text(continuation.reason, 80) }
@@ -306,6 +320,9 @@ export function formatMissionIntelligence(snapshot) {
       : null,
     formatObservationWorkingSet(snapshot.observations),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
+    snapshot.learn.priorVerifiedLessonCount
+      ? 'Prior verified lessons: ' + snapshot.learn.priorVerifiedLessons.map(lesson => lesson.conclusion || lesson.resultDigest || 'verified lesson').join(' | ') + '. Treat them as historical evidence and re-check the current revision.'
+      : null,
     ...(Number.isFinite(snapshot.observe.remainingUsd)
       ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']
       : []),

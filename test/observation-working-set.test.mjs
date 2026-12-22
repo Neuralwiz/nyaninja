@@ -121,3 +121,25 @@ test('mission intelligence carries the working set without granting authority', 
   assert.match(brief, /OBSERVATION WORKING SET/);
   assert.match(brief, /src\/route-segment.mjs/);
 });
+
+test('prior verified lessons stay historical evidence and do not claim current success', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [],
+    priorVerifiedLessons: [{
+      kind: 'lesson',
+      text: 'Verifierat uppdrag: oberoende kontroll godkänd.',
+      metadata: {
+        schema: 'nyaninja/verified-experience-memory/v1',
+        verificationStatus: 'passed',
+        independentVerifier: true,
+        conclusion: 'Verifierat uppdrag: oberoende kontroll godkänd.',
+        resultDigest: 'b'.repeat(64)
+      }
+    }]
+  });
+  assert.equal(snapshot.learn.status, 'prior_verified_lesson_available');
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+  assert.match(formatMissionIntelligence(snapshot), /Prior verified lessons/);
+  assert.match(formatMissionIntelligence(snapshot), /historical evidence/);
+});

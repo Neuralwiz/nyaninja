@@ -1,3 +1,5 @@
+import { composeMissionIntelligence } from './closed-loop-decision.mjs';
+
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
   'into', 'about', 'after', 'before', 'have', 'has', 'had', 'was', 'were', 'are', 'been',
@@ -36,10 +38,46 @@ const EDIT_KEEP = new Set([
   'workspace_read_file', 'workspace_search', 'workspace_list_files', 'project_build',
   'game_inspect_project', 'game_register_requirements', 'update_plan', 'terminal_exec'
 ]);
+const ACTION_BOOST = Object.freeze({
+  diagnose: new Set([
+    'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
+    'workspace_search', 'workspace_read_file', 'workspace_list_files', 'product_source_checkout'
+  ]),
+  verify: new Set(['project_build', 'terminal_exec', 'github_writeback_verify', 'mission_requirement_status']),
+  observe: new Set([
+    'workspace_read_file', 'workspace_search', 'workspace_list_files',
+    'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout'
+  ]),
+  reuse_observations: new Set(['update_plan', 'workspace_search', 'github_inspect_public_source']),
+  change_strategy: new Set(['workspace_search', 'github_inspect_public_source', 'update_plan', 'product_source_checkout']),
+  advance_plan: new Set(['update_plan'])
+});
+const GAP_BOOST = Object.freeze({
+  source_not_read: ACTION_BOOST.diagnose,
+  source_contradicted: ACTION_BOOST.diagnose,
+  check_failed: new Set(['workspace_search', 'workspace_read_file', 'terminal_exec', 'project_build']),
+  check_missing_after_write: ACTION_BOOST.verify,
+  stale_observations_need_reread: ACTION_BOOST.observe,
+  checkout_missing_for_large_repository: new Set(['product_source_checkout', 'github_diagnose_source'])
+});
+
+function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons) {
+  return composeMissionIntelligence({
+    receipts,
+    openPlanSteps: Array.isArray(mission?.plan) ? mission.plan.filter(step => step?.status === 'pending' || step?.status === 'in_progress') : [],
+    workspaceRevision,
+    repository,
+    sourceCommitSha,
+    priorVerifiedLessons
+  });
+}
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
-export function focusMissionTools(tools, { goal, mission, receipts = [], budgetPressure = false } = {}) {
+export function focusMissionTools(tools, {
+  goal, mission, receipts = [], budgetPressure = false,
+  workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = []
+} = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
   const focus = terms([active?.title, mission?.nextStep].join(' '));
@@ -48,7 +86,21 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
   const wantsCodebase = [...intent].some(word => CODEBASE_TERMS.has(word));
   const recent = receipts.slice(-24);
   const last = recent.findLast(row => row.kind === 'tool' || row.name === 'adaptive.strategy_decision');
+  const lastTool = [...recent].reverse().find(row => row.kind === 'tool') ?? null;
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
+  const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons);
+  const nextAction = intelligence.execute.nextAction;
+  const evidenceBound = receipts.some(row => row?.kind === 'tool') ||
+    intelligence.plan.openCount > 0 ||
+    intelligence.observations.knowledgeGaps.length > 0;
+  const actionable = nextAction === 'diagnose' || nextAction === 'reuse_observations' ||
+    nextAction === 'change_strategy' || nextAction === 'reconcile' ||
+    intelligence.observations.knowledgeGaps.length > 0;
+  const boosted = new Set(evidenceBound && actionable ? (ACTION_BOOST[nextAction] ?? []) : []);
+  for (const gap of intelligence.observations.knowledgeGaps) {
+    for (const name of GAP_BOOST[gap] ?? []) boosted.add(name);
+  }
+  const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
   for (const row of recent) {
     if (row.kind !== 'tool') continue;
@@ -70,8 +122,17 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
       (focus.has(word) ? 3 : 1) * (names.has(word) ? 2 : 1) * Math.log(tools.length / counts.get(word)), 0)
       + (wantsCurrentFacts && isWebSearchTool(tool) ? 6 : 0)
       + (wantsCodebase && isPublicSourceTool(tool) ? 6 : 0);
+    const repeatedRead = intelligence.observations.radar.repeatedIdenticalReads > 0 &&
+      lastTool?.name === tool.name &&
+      ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
+        'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
+    const stalledRepeat = (nextAction === 'change_strategy' || nextAction === 'reuse_observations') &&
+      lastTool?.name === tool.name;
     item.score = relevance / (1 + relevance) - Math.min(1, (failures.get(tool.name) ?? 0) * 0.6)
-      + (tool.name === alternative ? 2 : 0);
+      + (tool.name === alternative ? 2 : 0)
+      + (boosted.has(tool.name) ? 3 : 0)
+      + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
+      - (repeatedRead || stalledRepeat ? 2.5 : 0);
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);
@@ -86,6 +147,7 @@ export function focusMissionTools(tools, { goal, mission, receipts = [], budgetP
     ['workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
     (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
+    boosted.has(item.tool.name) ||
     (repair ? REPAIR_KEEP.has(item.tool.name) : index < 8)
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
