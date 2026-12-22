@@ -2,6 +2,7 @@
  * One renderer for Asset Studio and the chat Creative Studio. Nothing here invents geometry,
  * materials or clips: everything shown is read from the loaded GLB.
  */
+import {createMotionClock} from './motion-clock.mjs';
 import {prepareSkinnedModel,skinFrame} from './asset-skin-core.js';
 
 const VS='attribute vec3 p;attribute vec3 n;attribute vec3 c;uniform mat4 mvp;uniform vec3 off;varying vec3 vn;varying vec3 vp;varying vec3 vc;void main(){vn=n;vc=c;vp=p+off;gl_Position=mvp*vec4(p+off,1.0);}';
@@ -112,6 +113,9 @@ export function frameModel(model){
  * background, material highlight and clip playback. Returns a controller; owns its RAF loop. */
 export function createViewport(canvas,{onFrame=null}={}){
  let stage=null;try{stage=createStage(canvas);}catch{stage=null;}
+ const clock=createMotionClock({hz:120,maxCatchUp:32});
+ let origin=0,droppedTicks=0;
+ const resetTime=(t=0)=>{origin=t;clock.seek(0);};
  const s={model:null,frame:null,clip:null,t:0,playing:true,speed:1,loop:true,yaw:.6,pitch:.18,dist:3.6,target:[0,.95,0],home:null,
   wireframe:false,skeleton:false,background:'studio',highlight:null,raf:0,last:0,pointers:new Map(),gesture:null,dirty:true,lastPose:null,tapAt:0};
  const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
@@ -122,7 +126,7 @@ export function createViewport(canvas,{onFrame=null}={}){
  function load(bytes){
   const model=prepareSkinnedModel(bytes);
   s.model=model;s.frame=frameModel(model);s.home={dist:s.frame.dist,focus:s.frame.focus};
-  s.clip=model.clips.find(c=>/^idle$/i.test(c.name))||model.clips[0]||null;s.t=0;s.highlight=null;s.lastPose=null;reset('hero');start();
+  s.clip=model.clips.find(c=>/^idle$/i.test(c.name))||model.clips[0]||null;s.t=0;resetTime();droppedTicks=0;s.highlight=null;s.lastPose=null;reset('hero');start();
   return {clips:model.clips.map(c=>({name:c.name,duration:c.duration,index:c.index})),triangles:model.triangles,joints:model.joints.length,
    materials:[...new Map(model.prims.map(p=>[p.material.name,p.material])).values()].map(m=>({name:m.name,color:m.color,metallic:m.metallic,roughness:m.roughness,emissive:m.emissive})),
    height:s.frame.height,width:s.frame.width};
@@ -132,7 +136,7 @@ export function createViewport(canvas,{onFrame=null}={}){
   const dt=Math.min(.1,(now-(s.last||now))/1000);s.last=now;
   if(!s.model||!stage)return;
   const c=s.clip;
-  if(c&&s.playing){s.t+=dt*s.speed;if(s.t>c.duration){if(s.loop)s.t%=Math.max(c.duration,1e-3);else{s.t=c.duration;s.playing=false;}}}
+  if(c&&s.playing){clock.play();const step=clock.advance(dt*s.speed,()=>{});droppedTicks+=step.droppedTicks;const t=origin+(step.tick+step.alpha)/step.hz;if(t>=c.duration){if(s.loop)s.t=t%Math.max(c.duration,1e-3);else{s.t=c.duration;s.playing=false;clock.pause();}}else s.t=t;}
   const key=(c?c.index:-1)+':'+(c?Math.min(s.t,c.duration).toFixed(4):'0');
   let bones=null;
   if(key!==s.lastPose){const f=skinFrame(s.model,c?c.index:null,c?Math.min(s.t,c.duration):0);s.bonesCache=f.bones;s.lastPose=key;s.dirty=true;}
@@ -183,10 +187,10 @@ export function createViewport(canvas,{onFrame=null}={}){
  const api={
   available:!!stage,load,reset,
   view(name){reset(name);},
-  setClip(name){if(!s.model)return;const c=s.model.clips.find(x=>x.name===name);if(c){s.clip=c;s.t=0;s.playing=true;s.dirty=true;}},
-  play(){if(s.clip&&s.t>=s.clip.duration)s.t=0;s.playing=true;},pause(){s.playing=false;},toggle(){s.playing?api.pause():api.play();},
-  seek(fraction){if(!s.clip)return;s.playing=false;s.t=clamp(fraction,0,1)*s.clip.duration;s.dirty=true;},
-  setSpeed(v){s.speed=Number(v)||1;},setLoop(v){s.loop=!!v;},
+  setClip(name){if(!s.model)return;const c=s.model.clips.find(x=>x.name===name);if(c){s.clip=c;s.t=0;resetTime();droppedTicks=0;s.playing=true;s.dirty=true;}},
+  play(){if(s.clip&&s.t>=s.clip.duration){s.t=0;resetTime();}s.playing=true;s.last=0;clock.play();},pause(){s.playing=false;clock.pause();},toggle(){s.playing?api.pause():api.play();},
+  seek(fraction){if(!s.clip)return;s.playing=false;s.t=clamp(fraction,0,1)*s.clip.duration;resetTime(s.t);clock.pause();s.dirty=true;},
+  setSpeed(v){const n=Number(v);if(Number.isFinite(n)&&n>0)s.speed=clamp(n,.1,2);},setLoop(v){s.loop=!!v;},
   setWireframe(v){s.wireframe=!!v;s.dirty=true;},setSkeleton(v){s.skeleton=!!v;s.dirty=true;},
   setBackground(v){if(BACKGROUNDS[v]){s.background=v;s.dirty=true;}},setHighlight(v){s.highlight=v||null;s.dirty=true;},
   zoom,pan,
@@ -198,7 +202,7 @@ export function createViewport(canvas,{onFrame=null}={}){
    out.getContext('2d').drawImage(canvas,(w-side)/2,(h-side)/2,side,side,0,0,size,size);
    const webp=out.toDataURL('image/webp',.82);return webp.startsWith('data:image/webp')?webp:out.toDataURL('image/png');
   },
-  snapshot(){const c=s.clip;return {loaded:!!s.model,clip:c?.name||null,t:Math.round(s.t*1000)/1000,duration:c?.duration||0,playing:s.playing,
+  snapshot(){const c=s.clip;return {loaded:!!s.model,clip:c?.name||null,t:Math.round(s.t*1000)/1000,duration:c?.duration||0,playing:s.playing,clock:clock.snapshot(),droppedTicks,
    yaw:Math.round(s.yaw*100)/100,pitch:Math.round(s.pitch*100)/100,dist:Math.round(s.dist*100)/100,target:s.target.map(v=>Math.round(v*100)/100),
    wireframe:s.wireframe,skeleton:s.skeleton,background:s.background,highlight:s.highlight,triangles:s.model?.triangles||0};},
   dispose(){cancelAnimationFrame(s.raf);s.raf=0;stage?.dispose();}
