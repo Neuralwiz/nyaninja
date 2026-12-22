@@ -276,6 +276,17 @@ const WORKSPACE_MUTATION_TOOLS = new Set([
   'product_source_save_patch'
 ]);
 const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
+export function classifyEngineeringCheck(entry) {
+  if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name)) return null;
+  const output = entry.output;
+  if (['unknown','not_run','blocked','running','queued','cancelled','in_progress','awaiting_input','awaiting_approval'].includes(entry.status) ||
+      ['unknown','not_run','blocked','running','queued','cancelled','in_progress','awaiting_input','awaiting_approval'].includes(output?.status)) return 'not_run';
+  if (entry.status === 'failed' || output?.status === 'failed' || output?.ok === false ||
+      (Number.isSafeInteger(output?.exitCode) && output.exitCode !== 0)) return 'failed';
+  if (entry.status === 'ok' && (output?.exitCode === 0 || output?.status === 'passed' || output?.ok === true)) return 'passed';
+  return 'not_run';
+}
+
 const OPS_CLOUDFLARE_WRITE_ACTIONS = new Set(['create_service_token', 'attach_service_auth_policy']);
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{7,64}$/i;
@@ -583,15 +594,13 @@ export function composeObservationWorkingSet({
   if (source.contradicted) knowledgeGaps.push('source_contradicted');
   const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && WORKSPACE_MUTATION_TOOLS.has(entry.name) && entry.status === 'ok');
   if (lastWrite) {
-    const laterCheck = rows.some(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name) &&
+    const laterCheck = rows.some(entry => ['passed', 'failed'].includes(classifyEngineeringCheck(entry)) &&
       (typeof entry.seq === 'number' && typeof lastWrite.seq === 'number' ? entry.seq > lastWrite.seq : rows.indexOf(entry) > rows.indexOf(lastWrite)));
     if (!laterCheck) knowledgeGaps.push('check_missing_after_write');
   }
   const lastCheck = [...rows].reverse().find(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name));
-  if (lastCheck && (lastCheck.status !== 'ok' || lastCheck.output?.status === 'failed' ||
-      (Number.isSafeInteger(lastCheck.output?.exitCode) && lastCheck.output.exitCode !== 0))) {
-    knowledgeGaps.push('check_failed');
-  }
+  if (classifyEngineeringCheck(lastCheck) === 'failed') knowledgeGaps.push('check_failed');
+
   // Historical invalidations are audit evidence, not unresolved work if a fresh read supersedes them.
   const unresolvedInvalidations = invalidated.filter(old => !retained.some(fresh =>
     fresh.kind === old.kind && fresh.path === old.path &&
