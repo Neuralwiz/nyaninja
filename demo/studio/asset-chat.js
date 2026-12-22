@@ -86,6 +86,22 @@ export async function renderChatAsset(host, asset) {
     viewport.setClip(names.includes('Idle') ? 'Idle' : names[0]);
     viewers.get(host)?.dispose?.();
     viewers.set(host, viewport);
+    if (typeof IntersectionObserver === 'function') {
+      const visibility = new IntersectionObserver(entries => {
+        if (!card.isConnected) { visibility.disconnect(); viewport.dispose(); return; }
+        viewport.setVisible(entries.some(entry => entry.isIntersecting));
+      });
+      visibility.observe(canvas);
+      const cancel = card._cancelLoad;
+      card._cancelLoad = () => { visibility.disconnect(); cancel?.(); };
+      const removal = new MutationObserver(() => {
+        if (!card.isConnected) { removal.disconnect(); visibility.disconnect(); viewport.dispose(); }
+      });
+      removal.observe(document.body, { childList: true, subtree: true });
+      const cleanup = card._cancelLoad;
+      card._cancelLoad = () => { removal.disconnect(); cleanup?.(); };
+    }
+
     for (const name of [...new Set(names)].slice(0, 64)) {
       const button = document.createElement('button');
       button.type = 'button';
