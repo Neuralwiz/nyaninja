@@ -311,7 +311,7 @@ async function sendOwnerMessage(page, text) {
   state.continuationEnabled = true;
   state.delayContinuationRun = true;
   state.continuationRunStatus = 200;
-  const { page, context, errors } = await open('continuation');
+  const { page, context, errors } = await open('continuation', { mission: 'm-ashen' });
   await sendOwnerMessage(page, 'Fortsätt bygget');
   await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
   check('the delayed continuation POST starts', await waitFor(() => state.continuationPosts.some(item => item.path.endsWith('/run'))), JSON.stringify(state.continuationPosts));
@@ -354,7 +354,7 @@ async function sendOwnerMessage(page, text) {
   state.continuationEnabled = true;
   state.delayContinuationRun = true;
   state.continuationRunStatus = 500;
-  const { page, context, errors } = await open('continuation');
+  const { page, context, errors } = await open('continuation', { mission: 'm-ashen' });
   await sendOwnerMessage(page, 'Fortsätt bygget');
   await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
   check('the failing continuation POST starts', await waitFor(() => state.continuationPosts.some(item => item.path.endsWith('/run'))), JSON.stringify(state.continuationPosts));
@@ -373,7 +373,7 @@ async function sendOwnerMessage(page, text) {
 {
   state.continuationEnabled = true;
   state.delayContinuationGet = true;
-  const { page, context, errors } = await open('stale-refresh');
+  const { page, context, errors } = await open('stale-refresh', { mission: 'm-ashen' });
   await sendOwnerMessage(page, 'Pausa här');
   await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Pausat svar'), null, { timeout: 10000 });
   check('the delayed continuation status request starts', await waitFor(() => state.continuationGets.length > 0), String(state.continuationGets.length));
