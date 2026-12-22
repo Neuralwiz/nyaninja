@@ -2498,3 +2498,9 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio.preview-expanded .studio-header { transition: none; }
   .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
 }
+
+/* Keep workspace tabs below the floating mobile navigation controls. */
+@media (max-width: 700px) {
+  .studio.studio-open .workspace-panel { padding-top: calc(var(--studio-mobile-chrome-clearance) + 48px); }
+  .studio.studio-open .workspace-tabs { margin-right: 56px; margin-left: 8px; }
+}
