@@ -11,3 +11,16 @@ test('Genesis world invalidates dependent evidence after contract revision',()=>
  assert.ok(delta.requiresRevalidation.some(n=>n.id==='verification'));
  assert.throws(()=>projectGenesisWorld('project',{...report,evaluations:99}));
 });
+
+test('dependency metadata changes invalidate unchanged downstream conclusions',()=>{
+ const sha='a'.repeat(64),other='b'.repeat(64);
+ const source={id:'source',kind:'input',sha256:sha,dependencies:[]};
+ const alternative={id:'alternative',kind:'input',sha256:other,dependencies:[]};
+ const model={id:'model',kind:'model',sha256:sha,dependencies:[{id:'source',sha256:sha}]};
+ const result={id:'result',kind:'result',sha256:other,dependencies:[{id:'model',sha256:sha}]};
+ const conclusion={id:'conclusion',kind:'claim',sha256:sha,dependencies:[{id:'result',sha256:other}]};
+ const previous={projectId:'p',nodes:[source,alternative,model,result,conclusion]};
+ const next={projectId:'p',nodes:[source,alternative,{...model,dependencies:[{id:'alternative',sha256:other}]},result,conclusion]};
+ const delta=compareWorldStates(previous,next);
+ assert.deepEqual(delta.requiresRevalidation.map(n=>n.id),['conclusion','result']);
+});
