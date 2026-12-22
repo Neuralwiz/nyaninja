@@ -86,14 +86,14 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
     if (latest.build?.assetAudit?.status === 'failed' && !assetNudged && remaining >= 1) {
       assetNudged = true;
       const failed = (latest.build.assetAudit.items ?? []).filter(item =>
-        ['keyed_sprite_drawn_raw', 'game_object_not_found', 'unbound', 'sprite_quality_failed', 'missing_from_build'].includes(item?.status)
+        ['keyed_sprite_drawn_raw', 'game_object_not_found', 'unbound', 'sprite_quality_failed', 'missing_from_build', 'browser_load_failed', 'invalid_animation_binding', 'animation_not_observed', 'animation_provenance_mismatch'].includes(item?.status)
       ).slice(0, 6);
       const detail = failed.length
         ? failed.map(item => (item.assetId ?? item.path ?? 'asset') + ' (' + item.status + ')').join(', ')
         : 'asset audit failed';
       return {
         reason: 'GAME_ASSET_DELIVERY_FAILED',
-        message: 'The latest build failed asset delivery: ' + detail + '. Draw each generated sprite from its transparent delivery PNG, or load the keyed file only through NyaKit.loadSprite. Put the bound gameObjectId in the source. Then run project_build once on the changed workspace. Do not present the game as finished while the asset audit is failed.'
+        message: 'The latest build failed asset delivery: ' + detail + '. Trace each reported asset to its exact source binding and packaged artifact. For keyed sprites use the transparent delivery PNG or NyaKit.loadSprite; for animation faults inspect the bound object, clip/frame mapping and actual runtime playback; for missing or failed loads inspect packaging and runtime paths. Make a targeted correction, then run project_build once on the changed workspace. Do not present the game as finished while the asset audit is failed.'
       };
     }
     const ledger = latest.ledger;
