@@ -47,9 +47,11 @@ The existing skill engine already stores typed, bounded investigation strategies
 - Friction remains signal, not a work method.
 - Skills cannot grant permission, raise budget or change verification rules.
 - Live-model autonomy is not claimed from this deterministic proof.
-- Production Worker deployment of this candidate is a separate release gate.
+- Production deployment and live verification are separate release gates; inspect the exact deployed revision rather than treating this document as a release receipt.
 
-## Remaining gaps
+## Implemented safeguards and remaining gaps
+
+The first two bullets describe admission/application safeguards, not missing features. Remaining limitations and measurement prerequisites follow. The source contract does not establish current deployment or successful live reuse.
 
 - Operator `runAgent` binds a finished investigation goal to an investigation result only when a successful current-invocation tool observation identifies the independently located implementation. A file listing, a failed read, a final answer, a guessed path, or a literal miss stays unverified and is not admitted.
 - Skill application requires a successful content search after retrieval, or an investigation result that itself records `skillUsed`. A failed search after retrieval is not application.
