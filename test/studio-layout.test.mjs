@@ -5,6 +5,7 @@ import { Script } from "node:vm";
 
 const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 const appScript = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const mobileViewportScript = await readFile(new URL("../demo/studio/mobile-viewport.js", import.meta.url), "utf8");
 const creditsScript = await readFile(new URL("../demo/studio/credits.js", import.meta.url), "utf8");
 const chatCssSource = await readFile(new URL("../demo/studio/chat/chat.css", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
@@ -356,12 +357,13 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.equal(decl(".operator", "bottom", "(max-width: 700px)"), "var(--kb)", "the phone chat ends on the keyboard");
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
   assert.match(html, /closeProjectPreview\(\);\$\("#studioToggle"\)\.focus\(\)/);
-  assert.match(html, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
-  assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
-  assert.ok(html.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
+  assert.ok(appScript.includes('import("./mobile-viewport.js").then(({installMobileViewport})=>installMobileViewport())'));
+  assert.match(mobileViewportScript, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
+  assert.match(mobileViewportScript, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
+  assert.ok(mobileViewportScript.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
   assert.match(cssSource, /\.toast \{[\s\S]*bottom: calc\(100% - var\(--vvbottom, 100%\) \+ 92px \+ var\(--studio-safe-bottom\)\)/, "toast stays above the composer and the visual viewport");
-  assert.match(html, /const activeEditable=document\.activeElement\?\.matches\?\.\("input,textarea,select,\[contenteditable=true\]"\)/, "keyboard detection also checks actual DOM focus");
-  assert.match(html, /const open=\(focusedEditable\|\|activeEditable\)&&kb>80/, "keyboard mode requires editable focus and a reduced viewport");
+  assert.match(mobileViewportScript, /const activeEditable=document\.activeElement\?\.matches\?\.\("input,textarea,select,\[contenteditable=true\]"\)/, "keyboard detection also checks actual DOM focus");
+  assert.match(mobileViewportScript, /const open=\(focusedEditable\|\|activeEditable\)&&kb>80/, "keyboard mode requires editable focus and a reduced viewport");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
