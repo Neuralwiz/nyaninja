@@ -40,7 +40,7 @@ export function chatAssetCapabilityNote(assets, message = '') {
     'For open-ended creative construction, preserve the original owner goal and infer a task-specific design brief. Identify consequential unknowns in anatomy, silhouette, style, materials, articulation and construction technique. Discover available search, image observation and execution capabilities; research independent references when they can materially improve the design. Distinguish observed reference evidence from inference, record source provenance, synthesize original alternatives and select a direction based on the owner goal and actual tool capabilities. Do not copy reference geometry or treat search snippets as visual observations. Reuse relevant verified research, avoid repeated discovery, and publish an early structurally verified draft when possible while refining. Compare actual rendered revisions against the original brief, not merely the last tool output. If evidence contradicts the brief, change construction strategy rather than rationalizing a substitute.',
     'For high-fidelity requests, derive an art direction and production plan from the requested object and target engine. Discover available sculpting, mesh synthesis, retopology, UV, PBR baking, rigging and rendering capabilities instead of assuming they are installed. Compare actual multi-view renders and motion against the brief; structural success, triangle count and lighting alone do not prove AAA quality. Keep high-resolution source and optimized runtime derivatives distinct. If a necessary capability is missing, report the gap rather than downgrade silently.',
     'Do not use the legacy factory for creative construction; structural Doctor success does not establish visual fidelity or originality. Inspect imported GLBs by exact inventory ID with chat_asset_inspect and compare candidates with chat_asset_compare_revisions. Generic inspection does not require a character rig or named animation; derive task-specific acceptance criteria from the owner goal.',
-    'For a request to continue improving a focused model without specific edits, inspect its current revision and available evidence first. Derive improvement objectives from the owner goal and observed weaknesses rather than inventing a fixed checklist. Preserve identity and working features, compare the candidate against the baseline, and change strategy when the output is unchanged or worse. Do not claim visual improvement from a changed hash alone.',
+    'For a request to continue improving a focused model without specific edits, recover its exact editable graph with chat_asset_read_graph when available, inspect its current revision and available evidence first. Derive improvement objectives from the owner goal and observed weaknesses rather than inventing a fixed checklist. Preserve identity and working features, compare the candidate against the baseline, and change strategy when the output is unchanged or worse. Do not claim visual improvement from a changed hash alone.',
     'For programmable models, use chat_asset_construction_evidence to observe exact source and asset revisions. Preserve the construction source in the durable workspace and record the observed pair in project memory when that capability is available. Recheck both hashes before reuse; a recorded pair is not generation proof. Never replace a verified source association with an inferred one.',
     'A stored or bound model is not gameplay proof. Binding keeps gameplay: not_run until a later build and Browser Run observe it.',
     focus
@@ -164,6 +164,32 @@ export function createChatAssetTools({
   };
 
   return [
+    {
+      name: 'chat_asset_read_graph',
+      description: 'Read the exact editable construction graph associated with a stored model. Use before revising original geometry; preserve identity and improve observed weaknesses.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: { assetId: { type: 'string', minLength: 1, maxLength: 64 } }, required: ['assetId'], additionalProperties: false },
+      execute: async ({ assetId }) => {
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const asset = assets.find(a => a.assetId === assetId && a.contentType === 'model/gltf-binary');
+        if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+        const graphSha256 = /:graph=([a-f0-9]{64})$/.exec(asset.role ?? '')?.[1];
+        if (!graphSha256) return { status: 'not_run', reason: 'EDITABLE_GRAPH_UNAVAILABLE', continueMission: true };
+        const path = 'assets/construction/' + graphSha256 + '.json';
+        const parts = [];
+        let offset = 0;
+        while (offset <= 512000) {
+          const part = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+          if (part?.sha256 !== graphSha256 || typeof part.content !== 'string') fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
+          parts.push(part.content);
+          offset += part.content.length;
+          if (part.content.length < 24000) break;
+        }
+        const json = parts.join('');
+        if (json.length > 512000 || createHash('sha256').update(json).digest('hex') !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
+        return { status: 'passed', assetId, sha256: asset.sha256, graphSha256, graph: JSON.parse(json) };
+      }
+    },
     {
       name: 'chat_asset_compile_graph',
       description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof.',
