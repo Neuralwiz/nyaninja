@@ -856,7 +856,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_produce',
-      description: 'Save or compare existing legacy recipe GLBs. Creation and modification use general construction. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
+      description: 'Save or compare existing legacy recipe GLBs. Creation and modification require explicit recipePrototype=true for owner-requested legacy prototypes; otherwise use general construction. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
@@ -865,16 +865,17 @@ export function createChatAssetTools({
         type: 'object',
         properties: {
           brief: { type: 'string', minLength: 1, maxLength: 1200 },
-          action: { type: 'string', enum: ['save', 'compare'] }
+          action: { type: 'string', enum: ['save', 'compare', 'create', 'modify'] },
+          recipePrototype: { type: 'boolean', description: 'Explicit owner-requested legacy recipe prototype only; never use as a substitute for open-ended construction.' }
         },
         required: ['brief', 'action'],
         additionalProperties: false
       },
-      execute: async ({ brief, action }) => {
+      execute: async ({ brief, action, recipePrototype }) => {
         if (typeof brief !== 'string' || !ACTIONS.has(action)) fail('CHAT_ASSET_PRODUCE_INPUT_INVALID');
-        if (action === 'create' || action === 'modify') return {
+        if ((action === 'create' || action === 'modify') && recipePrototype !== true) return {
           status: 'not_run', reason: 'GENERAL_CONSTRUCTION_PREFERRED', chatAsset: null, continueMission: true,
-          answer: 'Use chat_asset_compile_graph for original construction, or another suitable available construction capability. Legacy recipe construction is disabled in this Operator path.'
+          answer: 'Use chat_asset_compile_graph for original construction, or another suitable available construction capability. Legacy recipe construction requires explicit prototype selection.'
         };
         return run({ brief, action });
       }
