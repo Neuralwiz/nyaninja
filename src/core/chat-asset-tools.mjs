@@ -147,7 +147,7 @@ export function createChatAssetTools({
           if (createHash('sha256').update(baselineBytes).digest('hex') !== baseline.sha256) fail('CHAT_ASSET_BASELINE_HASH_MISMATCH');
         }
         if (baseline?.sha256 === sha256) return { status: 'unchanged', continueMission: true, sha256 };
-        const identity = sourceEvidence?.graphSha256 ? createHash('sha256').update(JSON.stringify([sha256, sourceEvidence.graphSha256, baselineId ?? null])).digest('hex') : sha256;
+        const identity = sourceEvidence?.graphSha256 ? createHash('sha256').update(JSON.stringify([sha256, sourceEvidence.graphSha256, baselineId ?? null])).digest('hex') : (baselineId ? createHash('sha256').update(JSON.stringify([sha256, baselineId])).digest('hex') : sha256);
         const assetId = 'candidate-' + identity.slice(0, 32);
         const existing = assets.find(a => a.assetId === assetId);
         if (existing && existing.sha256 !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
