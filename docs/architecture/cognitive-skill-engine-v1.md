@@ -41,9 +41,11 @@ These stay separate:
 
 Each skill carries version identity, evidence, validity scope, preconditions, cost profile, observable effects, dependencies, falsification conditions and verified history. Applicability requires matching tenant, domain and preconditions. Missing backing proof requires re-verification. A later independent failure retires or supersedes the skill so a false experience cannot spread.
 
-## Current proof boundary
+## Runtime wiring and proof boundary
 
-`npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. It also restarts a new runtime from Project Memory and checks that the same controlled model sees the restored skill. That is not live-model autonomy and not a production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.
+`src/runner/runtime-factory.mjs` injects `createIndependentSkillVerifier` from `src/reality/cognitive-flywheel.mjs` unless a trusted verifier is supplied. The factory hydrates the journal before use and restores scoped Pattern Engine and Cognitive Skill Engine records when project memory is available. The workspace observer is conditional on coordinator read/list methods; live fetching is a separate optional dependency. This source wiring does not prove that every chat session has durable memory, that a skill was admitted, or that reuse improves cost or accuracy.
+
+`npm run skill:proof` runs a deterministic baseline-versus-candidate investigation against this repository’s real source and, when reachable, live `/health`. It also restarts a new runtime from Project Memory and checks that the same controlled model sees the restored skill. That is not live-model autonomy and not evidence of production deployment of the skill engine. Live Delegated Intelligence measurement stays `not_run` without an owner project key or grant.
 
 The later prediction-to-reuse feedback chain is documented in [Cognitive Flywheel v1](cognitive-flywheel-v1.md).
 
