@@ -812,8 +812,11 @@ test("The chat composer supports accessible native image selection on phones", (
   assert.match(markup, /id="attachScreenshot"[^>]*aria-label="Bifoga bild eller skärmbild"/);
   assert.match(markup, /id="chatImageInput" hidden type="file" accept="image\/png,image\/jpeg,image\/webp"/);
   assert.match(appScript, /\$\("#attachScreenshot"\)\.addEventListener\("click",\(\)=>\$\("#chatImageInput"\)\.click\(\)\)/);
-  assert.match(appScript, /\$\("#chatImageInput"\)\.addEventListener\("change",async event=>/);
-  assert.match(appScript, /setAttachment\(await compressScreenshot\(file\),file\.name\)/);
+  assert.match(appScript, /\$\("#chatImageInput"\)\.addEventListener\("change",event=>/);
+  assert.match(appScript, /void prepareChatAttachment\(file,file\.name,/);
+  assert.match(appScript, /const current=\(\)=>generation===attachmentGeneration&&project===projectId&&mission===activeMissionId/);
+  assert.match(appScript, /const image=await compressScreenshot\(file\);if\(!current\(\)\)return;setAttachment\(image,name\)/);
+  assert.match(appScript, /function clearAttachment\(\)\{attachmentGeneration\+\+/);
   assert.match(appScript, /if\(attach\)attach\.disabled=busy/);
   assert.match(appScript, /function clearAttachment\(\)[\s\S]*?picker\.value=""/);
   assert.match(cssSource, /\.attach-screenshot:disabled/);
