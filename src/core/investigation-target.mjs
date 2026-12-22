@@ -516,26 +516,29 @@ export function composeObservationWorkingSet({
   const invalidated = [];
   const seen = new Map();
   let repeatedIdenticalReads = 0;
-  let lastRepository = clip(repository, 201);
-  let lastCommit = COMMIT.test(sourceCommitSha ?? '') ? sourceCommitSha : null;
+  const pinnedRepository = clip(repository, 201);
+  const pinnedCommit = COMMIT.test(sourceCommitSha ?? '') ? sourceCommitSha : null;
+  let lastRepository = pinnedRepository;
+  let lastCommit = pinnedCommit;
   const currentRevision = Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null;
   const latestShaByPath = new Map();
   const mutated = new Map();
+  const observeSourceIdentity = (repo, commit) => {
+    if (pinnedRepository && repo && repo.toLowerCase() !== pinnedRepository.toLowerCase()) return;
+    if (!pinnedRepository && repo && repo !== lastRepository) {
+      lastRepository = repo;
+      if (!pinnedCommit) lastCommit = null;
+    }
+    if (!pinnedCommit && COMMIT.test(commit ?? '')) lastCommit = commit;
+  };
 
   for (const [index, entry] of rows.entries()) {
-    if (entry?.kind === 'tool' && entry.status === 'ok' && entry.name === 'github_diagnose_source' && isRecord(entry.output)) {
-      lastRepository = clip(entry.output.repository, 201) ?? lastRepository;
-      if (COMMIT.test(entry.output.commitSha ?? '')) lastCommit = entry.output.commitSha;
+    if (entry?.kind === 'tool' && entry.status === 'ok' &&
+        ['github_diagnose_source', 'product_source_checkout'].includes(entry.name) && isRecord(entry.output)) {
+      observeSourceIdentity(clip(entry.output.repository ?? entry.input?.repository, 201), entry.output.commitSha);
     }
     const github = githubObservation(entry);
-    if (github?.commitSha) {
-      lastRepository = github.repository ?? lastRepository;
-      lastCommit = github.commitSha;
-    }
-    if (entry?.kind === 'tool' && entry.status === 'ok' && entry.name === 'product_source_checkout' && isRecord(entry.output)) {
-      lastRepository = clip(entry.output.repository ?? entry.input?.repository, 201) ?? lastRepository;
-      if (COMMIT.test(entry.output.commitSha ?? '')) lastCommit = entry.output.commitSha;
-    }
+    if (github?.commitSha) observeSourceIdentity(github.repository, github.commitSha);
     const workspace = workspaceObservation(entry);
     if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
     for (const path of mutatedPaths(entry)) mutated.set(path, index);
@@ -556,7 +559,7 @@ export function composeObservationWorkingSet({
       }
     } else if (observation.kind === 'github_source') {
       if (lastCommit && observation.commitSha && observation.commitSha !== lastCommit) staleReason = 'commit_changed';
-      else if (lastRepository && observation.repository && observation.repository !== lastRepository) staleReason = 'repository_changed';
+      else if (lastRepository && observation.repository && observation.repository.toLowerCase() !== lastRepository.toLowerCase()) staleReason = 'repository_changed';
     } else if (observation.kind === 'workspace_search' && currentRevision !== null &&
         observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
       staleReason = 'workspace_revision_changed';
