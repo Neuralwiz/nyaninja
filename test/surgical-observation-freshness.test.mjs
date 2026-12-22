@@ -88,3 +88,11 @@ test('mission intelligence retains unknown effects across unrelated successful r
  const recovered = {...unknown,id:'recovered',hash:'c'.repeat(64),status:'duplicate',output:{idempotencyKey:'op1',priorStatus:'completed',reconciled:true}};
  assert.equal(composeMissionIntelligence({receipts:[unknown,laterRead,recovered]}).understand.unknownWrite,false);
 });
+
+test('verified absence clears only the matching unresolved operation', () => {
+ const unknown = {id:'unknown',hash:'a'.repeat(64),kind:'tool',name:'workspace_write_file',status:'unknown',contractDigest:'contract',output:{idempotencyKey:'op1',effectRisk:'write'}};
+ const absent = {...unknown,id:'absent',hash:'b'.repeat(64),status:'failed',output:{idempotencyKey:'op1',effectRisk:'write',reconciled:true,effectState:'not_applied'}};
+ const unrelated = {...absent,output:{...absent.output,idempotencyKey:'op2'}};
+ assert.equal(composeMissionIntelligence({receipts:[unknown,unrelated]}).understand.unknownWrite,true);
+ assert.equal(composeMissionIntelligence({receipts:[unknown,absent]}).understand.unknownWrite,false);
+});
