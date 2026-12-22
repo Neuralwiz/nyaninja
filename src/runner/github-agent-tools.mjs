@@ -244,7 +244,9 @@ export function createGitHubSourceDiagnoseTool({
         publicError,
         connection,
         publicRead: visibility === 'public',
-        privateRead: connection === 'connected',
+        privateRead: false,
+        privateReadVerification: connection === 'connected' ? 'not_run' : 'unavailable',
+        sourceReadiness: visibility === 'public' ? 'public_repository_confirmed' : 'not_confirmed',
         workspaceImport: 'separate_and_limited',
         gitHubWrite: false,
         pullRequest: false,
@@ -269,7 +271,11 @@ export function createGitHubPublicInspectTool({
 } = {}) {
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
-  const cache = new Map();
+  const providerCaches = new WeakMap();
+  const cacheFor = provider => {
+    if (!providerCaches.has(provider)) providerCaches.set(provider, new Map());
+    return providerCaches.get(provider);
+  };
   const publicProvider = providerFactory();
   const currentProvider = async () => {
     if (!resolveProvider) return publicProvider;
@@ -307,12 +313,12 @@ export function createGitHubPublicInspectTool({
           await publicProvider.probePublicRepository({ repository, ref });
         }
         try {
-          return await inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cache);
+          return await inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheFor(provider));
         } catch (error) {
           if (!['GITHUB_REPOSITORY_NOT_GRANTED', 'GITHUB_PERMISSION_DENIED'].includes(String(error?.message ?? ''))) throw error;
         }
       }
-      return inspectSnapshotSource(publicProvider, { repository, ref, path, prefix, query, startLine, lineCount }, cache);
+      return inspectSnapshotSource(publicProvider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheFor(publicProvider));
     }
   });
 }
