@@ -13,10 +13,10 @@ const ROLE_PREFIX = 'chat-asset:';
 
 export function chatAssetFocusFromInventory(assets, message = '') {
   const rows = (Array.isArray(assets) ? assets : [])
-    .filter(asset => asset && asset.contentType === 'model/gltf-binary' && String(asset.role || '').startsWith(ROLE_PREFIX))
+    .filter(asset => asset && asset.contentType === 'model/gltf-binary')
     .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
   const named = typeof message === 'string' ? rows.find(asset => typeof asset.assetId === 'string' && message.includes(asset.assetId)) : null;
-  return named || rows[0] || null;
+  return named || rows.find(asset => String(asset.role || '').startsWith(ROLE_PREFIX)) || null;
 }
 
 const PALETTE_KEYS = ['armor', 'cloth', 'skin', 'trim', 'glow'];
@@ -114,10 +114,19 @@ export async function produceChatAsset({
       continueMission: false
     };
   }
+  if (focus && !String(focus.role || '').startsWith(ROLE_PREFIX) && ['modify', 'save', 'compare', 'use'].includes(intent.action)) {
+    return {
+      handled: true,
+      status: 'completed_with_caveat',
+      answer: 'Den valda modellen är en fristående konstruktion. Inspektera dess exakta asset-ID och använd den generella konstruktions- och jämförelsevägen istället för att ersätta den med ett karaktärsrecept.',
+      chatAsset: null,
+      continueMission: true
+    };
+  }
   const continueIfDone = result => {
     if (!result?.handled) return result;
     const done = Boolean(result.bind) || result.status === 'completed';
-    return { ...result, continueMission: done && chatAssetMessageContinuesMission(message) };
+    return { ...result, continueMission: result.continueMission === true || (done && chatAssetMessageContinuesMission(message)) };
   };
   if (intent.action === 'unsupported') {
     return continueIfDone({
@@ -234,7 +243,8 @@ export async function produceChatAsset({
   const limits = graph.unsupported.length ? ' ' + graph.unsupported.map(item => item.reason).join(' ') : '';
   return continueIfDone({
     handled: true,
-    status: 'completed',
+    status: graph.unsupported.length ? 'completed_with_caveat' : 'completed',
+    continueMission: graph.unsupported.length > 0,
     answer: 'Jag har tagit fram ' + graph.name + ', en procedurgenererad modell med rigg och animationer.' + change + limits + '\n\nDu kan rotera, zooma och byta animation i vyn. Säg vad som ska ändras härnäst.',
     chatAsset
   });
