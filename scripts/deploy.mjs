@@ -9,6 +9,7 @@
 // tolerated unless NYANINJA_REQUIRE_BWRAP=1; CI enforces them), and production does not already run a commit that
 // HEAD does not contain (no going backwards, no deploy fights).
 import { execFileSync, spawnSync } from 'node:child_process';
+import { waitForGitHubCheck } from './await-github-ci.mjs';
 
 const BASE = 'https://nyaninja.cryptchat.chat';
 const BUILD_PATHS = [/^wrangler\.jsonc$/, /^package(-lock)?\.json$/, /^(src|demo\/studio|container|scripts)\//];
@@ -40,6 +41,8 @@ const tests = spawnSync('npm', ['test'], { encoding: 'utf8', maxBuffer: 64 * 102
 const failing = [...(tests.stdout ?? '').matchAll(/^not ok \d+ - (.*)$/gm)].map(m => m[1]);
 const strict = process.env.NYANINJA_REQUIRE_BWRAP === '1';
 const unexplained = failing.filter(name => strict || !/bubblewrap|bwrap|red → blue|candidate stdout|result nonce/i.test(name));
+if (tests.error || tests.signal || tests.status === null) fail('test process did not complete: ' + (tests.error?.message ?? tests.signal ?? 'unknown'));
+if (tests.status !== 0 && (!failing.length || direct)) fail('test process exited nonzero: ' + tests.status);
 if (unexplained.length) fail('tests failing:\n  ' + unexplained.join('\n  '));
 say(`tests ok${failing.length ? ` (${failing.length} Bubblewrap sandbox test(s) tolerated outside CI)` : ''}`);
 
@@ -52,6 +55,9 @@ if (live === head) {
 if (dryRun) { say(`dry run: ${direct ? 'would deploy with wrangler' : 'would wait for Workers Builds'}; nothing changed`); process.exit(0); }
 
 if (direct) {
+  try { await waitForGitHubCheck({ sha: head }); } catch (error) { fail('exact-head CI gate: ' + error.message); }
+  git('fetch', '--quiet', 'origin', 'main');
+  if (git('rev-parse', 'origin/main') !== head) fail('main advanced during verification');
   say('deploying with wrangler using the configured container rollout');
   const run = spawnSync('npx', ['--yes', 'wrangler@4', 'deploy', '--tag', head, '--message', `NyaNinja ${head} (scripts/deploy.mjs --direct)`], { stdio: 'inherit' });
   if (run.status !== 0) fail('wrangler deploy failed');
