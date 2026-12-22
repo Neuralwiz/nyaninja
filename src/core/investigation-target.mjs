@@ -522,7 +522,7 @@ export function composeObservationWorkingSet({
   const latestShaByPath = new Map();
   const mutated = new Map();
 
-  for (const entry of rows) {
+  for (const [index, entry] of rows.entries()) {
     if (entry?.kind === 'tool' && entry.status === 'ok' && entry.name === 'github_diagnose_source' && isRecord(entry.output)) {
       lastRepository = clip(entry.output.repository, 201) ?? lastRepository;
       if (COMMIT.test(entry.output.commitSha ?? '')) lastCommit = entry.output.commitSha;
@@ -538,17 +538,17 @@ export function composeObservationWorkingSet({
     }
     const workspace = workspaceObservation(entry);
     if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
-    for (const path of mutatedPaths(entry)) mutated.set(path, entry.id ?? true);
+    for (const path of mutatedPaths(entry)) mutated.set(path, index);
   }
 
-  for (const entry of rows) {
+  for (const [index, entry] of rows.entries()) {
     const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry);
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
       if (currentRevision !== null && observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
         staleReason = 'workspace_revision_changed';
-      } else if (observation.path && mutated.has(observation.path)) {
+      } else if (observation.path && mutated.has(observation.path) && mutated.get(observation.path) > index) {
         staleReason = 'file_mutated';
       } else if (observation.path && observation.sha256 && latestShaByPath.get(observation.path) &&
           latestShaByPath.get(observation.path) !== observation.sha256) {
@@ -581,7 +581,7 @@ export function composeObservationWorkingSet({
   const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && WORKSPACE_MUTATION_TOOLS.has(entry.name) && entry.status === 'ok');
   if (lastWrite) {
     const laterCheck = rows.some(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name) &&
-      typeof entry.seq === 'number' && typeof lastWrite.seq === 'number' ? entry.seq > lastWrite.seq : rows.indexOf(entry) > rows.indexOf(lastWrite));
+      (typeof entry.seq === 'number' && typeof lastWrite.seq === 'number' ? entry.seq > lastWrite.seq : rows.indexOf(entry) > rows.indexOf(lastWrite)));
     if (!laterCheck) knowledgeGaps.push('check_missing_after_write');
   }
   const lastCheck = [...rows].reverse().find(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name));
