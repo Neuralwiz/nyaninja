@@ -463,28 +463,26 @@ export function createChatAssetTools({
           if (total > 24 * 1024 * 1024) fail('VISUAL_REFERENCE_SIZE_LIMIT');
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
-          return { assetId: asset.assetId, sha256, contentType: asset.contentType, size: bytes.byteLength };
+          return { metadata: { assetId: asset.assetId, sha256, contentType: asset.contentType, size: bytes.byteLength }, bytes };
         };
-        const model = await verify(candidate);
+        const { metadata: model } = await verify(candidate);
         const views = [], modelImages = [];
         let imageBytes = 0;
         const seen = new Set();
         for (const id of new Set(viewIds)) {
           const asset = inventory.find(a => a.assetId === id && ['image/png','image/jpeg','image/webp','image/avif'].includes(a.contentType));
           if (!asset) fail('RENDER_VIEW_UNAVAILABLE');
-          const view = await verify(asset);
+          const { metadata: view, bytes: pixels } = await verify(asset);
           if (!seen.has(view.sha256)) {
             seen.add(view.sha256); views.push(view);
             if (['image/png','image/jpeg','image/webp'].includes(asset.contentType) && view.size <= 900000 && imageBytes + view.size <= 2400000) {
-              const pixels = await read(asset);
-              if (createHash('sha256').update(pixels).digest('hex') !== view.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
               imageBytes += pixels.byteLength;
               modelImages.push({ assetId: view.assetId, sha256: view.sha256, url: 'data:' + asset.contentType + ';base64,' + Buffer.from(pixels).toString('base64') });
             }
           }
         }
         const manifest = { schema: 'nyaninja-render-evidence/v1', projectId, model, views };
-        return { ...manifest, evidenceSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), inputEvidence: 'verified', renderingProvenance: 'not_run', visualQuality: 'not_run', modelImages };
+        return { ...manifest, evidenceSha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'), inputEvidence: 'verified', renderingProvenance: 'not_run', visualQuality: 'not_run', suppliedViewIds: modelImages.map(image => image.assetId), omittedViewIds: views.filter(view => !modelImages.some(image => image.assetId === view.assetId)).map(view => view.assetId), modelImages };
       },
       toModelOutput: ({ output }) => {
         const { modelImages = [], ...summary } = output ?? {};
