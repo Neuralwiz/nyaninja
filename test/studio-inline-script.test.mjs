@@ -449,3 +449,13 @@ test('locked continuation stream fails closed on a conflicting mission frame', (
   assert.match(stream, /if\(lockMission&&typeof payload\.missionId==="string"&&payload\.missionId!==missionId\)\{\s*liveCursor=null;throw new Error\("MISSION_CONTINUATION_STREAM_MISMATCH"\)/);
   assert.match(stream, /finally\{clearInterval\(stallTimer\);signal\?\.removeEventListener\("abort",abortStream\);reader\.cancel\(\)/);
 });
+
+
+test('workspace overview never launches a saved game or preview', () => {
+  const body = source.split('openOverview(){')[1].split('},focusSearch()')[0];
+  const calls = [];
+  const run = new Function('panel', '$', 'setTab', body);
+  run(() => ({}), () => ({hidden:true}), value => calls.push(value));
+  run(() => ({}), () => ({hidden:false}), value => calls.push(value));
+  assert.deepEqual(calls, ['files','progress']);
+});
