@@ -179,6 +179,18 @@ export async function produceChatAsset({
   const previous = focus ? { ...parseRole(focus.role), recipe: null, category: focus.kind === 'enemy' ? 'boss' : 'character', name: parseRole(focus.role).name } : null;
   // Recipe is rebuilt from the new words plus the previous public graph when the owner is modifying.
   const graph = creatureGraphFromBrief(message, intent.action === 'modify' ? previousGraph(focus) : null);
+  // A bounded recipe is not a valid substitute for requested unsupported anatomy.
+  if (graph.unsupported.length) {
+    return {
+      handled: true,
+      status: 'not_run',
+      reason: 'FACTORY_CAPABILITY_MISMATCH',
+      answer: 'Receptet kan inte uppfylla konstruktionen: ' + graph.unsupported.map(item => item.reason).join(' ') + ' Använd generell grafkonstruktion eller annan tillgänglig metod. Ingen ersättningsmodell har sparats.',
+      unsupported: graph.unsupported,
+      chatAsset: null,
+      continueMission: true
+    };
+  }
   validateCreatureGraph(graph);
   const asset = buildAsset(graph.recipe);
   if (graph.motion === 'heavy') slowClips(asset, 1.35);
