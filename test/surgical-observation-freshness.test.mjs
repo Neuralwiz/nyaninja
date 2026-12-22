@@ -49,3 +49,20 @@ test('historical and cross-repository receipts cannot override pinned source ide
  assert.ok(state.invalidated.some(x=>x.receiptId==='old'));
  assert.ok(state.invalidated.some(x=>x.receiptId==='external'));
 });
+
+import { composeCausalHypothesisSet } from '../src/core/causal-hypothesis.mjs';
+
+test('independent verification before a write cannot confirm its repair', () => {
+ const state = composeCausalHypothesisSet({receipts:[
+   {kind:'verification',status:'passed'}, write,
+   {kind:'tool',name:'run_tests',status:'ok',output:{exitCode:0}}
+ ]});
+ assert.equal(state.hypotheses.find(x=>x.id==='last_change_fixes_failure')?.status,'supported');
+});
+
+test('successful tool transport without a test outcome is not a passed check', () => {
+ const state = composeCausalHypothesisSet({receipts:[
+   write,{kind:'tool',name:'run_tests',status:'ok',output:{status:'not_run'}}
+ ]});
+ assert.ok(!state.hypotheses.some(x=>x.id==='last_change_fixes_failure' && ['supported','confirmed'].includes(x.status)));
+});
