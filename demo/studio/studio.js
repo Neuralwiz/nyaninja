@@ -3491,7 +3491,7 @@ async function openSavedMission(missionId){
   window.nyaNinjaRememberWorkspaceActive?.();
   if(!window.matchMedia("(hover: none)").matches)$("#commandInput").focus();
  }else{
-  activeMissionId=previousMissionId;announceMissionReplayContext();try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
+  activeMissionId=previousMissionId;setMissionLocation(activeMissionId);announceMissionReplayContext();try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
   chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
   await restoreChatSession();
  }
@@ -4006,7 +4006,7 @@ let sharedFollowBusy=false,sharedChatFingerprint="";
 function studioIdleForSharedFollow(){
  if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;
  const input=$("#commandInput");
- if(input&&document.activeElement===input&&String(input.value||"").trim())return false;
+ if(input&&String(input.value||"").trim())return false;
  return true;
 }
 function sharedChatMark(payload){
@@ -4023,18 +4023,8 @@ async function followSharedWorkspace(){
  if(!/^[a-f0-9]{32}$/.test(nextProject||""))return;
  sharedFollowBusy=true;
  try{
-  if(nextProject!==projectId){switchProject(nextProject,{missionId:nextMission});return;}
-  if(nextMission&&nextMission!==activeMissionId){
-   setMissionLocation(nextMission);
-   activeMissionId=nextMission;announceMissionReplayContext();
-   try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
-   chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
-   await restoreChatSession();
-   renderMissionLibrary();
-   sharedChatFingerprint="";
-   return;
-  }
-  if(!activeMissionId||!nextMission||nextMission!==activeMissionId)return;
+  // Sync data, not navigation: another device cannot change this local selection.
+  if(nextProject!==projectId||nextMission!==activeMissionId)return;
   const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
   const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
   if(!response.ok)return;
