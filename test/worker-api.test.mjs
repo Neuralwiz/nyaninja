@@ -4709,7 +4709,7 @@ test('a chat model turn is stored and is not scored as an unverified game', asyn
     async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
     async listProjectAssets() { return saved; },
     async putProjectAsset(input) {
-      const row = { ...input, sha256: 'd'.repeat(64), version: 1, updatedAt: new Date().toISOString() };
+      const row = { ...input, sha256: createHash('sha256').update(input.bytes).digest('hex'), version: 1, updatedAt: new Date().toISOString() };
       saved.push(row);
       return row;
     },
@@ -4752,7 +4752,7 @@ test('an asset follow-up still revises the focused model after an unrelated miss
     async listMissionEvents() { return [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Tidigare fråga.' } }]; },
     async listProjectAssets() { return saved; },
     async putProjectAsset(input) {
-      const row = { ...input, sha256: createHash('sha256').update(String(saved.length + 1)).digest('hex'), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
+      const row = { ...input, sha256: createHash('sha256').update(input.bytes).digest('hex'), version: 1, updatedAt: new Date(Date.now() + saved.length * 1000).toISOString() };
       saved.push(row);
       return row;
     },
