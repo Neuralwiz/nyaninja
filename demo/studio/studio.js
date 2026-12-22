@@ -2887,10 +2887,25 @@ function renderTurnActions(assistant,body,meta){
 }
 /** The model's own ideas for what to ask next, as one-tap chips under the newest answer. */
 function renderSuggestions(assistant,suggestions){
- const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string"&&item.trim()).slice(0,3);
+ assistant.querySelector(":scope > .turn-suggestions")?.remove();
+ const seen=new Set();
+ const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string").map(item=>item.trim()).filter(item=>{
+  const key=item.normalize("NFKC").toLocaleLowerCase().replace(/[\\p{P}\\s]+/gu," ").trim();
+  if(!key||item.length>80||seen.has(key))return false;
+  seen.add(key);return true;
+ }).slice(0,3);
  if(!list.length)return;
- const row=document.createElement("div");row.className="turn-suggestions";row.setAttribute("aria-label","Förslag på vad du kan fråga sedan");
- for(const text of list){const button=document.createElement("button");button.type="button";button.className="suggestion";button.textContent=text.slice(0,80);button.addEventListener("click",()=>sendChatMessage(text));row.append(button);}
+ const row=document.createElement("div");row.className="turn-suggestions";row.setAttribute("role","group");row.setAttribute("aria-label","Fortsätt samtalet");
+ let selected=false;
+ for(const text of list){
+  const button=document.createElement("button");button.type="button";button.className="suggestion";button.textContent=text;button.title=text;
+  button.addEventListener("click",()=>{
+   if(selected||!row.isConnected||assistant!==$("#chatLog").lastElementChild)return;
+   selected=true;
+   for(const option of row.querySelectorAll("button"))option.disabled=true;
+   sendChatMessage(text);
+  });row.append(button);
+ }
  assistant.append(row);followChat();
 }
 /** Sources, source check and warnings in one quiet row under the answer. The normal case (durably saved) says nothing. */
