@@ -5262,6 +5262,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const agentGoal = continuationResume
     ? String(ownerGoal || body.message).trim()
     : (body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.');
+  if (continuationResume && !newGameCreation && projectCoordinator && typeof env.GAME_ASSETS?.put === 'function') {
+    const briefPaths = chatWorkspaceFiles.filter(file => /^assets\/construction\/brief-[a-f0-9]{64}\.json$/.test(file.path));
+    const models = chatProjectAssets.filter(asset => asset.contentType === 'model/gltf-binary');
+    if (briefPaths.length && models.length) history.push({
+      role: 'system',
+      content: 'CREATIVE CONTINUATION: If the resumed owner goal concerns an existing model, resolve its exact asset ID from current project focus and use chat_asset_find_revision_briefs followed by chat_asset_resume_revision before constructing another revision. Do not select an unrelated model or replay a stale plan. Use verified requirements and remaining changes to select the available construction capability; if the prior method cannot satisfy a requirement, investigate a materially different method. Stored plans are not proof of improvement. This guidance does not apply to unrelated engineering or game tasks.'
+    });
+  }
   let continuationResumeNote = missionContext?.ownerContinuationNote ?? null;
   if (continuationResume) {
     let dagFocus = null;
