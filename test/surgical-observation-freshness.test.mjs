@@ -66,3 +66,15 @@ test('successful tool transport without a test outcome is not a passed check', (
  ]});
  assert.ok(!state.hypotheses.some(x=>x.id==='last_change_fixes_failure' && ['supported','confirmed'].includes(x.status)));
 });
+
+import { composeMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
+
+test('open plan cannot hide missing post-write verification', () => {
+ const state = composeMissionIntelligence({receipts:[write],openPlanSteps:[{id:'next',title:'Continue',status:'pending'}]});
+ assert.equal(state.execute.nextAction,'verify');
+});
+
+test('open plan cannot hide a failed check', () => {
+ const state = composeMissionIntelligence({receipts:[write,{kind:'tool',name:'run_tests',status:'ok',output:{exitCode:1}}],openPlanSteps:[{id:'next',title:'Continue',status:'pending'}]});
+ assert.equal(state.execute.nextAction,'diagnose');
+});
