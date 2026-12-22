@@ -226,8 +226,17 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
         }
         for (const file of input.result.files) {
           if (file?.op === 'delete') {
-            const current = await readCurrentFile(coordinator, file.path);
-            if (current) return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+            if (typeof file.path !== 'string' || !file.path.trim() || typeof coordinator.listWorkspaceFiles !== 'function') {
+              return verdict('not_run', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+            }
+            let inventory;
+            try { inventory = await coordinator.listWorkspaceFiles(); } catch {
+              return verdict('not_run', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+            }
+            if (!Array.isArray(inventory) || inventory.some(row => typeof row?.path !== 'string')) {
+              return verdict('not_run', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+            }
+            if (inventory.some(row => row.path === file.path)) return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
             continue;
           }
           const current = await readCurrentFile(coordinator, file?.path);
