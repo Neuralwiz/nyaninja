@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The mission DAG compiler already produces a deterministic, capability-checked plan. This module supplies the missing bounded scheduler that drives ready tasks through authorization, execution, independent verification and durable settlement.
+The mission DAG compiler already produces a deterministic, capability-checked plan. The existing scheduler supplies the bounded execution path that drives ready tasks through authorization, execution, independent verification and durable settlement.
 
 It is an Operator capability, not a second job engine. The scheduler consumes the existing compiled plan and an adapter over the existing per-project storage boundary.
 
@@ -34,7 +34,7 @@ The scheduler validates the compiled plan digest before it accesses task state. 
 - A lease that expires before settlement is converted to `unknown`. Confirmed cancellation before dispatch is durably recorded as `cancelled`; uncertain in-flight effects remain `unknown`.
 - Existing terminal or ambiguous task rows cannot be claimed again under the same plan digest.
 
-The in-memory adapter exists only for deterministic tests and local simulations.
+The in-memory adapter is a reference/test path; it is not evidence of durable production settlement.
 
 ## Safety and correctness rules
 
@@ -84,6 +84,10 @@ This turns the existing Mission DAG into a real evidence-carrying pipeline: insp
 The project composition and Commander chat dispatch paths are connected. Runner jobs now support an optional immutable Mission-task link (planDigest, taskId, claimId) that travels with every durable Runner outbox event. This closes identity correlation when an authorized dispatcher supplies that link; it does not yet mean the Mission scheduler automatically delegates arbitrary tasks to a deployed runner. `RepairCoordinator` owns the SQLite task store and exposes its task-store operations; `createProjectNyaNinjaRuntime` installs the remote adapter into the same Operator runtime. When all trusted bindings are configured, the Worker registers `mission_commit_plan` and `mission_execute_committed`. The latter calls `createCommanderMissionBridge`, which loads only the committed plan from the project Durable Object and runs it through the same runtime, registry dispatcher, durable task store and independent verifier. This is a conditional chat/Commander execution path, not a general production Runner Bridge executor.
 
 These adapters are intentionally explicit. The scheduler itself does not create permissions, run shell commands, decide that a result is trustworthy, promote a candidate, or deploy a project.
+
+## Source navigation and availability
+
+Start with `src/core/mission-task-scheduler.mjs` for claims and verification gating, `src/core/mission-task-dispatcher.mjs` for dispatch, and `src/runner/runtime-factory.mjs` for conditional remote store composition. `src/runner/worker-api.mjs` contains the conditional Commander tool registration and passes Runner bindings into the runtime. Registration, configured execution authority, independent verifier availability and live settlement are separate checks. Inspect the actual environment and receipts before declaring the DAG operational. See [Mission Core integration map](mission-core-integration-map.md) for ownership and [Production Worker operations](../operations/production-worker.md) for release evidence.
 
 ## Observable events
 
