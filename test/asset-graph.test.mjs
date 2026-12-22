@@ -7,3 +7,26 @@ function json(bytes){const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.by
 test('arbitrary graph exports deterministic mesh, skin, PBR and motion',()=>{const a=compileAssetGraph(graph());assert.deepEqual(a,compileAssetGraph(graph()));const j=json(a);assert.ok(j.meshes.length);assert.equal(j.skins[0].joints.length,2);assert.equal(j.animations[0].name,'reach');assert.equal(j.materials[0].pbrMetallicRoughness.metallicFactor,.8);});
 test('static graph exports without skin',()=>{const g=graph();g.joints=[];g.clips=[];g.primitives.forEach(p=>p.joint=0);assert.equal(json(compileAssetGraph(g)).skins,undefined);});
 test('rejects invalid joints, excessive voxel allocation and empty subtractive geometry',()=>{for(const mutate of [g=>g.joints[1].parent=1,g=>{g.cell=.025;g.primitives[0].c=[-8,-8,-8];g.primitives[1].b=[8,8,8];},g=>g.primitives.forEach(p=>p.sub=true)]){const g=graph();mutate(g);assert.throws(()=>compileAssetGraph(g),/ASSET_GRAPH_INVALID/);}});
+
+test('creation pipeline binds DNA and measured motion to the committed revision',async()=>{
+ const {createAssetGraphTool}=await import('../src/asset3d/asset-graph-tool.mjs');
+ let head=null,commits=0;
+ const store={readHead:async()=>head,commitRevision:async({expectedParent,candidate,dna,motion})=>{
+  assert.equal(expectedParent,head?.versionId??null);
+  assert.equal(dna.revision.glbSha256,candidate.revision.glbSha256);
+  assert.equal(dna.clips[0].name,'reach');
+  assert.equal(motion.status,'measured');
+  head=candidate.revision;commits++;
+  return {...head,committed:true};
+ }};
+ const tool=createAssetGraphTool({projectId:'test-project',store,validateBytes:async()=>({issues:{numErrors:0,numWarnings:0,messages:[],truncated:false}})});
+ const first=await tool.execute({assetId:'machine',expectedParent:null,graph:graph()});
+ assert.equal(first.status,'passed');assert.equal(first.visual,'not_run');
+ await assert.rejects(tool.execute({assetId:'machine',expectedParent:null,graph:graph()}),/ASSET_REVISION_CONFLICT/);
+ assert.equal(commits,1);
+ const {bindWorldAsset}=await import('../src/asset3d/asset-dna.mjs');
+ const binding=bindWorldAsset({projectId:'test-project',dna:first.dna,instanceId:'world-machine',clip:'reach'});
+ assert.equal(binding.sha256,first.revision.glbSha256);
+ assert.equal(binding.runtime,'not_run');
+ assert.throws(()=>bindWorldAsset({projectId:'other',dna:first.dna,instanceId:'machine'}),/ASSET_SCOPE_MISMATCH/);
+});
