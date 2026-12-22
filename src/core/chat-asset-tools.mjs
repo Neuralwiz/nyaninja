@@ -147,6 +147,171 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_import_candidate',
+      description: 'Import a small independently constructed GLB candidate from a canonical base64 workspace file. Verify exact source and payload revisions, inspect actual GLB structure and preserve the baseline. This is an experimental candidate, not generation or visual proof.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['workspace.write'],
+      effects: ['workspace.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          payloadPath: { type: 'string', minLength: 1, maxLength: 240 },
+          payloadSha256: { type: 'string', pattern: '^[a-f0-9]{64}
+      description: 'Read a construction source file from the current workspace and bind its observed revision hash to an exact stored GLB hash. This records observed inputs only, not proof that the source generated the model. Use to locate editable construction code before evolution.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assetId: { type: 'string', minLength: 1, maxLength: 64 },
+          sourcePath: { type: 'string', minLength: 1, maxLength: 240 }
+        },
+        required: ['assetId', 'sourcePath'],
+        additionalProperties: false
+      },
+      execute: async ({ assetId, sourcePath }) => {
+        if (typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_SOURCE_READ_UNAVAILABLE');
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const asset = assets.find(item => item.assetId === assetId && item.contentType === 'model/gltf-binary');
+        if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const bytes = await read(asset);
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const source = await projectCoordinator.readWorkspaceFile({ path: sourcePath, offset: 0, maxChars: 1 });
+        if (!source || !/^[a-f0-9]{64}$/.test(source.sha256 || '')) fail('CHAT_ASSET_SOURCE_REVISION_UNAVAILABLE');
+        return { projectId, assetId, assetSha256: sha256,
+          sourcePath, sourceSha256: source.sha256,
+          relationship: 'observed_pair', generationProof: 'not_run', visualEvidence: 'not_run' };
+      }
+    },
+    {
+      name: 'chat_asset_compare_revisions',
+      description: 'Compare two exact stored GLB revisions using verified bytes. Reports structural changes and animation additions/removals, not artistic improvement. Use the baseline and candidate IDs from the current project.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          baselineId: { type: 'string', minLength: 1, maxLength: 64 },
+          candidateId: { type: 'string', minLength: 1, maxLength: 64 }
+        },
+        required: ['baselineId', 'candidateId'],
+        additionalProperties: false
+      },
+      execute: async ({ baselineId, candidateId }) => {
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const inspect = async id => {
+          const asset = assets.find(item => item.assetId === id && item.contentType === 'model/gltf-binary');
+          if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+          const bytes = await read(asset);
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          return { assetId: id, sha256, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
+        };
+        const baseline = await inspect(baselineId);
+        const candidate = await inspect(candidateId);
+        return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
+          delta: { triangles: candidate.report.triangles - baseline.report.triangles,
+            joints: candidate.report.joints - baseline.report.joints,
+            addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
+            removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
+          visualEvidence: 'not_run', improvement: 'not_verified' };
+      }
+    },
+    {
+      name: 'chat_asset_produce',
+      description: 'Use the bounded procedural Asset Factory to create, revise, save or compare a rigged GLB. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['workspace.write'],
+      effects: ['workspace.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          brief: { type: 'string', minLength: 1, maxLength: 1200 },
+          action: { type: 'string', enum: ['create', 'modify', 'save', 'compare'] }
+        },
+        required: ['brief', 'action'],
+        additionalProperties: false
+      },
+      execute: async ({ brief, action }) => {
+        if (typeof brief !== 'string' || !ACTIONS.has(action)) fail('CHAT_ASSET_PRODUCE_INPUT_INVALID');
+        return run({ brief, action });
+      }
+    },
+    {
+      name: 'chat_asset_bind',
+      description: 'Bind the focused stored chat GLB into the open game workspace by exact hash. Merges into assets/bound-models.json without dropping earlier models, writes bound-model.js, and loads that binder from index.html. The loader checks SHA-256. A named project that does not match the open workspace is refused. Binding is not gameplay proof; the receipt stays gameplay: not_run.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['workspace.write'],
+      effects: ['workspace.write'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          brief: { type: 'string', minLength: 1, maxLength: 1200 },
+          project: { type: 'string', minLength: 1, maxLength: 40 }
+        },
+        required: ['brief'],
+        additionalProperties: false
+      },
+      execute: async ({ brief, project = null }) => {
+        if (typeof brief !== 'string' || brief.length < 1) fail('CHAT_ASSET_BIND_INPUT_INVALID');
+        return run({ brief, action: 'use', project });
+      }
+    }
+  ];
+}
+ },
+          baselineId: { type: 'string', minLength: 1, maxLength: 64 }
+        },
+        required: ['payloadPath', 'payloadSha256'],
+        additionalProperties: false
+      },
+      execute: async ({ payloadPath, payloadSha256, baselineId }) => {
+        if (typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_SOURCE_READ_UNAVAILABLE');
+        const parts = [];
+        let offset = 0;
+        while (offset < 350000) {
+          const part = await projectCoordinator.readWorkspaceFile({ path: payloadPath, offset, maxChars: 24000 });
+          if (!part || part.sha256 !== payloadSha256 || typeof part.content !== 'string') fail('CHAT_ASSET_PAYLOAD_REVISION_UNAVAILABLE');
+          parts.push(part.content);
+          offset += part.content.length;
+          if (part.content.length < 24000) break;
+        }
+        const encoded = parts.join('');
+        if (!encoded || encoded.length > 349528 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) fail('CHAT_ASSET_PAYLOAD_INVALID');
+        const bytes = Buffer.from(encoded, 'base64');
+        if (bytes.toString('base64') !== encoded || bytes.length > 262144) fail('CHAT_ASSET_PAYLOAD_INVALID');
+        if (createHash('sha256').update(encoded).digest('hex') !== payloadSha256) fail('CHAT_ASSET_PAYLOAD_HASH_MISMATCH');
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        const report = inspectChatAssetGlb(bytes, { profile: 'generic' });
+        if (report.status !== 'passed') return { status: 'failed', structuralEvidence: report };
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const baseline = baselineId ? assets.find(a => a.assetId === baselineId && a.contentType === 'model/gltf-binary') : null;
+        if (baselineId && !baseline) fail('CHAT_ASSET_NOT_FOUND');
+        if (baseline?.sha256 === sha256) return { status: 'unchanged', continueMission: true, sha256 };
+        const assetId = 'candidate-' + sha256.slice(0, 32);
+        const existing = assets.find(a => a.assetId === assetId);
+        if (existing && existing.sha256 !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const path = 'public/assets/' + assetId + '.glb';
+        if (!existing) await projectCoordinator.putProjectAsset({ projectId, assetId, path,
+          kind: 'model', scope: 'product', role: 'Experimental GLB candidate', contentType: 'model/gltf-binary',
+          bytes: new Uint8Array(bytes), expectedSha256: null });
+        return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
+          payloadPath, payloadSha256, structuralEvidence: report, generationProof: 'not_run', visualEvidence: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_construction_evidence',
       description: 'Read a construction source file from the current workspace and bind its observed revision hash to an exact stored GLB hash. This records observed inputs only, not proof that the source generated the model. Use to locate editable construction code before evolution.',
       risk: 'read',
