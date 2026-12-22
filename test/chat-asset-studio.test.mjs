@@ -454,9 +454,13 @@ test('the Operator factory tool stores a model without a hardcoded game title', 
     }
   });
   const produce = tools.find(tool => tool.name === 'chat_asset_produce');
+  const refused = await produce.execute({ brief: BOSS, action: 'create' });
+  assert.equal(refused.reason, 'GENERAL_CONSTRUCTION_PREFERRED');
+  assert.equal(refused.continueMission, true);
+  assert.equal(saved.length, 0);
   const created = await produce.execute({
     brief: BOSS,
-    action: 'create'
+    action: 'create', recipePrototype: true
   });
   assert.equal(created.chatAsset.name, 'The Abyssal Sovereign');
   assert.equal(saved.length, 1);
