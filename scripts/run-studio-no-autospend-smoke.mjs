@@ -152,7 +152,10 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
     localStorage.setItem('nyaninja.mission.v1:' + projectId, 'm-ashen');
     localStorage.setItem('nyaninja.mission.v1:' + projectId + ':confirmed', 'm-ashen');
     for (const [key, value] of Object.entries(seed)) localStorage.setItem(key, value);
-    if (autoplay) sessionStorage.setItem('nyaninja.autoplay', '1');
+    if (autoplay) {
+      sessionStorage.setItem('nyaninja.autoplay', '1');
+      sessionStorage.setItem('nyaninja.autoplay-project', projectId);
+    }
   }, { projectId, projectKey, seed, autoplay });
   await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : ''), { waitUntil: 'load' });
   return { page, context, errors };
