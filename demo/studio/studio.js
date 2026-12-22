@@ -2208,19 +2208,6 @@ function reportCost(event,payload,missionId,epoch){
 }
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
-function parseSseFrame(frame){
- let event="message";const data=[];
- for(const line of frame.split(/\r\n|\r|\n/)){
-  if(!line||line.startsWith(":"))continue;
-  const colon=line.indexOf(":");
-  const field=colon<0?line:line.slice(0,colon);
-  let value=colon<0?"":line.slice(colon+1);
-  if(value.startsWith(" "))value=value.slice(1);
-  if(field==="event")event=value;
-  else if(field==="data")data.push(value);
- }
- return {event,data:data.join("\n")};
-}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,ownerContinuation=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
@@ -2245,6 +2232,8 @@ async function consumeChatResponse(response,{missionId,attach=null,lockMission=f
  if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};
  else if(!attach)liveCursor=null;
  if(!response.body)throw new Error("XAI_STREAM_INCOMPLETE");
+ const {parseSseFrame}=await import("./chat-stream.js");
+ if(signal?.aborted)throw new DOMException("Aborted","AbortError");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=attach&&liveCursor?liveCursor.seq:0,ended=null;
  // A suspended phone can leave the socket open but silent; heartbeats arrive every 15 s, so 40 s of nothing is a dead line.
  const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
