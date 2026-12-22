@@ -121,6 +121,34 @@ export function createChatAssetTools({
 
   return [
     {
+      name: 'chat_visual_reference_manifest',
+      description: 'Resolve exact stored raster references and GLB candidates for visual comparison. Verifies bytes and returns a stable evidence key; does not perform vision analysis or assert similarity.',
+      risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
+      inputSchema: { type: 'object', properties: {
+        assetIds: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', minLength: 1, maxLength: 64 } },
+        question: { type: 'string', minLength: 1, maxLength: 2000 }
+      }, required: ['assetIds', 'question'], additionalProperties: false },
+      execute: async ({ assetIds, question }) => {
+        if (!Array.isArray(assetIds) || !assetIds.length || assetIds.length > 8 ||
+            typeof question !== 'string' || !question.trim() || question.length > 2000) fail('VISUAL_REFERENCE_INPUT_INVALID');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const references = [];
+        for (const id of [...new Set(assetIds)]) {
+          const asset = inventory.find(a => a.assetId === id);
+          if (!asset || !['image/png','image/jpeg','image/webp','image/avif','model/gltf-binary'].includes(asset.contentType)) fail('VISUAL_REFERENCE_UNAVAILABLE');
+          const bytes = await read(asset);
+          const sha256 = createHash('sha256').update(bytes).digest('hex');
+          if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+          references.push({ assetId: id, sha256, path: asset.path, contentType: asset.contentType, size: bytes.byteLength });
+        }
+        const manifest = { schema: 'nyaninja-visual-reference/v1', projectId, question, references };
+        return { ...manifest, referenceKey: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+          analysisEvidence: 'not_run', visualEvidence: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_engine_plan',
       description: 'Resolve a proposed simulation scene against exact project GLB revisions and return a Godot construction plan. Does not execute or export Godot.',
       risk: 'read',
