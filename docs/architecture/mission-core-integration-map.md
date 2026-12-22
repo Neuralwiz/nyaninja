@@ -1,6 +1,6 @@
 # Mission Core integration map
 
-Status: current-main architecture map and migration contract  
+Status: migration contract with historical measurements; current source observations below  
 Baseline: `main` at `f1edaad73ae15067281066b513826663c1109622`  
 Date: 2026-12-19
 
@@ -12,7 +12,7 @@ This document is a migration map, not a proposal to create a second orchestrator
 
 The target is fewer independently authoritative concepts, not necessarily fewer source files. Keep small modules when they isolate policy, persistence, adapters or verification. Merge only when two modules own the same lifecycle and can share one contract without hiding a security boundary.
 
-## Current composition observed
+## Composition observed at historical baseline
 
 ### Runtime composition
 
@@ -45,9 +45,13 @@ The target is fewer independently authoritative concepts, not necessarily fewer 
 - Mission replay and signal projections: `src/core/mission-replay-projection.mjs`, `src/core/echo-field.mjs`, `src/core/echo-tomography.mjs`.
 - These are projections/evaluators over recorded facts. They must not silently promote model claims or unverified observations into authoritative state.
 
-## Worker API hotspot measurements
+## Current source refresh (2026-12-22)
 
-A fresh source scan of `main` confirms the file is not merely large; its internal composition is also concentrated:
+Inspected main `800f78f1838d3c3d5529d416da7e72b7ce6bb2e8`: `worker-api.mjs` is approximately 8,827 lines / 576,500 characters. `runNyaNinjaChat` starts at line 916, `handleXaiChat` at 5721 and `handleRepairControlRequest` at 6978. GitHub routes, credentials, chat policy, HTTP contracts, activity/memory projections and artifact/browser contracts already have extracted modules. Continue extracting bounded factories, not another runtime. `runtime-factory.mjs` hydrates the remote journal and conditionally binds checkpoint, task, workspace and project-memory stores. Chat passes Runner bindings from `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`; the inspected Wrangler vars do not declare that setting. Do not infer production dispatch or independent task verification from module presence. The proposed `mission-production-bindings.mjs` was not present on inspected main.
+
+## Historical Worker API hotspot measurements
+
+The historical baseline scan of `main` found the file is not merely large; its internal composition is also concentrated:
 
 - `src/runner/worker-api.mjs`: 7,022 lines, 475,489 characters and 98 imports.
 - `runNyaNinjaChat`: begins at line 1,021 and the next top-level function begins at line 4,514 — approximately 3,493 lines of chat/session runtime composition.
@@ -152,7 +156,7 @@ Do not rewrite the 7,022-line API handler in one pass. Extract by route family b
 
 Each extracted route module receives explicit dependencies. It must not import the Worker singleton or create its own runtime, Mission, journal or store. The entrypoint remains a thin router/composition root.
 
-## Live PR overlap observed on 2026-12-18
+## Historical PR overlap observed on 2026-12-18
 
 The repository had 16 open PRs at the time of this inventory. The following overlaps are based on the actual changed-file lists, not title similarity:
 
