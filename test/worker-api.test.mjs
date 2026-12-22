@@ -4847,19 +4847,12 @@ test('a stored chat model is bound into the matching open game without claiming 
     action: 'create', recipePrototype: true
   }, 'The Abyssal Sovereign är sparad.', createCalls);
   try {
-    const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.143' },
-      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
-        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-        clientMessageId: 'chat-asset-boss-turn-0002', webSearch: false })
-    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
-      GAME_ASSETS: { put: async () => ({}), get: async key => {
-        const bytes = objects.get(key);
-        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
-      } },
-      REPAIR_COORDINATOR: { getByName: () => coordinator } });
-    assert.equal(created.status, 200);
-    await created.text();
+    // Seed a pre-existing legacy asset; binding must remain compatible with saved models.
+    const { produceChatAsset } = await import('../src/core/chat-asset-produce.mjs');
+    const seeded = await produceChatAsset({ action: 'create',
+      message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+      assets: [], projectId: 'e'.repeat(32), putProjectAsset: input => coordinator.putProjectAsset(input) });
+    assert.ok(seeded.chatAsset);
     assert.equal(saved.length, 1);
     journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
     const bindCalls = { count: 0, bodies: [] };
@@ -4927,19 +4920,12 @@ test('a bind request that also asks to continue developing stays on the Operator
       brief: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
       action: 'create', recipePrototype: true
     }, 'The Abyssal Sovereign är sparad.', createCalls);
-    const created = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey, 'cf-connecting-ip': '198.51.100.145' },
-      body: JSON.stringify({ projectId: 'e'.repeat(32), missionId: 'd'.repeat(32),
-        message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
-        clientMessageId: 'chat-asset-boss-turn-0003', webSearch: false })
-    }), { ...env, XAI_API_KEY: 'test', RECEIPT_SIGNING_KEY_CONFIGURED: true,
-      GAME_ASSETS: { put: async () => ({}), get: async key => {
-        const bytes = objects.get(key);
-        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
-      } },
-      REPAIR_COORDINATOR: { getByName: () => coordinator } });
-    assert.equal(created.status, 200);
-    await created.text();
+    // Seed a pre-existing legacy asset; binding must remain compatible with saved models.
+    const { produceChatAsset } = await import('../src/core/chat-asset-produce.mjs');
+    const seeded = await produceChatAsset({ action: 'create',
+      message: 'Skapa en riktigt snygg modell av en slutboss som skulle passa i ett Diablo-liknande spel.',
+      assets: [], projectId: 'e'.repeat(32), putProjectAsset: input => coordinator.putProjectAsset(input) });
+    assert.ok(seeded.chatAsset);
     assert.equal(saved.length, 1);
     journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
     const bindCalls = { count: 0, bodies: [] };
