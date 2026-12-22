@@ -62,3 +62,17 @@ test('vault recovers exact construction graph and rejects corrupted storage',asy
  const key='asset3d/v1/test-project/machine/'+query.versionId+'.json';blobs.get(key)[0]^=1;
  await assert.rejects(store.readGraph(query),/ASSET_DIGEST_MISMATCH/);
 });
+
+test('graph read tool resolves current revision and preserves explicit historical identity',async()=>{
+ const {createAssetGraphReadTool}=await import('../src/asset3d/asset-graph-tool.mjs');
+ const current='a'.repeat(64),historical='b'.repeat(64);let reads=0;
+ const store={readHead:async()=>({versionId:current}),readGraph:async({projectId,assetId,versionId})=>{reads++;return {revision:{projectId,assetId,versionId},graph:graph()};}};
+ const tool=createAssetGraphReadTool({projectId:'test-project',store});
+ assert.equal((await tool.execute({assetId:'machine'})).revision.versionId,current);
+ assert.equal((await tool.execute({assetId:'machine',versionId:historical})).revision.versionId,historical);
+ await assert.rejects(tool.execute({assetId:'../other'}),/ASSET_IDENTITY_INVALID/);
+ await assert.rejects(tool.execute({assetId:'machine',versionId:null}),/ASSET_REVISION_UNAVAILABLE/);
+ assert.equal(reads,2);
+ store.readGraph=async()=>({revision:{projectId:'other',assetId:'machine',versionId:current},graph:graph()});
+ await assert.rejects(tool.execute({assetId:'machine'}),/ASSET_REVISION_UNAVAILABLE/);
+});
