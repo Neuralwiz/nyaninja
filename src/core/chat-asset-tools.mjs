@@ -798,6 +798,41 @@ export function createChatAssetTools({
       }
     },
     {
+      name:'chat_asset_evolution_schedule',
+      description:'Rank distinct construction experiments by estimated information and novelty per cost, within a proposed budget. Preserve different lineages and exclude attempted fingerprints. This is planning, not authorization or measured cost.',
+      risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
+      inputSchema:{type:'object',properties:{
+        budgetMicros:{type:'integer',minimum:0,maximum:10000000},
+        attempted:{type:'array',maxItems:128,items:{type:'string',pattern:'^[a-f0-9]{64}$'}},
+        experiments:{type:'array',minItems:1,maxItems:24,items:{type:'object',properties:{
+          assetId:{type:'string',maxLength:64},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},lineage:{type:'string',maxLength:64},protocolSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
+          costMicros:{type:'integer',minimum:1,maximum:10000000},information:{type:'number',minimum:0,maximum:1},novelty:{type:'number',minimum:0,maximum:1}
+        },required:['assetId','sha256','lineage','protocolSha256','costMicros','information','novelty'],additionalProperties:false}}
+      },required:['budgetMicros','attempted','experiments'],additionalProperties:false},
+      execute:async({budgetMicros,attempted,experiments})=>{
+        if(!Number.isSafeInteger(budgetMicros)||budgetMicros<0||budgetMicros>10000000||!Array.isArray(attempted)||attempted.length>128||!Array.isArray(experiments)||!experiments.length||experiments.length>24)fail('EVOLUTION_SCHEDULE_INVALID');
+        const seen=new Set(attempted),eligible=[],excluded=[];
+        for(const e of experiments){
+          if(!e.lineage||!Number.isSafeInteger(e.costMicros)||e.costMicros<1||e.costMicros>10000000||![e.information,e.novelty].every(v=>Number.isFinite(v)&&v>=0&&v<=1)||!/^[a-f0-9]{64}$/.test(e.protocolSha256))fail('EVOLUTION_EXPERIMENT_INVALID');
+          const asset=await projectCoordinator.getProjectAsset({projectId,assetId:e.assetId});
+          if(!asset||asset.contentType!=='model/gltf-binary'||asset.sha256!==e.sha256)fail('EVOLUTION_REVISION_MISMATCH');
+          const fingerprint=createHash('sha256').update(JSON.stringify([e.sha256,e.protocolSha256])).digest('hex');
+          if(seen.has(fingerprint)){excluded.push({fingerprint,reason:'already_attempted_or_duplicate'});continue;}
+          seen.add(fingerprint);
+          eligible.push({...e,fingerprint,priority:(e.information+e.novelty)/e.costMicros});
+        }
+        eligible.sort((a,b)=>b.priority-a.priority||a.fingerprint.localeCompare(b.fingerprint));
+        const selected=[],lineages=new Set();let remaining=budgetMicros;
+        for(const distinct of [true,false]){
+          for(const e of eligible){
+            if(selected.includes(e)||e.costMicros>remaining||(distinct&&lineages.has(e.lineage)))continue;
+            selected.push(e);lineages.add(e.lineage);remaining-=e.costMicros;
+          }
+        }
+        return {status:'passed',selected,deferred:eligible.filter(e=>!selected.includes(e)),excluded,estimatedSpendMicros:budgetMicros-remaining,remainingEstimatedMicros:remaining,assessment:'operator_declared',executionAuthorized:false,actualBudgetVerification:'not_run'};
+      }
+    },
+    {
       name:'chat_asset_measure_revisions',
       description:'Measure exact stored GLB revisions directly from bytes using the same deterministic structural evaluator. Compare resource complexity without operator-supplied scores. These measurements do not establish visual quality, runtime performance or physical validity.',
       risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
