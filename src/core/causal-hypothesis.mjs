@@ -216,7 +216,11 @@ export function composeCausalHypothesisSet({
         claim: 'The last source change fixes the failing check.',
         status: independentPassed(rows) ? 'confirmed' : 'supported',
         nextProbe: independentPassed(rows) ? 'review' : 'verify',
-        revision: observations.identity.workspaceRevision,
+        revision: Number.isSafeInteger(entry.output?.workspaceRevision)
+          ? entry.output.workspaceRevision
+          : (Number.isSafeInteger(lastWrite?.output?.workspaceRevision)
+            ? lastWrite.output.workspaceRevision
+            : observations.identity.workspaceRevision),
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
       });
@@ -230,7 +234,9 @@ export function composeCausalHypothesisSet({
           claim: 'The last source change fixes the failing check.',
           status: 'investigating',
           nextProbe: 'run_tests',
-          revision: observations.identity.workspaceRevision,
+          revision: Number.isSafeInteger(entry.output?.workspaceRevision)
+            ? entry.output.workspaceRevision
+            : observations.identity.workspaceRevision,
           commitSha: observations.identity.commitSha,
           receiptIds: receiptId ? [receiptId] : []
         });

@@ -83,8 +83,11 @@ function requestConflict(message = 'Det här meddelande-ID:t har redan använts 
  * @param {(at:number) => Promise<void>|void} deps.setAlarm
  * @param {(promise:Promise<unknown>) => void} deps.waitUntil
  */
-export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, now = () => Date.now(), randomId = () => crypto.randomUUID(), rules = LIVE_RUN_RULES } = {}) {
+export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, continueAuthorized = null, now = () => Date.now(), randomId = () => crypto.randomUUID(), rules = LIVE_RUN_RULES } = {}) {
   if (!storage || typeof runChat !== 'function' || typeof setAlarm !== 'function' || typeof waitUntil !== 'function') {
+    throw new Error('LIVE_RUN_HOST_DEPENDENCIES_INVALID');
+  }
+  if (continueAuthorized != null && typeof continueAuthorized !== 'function') {
     throw new Error('LIVE_RUN_HOST_DEPENDENCIES_INVALID');
   }
   const encoder = new TextEncoder();
@@ -173,11 +176,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     pump = null;
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
-    if (stopped || terminal === 'done' || terminal === 'error') {
+      if (stopped || terminal === 'done' || terminal === 'error') {
       const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
       finished = { status, at: now() };
-      await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at });
-      await setAlarm(finished.at + rules.retainMs);
+      await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake: status === 'completed' });
+      // A completed owner-authorized Mission may wake once. Paused, stopped and failed runs stay idle.
+      await setAlarm(status === 'completed' ? finished.at + 2_000 : finished.at + rules.retainMs);
       endAll(finished.status);
       return;
     }
@@ -189,7 +193,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   }
 
   /** A model run begins only from an owner message or an exact, consumed Mission continuation grant. */
-  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null }) {
+    async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null, hostedContinuation = false }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
@@ -201,7 +205,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     await storage.put(LIVE_RUN_RECORD_KEY, next);
     await setAlarm(Math.min(now() + rules.watchdogMs, next.deadlineAt));
     let response;
-    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, hostDeadlineAt: next.deadlineAt, recoveryProof: recoveryProof ?? null, missionContinuation: continuation }); }
+    try { response = await runChat({ url, headers, body: requestBody, epoch: runEpoch, hostDeadlineAt: next.deadlineAt, recoveryProof: recoveryProof ?? null, missionContinuation: continuation, hostedContinuation: hostedContinuation === true }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
     if (!isEventStream(response)) {
       // Rejected before any agent step (auth, validation, rate limit): nothing to keep alive.
@@ -246,7 +250,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
 
   return {
     /** Starts a run, or attaches to the identical one already running. Returns the subscriber stream or the rejection. */
-    async start({ url, headers, body, continuation = null }) {
+    async start({ url, headers, body, continuation = null, hostedContinuation = false }) {
       if (!body || typeof body.message !== 'string') return json(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
       if (continuation != null && (
         continuation.schema !== 'nyaninja/mission-chat-continuation/v1' ||
@@ -322,7 +326,8 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint,
         recoveryProof,
-        continuation
+        continuation,
+        hostedContinuation: hostedContinuation === true
       }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }))
         .then(result => ({ ...result, epoch }));
       const result = await reservation.promise;
@@ -405,6 +410,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         return;
       }
       const finishedAt = record.finishedAt ?? 0;
+      if (record.status === 'completed' && record.continuationWake === true && typeof continueAuthorized === 'function') {
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, continuationWake: false });
+        try { await continueAuthorized(); } catch {}
+        const latest = await storage.get(LIVE_RUN_RECORD_KEY);
+        if (latest?.status === 'running' || pump || starting) return;
+      }
       if (now() - finishedAt >= rules.retainMs) {
         await storage.delete(LIVE_RUN_RECORD_KEY);
         if (!pump) { frames = []; replayBytes = 0; replayFloor = 0; finished = null; epoch = null; seq = 0; }

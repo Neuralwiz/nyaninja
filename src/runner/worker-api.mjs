@@ -124,6 +124,7 @@ import {
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
+import { loadPriorMissionReceipts } from '../core/mission-run-continuity.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import {
   composeSourceKnowledgeState,
@@ -1101,17 +1102,17 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, executionNamespaceId: providedExecutionNamespaceId = null, agentGrant = null, requestUrl, hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, executionNamespaceId: providedExecutionNamespaceId = null, agentGrant = null, requestUrl, hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null, hostedContinuation = false }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
   let attemptId = randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady && requestedProjectId && (typeof executionKey === 'string' || agentGrant)
+  const projectCoordinator = durableJournalReady && requestedProjectId && (typeof executionKey === 'string' || agentGrant || hostedContinuation === true)
     ? coordinator(env, projectId) : null;
-  const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant));
-  const ownerDirectAccess = Boolean(requestedProjectId && typeof executionKey === 'string' && !agentGrant);
+  const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant || hostedContinuation === true));
+  const ownerDirectAccess = Boolean(requestedProjectId && typeof executionKey === 'string' && !agentGrant) || hostedContinuation === true;
   const grantScopes = new Set(Array.isArray(agentGrant?.scopes) ? agentGrant.scopes : []);
   const opsReadPermitted = ownerDirectAccess || grantScopes.has('ops.read');
   const opsCloudflareWritePermitted = ownerDirectAccess || grantScopes.has('ops.cloudflare.write');
@@ -5441,6 +5442,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
       record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
     ).slice(0, 3),
+    priorMissionReceipts: projectCoordinator && missionId
+      ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId }).catch(() => [])
+      : [],
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,
@@ -5815,7 +5819,7 @@ function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
   return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
 }
-export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null } = {}) {
+export async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null, hostedContinuation = false } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -5860,6 +5864,10 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({ projectId: body.projectId });
         if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
         agentGrant = access.grant;
+        executionKey = null;
+      } else if (hostedRun === true && hostedContinuation === true && missionContinuation != null) {
+        providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({ projectId: body.projectId });
+        if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
         executionKey = null;
       } else {
         if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
@@ -5941,7 +5949,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
-          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostDeadlineAt, hostedRunRecoveryProof, missionContinuation,
+          body, images, webSearch: body.webSearch === true, env, ip, hostedRun, hostedRunEpoch, hostDeadlineAt, hostedRunRecoveryProof, missionContinuation, hostedContinuation,
           signal: runController.signal,
           executionKey,
           executionNamespaceId: providedExecutionNamespaceId,
@@ -8389,6 +8397,9 @@ export async function handleRepairControlRequest(request, env) {
     const missionContinuationRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation\/run$/.exec(url.pathname);
     if (missionContinuationRunRoute) {
       if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      if (request.headers.get('x-nyaninja-agent-grant')) {
+        return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+      }
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;
@@ -8527,6 +8538,9 @@ export async function handleRepairControlRequest(request, env) {
 
     const missionContinuationRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/continuation$/.exec(url.pathname);
     if (missionContinuationRoute && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+      if (request.headers.get('x-nyaninja-agent-grant')) {
+        return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+      }
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;

@@ -441,6 +441,53 @@ test('the watchdog marks an expired run timed out after a host reset instead of 
   assert.equal(host.state().live, false);
 });
 
+test('a completed run may request one authorized continuation; a paused run stays idle', async () => {
+  let wakes = 0;
+  const run = fakeRun();
+  const storage = memoryStorage();
+  const host = createChatLiveRunHost({
+    storage,
+    runChat: async () => run.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    continueAuthorized: async () => { wakes += 1; },
+    now: () => 1_000,
+    randomId: () => 'epoch-1'
+  });
+  const live = reader(await host.start({ url: 'https://example.test/api/chat', headers: {}, body: body('Finish the bounded task') }));
+  run.emit('done', { status: 'completed', answer: 'ok' });
+  run.end();
+  await settle(12);
+  const completed = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.continuationWake, true);
+  await host.alarm();
+  assert.equal(wakes, 1);
+  await host.alarm();
+  assert.equal(wakes, 1, 'the completed wakeup is consumed once');
+  await live.cancel();
+
+  const pausedRun = fakeRun();
+  const pausedStorage = memoryStorage();
+  let pausedWakes = 0;
+  const pausedHost = createChatLiveRunHost({
+    storage: pausedStorage,
+    runChat: async () => pausedRun.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    continueAuthorized: async () => { pausedWakes += 1; },
+    now: () => 2_000,
+    randomId: () => 'epoch-2'
+  });
+  const pausedLive = reader(await pausedHost.start({ url: 'https://example.test/api/chat', headers: {}, body: body('Keep working') }));
+  pausedRun.end();
+  await settle(12);
+  assert.equal((await pausedStorage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+  await pausedHost.alarm();
+  assert.equal(pausedWakes, 0);
+  await pausedLive.cancel();
+});
+
 test('the watchdog alarm of a live run only re-arms itself; a run that is cut stays paused', async () => {
   const run = fakeRun();
   const { host, storage, alarms, calls } = harness({ runs: [run] });

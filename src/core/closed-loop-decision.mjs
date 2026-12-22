@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { continuityReceipts } from './mission-run-continuity.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -183,12 +184,14 @@ export function composeMissionIntelligence({
   capability = null,
   repository = null,
   sourceCommitSha = null,
-  priorVerifiedLessons = []
+  priorVerifiedLessons = [],
+  priorReceipts = []
 } = {}) {
+  const evidence = continuityReceipts(priorReceipts, receipts);
   const verification = verifierStatus(receipts);
-  const experiment = twinStatus(receipts);
+  const experiment = twinStatus(evidence);
   const lastTool = lastToolReceipt(receipts);
-  const unknownWrite = pendingUnknownWrite(receipts);
+  const unknownWrite = pendingUnknownWrite(evidence);
   const open = Array.isArray(openPlanSteps) ? openPlanSteps.slice(0, 12).map(step => ({
     id: step?.id ?? null,
     title: text(step?.title, 80),
@@ -197,10 +200,10 @@ export function composeMissionIntelligence({
   const engineeringNext = text(engineering?.next, 40);
   const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
   const observations = composeObservationWorkingSet({
-    receipts, workspaceRevision, repository, sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const hypotheses = composeCausalHypothesisSet({
-    receipts, workspaceRevision, repository, sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
