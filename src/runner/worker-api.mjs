@@ -1,3 +1,4 @@
+import { GITHUB_ACCOUNT_ID, loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { projectWorkflowGuidance } from '../core/project-workflow-guidance.mjs';
 import { missionResearchGuidance } from '../core/mission-research-guidance.mjs';
@@ -113,7 +114,7 @@ import { answerDeterministicHealthObservation, isDeterministicHealthObservation 
 import { productRealityFeedback } from '../reality/product-reality-loop.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
-import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode } from './github-repository-provider.mjs';
 import { materializeGitHubRepositoryWorkspace } from './github-repository-workspace-bridge.mjs';
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
 import {
@@ -6906,7 +6907,6 @@ async function handleDelegatedMcp(request, env) {
 }
 
 const GITHUB_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-const GITHUB_ACCOUNT_ID = /^\d{1,20}$/;
 function githubRedirect(origin, projectId, status, reason = null) {
   const target = new URL('/connections.html', origin);
   target.searchParams.set('github', status);
@@ -6976,35 +6976,6 @@ async function handleGitHubOAuthCallback(request, env) {
       ? String(error.message) : 'GITHUB_OAUTH_CALLBACK_FAILED';
     return githubRedirect(url.origin, state.projectId, 'error', reason);
   }
-}
-async function loadGitHubConnection(project, projectId, accountId, env) {
-  if (!GITHUB_ACCOUNT_ID.test(accountId ?? '')) throw new Error('GITHUB_ACCOUNT_ID_INVALID');
-  let loaded = await project.getProjectConnectionCredential({
-    projectId, provider: 'github', accountId
-  });
-  if (!loaded) throw new Error('GITHUB_CONNECTION_NOT_FOUND');
-  const expiresAt = loaded.credentials?.expiresAt;
-  if (Number.isSafeInteger(expiresAt) && expiresAt <= Date.now() + 5 * 60 * 1000) {
-    if (!loaded.credentials.refreshToken) throw new Error('GITHUB_TOKEN_REAUTH_REQUIRED');
-    const refreshed = await refreshGitHubUserToken({
-      refreshToken: loaded.credentials.refreshToken,
-      clientId: env.GITHUB_APP_CLIENT_ID,
-      clientSecret: env.GITHUB_APP_CLIENT_SECRET
-    });
-    await project.putProjectConnectionCredential({
-      projectId, provider: 'github', accountId,
-      credentials: {
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken ?? loaded.credentials.refreshToken,
-        tokenType: refreshed.tokenType,
-        ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {})
-      },
-      scopes: refreshed.scopes.length ? refreshed.scopes : loaded.metadata.scopes,
-      subject: loaded.metadata.subject
-    });
-    loaded = await project.getProjectConnectionCredential({ projectId, provider: 'github', accountId });
-  }
-  return loaded;
 }
 async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
   const access = await authorizeProjectPreview(request, projectId, env);
