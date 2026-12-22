@@ -215,7 +215,7 @@ try {
       check('desktop: "Mina spel" lists the new game first as a card', (await page.locator('#gameLibraryList .game-card .game-card-title').first().textContent().catch(() => '')) === 'Lantern Tide');
       await page.screenshot({ path: OUTPUT + '/desktop-library.png' });
       await page.locator('#gameLibraryList .game-card').first().click();
-      await page.waitForTimeout(300);
+      await page.waitForFunction(() => (document.querySelector('#projectPreviewFrame')?.getAttribute('src') || '').includes('/artifacts/' + 'a'.repeat(64) + '/'), { timeout: 4000 }).catch(() => {});
       check('desktop: starting a saved game opens its exact artifact', ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/'));
     }
     if (label === 'desktop') {
