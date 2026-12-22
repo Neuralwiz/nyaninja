@@ -36,3 +36,22 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     ? 'The owner requested an actual 3D model, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a model exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
 }
+
+/** Bounded feedback for the existing Operator loop, not a second planner. */
+export function constructionFeedback(rows = [], goal = '') {
+  if (!isModelDeliveryRequest(goal)) return null;
+  const state = constructionState(rows);
+  const candidate = state.candidate;
+  const lastAttempt = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).at(-1);
+  const failure = lastAttempt && lastAttempt.output?.status !== 'candidate_stored'
+    ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
+       diagnostic:String(lastAttempt.output?.diagnostic ?? '').slice(0,500)} : null;
+  return {schema:'nyaninja/construction-feedback/v1',
+    candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
+    inspection:state.inspection ? 'observed' : 'not_run',
+    renderInputs:state.render ? 'verified' : 'not_run',
+    visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
+    lastFailure:failure,
+    next:failure ? 'resolve_diagnostic_or_change_method' : !candidate ? 'construct_candidate' :
+      !state.inspection ? 'inspect_current_revision' : 'evaluate_remaining_owner_requirements'};
+}
