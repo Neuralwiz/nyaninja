@@ -126,7 +126,7 @@ export async function waitForGitHubCheck({
   let token404Retries = 0;
 
   while (now() <= deadline) {
-    let retryDelayMs = pollMs;
+    let retryDelayMs = usePublicApiOnly ? Math.max(pollMs, DEFAULT_POLL_MS) : pollMs;
     let readyToParse = false;
     try {
       const tokenForRequest = usePublicApiOnly ? null : configuredToken;
@@ -165,6 +165,7 @@ export async function waitForGitHubCheck({
               : (!publicPair.workflowResponse.ok ? publicPair.workflowResponse : null);
             if (!publicFailed) {
               usePublicApiOnly = true;
+              retryDelayMs = Math.max(retryDelayMs, DEFAULT_POLL_MS);
               log("Authenticated GitHub API returned 404; using unauthenticated public API for this public repository.");
               checkResponse = publicPair.checkResponse;
               workflowResponse = publicPair.workflowResponse;
@@ -294,9 +295,14 @@ export async function waitForGitHubCheck({
 async function main() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA;
   const configuredWait = process.env.NYANINJA_CI_MAX_WAIT_MS;
+  const configuredPoll = process.env.NYANINJA_CI_POLL_MS;
   await waitForGitHubCheck({
     sha,
-    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {})
+    ...(configuredWait !== undefined ? { maxWaitMs: Number(configuredWait) } : {}),
+    // Faster authenticated polling stays within the normal Actions API quota.
+    // Keep conservative polling for unauthenticated builds.
+    pollMs: configuredPoll !== undefined ? Number(configuredPoll) :
+      (resolveGithubToken(undefined) ? 15_000 : DEFAULT_POLL_MS)
   });
 }
 
