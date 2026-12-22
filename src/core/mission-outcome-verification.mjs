@@ -49,11 +49,22 @@ export function latestIndependentVerification(entries) {
 
 function toolEvidence(entries) {
   const tools = (Array.isArray(entries) ? entries : []).filter(entry => entry?.kind === 'tool');
+  const classify = entry => {
+    const outer = entry.status;
+    const inner = entry.output?.status;
+    if (['failed','blocked','error'].includes(outer) || ['failed','blocked','error'].includes(inner)) return 'failed';
+    if (['unknown','not_run','timed_out','cancelled'].includes(outer) ||
+        ['unknown','not_run','timed_out','cancelled'].includes(inner)) return 'unknown';
+    if (outer === 'ok' && entry.output?.continueMission === true &&
+        !['ok','passed','completed','succeeded'].includes(inner)) return 'unknown';
+    return outer === 'ok' ? 'success' : 'other';
+  };
+  const categories = tools.map(classify);
   return {
     toolReceiptCount: tools.length,
-    successfulTools: tools.filter(entry => entry.status === 'ok').length,
-    unknownTools: tools.filter(entry => entry.status === 'unknown').length,
-    failedTools: tools.filter(entry => entry.status === 'failed' || entry.status === 'blocked').length
+    successfulTools: categories.filter(category => category === 'success').length,
+    unknownTools: categories.filter(category => category === 'unknown').length,
+    failedTools: categories.filter(category => category === 'failed').length
   };
 }
 
