@@ -201,6 +201,23 @@ export function createChatAssetTools({
       }
     },
     {
+      name:'chat_asset_graph_budget',
+      description:'Cheap deterministic preflight for graph spatial resolution. Supply conservative full solid bounds including smoothing margin. Returns voxel count and smallest permitted cell estimate; not a full graph validation or a model.',
+      risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
+      inputSchema:{type:'object',properties:{span:{type:'array',minItems:3,maxItems:3,items:{type:'number',minimum:0.001,maximum:40}},cell:{type:'number',minimum:0.025,maximum:0.25}},required:['span','cell'],additionalProperties:false},
+      execute:async({span,cell})=>{
+        if(!Array.isArray(span)||span.length!==3||!span.every(v=>Number.isFinite(v)&&v>=0.001&&v<=40)||!Number.isFinite(cell)||cell<0.025||cell>0.25)fail('GRAPH_BUDGET_INVALID');
+        const count=c=>span.reduce((n,v)=>n*(Math.ceil(v/c)+1),1);
+        let suggested=null;
+        if(count(0.25)<=400000){
+          let lo=0.025,hi=0.25;
+          for(let i=0;i<32;i++){const mid=(lo+hi)/2;if(count(mid)>400000)lo=mid;else hi=mid;}
+          suggested=Math.min(0.25,Math.ceil(hi*10000)/10000);
+        }
+        return {status:'passed',estimatedVoxels:count(cell),withinBudget:count(cell)<=400000,minimumCellEstimate:suggested,limit:400000,assessment:'declared_bounds_only',graphValidation:'not_run'};
+      }
+    },
+    {
       name: 'chat_asset_compile_graph',
       description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof.',
       risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
