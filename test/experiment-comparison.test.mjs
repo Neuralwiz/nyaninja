@@ -34,3 +34,9 @@ for (const [name, candidate] of [
 test('runtime comparison does not invent missing measurements',()=>{
   assert.equal(compareRuntimeExperiment({objectives,baseline:receipt('a'),candidate:receipt('b',{metrics:{latency:15}})}).recommendation,'collect_evidence');
 });
+
+test('rejects sparse objective lists rather than approving incomplete comparisons', () => {
+  const sparse = [objectives[0], , objectives[1]];
+  assert.throws(() => compareExperiment({objectives:sparse,baseline,candidate:{latency:15,fps:60}}), /invalid objective/);
+  assert.throws(() => compareExperiment({objectives:Array(1),baseline,candidate:baseline}), /invalid objective/);
+});
