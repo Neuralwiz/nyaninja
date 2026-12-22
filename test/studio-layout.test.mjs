@@ -362,7 +362,8 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-vv\.height\)\)/, "keyboard detection remains correct when Safari pans the visual viewport");
   assert.ok(html.includes('root.style.setProperty("--vvbottom",visibleBottom+"px")'), "composer receives the actual visible bottom");
   assert.match(cssSource, /\.toast \{[\s\S]*bottom: calc\(100% - var\(--vvbottom, 100%\) \+ 92px \+ var\(--studio-safe-bottom\)\)/, "toast stays above the composer and the visual viewport");
-  assert.match(html, /const open=focusedEditable&&kb>80/, "keyboard mode is only active while an editable control has focus");
+  assert.match(html, /const activeEditable=document\.activeElement\?\.matches\?\.\("input,textarea,select,\[contenteditable=true\]"\)/, "keyboard detection also checks actual DOM focus");
+  assert.match(html, /const open=\(focusedEditable\|\|activeEditable\)&&kb>80/, "keyboard mode requires editable focus and a reduced viewport");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
