@@ -146,6 +146,39 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_construction_evidence',
+      description: 'Read a construction source file from the current workspace and bind its observed revision hash to an exact stored GLB hash. This records observed inputs only, not proof that the source generated the model. Use to locate editable construction code before evolution.',
+      risk: 'read',
+      version: '1.0.0',
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assetId: { type: 'string', minLength: 1, maxLength: 64 },
+          sourcePath: { type: 'string', minLength: 1, maxLength: 240 }
+        },
+        required: ['assetId', 'sourcePath'],
+        additionalProperties: false
+      },
+      execute: async ({ assetId, sourcePath }) => {
+        if (typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_SOURCE_READ_UNAVAILABLE');
+        const assets = await projectCoordinator.listProjectAssets({ projectId });
+        const asset = assets.find(item => item.assetId === assetId && item.contentType === 'model/gltf-binary');
+        if (!asset) fail('CHAT_ASSET_NOT_FOUND');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!read) fail('CHAT_ASSET_READ_UNAVAILABLE');
+        const bytes = await read(asset);
+        const sha256 = createHash('sha256').update(bytes).digest('hex');
+        if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const source = await projectCoordinator.readWorkspaceFile({ path: sourcePath, offset: 0, maxChars: 1 });
+        if (!source || !/^[a-f0-9]{64}$/.test(source.sha256 || '')) fail('CHAT_ASSET_SOURCE_REVISION_UNAVAILABLE');
+        return { projectId, assetId, assetSha256: sha256,
+          sourcePath, sourceSha256: source.sha256,
+          relationship: 'observed_pair', generationProof: 'not_run', visualEvidence: 'not_run' };
+      }
+    },
+    {
       name: 'chat_asset_compare_revisions',
       description: 'Compare two exact stored GLB revisions using verified bytes. Reports structural changes and animation additions/removals, not artistic improvement. Use the baseline and candidate IDs from the current project.',
       risk: 'read',
