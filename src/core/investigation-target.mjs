@@ -589,7 +589,14 @@ export function composeObservationWorkingSet({
       (Number.isSafeInteger(lastCheck.output?.exitCode) && lastCheck.output.exitCode !== 0))) {
     knowledgeGaps.push('check_failed');
   }
-  if (invalidated.length) knowledgeGaps.push('stale_observations_need_reread');
+  // Historical invalidations are audit evidence, not unresolved work if a fresh read supersedes them.
+  const unresolvedInvalidations = invalidated.filter(old => !retained.some(fresh =>
+    fresh.kind === old.kind && fresh.path === old.path &&
+    (old.kind !== 'workspace_search' || fresh.query === old.query) &&
+    (old.kind !== 'github_source' || (fresh.repository === old.repository && fresh.query === old.query)) &&
+    (old.kind !== 'workspace_file' || fresh.offset === old.offset) &&
+    (old.kind !== 'github_source' || fresh.startLine === old.startLine)));
+  if (unresolvedInvalidations.length) knowledgeGaps.push('stale_observations_need_reread');
   const lastCheckout = [...rows].reverse().find(entry =>
     entry?.kind === 'tool' && entry.name === 'product_source_checkout');
   if (lastCheckout && lastCheckout.status === 'ok' && lastCheckout.output?.shallow === true) {
