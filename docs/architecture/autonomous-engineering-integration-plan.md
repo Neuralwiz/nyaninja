@@ -2,6 +2,8 @@
 
 ## Purpose
 
+This document owns integration acceptance criteria, not current work ordering or release policy. Recheck dated issue references against main before implementation. The active strategy owns prioritization; [Development and verification](development-fast-lane.md) owns release rules.
+
 This document defines the next integration milestone for NyaNinja's existing engineering runtime. It is an execution contract over the current Mission, task, workspace, Runner, policy, verification and journal systems. It does not authorize a parallel agent framework or a production rollout.
 
 Active product strategy from 2026-12-21: pause game/asset/3D/robotics and new specialist expansion; finish this engineering loop first. See [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md).
@@ -95,7 +97,7 @@ Report sample size and uncertainty. Never compare systems using model self-repor
 ## Release gates
 
 - No merge based only on documentation or unit tests when a runtime integration test is required.
-- Run focused tests for each changed boundary, then the full repository CI on the exact PR head.
+- Run focused tests for each changed boundary, then the full repository CI on the exact candidate commit (PR head or authorized direct-to-main commit).
 - Verify that all required checks belong to the exact head SHA.
 - No production deploy until the exact merged commit has passed the repository's required CI and the deployment target is confirmed.
 - No autonomous production mutation. The owner remains the approval authority for externally visible or destructive actions.
