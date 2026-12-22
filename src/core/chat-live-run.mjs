@@ -176,7 +176,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
     pump = null;
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
-      if (stopped || terminal === 'done' || terminal === 'error') {
+    if (stopped || terminal === 'done' || terminal === 'error') {
       const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
       finished = { status, at: now() };
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake: status === 'completed' });
@@ -193,7 +193,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
   }
 
   /** A model run begins only from an owner message or an exact, consumed Mission continuation grant. */
-    async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null, hostedContinuation = false }) {
+  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint, recoveryProof, continuation = null, hostedContinuation = false }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
     const startedAt = now();
