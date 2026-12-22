@@ -3182,7 +3182,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
-  if (executionAgent && projectCoordinator) {
+  if (executionAgent && projectCoordinator && !isRepositoryEngineeringRequest(body.message)) {
     registry.register({
       name: "gameplay_probe_artifact",
       description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state) with player position, combat counters, collision counters, score and restart counters; the verifier checks intermediate state snapshots for the requested mechanics and never treats screenshots alone as gameplay proof. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends allowlisted keyboard inputs and one narrowly scoped restart-button click (button[data-action=restart], #restart or #restartButton), captures intermediate state snapshots, before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports passed only when every requested mechanic has a source-owned state delta, failed when an asserted mechanic does not occur, and not_run when telemetry is unavailable. Failed contracts enter the existing bounded repair loop. It is not a full Playwright assertion suite.",
