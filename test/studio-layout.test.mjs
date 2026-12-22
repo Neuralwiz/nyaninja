@@ -130,12 +130,10 @@ test("chat image embeds accept only first-party or Wikimedia media hosts", () =>
   assert.match(appScript, /clearTimeout\(body\._renderTimer\)/, "the final answer cancels a pending draft render");
 });
 
-test("Studio SSE framing preserves multi-line data and ignores comments", () => {
-  const start = appScript.indexOf("function parseSseFrame(");
-  const end = appScript.indexOf("\nasync function streamChat(", start);
-  assert.ok(start >= 0 && end > start, "the browser stream parser is present");
-  const sandbox = {};
-  new Script(appScript.slice(start, end) + "\nglobalThis.parseSseFrame = parseSseFrame;").runInNewContext(sandbox);
+test("Studio SSE framing preserves multi-line data and ignores comments", async () => {
+  const { parseSseFrame } = await import("../demo/studio/chat-stream.js");
+  assert.ok(appScript.includes('await import("./chat-stream.js")'), "the browser uses the shared stream parser");
+  const sandbox = { parseSseFrame };
   const parsed = sandbox.parseSseFrame(": keepalive\r\n\r\nevent: delta\r\ndata: {\"text\":\"chunked\",\r\ndata: \"seq\":7}\r\n\r\n");
   assert.equal(parsed.event, "delta");
   assert.deepEqual(JSON.parse(parsed.data), { text: "chunked", seq: 7 });
