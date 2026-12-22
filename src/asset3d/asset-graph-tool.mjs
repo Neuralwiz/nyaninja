@@ -26,3 +26,21 @@ export function createAssetGraphTool({projectId,store,validateBytes}){
  }
  };
 }
+
+// Read the actual prior construction, never reconstruct it from a thumbnail or recipe label.
+export function createAssetGraphReadTool({projectId,store}){
+ if(typeof projectId!=='string'||!/^[a-zA-Z0-9._-]{1,128}$/.test(projectId)||typeof store?.readHead!=='function'||typeof store?.readGraph!=='function')throw Error('ASSET_HOST_BINDINGS_REQUIRED');
+ return {
+ name:'asset3d_read_graph',description:'Read the exact verified construction graph of an existing asset revision. Omit versionId to read the current head. Use the returned versionId as expectedParent when revising the same asset.',
+ risk:'read',version:'1.0.0',capabilities:['workspace.read'],effects:[],
+ inputSchema:{type:'object',properties:{assetId:{type:'string',minLength:1,maxLength:128},versionId:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['assetId'],additionalProperties:false},
+ async execute({assetId,versionId}){
+  if(typeof assetId!=='string'||!/^[a-zA-Z0-9._-]{1,128}$/.test(assetId))throw Error('ASSET_IDENTITY_INVALID');
+  const version=versionId===undefined?(await store.readHead({projectId,assetId}))?.versionId:versionId;
+  if(typeof version!=='string'||!/^[a-f0-9]{64}$/.test(version))throw Error('ASSET_REVISION_UNAVAILABLE');
+  const result=await store.readGraph({projectId,assetId,versionId:version});
+  if(result?.revision?.projectId!==projectId||result.revision.assetId!==assetId||result.revision.versionId!==version||!result.graph)throw Error('ASSET_REVISION_UNAVAILABLE');
+  return {status:'passed',revision:result.revision,graph:result.graph};
+ }
+ };
+}
