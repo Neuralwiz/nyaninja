@@ -96,3 +96,11 @@ test('verified absence clears only the matching unresolved operation', () => {
  assert.equal(composeMissionIntelligence({receipts:[unknown,unrelated]}).understand.unknownWrite,true);
  assert.equal(composeMissionIntelligence({receipts:[unknown,absent]}).understand.unknownWrite,false);
 });
+
+test('unexecuted checks preserve the post-write evidence gap in both projections', () => {
+ for (const status of ['not_run','unknown','queued','blocked','running']) {
+  const receipts = [write,{kind:'tool',name:'run_tests',status:'ok',output:{status}}];
+  assert.ok(composeObservationWorkingSet({receipts}).knowledgeGaps.includes('check_missing_after_write'));
+  assert.ok(!composeCausalHypothesisSet({receipts}).hypotheses.some(x=>x.id==='last_change_fixes_failure' && ['supported','confirmed'].includes(x.status)));
+ }
+});
