@@ -2764,6 +2764,16 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
   assert.equal(projectCalls.some(item => item[0] === 'settle'), false);
 });
 
+test('delegated grants cannot authorize or start Mission continuation', async () => {
+  const route = 'https://repair.example/v1/projects/' + previewProjectId + '/missions/mission-continuation/continuation/run';
+  const denied = await handleRepairControlRequest(new Request(route, {
+    method: 'POST',
+    headers: { 'x-nyaninja-agent-grant': 'd'.repeat(64) }
+  }), { ...env, RECEIPT_SIGNING_KEY_CONFIGURED: true, REPAIR_COORDINATOR: { getByName() { return stub; } } });
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error, 'DELEGATED_AGENT_OWNER_ACTION_DENIED');
+});
+
 test('owner permit read and approval require the project owner key and exact action digest', async () => {
   const permitId = 'p_' + 'a'.repeat(48);
   const actionDigest = 'b'.repeat(64);
