@@ -24,3 +24,12 @@ test('a mutation without a replacement read still requires observation',()=>{
  const state=composeObservationWorkingSet({receipts:[read('before','a'),write]});
  assert.ok(state.knowledgeGaps.includes('stale_observations_need_reread'));
 });
+
+test('failed check exposes bounded source locations, not proof',()=>{
+ const failure={kind:'tool',name:'run_tests',status:'ok',output:{exitCode:1,stderr:'Error: broken\n at normalize (src/cause.mjs:42:7)\n at dep (node_modules/pkg/index.js:2:1)'}};
+ const state=composeObservationWorkingSet({receipts:[failure]});
+ assert.deepEqual(state.failureFrames,[{path:'src/cause.mjs',line:42,column:7}]);
+ assert.equal(state.authority.claimsSuccess,false);
+ const passed={kind:'tool',name:'run_tests',status:'ok',output:{exitCode:0}};
+ assert.deepEqual(composeObservationWorkingSet({receipts:[failure,passed]}).failureFrames,[]);
+});
