@@ -160,8 +160,24 @@ export function createChatAssetTools({
             path: asset.path, position: instance.position, engineClass: 'PackedScene' });
         }
         const plan = { schema: 'nyaninja-engine-plan/v1', projectId, engine: 'godot', nodes };
+        const resources = [...verified.entries()].map(([assetId, sha256], i) => ({
+          assetId, sha256, sourcePath: inventory.find(a => a.assetId === assetId).path,
+          targetPath: 'models/' + sha256 + '.glb', resourceId: String(i + 1)
+        }));
+        const scene = [
+          '[gd_scene load_steps=' + (resources.length + 1) + ' format=3]',
+          ...resources.map(a => '[ext_resource type="PackedScene" path="res://' + a.targetPath + '" id="' + a.resourceId + '"]'),
+          '[node name="Construct" type="Node3D"]',
+          ...nodes.flatMap(n => [
+            '[node name="' + n.id + '" parent="." instance=ExtResource("' + resources.find(a => a.assetId === n.assetId).resourceId + '")]',
+            'position = Vector3(' + n.position.join(', ') + ')'
+          ])
+        ].join('\n\n') + '\n';
+        const project = 'config_version=5\n\n[application]\nconfig/name="NyaNinja Construct"\nrun/main_scene="res://main.tscn"\n\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\n';
+        const sourceFiles = [{ path: 'project.godot', content: project }, { path: 'main.tscn', content: scene }]
+          .map(file => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
         return { ...plan, planSha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'),
-          status: 'planned', engineReady: false, runtimeEvidence: 'not_run', visualEvidence: 'not_run',
+          sourceFiles, resources, status: 'source_generated', engineReady: false, runtimeEvidence: 'not_run', visualEvidence: 'not_run',
           next: 'Discover the Godot editor and matching export templates using existing terminal tools. Generate original project source, import pinned GLBs, execute tests and verify web export before claiming success.' };
       }
     },
