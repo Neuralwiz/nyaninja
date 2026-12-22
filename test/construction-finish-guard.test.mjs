@@ -49,3 +49,16 @@ test('tool hints respect registered capabilities and repeated failures',()=>{
   assert.deepEqual(repeated.toolHints,['engine_runtime_probe']);
   assert.deepEqual(constructionFeedback([failed,failed],options.goal,[]).toolHints,[]);
 });
+
+test('evolution feedback advances from exact revision inspection to measurement and scheduling',()=>{
+  const candidate=(id,parentId)=>({kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:id.repeat(64),parentId}}});
+  const rows=[candidate('a',null),candidate('b','a'),{kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:'b',sha256:'b'.repeat(64)}}];
+  const tools=['chat_asset_measure_revisions','chat_asset_design_frontier','chat_asset_evolution_schedule'];
+  assert.deepEqual(constructionFeedback(rows,options.goal,tools).toolHints,['chat_asset_measure_revisions']);
+  rows.push({kind:'tool',name:'chat_asset_measure_revisions',status:'ok',output:{measurementVerification:'direct_byte_observation',measurements:[{assetId:'b',sha256:'b'.repeat(64)}]}});
+  const feedback=constructionFeedback(rows,options.goal,tools);
+  assert.deepEqual(feedback.toolHints,['chat_asset_design_frontier','chat_asset_evolution_schedule']);
+  assert.equal(feedback.evolution.executionAuthorized,false);
+  assert.equal(feedback.evolution.revisionCount,2);
+  assert.equal(constructionFeedback([...rows,candidate('c','b')],options.goal,tools).evolution.measuredCurrent,false);
+});
