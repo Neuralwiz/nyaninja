@@ -3909,12 +3909,18 @@ function toggleWorkspace(){
 $("#studioToggle").addEventListener("click",toggleWorkspace);
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 import("./mobile-viewport.js").then(({installMobileViewport})=>installMobileViewport()).catch(()=>{});
+const railDockQuery=matchMedia("(min-width: 1100px)");
+function syncRailPresentation(){
+ const open=!$("#studioRail").hidden;
+ const docked=open&&railDockQuery.matches;
+ $("#studio").classList.toggle("rail-docked",docked);
+ $("#studioMenuBackdrop").hidden=!open||docked;
+}
+railDockQuery.addEventListener("change",syncRailPresentation);
 function setStudioMenu(open,{remember=true,focus=true}={}){
- const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
- // The project rail is a temporary drawer at every viewport size. It never steals
- // permanent width from the conversation or changes the chat column underneath it.
- menu.hidden=!open;backdrop.hidden=!open;
- $("#studio").classList.remove("rail-docked");
+ const menu=$("#studioRail"),toggle=$("#studioMenuToggle");
+ menu.hidden=!open;
+ syncRailPresentation();
  toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj chattar och projekt":"Visa chattar och projekt");
  if(remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}
@@ -3956,7 +3962,7 @@ document.addEventListener("keydown",e=>{
  if(e.defaultPrevented||e.isComposing)return;
  const dialog=document.querySelector('[aria-modal="true"]:not([hidden])');
  if(e.key==="Tab"){
-  const panel=dialog||(!$("#studioRail").hidden?$("#studioRail"):null);
+  const panel=dialog||(!$("#studioRail").hidden&&!railDockQuery.matches?$("#studioRail"):null);
   if(panel)cyclePanelFocus(panel,e);
   return;
  }
