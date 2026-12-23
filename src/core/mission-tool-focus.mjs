@@ -127,7 +127,8 @@ export function focusMissionTools(tools, {
   }
   const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
-  for (const row of recent) {
+  const currentFailures = recent.filter(row => row?.workspaceRevision == null || workspaceRevision == null || row.workspaceRevision === workspaceRevision);
+  for (const row of currentFailures) {
     if (row.kind !== 'tool') continue;
     if (row.status === 'ok') failures.delete(row.name);
     else if (['unknown', 'failed', 'blocked'].includes(row.status))
@@ -176,7 +177,7 @@ export function focusMissionTools(tools, {
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
     (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
     boosted.has(item.tool.name) ||
-    (repair ? REPAIR_KEEP.has(item.tool.name) : index < 8)
+    index < 8 || (repair && REPAIR_KEEP.has(item.tool.name))
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
 }
