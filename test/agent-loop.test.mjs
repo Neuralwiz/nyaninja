@@ -114,11 +114,13 @@ test('overall run deadline bounds model calls and prevents retrying beyond the b
 });
 
 test('tool timeout is capped by the remaining run deadline and recorded as unknown',async()=>{
+ const events=[];
  const registry=new ToolRegistry().register({name:'slow_tool',description:'Wait indefinitely',risk:'read',timeoutMs:1000,execute:async()=>new Promise(()=>{})});
  const model={complete:async()=>({kind:'tool_calls',calls:[{id:'slow-1',name:'slow_tool',arguments:{}}]})};
- const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
+ const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event),policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
  assert.equal(result.status,'blocked');
  assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.ok(events.some(event=>event.type==='agent.run_budget_exhausted'&&event.reason==='RUN_TIME_BUDGET'));
  assert.ok(result.receipts.some(receipt=>receipt.name==='slow_tool'&&receipt.status==='unknown'&&receipt.output.error==='RUN_TIME_BUDGET'));
 });
 

@@ -619,7 +619,7 @@ export async function runAgent({
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
-  if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+  if(remainingRunMs()<=0){emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};}
   if(policy.maxRunCostUsd>0&&runCostUsd>=policy.maxRunCostUsd){
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd});
    return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
@@ -1331,7 +1331,7 @@ export async function runAgent({
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
-   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    const pausesRunBudget=tool.pauseRunBudget===true;
    // A paused human wait uses its own registry-bounded timeout (up to five minutes),
    // not the much shorter ordinary tool timeout policy.
@@ -1486,7 +1486,7 @@ export async function runAgent({
      }
     }
     if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
-    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
    return null;
    };
