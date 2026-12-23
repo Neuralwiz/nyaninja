@@ -122,6 +122,27 @@ test('mission intelligence carries the working set without granting authority', 
   assert.match(brief, /src\/route-segment.mjs/);
 });
 
+test('a compacted brief keeps revision-bound prior-run observations', () => {
+  const priorReceipts = [{
+    id: 'old:r1', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/cause.mjs' },
+    output: { path: 'src/cause.mjs', sha256: sha, content: 'broken', workspaceRevision: 2 }
+  }];
+  const current = missionBrief(createMissionMemory({ goal: 'Repair cause' }), [], {
+    step: 1, maxSteps: 8, toolCalls: 0, maxToolCalls: 10, elapsedMs: 20,
+    priorReceipts, workspaceRevision: 2
+  });
+  assert.match(current, /src\/cause.mjs/);
+  assert.match(current, /historical/);
+
+  const stale = missionBrief(createMissionMemory({ goal: 'Repair cause' }), [], {
+    step: 1, maxSteps: 8, toolCalls: 0, maxToolCalls: 10, elapsedMs: 20,
+    priorReceipts, workspaceRevision: 3
+  });
+  assert.match(stale, /workspace_revision_changed/);
+  assert.match(stale, /\(none still valid\)/);
+});
+
 test('prior verified lessons stay historical evidence and do not claim current success', () => {
   const snapshot = composeMissionIntelligence({
     receipts: [],

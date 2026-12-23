@@ -1037,6 +1037,16 @@ test('checkpoints leave out screenshots and shrink step by step until they fit; 
  assert.ok(long.length<=240);
  assert.equal(long[0].content,'goal');
  assert.equal(long[2].role,'assistant','the kept tail starts at an assistant turn');
+ const compacted=checkpointMessages(Array.from({length:400},(_,i)=>({role:i%2?'tool':'assistant',content:'m'+i})),0,{
+  base:[{role:'user',content:'goal'}],
+  mission:{goal:'Repair cause',plan:[],findings:[],nextStep:'',updates:0},
+  receipts:[],
+  priorReceipts:[{id:'old:r1',priorRunId:'old',historical:true,kind:'tool',name:'workspace_read_file',status:'ok',input:{path:'src/cause.mjs'},output:{path:'src/cause.mjs',sha256:'a'.repeat(64),content:'broken',workspaceRevision:2}}],
+  workspaceRevision:2
+ });
+ const brief=compacted.find(message=>typeof message.content==='string'&&message.content.startsWith('MISSION BRIEF'));
+ assert.match(brief.content,/src\/cause.mjs/);
+ assert.match(brief.content,/OBSERVATION WORKING SET/);
 });
 
 test('oversized checkpoint context disables recovery without falsely failing the live run', async () => {

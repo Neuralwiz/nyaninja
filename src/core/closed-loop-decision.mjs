@@ -197,7 +197,9 @@ export function composeMissionIntelligence({
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
   const lastTool = lastToolReceipt(receipts);
-  const unknownWrite = pendingUnknownWrite(receipts);
+  // Unknown writes survive a new run ID. Historical knowledge never authorizes a
+  // repeated mutation; an unresolved prior effect still forces reconciliation.
+  const unknownWrite = pendingUnknownWrite(evidence);
   const open = Array.isArray(openPlanSteps) ? openPlanSteps.slice(0, 12).map(step => ({
     id: step?.id ?? null,
     title: text(step?.title, 80),

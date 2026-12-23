@@ -91,7 +91,7 @@ const clip=(text,limit)=>text.length>limit?text.slice(0,limit)+'…[compacted fo
  * again); level 1 also shortens long tool output; level 2 also leaves out the owner's images and shortens long tool
  * arguments. Over the store's message limit, the oldest steps give way to a summary (the mission brief when kept).
  */
-export function checkpointMessages(list,level,{base=[],mission=null}={}) {
+export function checkpointMessages(list,level,{base=[],mission=null,receipts=[],priorReceipts=[],workspaceRevision=null,repository=null,sourceCommitSha=null}={}) {
  const textLimit=level>=2?1500:4000;
  const compact=message=>{
   if(!message||typeof message!=='object')return message;
@@ -114,7 +114,7 @@ export function checkpointMessages(list,level,{base=[],mission=null}={}) {
   let start=saved.length-keepTail;
   while(start<saved.length&&saved[start]?.role!=='assistant')start++;
   const head=base.length&&base.length<CHECKPOINT_MAX_MESSAGES/2?base.map(compact):saved.slice(0,Math.min(8,saved.length));
-  saved=[...head,{role:'system',content:mission?missionBrief(mission):'Earlier steps of this run were left out of the saved checkpoint; check the project state before relying on them.'},...saved.slice(start)];
+  saved=[...head,{role:'system',content:mission?missionBrief(mission,receipts,{reason:'checkpoint',priorReceipts,workspaceRevision,repository,sourceCommitSha}):'Earlier steps of this run were left out of the saved checkpoint; check the project state before relying on them.'},...saved.slice(start)];
  }
  return saved;
 }
@@ -481,18 +481,18 @@ export async function runAgent({
  const saveCheckpoint=async step=>{
   if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
-  let workspaceRevision=null;
+  let checkpointRevision=null;
   if(typeof getWorkspaceRevision==='function') {
-   try { workspaceRevision=await getWorkspaceRevision({tool:'project_build'}); }
+   try { checkpointRevision=await getWorkspaceRevision({tool:'project_build'}); }
    catch { throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE'); }
-   if(workspaceRevision!==null&&(!Number.isSafeInteger(workspaceRevision)||workspaceRevision<0)) {
+   if(checkpointRevision!==null&&(!Number.isSafeInteger(checkpointRevision)||checkpointRevision<0)) {
     throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_INVALID');
    }
   }
   const valueAt=level=>{
-   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission});
+   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission,receipts:allReceipts,priorReceipts:priorMissionReceipts,workspaceRevision:checkpointRevision??workspaceRevision,repository,sourceCommitSha});
    return {
-    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
+    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision:checkpointRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
     mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
@@ -638,7 +638,7 @@ export async function runAgent({
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
     const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
     if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
-    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started});
+    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
     messages.length=0;
     messages.push(...baseMessages,{role:'system',content:brief},...recent);
     lastStepStart=baseMessages.length+1;

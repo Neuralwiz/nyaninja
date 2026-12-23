@@ -213,6 +213,28 @@ test('agent forwards explicit capability needs to the authorized model catalog',
   assert.deepEqual(presented,['novel_solver','ordinary_probe']);
 });
 
+test('a prior unknown write ranks read-only reconciliation ahead of another mutation', () => {
+  const tools = [
+    { name: 'workspace_write_file', capabilities: ['workspace.write'], effects: ['workspace.write'], description: 'Write a file.' },
+    { name: 'workspace_read_file', capabilities: ['workspace.read'], effects: ['workspace.read'], description: 'Read a file.' },
+    { name: 'workspace_search', capabilities: ['workspace.read'], effects: ['workspace.read'], description: 'Search the project.' }
+  ];
+  const ranked = focusMissionTools(tools, {
+    goal: 'Repair the file',
+    mission: { plan: [] },
+    receipts: [],
+    workspaceRevision: 2,
+    priorReceipts: [{
+      id: 'old:r4', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_write_file',
+      status: 'unknown', hash: 'c'.repeat(64), contractDigest: 'd'.repeat(64),
+      input: { path: 'src/a.mjs' },
+      output: { effectRisk: 'write', idempotencyKey: 'op-1', effectState: 'reconciliation_required' }
+    }]
+  });
+  assert.equal(ranked[0].name, 'workspace_read_file');
+  assert.equal(ranked.at(-1).name, 'workspace_write_file');
+});
+
 test('current evidence prioritizes an authorized specialist without adding unavailable tools',()=>{
  const tools=Array.from({length:12},(_,i)=>({name:'ordinary_'+i}));
  const specialist={name:'novel_inspector'};tools.push(specialist);
