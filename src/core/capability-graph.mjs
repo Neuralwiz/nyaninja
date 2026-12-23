@@ -175,3 +175,39 @@ export function findCapabilityPaths(graph, {
     expansions
   });
 }
+
+/** Describe unresolved required ports for a target using only explicitly supplied
+ * input ports and upstream outputs of verified, connected capabilities.
+ * This is a planning projection, not evidence that any operation has executed. */
+export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } = {}) {
+  const validated = createCapabilityGraph({ capabilities: graph?.capabilities, connections: graph?.connections });
+  if (graph?.digest !== validated.digest) fail('CAPABILITY_GRAPH_DIGEST_INVALID');
+  const nodes = new Map(validated.capabilities.map(node => [node.id, node]));
+  if (!nodes.has(target) || !Array.isArray(supplied) || supplied.length > 512) fail('CAPABILITY_GRAPH_PREREQUISITE_QUERY_INVALID');
+  const key = (capability, port) => JSON.stringify([capability, port]);
+  const available = new Set();
+  for (const item of supplied) {
+    if (!nodes.get(item?.capability)?.inputs.some(port => port.id === item.port)) fail('CAPABILITY_GRAPH_SUPPLIED_PORT_UNKNOWN');
+    available.add(key(item.capability, item.port));
+  }
+  const reachable = new Set();
+  const stages = [];
+  for (let round = 0; round < nodes.size; round++) {
+    const stage = validated.capabilities.filter(node => !reachable.has(node.id) &&
+      node.maturity.implementation === 'present' && node.maturity.integration === 'connected' &&
+      node.maturity.verification === 'passed' &&
+      ['verified', 'not_applicable'].includes(node.maturity.deployment) &&
+      node.inputs.every(port => !port.required || available.has(key(node.id, port.id))));
+    if (!stage.length) break;
+    stages.push(Object.freeze(stage.map(node => node.id)));
+    for (const node of stage) reachable.add(node.id);
+    for (const edge of validated.connections) {
+      if (reachable.has(edge.from.capability)) available.add(key(edge.to.capability, edge.to.port));
+    }
+  }
+  const node = nodes.get(target);
+  return Object.freeze({ target, graphDigest: validated.digest,
+    potentiallyReachable: reachable.has(target),
+    unresolvedInputs: Object.freeze(node.inputs.filter(port => port.required && !available.has(key(target, port.id))).map(port => port.id)),
+    stages: Object.freeze(stages), authority: 'descriptive_only', execution: 'not_performed', permissionsChanged: false });
+}
