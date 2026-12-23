@@ -28,6 +28,11 @@ RUN /opt/mujoco/bin/python /usr/local/bin/mujoco-runtime-smoke.py
 COPY engine-export-glb.py /usr/local/bin/engine-export-glb.py
 RUN python3 /usr/local/bin/engine-export-glb.py --help
 
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+COPY cinematic-assemble.py /usr/local/bin/cinematic-assemble.py
+RUN python3 -m py_compile /usr/local/bin/cinematic-assemble.py && ffmpeg -version
+
 COPY cinematic-preview.py /usr/local/bin/cinematic-preview.py
 RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
 
