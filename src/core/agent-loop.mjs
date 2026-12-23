@@ -762,6 +762,11 @@ export async function runAgent({
     modelError=null; break;
    } catch(error) {
     modelError=error;
+    if(error?.code==='XAI_RESPONSE_EMPTY') {
+     const telemetry=error.telemetry;
+     if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)runCostUsd+=telemetry.costUsd;
+     await record({kind:'model',name:'empty_completion',status:'failed',input:{step},output:{reason:'XAI_RESPONSE_EMPTY',telemetry:telemetry??null}});
+    }
     if(!budgetContextRetry&&attempt<policy.maxModelRetries&&!signal?.aborted&&
      error?.code==='COST_CEILING_EXCEEDED'&&
      error.safeContextRetry===true&&
