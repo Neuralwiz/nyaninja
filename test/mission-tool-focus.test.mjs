@@ -177,3 +177,11 @@ test('knowledge gaps and repeated reads reorder the catalog without granting too
   assert.notEqual(reused[0], 'workspace_read_file');
   assert.equal(reused.includes('workspace_read_file'), true);
 });
+
+ test('repair budget retains relevant newly registered specialist without hardcoded name', () => {
+  const specialist={name:'novel_dynamics_probe',description:'Measure humanoid balance dynamics'};
+  const tools=[...Array.from({length:12},(_,i)=>({name:'incidental_'+i,description:'Unrelated catalog entry'})),specialist];
+  const focused=focusMissionTools(tools,{goal:'Debug humanoid balance dynamics',budgetPressure:true});
+  assert.equal(focused[0],specialist);
+  assert.ok(focused.length<tools.length);
+ });
