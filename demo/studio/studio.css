@@ -2490,18 +2490,6 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
 }
 
-/* 12. Motion preferences (keep last) --------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
-    scroll-behavior: auto !important;
-  }
-  .studio.preview-expanded .studio-header { transition: none; }
-  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
-}
-
 /* Keep workspace tabs below the floating mobile navigation controls. */
 @media (max-width: 700px) {
   .studio.studio-open .workspace-panel { padding-top: calc(var(--studio-mobile-chrome-clearance) + 48px); }
@@ -2532,3 +2520,15 @@ html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) .pro
   overflow: hidden;
 }
 html.keyboard-open .studio .project-preview.active.browser-live iframe { min-height: 0; max-height: 100%; }
+
+/* 12. Motion preferences (keep last) --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .studio.preview-expanded .studio-header { transition: none; }
+  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
+}
