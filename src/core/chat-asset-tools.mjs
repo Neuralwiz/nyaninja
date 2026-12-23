@@ -283,8 +283,14 @@ export function createChatAssetTools({
         const graphPath = 'assets/construction/' + graphSha256 + '.json';
         const files = await readWorkspaceFiles(projectCoordinator);
         if (!files.some(file => file.path === graphPath)) {
-          await projectCoordinator.writeWorkspaceFile({ path: graphPath, content: candidate.graphJson, expectedSha256: null,
+          try {
+            await projectCoordinator.writeWorkspaceFile({ path: graphPath, content: candidate.graphJson, mode: 'create', expectedSha256: null,
             ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
+          } catch (error) {
+            // Another authorized run may have created the same content-addressed graph.
+            // Only reconcile explicit creation conflicts; all other errors remain fatal.
+            if (!['PROJECT_WORKSPACE_FILE_ALREADY_EXISTS', 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION'].includes(error?.message)) throw error;
+          }
         }
         const storedGraph = await projectCoordinator.readWorkspaceFile({ path: graphPath, offset: 0, maxChars: 1 });
         if (storedGraph?.sha256 !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');

@@ -76,3 +76,26 @@ test('graph read tool resolves current revision and preserves explicit historica
  store.readGraph=async()=>({revision:{projectId:'other',assetId:'machine',versionId:current},graph:graph()});
  await assert.rejects(tool.execute({assetId:'machine'}),/ASSET_REVISION_UNAVAILABLE/);
 });
+
+ test('chat graph compiler creates its first source in an empty workspace and reuses it', async()=>{
+ const {createChatAssetTools}=await import('../src/core/chat-asset-tools.mjs');
+ const {createHash}=await import('node:crypto');
+ const digest=value=>createHash('sha256').update(value).digest('hex');
+ const files=new Map(),assets=new Map(),blobs=new Map();let writes=0;
+ const projectId='a'.repeat(32);
+ const coordinator={
+  listProjectAssets:async()=>[...assets.values()],
+  getProjectAsset:async({assetId})=>assets.get(assetId),
+  putProjectAsset:async input=>{const row={...input,sha256:digest(input.bytes),objectKey:input.assetId};assets.set(input.assetId,row);blobs.set(input.assetId,input.bytes);return row;},
+  getWorkspaceReferenceSnapshot:async()=>({files:[...files.values()]}),
+  writeWorkspaceFile:async({path,content,mode='replace',expectedSha256,missionRunFence})=>{
+   assert.equal(mode,'create');assert.equal(expectedSha256,null);assert.equal(missionRunFence,'test-fence');assert.equal(files.has(path),false);
+   const row={path,content,sha256:digest(content)};files.set(path,row);writes++;return row;
+  },
+  readWorkspaceFile:async({path})=>{assert.ok(files.has(path));return files.get(path);}
+ };
+ const bucket={get:async key=>({arrayBuffer:async()=>Uint8Array.from(blobs.get(key)).buffer})};
+ const tool=createChatAssetTools({projectId,projectCoordinator:coordinator,bucket,getMissionRunFence:()=> 'test-fence'}).find(t=>t.name==='chat_asset_compile_graph');
+ const first=await tool.execute({graph:graph()});assert.equal(first.status,'candidate_stored');assert.equal(first.graphSha256,files.get(first.graphPath).sha256);
+ const second=await tool.execute({graph:graph()});assert.equal(second.assetId,first.assetId);assert.equal(writes,1);
+ });
