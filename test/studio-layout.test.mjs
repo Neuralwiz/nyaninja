@@ -184,12 +184,12 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
   assert.match(html, /id="memoryToggle"/);
   assert.match(html, /id="newProjectButton"/);
   assert.match(html, /function setStudioMenu/);
-  assert.match(html, /menu\.hidden=!open;backdrop\.hidden=!open/);
-  assert.match(html, /\$\("#studio"\)\.classList\.remove\("rail-docked"\)/);
+  assert.match(html, /menu\.hidden=!open;\s*syncRailPresentation\(\)/);
+  assert.match(html, /classList\.toggle\("rail-docked",docked\)/);
   assert.match(html, /const RAIL_PREF_KEY="nyaninja\.rail\.v2"/);
   assert.match(html, /function railPreferredOpen\(\)\{try\{return localStorage\.getItem\(RAIL_PREF_KEY\)==="open";\}/);
-  assert.doesNotMatch(html, /railDocked\(\)|railDockQuery/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio .studio-rail" && rule.props.get("position") === "absolute"), "the menu is a floating overlay, not a permanent chat column");
+  assert.match(html, /railDockQuery=matchMedia\("\(min-width: 1100px\)"\)/);
+  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio .studio-rail" && rule.props.get("position") === "absolute"), "the navigation surface uses explicit positioning");
   assert.match(html, /id="gameLibraryToggle"/);
   assert.doesNotMatch(html, /id="missionLibraryToggle"|id="missionLibrary"/, "the history panel inside the chat is replaced by the menu");
   assert.doesNotMatch(html, /data-room=/);
@@ -621,8 +621,8 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(workspaceSync, /publish its previous local project or mission/, "a device still opening the shared conversation does not overwrite it");
   assert.match(appScript, /MISSION_RUN_ALREADY_ACTIVE/, "a second send follows the run that is already active");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
-  assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
-  assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);
+  assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 10px/);
+  assert.match(appScript, /menu\.hidden=!open;\s*syncRailPresentation\(\)/);
   assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);
 });
 
@@ -822,3 +822,9 @@ test("The chat composer supports accessible native image selection on phones", (
   assert.match(cssSource, /\.attach-screenshot:disabled/);
   assert.match(cssSource, /:where\(button, a, input, textarea, summary, \[tabindex\]\):focus-visible/);
 });
+
+ test("wide navigation reserves chat space without trapping keyboard focus",()=>{
+  assert.match(cssSource,/\.studio\.rail-docked \{ --rail-offset: var\(--rail-width\); \}/);
+  assert.match(appScript,/hidden=!open\|\|docked/);
+  assert.match(appScript,/!railDockQuery\.matches\?\$\("#studioRail"\)/);
+ });
