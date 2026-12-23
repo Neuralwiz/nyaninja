@@ -157,7 +157,7 @@
 
   function deviceLabel(device, index) {
     if (device.current) return "Den här enheten";
-    return "Annan enhet " + index;
+    return "Annan session " + index;
   }
 
   function renderDevices() {
@@ -165,10 +165,10 @@
     if (!box) return;
     const devices = Array.isArray(snapshot?.devices) ? snapshot.devices : [];
     box.replaceChildren();
-    box.hidden = devices.length < 2;
-    if (devices.length < 2) return;
+    box.hidden = devices.length === 0;
+    if (devices.length === 0) return;
     let other = 0;
-    for (const device of devices) {
+    for (const device of [...devices].sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)))) {
       if (!device.current) other += 1;
       const row = document.createElement("div");
       row.className = "workspace-sync-device";
