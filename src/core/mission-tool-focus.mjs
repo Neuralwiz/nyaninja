@@ -65,7 +65,13 @@ const GAP_BOOST = Object.freeze({
   browser_tab_lost: new Set(['browser_snapshot', 'browser_tabs']),
   browser_auth_blocked: new Set(['secrets_list', 'browser_handoff', 'browser_snapshot']),
   browser_auth_loop: new Set(['browser_snapshot', 'browser_handoff']),
-  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff'])
+  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff']),
+  browser_handoff_waiting: new Set(['browser_handoff', 'browser_snapshot']),
+  browser_observation_stale_after_act: new Set(['browser_snapshot']),
+  browser_page_changed: new Set(['browser_snapshot']),
+  browser_prediction_mismatch: new Set(['browser_snapshot', 'browser_devtools']),
+  browser_action_failed: new Set(['browser_snapshot', 'browser_find']),
+  browser_action_loop: new Set(['browser_snapshot', 'update_plan'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {

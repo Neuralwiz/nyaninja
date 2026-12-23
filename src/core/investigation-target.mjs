@@ -1,3 +1,10 @@
+import { workspaceCheck } from './engineering-check.mjs';
+import {
+  browserComputerObservation,
+  browserObservationStaleReason,
+  composeComputerKnowledge
+} from './computer-working-set.mjs';
+
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i;
 const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/;
 const SYMBOL = /^[A-Za-z_$][\w$]{2,79}$/;
@@ -276,19 +283,40 @@ const WORKSPACE_MUTATION_TOOLS = new Set([
   'product_source_save_patch'
 ]);
 const CHECK_TOOLS = new Set(['terminal_exec', 'project_build', 'run_tests']);
+const PENDING_CHECK_STATUSES = new Set([
+  'unknown', 'not_run', 'blocked', 'running', 'queued', 'cancelled', 'in_progress', 'awaiting_input', 'awaiting_approval'
+]);
+const SHA256 = /^[a-f0-9]{64}$/;
+
+function terminalCheckCommand(entry) {
+  if (workspaceCheck(entry?.input)) return true;
+  // Receipts stamp checkInputsDigest only for the exact workspace-check contract.
+  return SHA256.test(entry?.output?.checkInputsDigest ?? '');
+}
+
+/**
+ * Classify an engineering check receipt. Observation, execution and independent
+ * verification stay distinct: a successful terminal command is not a passed test
+ * unless it is an exact check invocation or a dedicated check tool.
+ */
 export function classifyEngineeringCheck(entry) {
   if (entry?.kind !== 'tool' || !CHECK_TOOLS.has(entry.name)) return null;
   const output = entry.output;
-  if (['unknown','not_run','blocked','running','queued','cancelled','in_progress','awaiting_input','awaiting_approval'].includes(entry.status) ||
-      ['unknown','not_run','blocked','running','queued','cancelled','in_progress','awaiting_input','awaiting_approval'].includes(output?.status)) return 'not_run';
+  if (entry.name === 'terminal_exec' && !terminalCheckCommand(entry)) return null;
+  if (PENDING_CHECK_STATUSES.has(entry.status) || PENDING_CHECK_STATUSES.has(output?.status)) return 'not_run';
   if (entry.status === 'failed' || output?.status === 'failed' || output?.ok === false ||
       (Number.isSafeInteger(output?.exitCode) && output.exitCode !== 0)) return 'failed';
+  if (entry.name === 'project_build') {
+    if (entry.status === 'ok' && output?.schema === 'nyaninja/project-build-result/v1' &&
+        output?.status === 'commands_passed') return 'passed';
+    if (entry.status === 'ok' && (output?.status === 'passed' || output?.ok === true)) return 'passed';
+    return 'not_run';
+  }
   if (entry.status === 'ok' && (output?.exitCode === 0 || output?.status === 'passed' || output?.ok === true)) return 'passed';
   return 'not_run';
 }
 
 const OPS_CLOUDFLARE_WRITE_ACTIONS = new Set(['create_service_token', 'attach_service_auth_policy']);
-const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{7,64}$/i;
 const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 
@@ -436,59 +464,7 @@ function opsObservation(entry) {
 
 
 function browserObservation(entry) {
-  if (entry?.kind !== 'tool') return null;
-  const output = isRecord(entry.output) ? entry.output : null;
-  if (!output) return null;
-  if (entry.name === 'browser_snapshot' || entry.name === 'browser_act') {
-    const auth = isRecord(output.authState) ? output.authState : null;
-    const reason = clip(output.reason, 80);
-    const recovered = reason === 'BROWSER_SESSION_RECOVERED' || reason === 'BROWSER_SESSION_UNAVAILABLE';
-    const url = clip(auth?.url ?? output.url ?? output.snapshot?.url ?? output.observation?.url, 200);
-    const state = clip(auth?.state, 40) ?? (recovered ? 'blank_or_lost_tab' : null);
-    if (!state && !url && !recovered) return null;
-    const domain = clip(auth?.domain, 120);
-    const idpDomain = clip(auth?.idpDomain, 120);
-    const requiresTakeover = auth?.requiresTakeover === true;
-    return {
-      kind: 'browser_state',
-      tool: entry.name,
-      path: domain ?? url ?? 'browser:active',
-      url,
-      domain,
-      idpDomain,
-      authState: state,
-      requiresTakeover,
-      dismissible: auth?.dismissible === true,
-      recovered,
-      reason,
-      receiptId: clip(entry.id, 40),
-      excerpt: (state ?? 'observed') + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : '') + (recovered ? ' (' + reason + ')' : ''),
-      identity: 'browser:' + (domain ?? 'active') + ':' + (state ?? 'page')
-    };
-  }
-  if (entry.name === 'browser_handoff') {
-    const verification = isRecord(output.verification) ? output.verification : null;
-    const takeover = isRecord(output.takeover) ? output.takeover : null;
-    const status = clip(verification?.status ?? output.status, 48);
-    if (!status) return null;
-    const domain = clip(takeover?.domain ?? verification?.afterDomain ?? verification?.beforeDomain, 120);
-    const idpDomain = clip(takeover?.idpDomain, 120);
-    return {
-      kind: 'browser_handoff',
-      tool: 'browser_handoff',
-      path: domain ? 'handoff:' + domain : 'handoff:browser',
-      domain,
-      idpDomain,
-      handoffStatus: clip(output.status, 32),
-      verificationStatus: clip(verification?.status, 40),
-      cleared: verification?.cleared === true,
-      reason: clip(verification?.reason ?? takeover?.reason ?? output.reason, 80),
-      receiptId: clip(entry.id, 40),
-      excerpt: 'handoff ' + status + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : ''),
-      identity: 'browser:handoff:' + (domain ?? 'active')
-    };
-  }
-  return null;
+  return browserComputerObservation(entry);
 }
 
 function mutatedPaths(entry) {
@@ -532,6 +508,7 @@ export function composeObservationWorkingSet({
   let lastRepository = pinnedRepository;
   let lastCommit = pinnedCommit;
   const currentRevision = Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null;
+  const computer = composeComputerKnowledge({ receipts: rows });
   const latestShaByPath = new Map();
   const mutated = new Map();
   const observeSourceIdentity = (repo, commit) => {
@@ -574,6 +551,8 @@ export function composeObservationWorkingSet({
     } else if (observation.kind === 'workspace_search' && currentRevision !== null &&
         observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
       staleReason = 'workspace_revision_changed';
+    } else if (observation.kind === 'browser_state') {
+      staleReason = browserObservationStaleReason(observation, computer.latestBrowser);
     }
     if (staleReason) {
       invalidated.push({ ...observation, staleReason });
@@ -599,7 +578,7 @@ export function composeObservationWorkingSet({
       (lastWrite.historical === true || entry.historical !== true));
     if (!laterCheck) knowledgeGaps.push('check_missing_after_write');
   }
-  const lastCheck = [...rows].reverse().find(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name));
+  const lastCheck = [...rows].reverse().find(entry => classifyEngineeringCheck(entry) !== null);
   if (classifyEngineeringCheck(lastCheck) === 'failed') knowledgeGaps.push('check_failed');
 
   // Historical invalidations are audit evidence, not unresolved work if a fresh read supersedes them.
@@ -640,54 +619,7 @@ export function composeObservationWorkingSet({
   if (lastOpsMutationIdx >= 0 && lastOpsVerifyIdx < lastOpsMutationIdx) {
     knowledgeGaps.push('ops_mutation_unverified');
   }
-  // Browser computer, auth & Human Takeover state tracking
-  let latestBrowser = null;
-  let latestHandoff = null;
-  const authAttemptCounts = new Map();
-  for (let i = 0; i < rows.length; i++) {
-    const bObs = browserObservation(rows[i]);
-    if (!bObs) continue;
-    if (bObs.kind === 'browser_state') {
-      latestBrowser = { ...bObs, index: i };
-      if (bObs.requiresTakeover || bObs.authState === 'blank_or_lost_tab' || bObs.recovered) {
-        const key = (bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
-        authAttemptCounts.set(key, (authAttemptCounts.get(key) ?? 0) + 1);
-      } else if (bObs.authState === 'signed_in') {
-        for (const key of [...authAttemptCounts.keys()]) {
-          if (key.startsWith((bObs.domain ?? 'active') + ':')) authAttemptCounts.delete(key);
-        }
-      }
-    } else if (bObs.kind === 'browser_handoff') {
-      latestHandoff = { ...bObs, index: i };
-      if (bObs.verificationStatus === 'handoff_verified_cleared') {
-        for (const key of [...authAttemptCounts.keys()]) {
-          if (!bObs.domain || key.startsWith(bObs.domain + ':')) authAttemptCounts.delete(key);
-        }
-      }
-    }
-  }
-  const handoffDeclined = latestHandoff?.verificationStatus === 'handoff_declined';
-  const handoffClearedAfterBrowser = Boolean(
-    latestHandoff?.verificationStatus === 'handoff_verified_cleared' &&
-    (!latestBrowser || latestHandoff.index >= latestBrowser.index)
-  );
-  if (handoffDeclined) {
-    knowledgeGaps.push('browser_handoff_declined');
-  } else {
-    if (latestBrowser && (latestBrowser.authState === 'blank_or_lost_tab' || latestBrowser.recovered) && !handoffClearedAfterBrowser) {
-      knowledgeGaps.push('browser_tab_lost');
-    }
-    if (latestHandoff?.verificationStatus === 'handoff_still_blocked' &&
-        !(latestBrowser?.authState === 'signed_in' && latestBrowser.index > latestHandoff.index)) {
-      knowledgeGaps.push('browser_handoff_still_blocked');
-    }
-    if ([...authAttemptCounts.values()].some(count => count >= 3)) {
-      knowledgeGaps.push('browser_auth_loop');
-    }
-    if (latestBrowser?.requiresTakeover && !handoffClearedAfterBrowser) {
-      knowledgeGaps.push('browser_auth_blocked');
-    }
-  }
+  knowledgeGaps.push(...computer.knowledgeGaps);
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
   if (engineeringReads && !lastCheckout) knowledgeGaps.push('checkout_missing_for_large_repository');
@@ -709,16 +641,25 @@ export function composeObservationWorkingSet({
       retainedCount: retained.length,
       invalidatedCount: invalidated.length
     }),
-    knowledgeGaps: Object.freeze([...new Set(knowledgeGaps)].slice(0, 6)),
+    computer: Object.freeze({
+      latestBrowser: computer.latestBrowser ? Object.freeze({
+        receiptId: computer.latestBrowser.receiptId,
+        authState: computer.latestBrowser.authState,
+        domain: computer.latestBrowser.domain,
+        url: computer.latestBrowser.url,
+        digest: computer.latestBrowser.digest
+      }) : null,
+      escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
+    }),
+    knowledgeGaps: Object.freeze([...new Set(knowledgeGaps)].slice(0, 8)),
     authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
   });
 }
 
 // Stack locations are candidate probes, never proof or authorization.
 export function locateFailureFrames(receipts = []) {
-  const check = receipts.findLast(row => row?.kind === 'tool' && CHECK_TOOLS.has(row.name));
-  if (!check || !(check.status === 'failed' || check.output?.status === 'failed' ||
-      (Number.isSafeInteger(check.output?.exitCode) && check.output.exitCode !== 0))) return [];
+  const check = receipts.findLast(row => classifyEngineeringCheck(row) !== null);
+  if (!check || classifyEngineeringCheck(check) !== 'failed') return [];
   const output = check.output;
   const text = (typeof output === 'string' ? output : [output?.stderr, output?.stdout, output?.error, output?.message]
     .filter(value => typeof value === 'string').join('\n')).slice(-24000);

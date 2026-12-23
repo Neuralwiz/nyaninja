@@ -137,3 +137,18 @@ test('finish guard refuses to stop a game whose asset audit failed', () => {
   assert.equal(nudge.reason, 'GAME_ASSET_DELIVERY_FAILED');
   assert.match(nudge.message, /cutout|NyaKit|delivery PNG|transparent/i);
 });
+
+test('finish guard reports animation and browser-load asset faults from the existing audit', () => {
+  const guard = createGameFinishGuard({ goal: 'Bygg ett spel med en spelare som rör sig', buildsRemaining: () => 2 });
+  const nudge = guard([
+    { kind: 'tool', status: 'ok', name: 'workspace_write_file', output: { path: 'index.html' } },
+    { kind: 'tool', status: 'ok', name: 'project_build', output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      artifactManifest: { artifactDigest: 'c'.repeat(64) },
+      assetAudit: { status: 'failed', items: [{ assetId: 'hero-walk', status: 'invalid_animation_binding' }] }
+    } }
+  ]);
+  assert.equal(nudge.reason, 'GAME_ASSET_DELIVERY_FAILED');
+  assert.match(nudge.message, /invalid_animation_binding/);
+});

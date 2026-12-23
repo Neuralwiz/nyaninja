@@ -173,6 +173,12 @@ test('rejects stale or mismatched run generations', () => {
   assert.equal(decide({ runFence: runFence({ generation: 0 }) }).status, 'blocked');
 });
 
+test('an interrupted unknown fence can continue only after verified host termination', () => {
+  assert.equal(decide({ runFence: runFence({ status: 'unknown' }) }).reason,
+    'MISSION_CONTINUATION_RUN_FENCE_UNAVAILABLE');
+  assert.equal(decide({ runFence: runFence({ status: 'unknown', interrupted: true }) }).status, 'continue');
+});
+
 test('unknown task outcomes are never retried as ready work', () => {
   const states = taskStates({ inspect: { status: 'unknown', reason: 'TOOL_OUTCOME_UNKNOWN' } });
   const result = decide({ taskStates: states });

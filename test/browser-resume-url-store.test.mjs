@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, normalizeBrowserResumeUrl } from "../src/runner/browser-resume-url-store.mjs";
+import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore, normalizeBrowserResumeUrl } from "../src/runner/browser-resume-url-store.mjs";
 
 const projectId = "a".repeat(32);
 const missionId = "mission-browser-resume";
@@ -53,4 +53,36 @@ test("browser resume URLs stay isolated by Mission and never mix projects", asyn
   assert.equal(await reconstructed.get({ missionFence: fence() }), "https://apple.com/");
   assert.equal(await reconstructed.get({ missionFence: { ...fence(), missionId: "another-mission" } }), null);
   assert.equal([...rows.keys()].some(key => key.includes("browser-tab-scope")), false);
+});
+
+test("human takeover checkpoints stay mission-fenced and never store live-view secrets", async () => {
+  const rows = new Map();
+  let current = fence();
+  const store = createBrowserTakeoverStore({
+    storage: {
+      get: async key => rows.get(key) ?? null,
+      put: async (key, value) => rows.set(key, structuredClone(value)),
+      delete: async key => rows.delete(key)
+    },
+    assertMissionRunFence: async supplied => {
+      if (JSON.stringify(supplied) !== JSON.stringify(current)) throw new Error("MISSION_RUN_FENCE_LOST");
+    },
+    now: () => 10_000, ttlMs: 60_000
+  });
+  const saved = await store.set({
+    missionFence: fence(),
+    takeover: {
+      handoffId: "handoff_" + "a".repeat(32),
+      status: "waiting",
+      domain: "example.com",
+      url: "https://example.com/login?token=secret",
+      resumePoint: "after-login"
+    }
+  });
+  assert.equal(saved.url, "https://example.com/login");
+  assert.equal(saved.schema, "nyaninja/browser-takeover-checkpoint/v1");
+  assert.equal((await store.get({ missionFence: fence() })).handoffId, saved.handoffId);
+  current = fence(2, "run-2", "attempt-2");
+  assert.equal((await store.get({ missionFence: current })).status, "waiting");
+  await assert.rejects(() => store.get({ missionFence: fence() }), /MISSION_RUN_FENCE_LOST/);
 });

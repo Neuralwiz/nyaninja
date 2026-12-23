@@ -552,3 +552,26 @@ test('terminal run records survive duplicate POST after host reset without relau
     assert.equal(calls, 0);
   }
 });
+
+test('an unauthorized alarm still never relaunches a cut run; an authorized wake is opt-in', async () => {
+  const run = fakeRun();
+  const wakes = [];
+  const storage = memoryStorage();
+  const host = createChatLiveRunHost({
+    storage,
+    runChat: async () => run.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    continueAuthorized: async input => { wakes.push(input); },
+    now: () => 1_000,
+    randomId: (() => { let i = 0; return () => 'epoch-' + (++i); })()
+  });
+  await (await start(host)).body.cancel();
+  run.end();
+  await settle(12);
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+  await host.alarm();
+  assert.equal(wakes.length, 1);
+  await host.alarm();
+  assert.equal(wakes.length, 1, 'a continuation wake is attempted once');
+});

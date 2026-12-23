@@ -3253,6 +3253,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           resumePoint,
           attemptCount: priorHandoffAttempts + 1
         });
+        const persistTakeover = async (status, observationDigest = null) => {
+          if (typeof executionAgent?.setBrowserTakeover !== 'function') return;
+          try {
+            await executionAgent.setBrowserTakeover({
+              missionFence: currentMissionRunFence(),
+              takeover: {
+                status, handoffId,
+                resumePoint: takeover.resumePoint,
+                expectedPostCondition: takeover.expectedPostCondition,
+                domain: takeover.domain, idpDomain: takeover.idpDomain,
+                tabId: takeover.tabId, url: target.pageUrl,
+                observationDigest
+              }
+            });
+          } catch {
+            // Takeover persistence is recovery metadata, not permission and not proof.
+          }
+        };
         const verifyAfterRelease = async (ownerMessage, ownerAction = null) => {
           if (isOwnerHandoffDecline(ownerMessage, ownerAction)) {
             return {
@@ -3305,11 +3323,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const ownerAction = priorReply.payload?.action ?? null;
           const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
           emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
+          await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
           if (verification.status === 'handoff_declined') {
             return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true, takeover, verification };
           }
           return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason };
         }
+        await persistTakeover('waiting', activeSnapshot?.observation?.digest ?? null);
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
         const started = Date.now();
         let lastNotice = started;
@@ -3324,6 +3344,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const waitedMs = Date.now() - started;
             const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
             emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
+            await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
             if (verification.status === 'handoff_declined') {
               return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs, pageUrl: target.pageUrl, title: target.title, reason, takeover, verification };
             }
@@ -8220,9 +8241,31 @@ export async function handleRepairControlRequest(request, env) {
             authorization.planDigest !== mission.planDigest) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' });
         }
-        const previous = await project.getMissionRunLease({ missionId });
-        if (!previous || previous.status !== 'completed' || !previous.runId || !previous.attemptId ||
-            !Number.isSafeInteger(previous.generation)) {
+        let previous = await project.getMissionRunLease({ missionId });
+        if (previous?.status === 'running') {
+          const host = liveRunHost(env, projectId, missionId);
+          if (!host) return response(409, { ok: false, error: 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          const idleResponse = await host.fetch('https://live-run/idle-proof');
+          const idle = await idleResponse.json().catch(() => null);
+          if (!idleResponse.ok || idle?.idle !== true || !idle.proof) {
+            return response(409, { ok: false, error: 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          }
+          const abandoned = await project.abandonInterruptedMissionRun({
+            missionId, runId: previous.runId, attemptId: previous.attemptId,
+            generation: previous.generation, now,
+            terminationProof: {
+              ...idle.proof,
+              previousRunId: previous.runId,
+              previousAttemptId: previous.attemptId
+            }
+          });
+          if (!abandoned?.abandoned) {
+            return response(409, { ok: false, error: abandoned?.reason || 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          }
+          previous = await project.getMissionRunLease({ missionId });
+        }
+        if (!previous || !(previous.status === 'completed' || (previous.status === 'unknown' && previous.interrupted === true)) ||
+            !previous.runId || !previous.attemptId || !Number.isSafeInteger(previous.generation)) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED' });
         }
         const budgetSnapshot = await project.getMissionModelCostBudget({ missionId });
