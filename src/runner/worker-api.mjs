@@ -2018,7 +2018,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'engine_runtime_probe',
-      description: 'Probe installed creative engine executables in the existing Linux execution computer. Reports actual command output and exit status, not rendering or simulation conformance. Use before selecting a construction engine; absent engines are not available through this computer.',
+      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute','workspace.read'], effects: ['process'],
       inputSchema: { type: 'object', properties: {
@@ -2029,7 +2029,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         await assertCurrentMissionRunFence();
-        const command = "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
+        const command = executable === 'mujoco'
+          ? "timeout 15s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'"
+          : "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
         const result = await executionAgent.executeTerminal({ command, timeoutSeconds: 25, session: false }, snapshot, [], currentMissionRunFence());
         return { executable, exitCode: result.exitCode, stdout: String(result.stdout ?? '').slice(0,4000), stderr: String(result.stderr ?? '').slice(0,2000),
           runtimeProbe: result.exitCode === 0 ? 'passed' : 'not_confirmed',
