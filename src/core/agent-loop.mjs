@@ -793,6 +793,8 @@ export async function runAgent({
     const explicitlyRetryable=error?.retryable===true||(error?.message==='MODEL_TIMEOUT'&&timeoutRetryLimit>0);
     if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!explicitlyRetryable||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
     if(error?.message==='MODEL_TIMEOUT') {
+     budgetCompactLevel=Math.max(2,budgetCompactLevel);
+     runBudgetPressure=true;
      messages.push({role:'system',content:'CONTINUATION RECOVERY: The previous model request timed out. Treat every existing tool message and durable receipt as authoritative; some actions may already have completed before this continuation began. Never repeat an acknowledged action or infer success beyond its receipt. Re-read the latest tool outputs and continue with one concise, concrete next action. If the task is too broad for one response, make the next safe increment rather than restarting the task.'});
     }
     const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
