@@ -104,7 +104,8 @@ export function isStandaloneImageRequest(value) {
   if (typeof value !== 'string') return false;
   const text = value.normalize('NFC').trim();
   const image = /^(?:please\s+|kan du\s+)?(?:generera|skapa|rita|designa|generate|create|draw|design)\s+(?:(?:en|ett|a|an|the)\s+)?(?:[\p{L}-]+\s+){0,5}(?:bild|image|picture|illustration|konceptbild|concept art)(?=\s|[.,!?]|$)/iu;
-  if (!image.test(text)) return false;
+  const match = image.exec(text);
+  if (!match || /\b(?:spel|game|playable|gameplay|website|webapp|app|animation|modell|model|video|document|dokument)\b/iu.test(match[0])) return false;
   // Preserve explicit mixed deliverables and implementation requests.
   return !/\b(?:bygg|build|implementera|implement|integrera|integrate|programmera|code|speltesta|playtest|lägg in|add to)\b|(?:och|and|sedan|then)\s+(?:skapa|create|gör|make|generera|generate|animera|animate)\s+(?:ett|en|a|an|the)?\s*(?:spel|game|animation|3d|modell|model)\b/iu.test(text);
 }
