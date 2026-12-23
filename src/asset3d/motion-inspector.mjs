@@ -18,22 +18,25 @@ export function inspectMotion(bytes,{samples=33}={}){
    return times[times.length-1];
   }));
   if(!Number.isFinite(duration)||duration<=0||duration>12){reports.push({name:clip.name,status:'not_run',reason:'duration_unavailable'});continue;}
+  // Include authored transform targets, even for rigid or non-skeletal assets.
+  const targets=[...new Set([...joints,...clip.channels.filter(c=>['translation','rotation','scale'].includes(c.target?.path)).map(c=>c.target.node)])];
+  if(targets.some(n=>!Number.isInteger(n)||n<0||n>=nodes.length))throw Error('MOTION_TARGET_INVALID');
   const cache=new Map(),frames=[];
   for(let i=0;i<samples;i++){
    const pose=sampleNodePose(doc,bin,index,duration*i/(samples-1),cache);
-   const frame=joints.map(j=>pose.position[j]);
+   const frame=targets.map(j=>pose.position[j]);
    if(frame.some(p=>!p||p.some(x=>!Number.isFinite(x))))throw Error('MOTION_NONFINITE');
    frames.push(frame);
   }
   const distance=(a,b)=>Math.hypot(...a.map((x,k)=>x-b[k]));
   const dt=duration/(samples-1);
-  const metrics=joints.map((node,j)=>{
+  const metrics=targets.map((node,j)=>{
    const path=frames.slice(1).map((f,i)=>distance(f[j],frames[i][j]));
    let acceleration=0;
    for(let i=2;i<frames.length;i++)acceleration=Math.max(acceleration,Math.hypot(...frames[i][j].map((x,k)=>x-2*frames[i-1][j][k]+frames[i-2][j][k]))/(dt*dt));
    return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,loopGap:distance(frames[0][j],frames.at(-1)[j])};
   });
-  reports.push({name:clip.name,status:joints.length?'measured':'not_run',duration,samples,metrics});
+  reports.push({name:clip.name,status:targets.length?'measured':'not_run',duration,samples,measurement:'world_position_only',metrics});
  }
  return {status:reports.some(r=>r.status==='measured')?'measured':'not_run',clips:reports,visualQuality:'not_run',physicalValidity:'not_run'};
 }
