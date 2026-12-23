@@ -235,7 +235,15 @@ export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } 
     if (!['verified', 'not_applicable'].includes(maturity.deployment)) reasons.push('deployment_unverified');
     const missing = candidate.inputs.filter(port => port.required && !available.has(key(id, port.id))).map(port => port.id);
     if (missing.length) reasons.push('required_inputs_unresolved');
-    return Object.freeze({ capability: id, reasons: Object.freeze(reasons), unresolvedInputs: Object.freeze(missing) });
+    const inputDependencies = missing.map(port => {
+      const producers = [...new Set((incoming.get(id) ?? []).filter(edge => edge.to.port === port).map(edge => edge.from.capability))].sort();
+      return Object.freeze({ port, producers: Object.freeze(producers),
+        status: producers.length ? 'upstream_unresolved' : 'external_input_required' });
+    });
+    return Object.freeze({ capability: id, reasons: Object.freeze(reasons), unresolvedInputs: Object.freeze(missing),
+      inputDependencies: Object.freeze(inputDependencies),
+      hasLocalBlocker: reasons.some(reason => reason !== 'required_inputs_unresolved') ||
+        inputDependencies.some(input => input.status === 'external_input_required') });
   });
   return Object.freeze({ target, graphDigest: validated.digest,
     blockers: Object.freeze(blockers),
