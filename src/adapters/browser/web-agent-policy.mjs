@@ -205,7 +205,9 @@ export function verifyBrowserAct({ action, evidence } = {}) {
   if (evidence.target && evidence.target.found === false) return { status: 'stale_ref', reason: 'REF_NOT_ON_PAGE' };
   const { before, after } = evidence;
   if (evidence.navigation?.errorText) return { status: 'failed', reason: 'NAVIGATION_FAILED', detail: String(evidence.navigation.errorText).slice(0, 120) };
-  if (!after) return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
+  if (!after || typeof after !== 'object' || Array.isArray(after) || typeof after.url !== 'string' || !after.url.trim()) {
+    return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
+  }
   // Without a baseline, differences against null are not evidence of an action's effect.
   if (!before || typeof before !== 'object' || Array.isArray(before) || typeof before.url !== 'string' || !before.url) {
     return { status: 'unknown', reason: 'PAGE_BASELINE_UNAVAILABLE' };

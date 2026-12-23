@@ -807,3 +807,10 @@ test('missing browser measurements cannot masquerade as action effects', () => {
   const result = verifyBrowserAct({ action, evidence: { kind: 'act', before: { url, activeRef: null }, after: { url, activeRef: 'e2' } } });
   assert.equal(result.status, 'ok');
 });
+
+
+test('malformed post-action observations cannot verify a browser action', () => {
+  for (const after of [null, {}, [], 'page', { url: '' }, { url: '   ', textDigest: 'new' }]) {
+    assert.deepEqual(verifyBrowserAct({ action: { type: 'click', ref: 'e1' }, evidence: { kind: 'act', before: state(), after, visual: true } }), { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' });
+  }
+});

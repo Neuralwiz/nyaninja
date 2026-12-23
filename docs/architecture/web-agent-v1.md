@@ -64,3 +64,11 @@ Attention is two-speed. A cheap luminance-grid diff decides whether the page is 
 Each `browser_act` records a bounded forecast and compares it with the next observation, including fresh console diagnostics from the page state after the action. The receipt keeps that prediction, the post-action observation and any black-frame flag. A mismatch, bound page error or black frame is returned on the next Operator step as observation only: inspect source, DevTools or a fresh snapshot. It does not authorize a write. Verified strategies may be recalled only from journal records with an evidence digest; unverified notes are ignored.
 
 This is a connected observation/action chain, not a second agent loop. Autonomous repair of an unknown site is not claimed until a live Operator run produces independent evidence. The Chromium proof `scripts/run-web-observe-repair-proof.mjs` exercises the chain against a fixture app: multi-step navigation, visual failure, source repair and visual re-check.
+
+## Computer observations in Mission Core
+
+Browser snapshot/act receipts, screenshot digests, DOM/accessibility counts, prediction mismatches and Human Takeover verification feed the existing observation working set, causal hypotheses and closed-loop decision. A later page digest, URL or auth-state change invalidates the matching observation. After a significant action the next decision is to re-observe, diagnose a failed assumption, or change strategy when the same browser path keeps failing. Engineering checks stay classified by `classifyEngineeringCheck`; a generic terminal command is not treated as a passed or failed test. The sign-in ladder is computed from receipts and vault metadata; secret values never enter the working set.
+
+Human Takeover writes a Mission-fenced waiting checkpoint with the handoff id, resume point and expected post-condition. After interruption or reconnect, the same handoff id is reused, a recorded owner reply is verified on the same session, and the previous click is not replayed. Unchanged pages reuse cached visual attention and omit another model screenshot.
+
+The Chromium proof `scripts/run-computer-intelligence-proof.mjs` covers a login wall, a layout-changing click, a failed stale action and an expired session against fixture pages. It is fixture evidence, not a live production login.
