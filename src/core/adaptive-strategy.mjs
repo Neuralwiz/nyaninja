@@ -12,7 +12,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 6,
+  version: 8,
   ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -225,11 +225,13 @@ export function rankAdaptiveStrategies({
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const completeCapabilityMatch = matchingCapabilities.length === failedCapabilities.size;
-    const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
+    const missingCapabilities = [...failedCapabilities].filter(value => !matchingCapabilities.includes(value));
+    const missingEffects = [...failedEffects].filter(value => !matchingEffects.includes(value));
+    const score = (completeCapabilityMatch ? 1000 : 0) + matchingCapabilities.length * 100 + matchingEffects.length * 20 +
       history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
       (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
-      toolName: name, score, matchingCapabilities, matchingEffects, completeCapabilityMatch, risk: tool.risk, requiresOwnerApproval,
+      toolName: name, score, matchingCapabilities, matchingEffects, completeCapabilityMatch, missingCapabilities, missingEffects, substitutionVerified: false, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
       learningEvidence: learnedLessons.length ? 'admitted_exact_scope_causal_lesson' : 'none',
       history: { ...history, interpretation: 'operational_observation_not_goal_success_proof' }
@@ -255,6 +257,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
     return [
       'ADAPTIVE STRATEGY ENGINE (runtime-derived recommendation; not permission):',
       'The previous method failed or was unavailable. The highest-ranked registered capability match is "' + selected.toolName + '".',
+      'Missing capabilities: ' + (selected.missingCapabilities ?? []).join(', ') + '; missing effects: ' + (selected.missingEffects ?? []).join(', ') + '. A match is not proof of equivalent behavior; inspect prerequisites and compose authorized tools if needed.',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',
       decision.learningStatus === 'lookup_failed' || decision.learningStatus === 'reader_unavailable'
