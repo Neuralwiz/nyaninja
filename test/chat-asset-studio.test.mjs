@@ -510,3 +510,14 @@ test('creative strategy rejects unsupported mandatory requirements and probes un
   approaches[1].coverage[1].evidence = '';
   assert.equal((await review.execute({ requirements, approaches })).next, 'probe_capability');
 });
+
+test('incremental construction receipts retain the new candidate as chat focus', () => {
+  const previous = { assetId: 'candidate-old', sha256: 'a'.repeat(64) };
+  const revised = { assetId: 'candidate-new', sha256: 'b'.repeat(64), parentId: previous.assetId };
+  const receipts = [
+    { kind: 'tool', status: 'ok', name: 'chat_asset_compile_graph', output: { chatAsset: previous } },
+    { kind: 'tool', status: 'ok', name: 'chat_asset_revise_graph', output: { chatAsset: revised } }
+  ];
+  assert.deepEqual(chatAssetFromToolReceipts(receipts), revised);
+  assert.deepEqual(chatAssetFromToolReceipts([...receipts, {kind:'tool',status:'failed',name:'chat_asset_revise_graph',output:{chatAsset:previous}}]), revised);
+});
