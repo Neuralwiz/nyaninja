@@ -406,7 +406,15 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       const telemetry = { ...baseTelemetry, requestedModel: model, effectiveModel: requestModel, reasoningEffort: effort ?? 'default' };
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
-      return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };
+      if (!text.trim()) {
+        const error = new Error('XAI_RESPONSE_EMPTY');
+        error.code = 'XAI_RESPONSE_EMPTY';
+        error.retryable = false;
+        error.telemetry = telemetry;
+        error.usage = result.usage ?? null;
+        throw error;
+      }
+      return { kind: 'final', text, usage: result.usage ?? null, telemetry };
     }
   });
 }
