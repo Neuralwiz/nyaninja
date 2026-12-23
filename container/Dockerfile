@@ -9,8 +9,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip python3-venv bubblewrap \
     git git-lfs curl wget ca-certificates jq ripgrep fd-find \
     procps util-linux zip unzip xz-utils build-essential make openssh-client \
-    blender \
     && git lfs install --system \
+    && rm -rf /var/lib/apt/lists/*
+
+# Keep the graphics dependency layer separate from the general Linux toolchain.
+RUN apt-get update && apt-get install -y --no-install-recommends blender \
     && rm -rf /var/lib/apt/lists/*
 
 RUN blender --background --factory-startup --version
