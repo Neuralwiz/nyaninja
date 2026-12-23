@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <title>Inbox</title>
+  <style>
+    #layout-a { display: block; }
+    #layout-b { display: none; }
+    body.changed #layout-a { display: none; }
+    body.changed #layout-b { display: block; }
+    #cover { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; }
+    body.covered #cover { display: block; }
+  </style>
+</head>
+<body>
+  <p>Account settings</p>
+  <button id="signout" type="button">Sign out</button>
+  <div id="layout-a">
+    <button id="open" type="button">Open details</button>
+  </div>
+  <div id="layout-b">
+    <button id="confirm" type="button">Confirm details</button>
+  </div>
+  <div id="cover"><button type="button" id="dismiss">Dismiss overlay</button></div>
+  <p id="status">idle</p>
+  <script>
+    document.getElementById('open').onclick = () => {
+      document.body.classList.add('changed');
+      document.getElementById('status').textContent = 'layout-changed';
+    };
+    document.getElementById('confirm').onclick = () => {
+      document.body.classList.add('covered');
+      document.getElementById('status').textContent = 'covered';
+    };
+    document.getElementById('dismiss').onclick = () => {
+      document.body.classList.remove('covered');
+    };
+  </script>
+</body>
+</html>
