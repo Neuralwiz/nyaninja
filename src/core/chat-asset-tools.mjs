@@ -149,11 +149,13 @@ export function createChatAssetTools({
         const assets = await projectCoordinator.listProjectAssets({ projectId });
         const baseline = baselineId ? assets.find(a => a.assetId === baselineId && a.contentType === 'model/gltf-binary') : null;
         if (baselineId && !baseline) fail('CHAT_ASSET_NOT_FOUND');
+        let baselineStructural = null;
         if (baseline) {
           const readBaseline = readProjectAssetBytes(projectCoordinator, projectId, bucket);
           if (!readBaseline) fail('CHAT_ASSET_READ_UNAVAILABLE');
           const baselineBytes = await readBaseline(baseline);
           if (createHash('sha256').update(baselineBytes).digest('hex') !== baseline.sha256) fail('CHAT_ASSET_BASELINE_HASH_MISMATCH');
+          baselineStructural = inspectChatAssetGlb(baselineBytes, { profile: 'generic' });
         }
         if (baseline?.sha256 === sha256) return { status: 'unchanged', continueMission: true, sha256 };
         const identity = sourceEvidence?.graphSha256 ? createHash('sha256').update(JSON.stringify([sha256, sourceEvidence.graphSha256, baselineId ?? null])).digest('hex') : (baselineId ? createHash('sha256').update(JSON.stringify([sha256, baselineId])).digest('hex') : sha256);
@@ -174,6 +176,11 @@ export function createChatAssetTools({
         if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status, visualQuality: 'not_run', generationProof });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
+          ...(baselineStructural ? { revisionObservation: { baselineSha256: baseline.sha256, candidateSha256: sha256,
+            baselineStatus: baselineStructural.status, candidateStatus: report.status,
+            removedClips: (baselineStructural.clips ?? []).filter(clip => !(report.clips ?? []).includes(clip)),
+            addedClips: (report.clips ?? []).filter(clip => !(baselineStructural.clips ?? []).includes(clip)),
+            improvement: 'not_verified', next: 'compare_against_owner_requirements' } } : {}),
           generationProof, visualEvidence: 'not_run' };
   };
 
