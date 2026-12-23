@@ -201,6 +201,8 @@ export function withGameLedgerAnswerPolicy(basePolicy) {
 
 /** Deterministic owner-facing protocol appended to the final answer when a ledger exists. */
 export function appendLedgerToAnswer(answer, receipts, outcome = null) {
+  // An explicitly non-applicable project outcome must not inherit an unrelated game ledger.
+  if (outcome?.status === 'not_applicable' && outcome.gameRequired === false) return answer;
   const latest = latestBuildLedger(receipts);
   if (outcome?.reason === 'PROJECT_CHANGED_AFTER_BUILD') {
     return 'Projektet ändrades efter bygget. Den aktuella versionen behöver byggas om och testas igen.';
