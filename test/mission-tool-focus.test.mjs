@@ -185,3 +185,30 @@ test('knowledge gaps and repeated reads reorder the catalog without granting too
   assert.equal(focused[0],specialist);
   assert.ok(focused.length<tools.length);
  });
+
+test('declared capability requirements preserve unfamiliar tools under budget pressure without expanding authority', () => {
+  const tools = Array.from({length: 12}, (_, i) => ({name: 'incidental_'+i, capabilities:['workspace.read']}));
+  const specialist = {name:'novel_solver', capabilities:['simulation.solve']};
+  tools.push(specialist);
+  const focused = focusMissionTools(tools, {goal:'Debug the experiment', budgetPressure:true, requiredCapabilities:['simulation.solve','private.write']});
+  assert.equal(focused[0], specialist);
+  assert.ok(focused.every(tool => tools.includes(tool)));
+  assert.ok(focused.length < tools.length);
+  assert.ok(!focused.some(tool => tool.capabilities.includes('private.write')));
+});
+
+test('agent forwards explicit capability needs to the authorized model catalog', async () => {
+  const registry = new ToolRegistry();
+  for (const [name, capability] of [['ordinary_probe','workspace.read'],['novel_solver','simulation.solve'],['hidden_solver','private.write']]) {
+    registry.register({name, risk:'read', description:'Observe a probe', capabilities:[capability], execute:async()=>({})});
+  }
+  let presented;
+  await runAgent({runId:'capability-focus-integration',goal:'Observe a probe',
+    registry, toolCapabilities:['workspace.read','simulation.solve'],
+    requiredCapabilities:['simulation.solve','private.write'],
+    authorizeTool:async()=>({allowed:true}),
+    answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},
+    model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Observation complete.'};}},
+    policy:runPolicy({maxSteps:1})});
+  assert.deepEqual(presented,['novel_solver','ordinary_probe']);
+});

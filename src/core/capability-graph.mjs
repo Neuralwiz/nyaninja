@@ -175,3 +175,80 @@ export function findCapabilityPaths(graph, {
     expansions
   });
 }
+
+/** Describe unresolved required ports for a target using only explicitly supplied
+ * input ports and upstream outputs of verified, connected capabilities.
+ * This is a planning projection, not evidence that any operation has executed. */
+export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } = {}) {
+  const validated = createCapabilityGraph({ capabilities: graph?.capabilities, connections: graph?.connections });
+  if (graph?.digest !== validated.digest) fail('CAPABILITY_GRAPH_DIGEST_INVALID');
+  const nodes = new Map(validated.capabilities.map(node => [node.id, node]));
+  if (!nodes.has(target) || !Array.isArray(supplied) || supplied.length > 512) fail('CAPABILITY_GRAPH_PREREQUISITE_QUERY_INVALID');
+  const key = (capability, port) => JSON.stringify([capability, port]);
+  const available = new Set();
+  for (const item of supplied) {
+    if (!nodes.get(item?.capability)?.inputs.some(port => port.id === item.port)) fail('CAPABILITY_GRAPH_SUPPLIED_PORT_UNKNOWN');
+    available.add(key(item.capability, item.port));
+  }
+  // Walk backwards only through required, unsupplied ports. Unrelated
+  // capabilities must not inflate a target's hypothetical execution plan.
+  const relevant = new Set([target]);
+  const pending = [target];
+  const incoming = new Map();
+  for (const edge of validated.connections) {
+    const list = incoming.get(edge.to.capability) ?? [];
+    list.push(edge);
+    incoming.set(edge.to.capability, list);
+  }
+  for (let cursor = 0; cursor < pending.length; cursor++) {
+    const id = pending[cursor];
+    const requiredPorts = new Set(nodes.get(id).inputs.filter(port => port.required && !available.has(key(id, port.id))).map(port => port.id));
+    for (const edge of incoming.get(id) ?? []) {
+      if (!requiredPorts.has(edge.to.port) || relevant.has(edge.from.capability)) continue;
+      relevant.add(edge.from.capability);
+      pending.push(edge.from.capability);
+    }
+  }
+  const reachable = new Set();
+  const stages = [];
+  for (let round = 0; round < nodes.size; round++) {
+    const stage = validated.capabilities.filter(node => relevant.has(node.id) && !reachable.has(node.id) &&
+      node.maturity.implementation === 'present' && node.maturity.integration === 'connected' &&
+      node.maturity.verification === 'passed' &&
+      ['verified', 'not_applicable'].includes(node.maturity.deployment) &&
+      node.inputs.every(port => !port.required || available.has(key(node.id, port.id))));
+    if (!stage.length) break;
+    stages.push(Object.freeze(stage.map(node => node.id)));
+    for (const node of stage) reachable.add(node.id);
+    for (const edge of validated.connections) {
+      if (reachable.has(edge.from.capability)) available.add(key(edge.to.capability, edge.to.port));
+    }
+  }
+  const node = nodes.get(target);
+  const blockers = [...relevant].sort().filter(id => !reachable.has(id)).map(id => {
+    const candidate = nodes.get(id);
+    const maturity = candidate.maturity;
+    const reasons = [];
+    if (maturity.implementation !== 'present') reasons.push('implementation_incomplete');
+    if (maturity.integration !== 'connected') reasons.push('integration_incomplete');
+    if (maturity.verification !== 'passed') reasons.push('verification_missing_or_failed');
+    if (!['verified', 'not_applicable'].includes(maturity.deployment)) reasons.push('deployment_unverified');
+    const missing = candidate.inputs.filter(port => port.required && !available.has(key(id, port.id))).map(port => port.id);
+    if (missing.length) reasons.push('required_inputs_unresolved');
+    const inputDependencies = missing.map(port => {
+      const producers = [...new Set((incoming.get(id) ?? []).filter(edge => edge.to.port === port).map(edge => edge.from.capability))].sort();
+      return Object.freeze({ port, producers: Object.freeze(producers),
+        status: producers.length ? 'upstream_unresolved' : 'external_input_required' });
+    });
+    return Object.freeze({ capability: id, reasons: Object.freeze(reasons), unresolvedInputs: Object.freeze(missing),
+      inputDependencies: Object.freeze(inputDependencies),
+      hasLocalBlocker: reasons.some(reason => reason !== 'required_inputs_unresolved') ||
+        inputDependencies.some(input => input.status === 'external_input_required') });
+  });
+  return Object.freeze({ target, graphDigest: validated.digest,
+    blockers: Object.freeze(blockers),
+    potentiallyReachable: reachable.has(target),
+    unresolvedInputs: Object.freeze(node.inputs.filter(port => port.required && !available.has(key(target, port.id))).map(port => port.id)),
+    relevantCapabilities: Object.freeze([...relevant].sort()),
+    stages: Object.freeze(stages), authority: 'descriptive_only', execution: 'not_performed', permissionsChanged: false });
+}
