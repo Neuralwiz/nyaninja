@@ -383,7 +383,7 @@ function startScreenActive(){return !$("#chatLog")?.classList.contains("active")
 function renderProjectTitle(){
  const el=$("#projectTitle");if(!el)return;
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
- const title=startScreenActive()?"":stored;
+ const title=stored;
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
  syncCrumbs();
  syncComposerContext();
