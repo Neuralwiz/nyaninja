@@ -10,7 +10,7 @@ import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-s
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
 import { createMissionPostureController } from './mission-posture-controller.mjs';
-import { createCapabilityGraph } from './capability-graph.mjs';
+import { createCapabilityGraph, analyzeCapabilityPrerequisites } from './capability-graph.mjs';
 import { buildPredictiveRealitySnapshot } from '../reality/predictive-reality-loop.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { currentJournalActions, deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
@@ -706,6 +706,8 @@ export function createNyaNinjaRuntime({
     runMissionTaskGraph: runMissionGraph,
     evaluateMissionReadiness,
     getCapabilityGraph,
+    analyzeCapabilityPrerequisites: ({ gameplay = false, ...query } = {}) =>
+      analyzeCapabilityPrerequisites(getCapabilityGraph({ gameplay }), query),
     getMissionPosture: (scope, nowMs) => missionPosture.getPosture(scope, nowMs),
     getMissionPostureSnapshot: () => missionPosture.snapshot(),
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
