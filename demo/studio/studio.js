@@ -1079,6 +1079,7 @@ function closeTurnSteps(turn,match,state,limit=Infinity){
  return closed;
 }
 const TURN_TOOL_TEXT={
+ game_asset_generate:()=>"Skapar en bild",game_asset_edit:()=>"Bearbetar bilden",game_asset_inspect:()=>"Inspekterar bilden",
  search_web:s=>s?"Söker: "+s:"Söker på webben",x_search:s=>s?"Söker på X: "+s:"Söker på X",
  web_read:s=>s?"Läser "+s:"Läser en webbsida",browser_read:s=>s?"Läser "+s:"Läser sidan i webbläsaren",
  browser_snapshot:s=>s?"Tittar på "+s:"Tittar på webbsidan",browser_act:s=>s?"Gör ett steg på "+s:"Gör ett steg på sidan",browser_act_sequence:s=>s?"Gör flera steg på "+s:"Gör flera steg på sidan",browser_tabs:()=>"Byter flik i webbläsaren",browser_download:()=>"Laddar ned en fil",browser_find:s=>s?"Söker efter "+s:"Söker på sidan",browser_extract:()=>"Hämtar data från sidan",browser_devtools:()=>"Läser sidans fel och anrop",browser_upload:()=>"Laddar upp en fil",terminal_job:()=>"Hanterar en bakgrundsprocess",
@@ -1112,6 +1113,7 @@ const TURN_HISTORY_PHASES={
  "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","mission.task_completed":"runner_task_completed","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
  "workspace.write_completed":"workspace_saved","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
  "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed",
+ "workspace.asset_generation_started":"asset_generation_started","workspace.asset_generation_completed":"asset_generation_completed",
  "workspace.asset_set_item_started":"asset_item_started","workspace.asset_set_item_completed":"asset_item_completed",
  "workspace.asset_set_item_failed":"asset_item_failed","workspace.asset_set_item_skipped":"asset_item_skipped",
  "workspace.art_bible_created":"art_bible_created","workspace.art_bible_reused":"art_bible_reused",
@@ -1147,7 +1149,7 @@ function turnEvent(item,payload,{replay=false}={}){
  }}));
  const live=text=>{if(!replay)setTurnLive(turn,text);};
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
- if(/^(gameplay|game_)/.test(toolName)||/gameplay/.test(phase))turn.game=true;
+ if((/^(gameplay|game_)/.test(toolName)&&!/^game_asset(?:_|$)/.test(toolName))||/gameplay/.test(phase))turn.game=true;
  if(TURN_QUIET_PHASES.has(phase))return;
  switch(phase){
   case "thinking":case "model_started":case "model_progress":
@@ -1208,6 +1210,9 @@ function turnEvent(item,payload,{replay=false}={}){
    if(!turn.open.some(li=>li._group==="handoff"))addTurnStep(turn,{text:"Väntar på att du loggar in eller bekräftar",state:"waiting",group:"handoff",at});
    return;
   case "handoff_released":closeTurnSteps(turn,li=>li._group==="handoff","done");live("Tar över igen");if(!replay&&turn.state==="working")turn.work.dataset.state="working";return;
+  // Single image provider events update the live label; the enclosing tool owns its history row and outcome.
+  case "asset_generation_started":live("Skapar bilden");return;
+  case "asset_generation_completed":live("Bilden är sparad");return;
   // Pictures and the game's locked style are steps of their own.
   case "asset_item_started":{if(!replay)freezeNarration(turn);const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
   case "asset_item_completed":case "asset_item_failed":case "asset_item_skipped":{
