@@ -189,8 +189,11 @@ export function composeMissionIntelligence({
   capability = null,
   repository = null,
   sourceCommitSha = null,
-  priorVerifiedLessons = []
+  priorVerifiedLessons = [],
+  priorReceipts = []
 } = {}) {
+  const historical = (Array.isArray(priorReceipts) ? priorReceipts : []).filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
+  const evidence = [...historical, ...receipts];
   const verification = verifierStatus(receipts);
   const experiment = twinStatus(receipts);
   const lastTool = lastToolReceipt(receipts);
@@ -203,10 +206,10 @@ export function composeMissionIntelligence({
   const engineeringNext = text(engineering?.next, 40);
   const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
   const observations = composeObservationWorkingSet({
-    receipts, workspaceRevision, repository, sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const hypotheses = composeCausalHypothesisSet({
-    receipts, workspaceRevision, repository, sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
