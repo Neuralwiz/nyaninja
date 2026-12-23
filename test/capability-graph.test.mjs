@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCapabilityGraph, findCapabilityPaths } from '../src/core/capability-graph.mjs';
+import { createCapabilityGraph, findCapabilityPaths, analyzeCapabilityPrerequisites } from '../src/core/capability-graph.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 
 const maturity = {
@@ -84,4 +84,31 @@ test('runtime exposes the real readiness-to-reality-to-scheduler capability chai
   assert.equal(graph.execution, 'not_performed');
   assert.equal(graph.permissionsChanged, false);
   assert.match(graph.digest, /^[a-f0-9]{64}$/);
+});
+
+test('prerequisite analysis requires all inputs and excludes unverified producers', () => {
+  const verified = nodes.map(node => ({ ...node, maturity: { ...node.maturity, deployment: 'verified' } }));
+  verified[2].inputs = [...verified[2].inputs, { id: 'approval', type: 'approval' }];
+  const graph = createCapabilityGraph({ capabilities: verified, connections: links });
+  const blocked = analyzeCapabilityPrerequisites(graph, { target: 'act' });
+  assert.equal(blocked.potentiallyReachable, false);
+  assert.deepEqual(blocked.unresolvedInputs, ['approval']);
+  const ready = analyzeCapabilityPrerequisites(graph, { target: 'act', supplied: [{ capability: 'act', port: 'approval' }] });
+  assert.equal(ready.potentiallyReachable, true);
+  assert.deepEqual(ready.stages, [['observe'], ['reason'], ['act']]);
+  assert.equal(ready.execution, 'not_performed');
+  assert.equal(ready.permissionsChanged, false);
+  const unverified = createCapabilityGraph({ capabilities: nodes, connections: links });
+  assert.equal(analyzeCapabilityPrerequisites(unverified, { target: 'act' }).potentiallyReachable, false);
+  assert.throws(() => analyzeCapabilityPrerequisites(graph, { target: 'act', supplied: [{ capability: 'act', port: 'unknown' }] }), /CAPABILITY_GRAPH_SUPPLIED_PORT_UNKNOWN/);
+});
+test('cyclic prerequisites cannot manufacture their own inputs', () => {
+  const a = { ...nodes[1], maturity: { ...maturity, deployment: 'verified' }, inputs: [{id:'in',type:'signal'}], outputs:[{id:'out',type:'signal'}] };
+  const b = { ...a, id:'other' };
+  const graph = createCapabilityGraph({capabilities:[a,b],connections:[
+    {from:{capability:a.id,port:'out'},to:{capability:b.id,port:'in'}},
+    {from:{capability:b.id,port:'out'},to:{capability:a.id,port:'in'}}
+  ]});
+  assert.equal(analyzeCapabilityPrerequisites(graph,{target:a.id}).potentiallyReachable,false);
+  assert.equal(analyzeCapabilityPrerequisites(graph,{target:b.id,supplied:[{capability:a.id,port:'in'}]}).potentiallyReachable,true);
 });
