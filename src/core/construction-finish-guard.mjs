@@ -5,7 +5,7 @@ export function isModelDeliveryRequest(goal = '') {
   return /\b(?:skapa|bygg|konstruera|modellera|generate|create|construct|build|make)\b/i.test(value) &&
     /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh)\b/i.test(value);
 }
-const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest']);
+const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest','chat_asset_revise_graph']);
 // Project only trusted tool receipts; a new revision invalidates prior inspection.
 export function constructionState(rows = []) {
   let candidate = null, inspection = null, render = null;
@@ -72,7 +72,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect'] : ['chat_asset_render_evidence',...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
+    : !state.inspection ? ['chat_asset_inspect'] : [...(state.render ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
