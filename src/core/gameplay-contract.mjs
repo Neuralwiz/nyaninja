@@ -34,7 +34,7 @@ export function verifyGameplayContract({ before, after, restartAfter = null, sna
     let observed = false;
     let evidence = null;
     if (mechanic === 'movement') {
-      const axes = ['player.x','player.y','player.position.x','player.position.y','player.worldX','player.worldY'];
+      const axes = ['player.x','player.y','player.z','player.position.x','player.position.y','player.position.z','player.worldX','player.worldY','player.worldZ','player.world.0','player.world.1','player.world.2'];
       for (const snapshot of observedStates) {
         for (const path of axes) {
           const a = numberAt(before,path), b = numberAt(snapshot,path);
@@ -50,7 +50,7 @@ export function verifyGameplayContract({ before, after, restartAfter = null, sna
       const counterPaths = ['game.restartCount','game.restarts','progression.restartCount','stats.restarts','restartCount','restarts'];
       const resetPaths = [
         'score.value','score.current','score.total','game.score','player.score',
-        'player.x','player.y','player.position.x','player.position.y',
+        'player.x','player.y','player.z','player.position.x','player.position.y','player.position.z','player.worldX','player.worldY','player.worldZ','player.world.0','player.world.1','player.world.2',
         'player.hp','player.health','player.lives','progression.wave','progression.level'
       ];
       const counter = counterDelta(before, after, counterPaths);
