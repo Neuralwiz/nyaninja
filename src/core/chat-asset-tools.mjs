@@ -1128,24 +1128,24 @@ export function createChatAssetTools({
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
           const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
           let motion;
-          try { motion = inspectMotion(bytes); } catch { motion = {status:'not_run'}; }
-          return { assetId: id, sha256, motion: {status:motion.status, clips: (motion.clips ?? []).map(c=>({name:c.name,status:c.status,duration:c.duration,samples:c.samples,targetCount:c.metrics?.length ?? 0, accelerationPeaks:(c.metrics??[]).filter(m=>Number.isFinite(m.peakAccelerationTime)&&Number.isFinite(m.peakAcceleration)).sort((a,b)=>b.peakAcceleration-a.peakAcceleration).slice(0,8).map(m=>({node:m.node,name:m.name,timeSeconds:m.peakAccelerationTime,acceleration:m.peakAcceleration}))}))}, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
+          try { motion = inspectMotion(bytes); } catch (error) { motion = {status:'not_run',reason:String(error?.message??'MOTION_INSPECTION_FAILED').slice(0,160)}; }
+          return { assetId: id, sha256, motion: {status:motion.status,reason:motion.reason??null, clips: (motion.clips ?? []).map(c=>({name:c.name,status:c.status,duration:c.duration,samples:c.samples,targetCount:c.metrics?.length ?? 0, accelerationPeaks:(c.metrics??[]).filter(m=>Number.isFinite(m.peakAccelerationTime)&&Number.isFinite(m.peakAcceleration)).sort((a,b)=>b.peakAcceleration-a.peakAcceleration).slice(0,8).map(m=>({node:m.node,name:m.name,timeSeconds:m.peakAccelerationTime,acceleration:m.peakAcceleration}))}))}, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
         };
         const baseline = await inspect(baselineId);
         const candidate = await inspect(candidateId);
         const unique = (clips,name) => clips.filter(c=>c.name===name);
-        const motionChanges = baseline.motion.clips.flatMap(b=>{
+        const motionChanges = baseline.sha256===candidate.sha256 ? [] : baseline.motion.clips.flatMap(b=>{
           const matches=unique(candidate.motion.clips,b.name);
           if(typeof b.name!=='string'||unique(baseline.motion.clips,b.name).length!==1||matches.length!==1||b.status!=='measured'||matches[0].status!=='measured')return [];
           const c=matches[0];
-          return [{clip:b.name,baselineDuration:b.duration,candidateDuration:c.duration,baselineTargets:b.targetCount,candidateTargets:c.targetCount,baselinePeaks:b.accelerationPeaks,candidatePeaks:c.accelerationPeaks}];
+          return [{clip:b.name,baselineDuration:b.duration,candidateDuration:c.duration,baselineTargets:b.targetCount,candidateTargets:c.targetCount,baselineSampleIntervalSeconds:b.duration/(b.samples-1),candidateSampleIntervalSeconds:c.duration/(c.samples-1),timingMatched:b.duration===c.duration&&b.samples===c.samples,targetCorrespondence:'not_verified',baselinePeaks:b.accelerationPeaks,candidatePeaks:c.accelerationPeaks}];
         });
         return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
           delta: { triangles: candidate.report.triangles - baseline.report.triangles,
             joints: candidate.report.joints - baseline.report.joints,
             addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
             removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
-          motionComparison: {status:motionChanges.length?'observed':'not_run',clips:motionChanges,matching:'unique_clip_name_only',baselineSha256:baseline.sha256,candidateSha256:candidate.sha256,measurement:'sampled_world_position_acceleration',quality:'not_verified'},
+          motionComparison: {status:motionChanges.length?'observed':'not_run',clips:motionChanges,matching:'unique_clip_name_only',reason:baseline.sha256===candidate.sha256?'identical_revision':motionChanges.length?null:'no_unambiguous_measured_clip_pair',causalConclusion:'not_established',samplingLimit:'short_events_may_be_missed',baselineSha256:baseline.sha256,candidateSha256:candidate.sha256,measurement:'sampled_world_position_acceleration',quality:'not_verified'},
           visualEvidence: 'not_run', improvement: 'not_verified' };
       }
     },
