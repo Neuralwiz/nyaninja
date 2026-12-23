@@ -1119,15 +1119,26 @@ export function createChatAssetTools({
           const bytes = await read(asset);
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
-          return { assetId: id, sha256, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
+          const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
+          let motion;
+          try { motion = inspectMotion(bytes); } catch { motion = {status:'not_run'}; }
+          return { assetId: id, sha256, motion: {status:motion.status, clips: (motion.clips ?? []).map(c=>({name:c.name,status:c.status,duration:c.duration,samples:c.samples,targetCount:c.metrics?.length ?? 0}))}, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
         };
         const baseline = await inspect(baselineId);
         const candidate = await inspect(candidateId);
+        const unique = (clips,name) => clips.filter(c=>c.name===name);
+        const motionChanges = baseline.motion.clips.flatMap(b=>{
+          const matches=unique(candidate.motion.clips,b.name);
+          if(typeof b.name!=='string'||unique(baseline.motion.clips,b.name).length!==1||matches.length!==1||b.status!=='measured'||matches[0].status!=='measured')return [];
+          const c=matches[0];
+          return [{clip:b.name,baselineDuration:b.duration,candidateDuration:c.duration,baselineTargets:b.targetCount,candidateTargets:c.targetCount}];
+        });
         return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
           delta: { triangles: candidate.report.triangles - baseline.report.triangles,
             joints: candidate.report.joints - baseline.report.joints,
             addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
             removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
+          motionComparison: {status:motionChanges.length?'observed':'not_run',clips:motionChanges,matching:'unique_clip_name_only',quality:'not_verified'},
           visualEvidence: 'not_run', improvement: 'not_verified' };
       }
     },
