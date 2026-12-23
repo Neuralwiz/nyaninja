@@ -790,3 +790,20 @@ test('browser action cannot claim an effect without a usable pre-action baseline
     }
   }
 });
+
+
+test('missing browser measurements cannot masquerade as action effects', () => {
+  const action = { type: 'click', ref: 'e1' };
+  const url = 'https://example.com/cart';
+  for (const [before, after] of [
+    [{ url }, { url, textDigest: 'new', gameDigest: 'new', target: { found: true }, activeRef: 'e2', scrollY: 10 }],
+    [{ url, textDigest: 'old', target: { found: true }, activeRef: 'e2', scrollY: 10 }, { url }],
+    [{ url, textDigest: null, gameDigest: '' }, { url, textDigest: 'new', gameDigest: 'new' }]
+  ]) {
+    const result = verifyBrowserAct({ action, evidence: { kind: 'act', before, after } });
+    assert.equal(result.status, 'no_effect');
+    assert.equal(Object.values(result.changes).some(value => value === true), false);
+  }
+  const result = verifyBrowserAct({ action, evidence: { kind: 'act', before: { url, activeRef: null }, after: { url, activeRef: 'e2' } } });
+  assert.equal(result.status, 'ok');
+});
