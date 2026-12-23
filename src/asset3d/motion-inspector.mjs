@@ -32,9 +32,13 @@ export function inspectMotion(bytes,{samples=33}={}){
   const dt=duration/(samples-1);
   const metrics=targets.map((node,j)=>{
    const path=frames.slice(1).map((f,i)=>distance(f[j],frames[i][j]));
-   let acceleration=0;
-   for(let i=2;i<frames.length;i++)acceleration=Math.max(acceleration,Math.hypot(...frames[i][j].map((x,k)=>x-2*frames[i-1][j][k]+frames[i-2][j][k]))/(dt*dt));
-   return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,loopGap:distance(frames[0][j],frames.at(-1)[j])};
+   let acceleration=0, peakAccelerationTime=null;
+   for(let i=2;i<frames.length;i++){
+    const measured=Math.hypot(...frames[i][j].map((x,k)=>x-2*frames[i-1][j][k]+frames[i-2][j][k]))/(dt*dt);
+    if(!Number.isFinite(measured))throw Error('MOTION_METRIC_NONFINITE');
+    if(measured>acceleration){acceleration=measured;peakAccelerationTime=(i-1)*dt;}
+   }
+   return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,peakAccelerationTime,loopGap:distance(frames[0][j],frames.at(-1)[j])};
   });
   reports.push({name:clip.name,status:targets.length?'measured':'not_run',duration,samples,measurement:'world_position_only',metrics});
  }
