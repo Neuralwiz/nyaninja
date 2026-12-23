@@ -62,3 +62,21 @@ test('evolution feedback advances from exact revision inspection to measurement 
   assert.equal(feedback.evolution.revisionCount,2);
   assert.equal(constructionFeedback([...rows,candidate('c','b')],options.goal,tools).evolution.measuredCurrent,false);
 });
+
+test('graph revisions invalidate old evidence and reuse current render inputs',()=>{
+  const candidate=(name,id)=>({kind:'tool',name,status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:id.repeat(64)}}});
+  const inspect=id=>({kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:id,sha256:id.repeat(64)}});
+  const render=id=>({kind:'tool',name:'chat_asset_render_evidence',status:'ok',output:{model:{assetId:id,sha256:id.repeat(64)},inputEvidence:'verified'}});
+  const tools=['chat_asset_inspect','chat_asset_render_evidence'];
+  const rows=[candidate('chat_asset_compile_graph','a'),inspect('a'),render('a')];
+  assert.equal(constructionState(rows).render.inputEvidence,'verified');
+  assert.deepEqual(constructionFeedback(rows,options.goal,tools).toolHints,[]);
+  rows.push(candidate('chat_asset_revise_graph','b'));
+  assert.equal(constructionState(rows).candidate.assetId,'b');
+  assert.equal(constructionState(rows).inspection,null);
+  assert.equal(constructionState(rows).render,null);
+  assert.deepEqual(constructionFeedback(rows,options.goal,tools).toolHints,['chat_asset_inspect']);
+  rows.push(inspect('b'),render('b'));
+  assert.deepEqual(constructionFeedback(rows,options.goal,tools).toolHints,[]);
+  assert.equal(constructionState(rows).visualQuality,'not_verified');
+});
