@@ -12,12 +12,25 @@ const text = (value, max = 120) => typeof value === 'string' ? value.trim().slic
 function twinStatus(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const twin = [...rows].reverse().find(row => row?.name === 'mission.twin_evaluated');
-  if (!twin) return { status: 'not_run', eligible: false };
-  const supported = twin.output?.status === 'candidate_supported_on_holdout' && twin.status === 'completed';
+  const selected = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'mission_active_experiment_select' && row.status === 'ok');
+  const selectedExperimentId = text(
+    selected?.output?.selection?.selectedExperimentId ?? selected?.output?.selectedExperimentId, 48);
+  if (!twin && !selectedExperimentId) return { status: 'not_run', eligible: false };
+  if (twin) {
+    const supported = twin.output?.status === 'candidate_supported_on_holdout' && twin.status === 'completed';
+    return {
+      status: supported ? 'candidate_supported_on_holdout' : 'inconclusive',
+      eligible: false,
+      receiptId: twin.id ?? null,
+      selectedExperimentId: selectedExperimentId ?? null
+    };
+  }
   return {
-    status: supported ? 'candidate_supported_on_holdout' : 'inconclusive',
+    status: 'selected_not_executed',
     eligible: false,
-    receiptId: twin.id ?? null
+    receiptId: selected.id ?? null,
+    selectedExperimentId
   };
 }
 
@@ -350,7 +363,8 @@ export function formatMissionIntelligence(snapshot) {
       : null,
     formatObservationWorkingSet(snapshot.observations),
     formatCausalHypothesisSet(snapshot.hypotheses),
-    'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status + '.',
+    'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
+      (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',
     snapshot.learn.priorVerifiedLessonCount
       ? 'Prior verified lessons: ' + snapshot.learn.priorVerifiedLessons.map(lesson => lesson.conclusion || lesson.resultDigest || 'verified lesson').join(' | ') + '. Treat them as historical evidence and re-check the current revision.'
       : null,

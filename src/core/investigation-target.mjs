@@ -467,8 +467,22 @@ function browserObservation(entry) {
   return browserComputerObservation(entry);
 }
 
+function terminalSyncedPaths(entry) {
+  if (entry?.kind !== 'tool' || entry.name !== 'terminal_exec' || !['ok', 'unknown'].includes(entry.status)) return [];
+  const sync = isRecord(entry.output?.workspaceSync) ? entry.output.workspaceSync : null;
+  if (!sync) return [];
+  const paths = [];
+  for (const item of [...(Array.isArray(sync.saved) ? sync.saved : []), ...(Array.isArray(sync.deleted) ? sync.deleted : [])].slice(0, 24)) {
+    const path = clip(typeof item === 'string' ? item : item?.path, 240);
+    if (path) paths.push(path);
+  }
+  return [...new Set(paths)];
+}
+
 function mutatedPaths(entry) {
-  if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) return [];
+  if (entry?.kind !== 'tool') return [];
+  if (entry.name === 'terminal_exec') return terminalSyncedPaths(entry);
+  if (!WORKSPACE_MUTATION_TOOLS.has(entry.name)) return [];
   if (!['ok', 'unknown'].includes(entry.status)) return [];
   const paths = [];
   const single = clip(entry.output?.path ?? entry.input?.path, 240);
@@ -571,7 +585,8 @@ export function composeObservationWorkingSet({
   const knowledgeGaps = [];
   if (source.applies && !source.sourceRead) knowledgeGaps.push('source_not_read');
   if (source.contradicted) knowledgeGaps.push('source_contradicted');
-  const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && WORKSPACE_MUTATION_TOOLS.has(entry.name) && entry.status === 'ok');
+  const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && entry.status === 'ok' &&
+    (WORKSPACE_MUTATION_TOOLS.has(entry.name) || terminalSyncedPaths(entry).length > 0));
   if (lastWrite) {
     const laterCheck = rows.slice(rows.lastIndexOf(lastWrite) + 1).some(entry =>
       ['passed', 'failed'].includes(classifyEngineeringCheck(entry)) &&

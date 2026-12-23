@@ -39,6 +39,29 @@ test('workspace reads stay retained until the file hash, revision or mutation ch
   assert.ok(mutated.knowledgeGaps.includes('check_missing_after_write'));
 });
 
+test('a terminal workspace sync invalidates the previous file observation and requires a check', () => {
+  const read = {
+    id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/route-segment.mjs' },
+    output: { path: 'src/route-segment.mjs', sha256: sha, content: 'old', workspaceRevision: 3 }
+  };
+  const terminal = {
+    id: 'r2', seq: 2, kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 patch.py' },
+    output: {
+      exitCode: 0, workspaceRevision: 3,
+      workspaceSync: { complete: true, saved: [{ path: 'src/route-segment.mjs', sha256: 'b'.repeat(64) }], deleted: [] }
+    }
+  };
+  const working = composeObservationWorkingSet({ receipts: [read, terminal], workspaceRevision: 3 });
+  assert.equal(working.retained.some(item => item.path === 'src/route-segment.mjs'), false);
+  assert.equal(working.invalidated[0].staleReason, 'file_mutated');
+  assert.ok(working.knowledgeGaps.includes('check_missing_after_write'));
+  const snapshot = composeMissionIntelligence({ receipts: [read, terminal], workspaceRevision: 3 });
+  assert.equal(snapshot.execute.nextAction, 'verify');
+  assert.equal(snapshot.verify.status, 'not_run');
+});
+
 test('identical repeated reads are radar events and later reads replace the retained receipt', () => {
   const read = (id, seq) => ({
     id, seq, kind: 'tool', name: 'workspace_read_file', status: 'ok',

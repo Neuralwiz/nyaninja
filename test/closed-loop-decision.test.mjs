@@ -150,6 +150,20 @@ test('a prior-run unknown write still forces reconcile and never authorizes a re
   assert.notEqual(reconciled.execute.nextAction, 'reconcile');
 });
 
+test('an active experiment selection changes the intelligence snapshot without becoming verification', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [{
+      id: 'r8', kind: 'tool', name: 'mission_active_experiment_select', status: 'ok',
+      output: { selection: { selectedExperimentId: 'probe-a', status: 'selected' } }
+    }]
+  });
+  assert.equal(snapshot.experiment.status, 'selected_not_executed');
+  assert.equal(snapshot.experiment.selectedExperimentId, 'probe-a');
+  assert.equal(snapshot.experiment.eligible, false);
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.match(formatMissionIntelligence(snapshot), /selected_not_executed \(probe-a\)/);
+});
+
 test('historical observations are revision-bound and do not replace current verification', () => {
   const priorReceipts = [{ id: 'old:r1', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/cause.mjs' }, output: { path: 'src/cause.mjs', content: 'broken', sha256: 'a'.repeat(64), workspaceRevision: 2 } }];
   const current = composeMissionIntelligence({ priorReceipts, workspaceRevision: 2 });
