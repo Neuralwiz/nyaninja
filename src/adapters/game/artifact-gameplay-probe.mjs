@@ -124,6 +124,24 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
   const stateTrace = Array.isArray(raw.stateTrace) ? raw.stateTrace.slice(0, 20) : [];
+  // Diagnostic only: source-owned telemetry is not independent causal proof.
+  const spatialTrials = stateTrace.flatMap(item => {
+    const action = raw.actionTrace.find(row => row.index === item.index && row.executed === true);
+    if (!action || !['wait','press'].includes(action.type) || !Number.isFinite(action.durationMs) || action.durationMs <= 0) return [];
+    const read = state => {
+      const p = state?.player;
+      if (!p) return null;
+      const v = Array.isArray(p.world) ? p.world : [p.position?.x ?? p.x ?? p.worldX, p.position?.y ?? p.y ?? p.worldY, p.position?.z ?? p.z ?? p.worldZ];
+      return v.length === 3 && v.every(Number.isFinite) ? v : null;
+    };
+    const before = read(item.beforeState), after = read(item.gameplayState);
+    if (!before || !after) return [];
+    const distance = Math.hypot(...after.map((v,i)=>v-before[i]));
+    return Number.isFinite(distance) ? [{index:item.index,type:action.type,durationMs:action.durationMs,distance}] : [];
+  });
+  const spatialComparisons = spatialTrials.filter(row=>row.type==='press').flatMap(input =>
+    spatialTrials.filter(row=>row.type==='wait' && row.durationMs===input.durationMs).map(idle =>
+      ({inputIndex:input.index,idleIndex:idle.index,inputDistance:input.distance,idleDistance:idle.distance,excessDistance:input.distance-idle.distance})));
   const restartAction = raw.actionTrace.find(action => action?.type === 'click' && action?.target === 'restart' && action?.executed === true);
   // Only states observed before the actual restart click can establish that gameplay
   // changed during the run. Post-restart movement must never satisfy this prerequisite.
@@ -155,6 +173,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], visibleControls: Array.isArray(initial.visibleControls) ? initial.visibleControls.slice(0, 40) : [], gameSurfaces: Array.isArray(initial.gameSurfaces) ? initial.gameSurfaces.slice(0, 20) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },
     final: { title: String(final.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(final.canvasCount) ? final.canvasCount : 0, canvases: Array.isArray(final.canvases) ? final.canvases.slice(0, 8) : [], visibleControls: Array.isArray(final.visibleControls) ? final.visibleControls.slice(0, 40) : [], gameSurfaces: Array.isArray(final.gameSurfaces) ? final.gameSurfaces.slice(0, 20) : [], bodyText: String(final.bodyText ?? "").slice(0, 1200), screenshotSha256: finalScreenshotSha256 },
     actionTrace: raw.actionTrace.slice(0, 20), actionsExecuted, inputsExecuted,
+    spatialObservation: { status: spatialComparisons.length ? 'observed' : 'not_run', trials: spatialTrials, comparisons: spatialComparisons, causalVerification: 'not_run' },
     visualFrameChanged: Boolean(initialScreenshotSha256 && finalScreenshotSha256 && initialScreenshotSha256 !== finalScreenshotSha256),
     screenshotCaptured: Boolean(initialScreenshotSha256 && finalScreenshotSha256),
     screenshotIssues: [["initial", raw.initialScreenshot], ["final", raw.finalScreenshot]].map(([label, shot]) => { const issue = screenshotIssue(shot, 1200000); return issue ? label + ":" + issue : null; }).filter(Boolean), errors
