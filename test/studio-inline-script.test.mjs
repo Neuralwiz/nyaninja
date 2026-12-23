@@ -483,3 +483,13 @@ test('leaving workspace preview invalidates pending captures and diagnostics', (
   assert.match(body, /previewGeneration\+\+;cancelPreviewCapture\(\);clearPreviewInspectionOffer\(\)/);
   assert.match(body, /clearTimeout\(runtimeErrorTimer\);pendingRuntimeError=null/);
 });
+
+
+test('Studio distinguishes cost and time exhaustion in live and replayed activity', () => {
+  const helper = source.slice(source.indexOf('function turnBudgetText('), source.indexOf('/** Every streamed status'));
+  const text = new Function(helper + '\nreturn turnBudgetText;')();
+  assert.match(text('COST_CEILING_EXCEEDED'), /^Kostnadsgränsen/);
+  assert.match(text('RUN_TIME_BUDGET'), /^Tiden/);
+  assert.match(text(null), /^Körningsgränsen/);
+  assert.ok(source.includes('text:turnBudgetText(pick("reason"))'));
+});
