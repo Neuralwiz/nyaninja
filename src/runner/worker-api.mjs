@@ -5448,7 +5448,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       const current = observation ?? base?.observationChain ?? null;
       const construction = constructionFeedback(rows, policyMessage, [
-        'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph',
+        'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
       ].filter(name => registry.get(name)));
@@ -6113,7 +6113,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.finish_guard') send('status', { phase: 'finish_guard', tone: 'working',
               label: event.reason === 'GAME_CHANGED_AFTER_BUILD' ? 'Sista ändringen är inte byggd än · bygger och speltestar den'
                 : event.reason === 'GAME_NEVER_BUILT' ? 'Spelet är inte byggt än · bygger och speltestar'
-                : 'Speltestet hittade fel · lagar dem innan svaret' });
+                : typeof event.reason === 'string' && event.reason.startsWith('GAME_') ? 'Spelkontrollen kräver fortsatt arbete' : 'Slutkontrollen kräver fortsatt arbete' });
             else if (event.type === 'build.closing_build_started') send('status', { phase: 'closing_build', tone: 'working', label: 'Sista bygget · provar den slutliga versionen' });
             else if (event.type === 'build.closing_retest_started') send('status', { phase: 'closing_retest', tone: 'working', label: 'Slutkontroll · bygger och speltestar den sista versionen' });
             else if (event.type === 'build.closing_retest_completed') send('status', { phase: 'closing_retest', tone: event.verdict === 'proven' ? 'success' : 'warning',
