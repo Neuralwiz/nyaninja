@@ -58,14 +58,19 @@ def main():
         camera = scene.camera.evaluated_get(bpy.context.evaluated_depsgraph_get())
         frames.append({"frame": frame, "file": path.name, "sha256": digest(path), "bytes": path.stat().st_size,
                        "camera": camera.name, "cameraMatrix": [list(row) for row in camera.matrix_world],
-                       "lensMm": camera.data.lens})
+                       "lensMm": camera.data.lens, "cameraType": camera.data.type,
+                       "orthoScale": camera.data.ortho_scale, "shiftX": camera.data.shift_x, "shiftY": camera.data.shift_y})
     if digest(source) != source_hash:
         raise RuntimeError("Scene changed during render")
     manifest = {"schema": "nyaninja/cinematic-preview/v1", "sceneSha256": source_hash,
                 "blenderVersion": bpy.app.version_string, "width": args.width, "height": args.height,
                 "fps": scene.render.fps / scene.render.fps_base, "frames": frames,
                 "visualQuality": "not_run", "motionContinuity": "not_run", "compositing": "disabled_for_preview",
-                "renderEngine": "CYCLES", "samples": 8}
+                "renderEngine": "CYCLES", "samples": 8,
+                "comparisonContext": {"viewTransform": scene.view_settings.view_transform,
+                    "look": scene.view_settings.look, "exposure": scene.view_settings.exposure,
+                    "gamma": scene.view_settings.gamma, "pixelAspect": [scene.render.pixel_aspect_x, scene.render.pixel_aspect_y]},
+                "externalDependenciesVerified": False}
     (output / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
     print(json.dumps(manifest, sort_keys=True))
 

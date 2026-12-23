@@ -7,6 +7,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
 const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -50,6 +51,7 @@ export function chatAssetCapabilityNote(assets, message = '') {
     'Reuse the existing search_web tool for targeted research and project_visual_asset_generate for original standalone concept references when offered and budget permits. Standalone concepts use scope=product, kind=background, no game binding, a descriptive role and a unique public/assets path; do not invent game objects to obtain images. Request task-specific views or material studies only when they resolve meaningful design uncertainty. Use the exact returned asset ID with chat_asset_reference_brief and inspect the supplied pixels before deriving geometry. Generated concepts are references, not 3D assets or proof of final fidelity. Reuse existing concepts before spending again; if image bytes are omitted, use available raster resizing or observation capabilities before claiming visual analysis.',
     'The existing terminal_exec and project_build hydrate indexed R2 assets under their returned public/assets paths. Use chat_asset_production_inputs to resolve exact concept and model paths and SHA-256 values; verify the hydrated file with sha256sum before Blender reads it. Do not copy image bytes through the language model. Reuse the same project and execution session for construction, rendering and export. Use terminal_job for longer bounded work if available, and inspect its actual completion before import. Keep concept, source and GLB revision hashes distinct.',
     'For cinematic animation, author an original editable Blender scene with camera, lighting and timeline derived from the owner brief. After observing Blender availability, use the installed cinematic-preview.py helper via bounded terminal execution: blender --background --disable-autoexec scene.blend --python-exit-code 1 --python /usr/local/bin/cinematic-preview.py -- --output /workspace/unique-preview --frames 1 12 24. Choose actual authored frame numbers and a fresh output directory. Inspect the manifest and import selected rendered views through existing asset tools. For a short continuous MP4 preview, render consecutive frames and invoke python3 /usr/local/bin/cinematic-assemble.py with the resulting manifest path. Sparse keyframes cannot be assembled as continuous motion. Verify the resulting video receipt and discover an authorized durable delivery path; do not claim Studio playback merely from a local MP4. Preview frames are not a finished movie or verified motion continuity. Preserve source and refine only observed defects within budget.',
+    'For revisions, inspect the exact baseline GLB and its motion evidence before selecting a correction. Derive required contacts, articulation, timing and runtime constraints from the actual design, not humanoid conventions or genre defaults. Preserve the baseline, compare the candidate against the same objectives, and use rendered or runtime observations to resolve quality gaps. Structural measurements alone do not prove motion quality. Avoid repeating inspection of unchanged bytes unless the observation method changes.',
     'For high-fidelity requests, derive an art direction and production plan from the requested object and target engine. Discover available sculpting, mesh synthesis, retopology, UV, PBR baking, rigging and rendering capabilities instead of assuming they are installed. Compare actual multi-view renders and motion against the brief; structural success, triangle count and lighting alone do not prove AAA quality. Keep high-resolution source and optimized runtime derivatives distinct. If a necessary capability is missing, report the gap rather than downgrade silently.',
     'Before expensive refinement, use chat_asset_revision_brief to persist owner-derived requirements, observed shortcomings and concrete next changes against the exact candidate hash. On continuation recover the brief with chat_asset_resume_revision using the saved receipt hash; if that hash is missing, use chat_asset_find_revision_briefs for the exact focused asset and select a relevant matching plan before resuming; if the baseline changed, inspect the current revision and replan rather than replaying stale changes. For consequential method choices, use chat_asset_strategy_review with actual offered capabilities and evidence-linked requirement coverage; probe unknown mandatory capabilities before expensive construction. Choose the simplest available construction method that can meet the requirements, escalate only when evidence shows a capability gap, and compare the new revision against the same requirements. Never treat a saved plan as completed work.',
     'Do not use the legacy factory for creative construction; structural Doctor success does not establish visual fidelity or originality. Inspect imported GLBs by exact inventory ID with chat_asset_inspect and compare candidates with chat_asset_compare_revisions. Generic inspection does not require a character rig or named animation; derive task-specific acceptance criteria from the owner goal.',
@@ -149,11 +151,13 @@ export function createChatAssetTools({
         const assets = await projectCoordinator.listProjectAssets({ projectId });
         const baseline = baselineId ? assets.find(a => a.assetId === baselineId && a.contentType === 'model/gltf-binary') : null;
         if (baselineId && !baseline) fail('CHAT_ASSET_NOT_FOUND');
+        let baselineStructural = null;
         if (baseline) {
           const readBaseline = readProjectAssetBytes(projectCoordinator, projectId, bucket);
           if (!readBaseline) fail('CHAT_ASSET_READ_UNAVAILABLE');
           const baselineBytes = await readBaseline(baseline);
           if (createHash('sha256').update(baselineBytes).digest('hex') !== baseline.sha256) fail('CHAT_ASSET_BASELINE_HASH_MISMATCH');
+          baselineStructural = inspectChatAssetGlb(baselineBytes, { profile: 'generic' });
         }
         if (baseline?.sha256 === sha256) return { status: 'unchanged', continueMission: true, sha256 };
         const identity = sourceEvidence?.graphSha256 ? createHash('sha256').update(JSON.stringify([sha256, sourceEvidence.graphSha256, baselineId ?? null])).digest('hex') : (baselineId ? createHash('sha256').update(JSON.stringify([sha256, baselineId])).digest('hex') : sha256);
@@ -174,6 +178,12 @@ export function createChatAssetTools({
         if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status, visualQuality: 'not_run', generationProof });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
+          ...(baselineStructural ? { revisionObservation: { baselineSha256: baseline.sha256, candidateSha256: sha256,
+            baselineStatus: baselineStructural.status, candidateStatus: report.status,
+            removedClips: (baselineStructural.clips ?? []).filter(clip => !(report.clips ?? []).includes(clip)),
+            addedClips: (report.clips ?? []).filter(clip => !(baselineStructural.clips ?? []).includes(clip)),
+            visualQuality: 'not_run', motionQuality: 'not_run', improvement: 'not_verified',
+            next: 'compare_against_owner_requirements' } } : {}),
           generationProof, visualEvidence: 'not_run' };
   };
 
@@ -1125,15 +1135,43 @@ export function createChatAssetTools({
           const bytes = await read(asset);
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
-          return { assetId: id, sha256, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
+          let motion;
+          try { motion = inspectMotion(bytes); }
+          catch (error) { motion = { status: 'not_run', reason: String(error?.message ?? 'MOTION_INSPECTION_FAILED').slice(0, 160) }; }
+          return { assetId: id, sha256, motion: { status: motion.status, reason: motion.reason ?? null,
+            clips: (motion.clips ?? []).map(clip => ({ name: clip.name, status: clip.status, duration: clip.duration, samples: clip.samples,
+              targetCount: clip.metrics?.length ?? 0,
+              accelerationPeaks: (clip.metrics ?? []).filter(metric => Number.isFinite(metric.peakAccelerationTime) && Number.isFinite(metric.peakAcceleration))
+                .sort((a, b) => b.peakAcceleration - a.peakAcceleration).slice(0, 8)
+                .map(metric => ({ node: metric.node, name: metric.name, timeSeconds: metric.peakAccelerationTime, acceleration: metric.peakAcceleration })) })) },
+            report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
         };
         const baseline = await inspect(baselineId);
         const candidate = await inspect(candidateId);
+        const unique = (clips, name) => clips.filter(clip => clip.name === name);
+        const motionChanges = baseline.sha256 === candidate.sha256 ? [] : baseline.motion.clips.flatMap(baseClip => {
+          const matches = unique(candidate.motion.clips, baseClip.name);
+          if (typeof baseClip.name !== 'string' || unique(baseline.motion.clips, baseClip.name).length !== 1 || matches.length !== 1 ||
+              baseClip.status !== 'measured' || matches[0].status !== 'measured') return [];
+          const next = matches[0];
+          return [{ clip: baseClip.name, baselineDuration: baseClip.duration, candidateDuration: next.duration,
+            baselineTargets: baseClip.targetCount, candidateTargets: next.targetCount,
+            baselineSampleIntervalSeconds: baseClip.duration / (baseClip.samples - 1),
+            candidateSampleIntervalSeconds: next.duration / (next.samples - 1),
+            timingMatched: baseClip.duration === next.duration && baseClip.samples === next.samples,
+            targetCorrespondence: 'not_verified', baselinePeaks: baseClip.accelerationPeaks, candidatePeaks: next.accelerationPeaks }];
+        });
         return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
           delta: { triangles: candidate.report.triangles - baseline.report.triangles,
             joints: candidate.report.joints - baseline.report.joints,
             addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
             removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
+          motionComparison: { status: motionChanges.length ? 'observed' : 'not_run', clips: motionChanges,
+            matching: 'unique_clip_name_only',
+            reason: baseline.sha256 === candidate.sha256 ? 'identical_revision' : motionChanges.length ? null : 'no_unambiguous_measured_clip_pair',
+            causalConclusion: 'not_established', samplingLimit: 'short_events_may_be_missed',
+            baselineSha256: baseline.sha256, candidateSha256: candidate.sha256,
+            measurement: 'sampled_world_position_acceleration', quality: 'not_verified' },
           visualEvidence: 'not_run', improvement: 'not_verified' };
       }
     },

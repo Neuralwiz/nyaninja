@@ -211,6 +211,38 @@ test('a closed-loop decision reads mission verification written directly to the 
   assert.equal(decision?.output?.authority?.claimsSuccess, false);
 });
 
+test('mission intelligence reads same-run verification written directly to the journal', async () => {
+  const journal = new RunJournal({ runId: 'intelligence-journal-verification', store: memoryJournalStore() });
+  const digest = 'c'.repeat(64);
+  let turns = 0;
+  let sawPassed = false;
+  const registry = new ToolRegistry().register({
+    name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+    execute: async () => {
+      await journal.append({
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest }
+      });
+      return { recorded: true };
+    }
+  });
+  await runAgent({
+    runId: 'intelligence-journal-verification', goal: 'Use verified mission evidence', journal, registry,
+    authorizeTool: allow, answerPolicy, missionMemory: true,
+    model: { complete: async ({ messages }) => {
+      turns += 1;
+      if (turns === 1) return { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] };
+      const intel = messages.filter(message => message.role === 'system' && typeof message.content === 'string')
+        .map(message => message.content).join('\n');
+      sawPassed = /Verification: passed/.test(intel);
+      return { kind: 'final', text: 'The current revision has independent verification.' };
+    } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(sawPassed, true);
+  assert.equal(journal.entries.some(row => row.name === 'mission.task_completed'), true);
+});
+
 test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
   const registry = new ToolRegistry().register({
     name: 'write_record', description: 'Write a project record', risk: 'write',

@@ -77,3 +77,14 @@ test('the active-page screenshot program returns a bare screenshot so Browser Ru
   assert.equal(await captureActivePageScreenshot(async () => ({ status: 'completed', result: { ...shot, data: '[redacted]' } })), null);
   assert.equal(await captureActivePageScreenshot(async () => { throw new Error('down'); }), null);
 });
+
+test('spatial diagnostics match input plus settling time and remain observational',()=>{
+  const state=z=>({player:{world:[0,0,z]}});
+  const observed=summarizeArtifactGameplayProbe({...result,result:{...result.result,
+    actionTrace:[{index:0,type:'wait',durationMs:300,executed:true},{index:1,type:'press',durationMs:180,executed:true}],
+    stateTrace:[null,{index:0,beforeState:state(0),gameplayState:state(1)},{index:1,beforeState:state(1),gameplayState:state(4)}]
+  }},digest,123);
+  assert.equal(observed.spatialObservation.status,'observed');
+  assert.equal(observed.spatialObservation.causalVerification,'not_run');
+  assert.deepEqual(observed.spatialObservation.comparisons,[{inputIndex:1,idleIndex:0,inputDistance:3,idleDistance:1,excessDistance:2}]);
+});

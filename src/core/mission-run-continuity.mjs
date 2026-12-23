@@ -17,7 +17,10 @@ export function projectPriorMissionReceipts(runs, { currentRunId = null, limit =
   for (const run of Array.isArray(runs) ? runs : []) {
     if (!run || typeof run.runId !== 'string' || !RUN_ID.test(run.runId) || run.runId === currentRunId) continue;
     for (const receipt of Array.isArray(run.receipts) ? run.receipts : []) {
-      if (!receipt || receipt.kind !== 'tool') continue;
+      if (!receipt) continue;
+      const verification = receipt.kind === 'verification' ||
+        (receipt.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(receipt.name));
+      if (receipt.kind !== 'tool' && !verification) continue;
       const localId = typeof receipt.id === 'string' && receipt.id ? receipt.id : 'r' + (receipt.seq ?? projected.length + 1);
       projected.push(Object.freeze({
         ...receipt,

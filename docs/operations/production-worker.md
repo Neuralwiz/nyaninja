@@ -58,7 +58,7 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 
 1. Make application and infrastructure changes in `Neuralwiz/nyaninja`, not another repository.
 2. Change `wrangler.jsonc` as the source of truth; do not make dashboard-only binding changes that drift from Git.
-3. Deploy only the `main` branch to production, using the repository's existing validated deployment path.
+3. Deploy only the `main` branch to production, using the repository's existing validated deployment path. `development` may be verified by CI and must not be promoted to the production Worker.
 4. Before deployment, run the exact-head CI checks and Wrangler dry-run/build. A main commit that changes no files may pass the deploy gate after GitHub starts no workflow; a commit that changed files may not.
 5. Cloudflare Workers Builds runs `scripts/await-github-ci.mjs` against the GitHub Actions API before bundling. For a **private** repository, configure build secret `NYANINJA_CI_READ_TOKEN` with a fine-grained or classic PAT that can read repository metadata and Actions workflow/check runs. Public repositories work without it; if a token is configured but returns 404, the gate retries briefly and then uses unauthenticated API access when the repository is public.
 6. After deployment, verify the Worker version, 100% traffic allocation, custom domain, health endpoint, logs/traces and a bounded end-to-end smoke test.
