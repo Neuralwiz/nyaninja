@@ -225,7 +225,20 @@ export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } 
     }
   }
   const node = nodes.get(target);
+  const blockers = [...relevant].sort().filter(id => !reachable.has(id)).map(id => {
+    const candidate = nodes.get(id);
+    const maturity = candidate.maturity;
+    const reasons = [];
+    if (maturity.implementation !== 'present') reasons.push('implementation_incomplete');
+    if (maturity.integration !== 'connected') reasons.push('integration_incomplete');
+    if (maturity.verification !== 'passed') reasons.push('verification_missing_or_failed');
+    if (!['verified', 'not_applicable'].includes(maturity.deployment)) reasons.push('deployment_unverified');
+    const missing = candidate.inputs.filter(port => port.required && !available.has(key(id, port.id))).map(port => port.id);
+    if (missing.length) reasons.push('required_inputs_unresolved');
+    return Object.freeze({ capability: id, reasons: Object.freeze(reasons), unresolvedInputs: Object.freeze(missing) });
+  });
   return Object.freeze({ target, graphDigest: validated.digest,
+    blockers: Object.freeze(blockers),
     potentiallyReachable: reachable.has(target),
     unresolvedInputs: Object.freeze(node.inputs.filter(port => port.required && !available.has(key(target, port.id))).map(port => port.id)),
     relevantCapabilities: Object.freeze([...relevant].sort()),
