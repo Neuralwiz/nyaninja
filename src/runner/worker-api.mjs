@@ -1,3 +1,4 @@
+import { loadPriorMissionReceipts } from '../core/mission-run-continuity.mjs';
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -5398,6 +5399,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })).digest('hex');
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
+    priorMissionReceipts: missionId && projectCoordinator ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId }) : [],
     priorVerifiedLessons: (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
       record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
       record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
