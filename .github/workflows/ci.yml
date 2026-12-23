@@ -1,7 +1,7 @@
 name: NyaNinja CI
 on:
   push:
-    branches: [main]
+    branches: [main, development]
     # Documentation-only commits do not need to occupy the production verification queue.
     paths-ignore:
       - 'docs/**'
