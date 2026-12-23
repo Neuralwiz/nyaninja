@@ -182,7 +182,10 @@ test('public source inspection needs no account and never returns credentials', 
   const read = await tool.execute({ repository: 'Neuralwiz/nyaninja', path: 'src/core/agent-loop.mjs' });
   assert.equal(read.content, 'export {}\n');
   assert.equal(read.hasMore, false);
-  assert.equal(calls.length, 1, 'the pinned public snapshot is reused for later reads in the same tool');
+  assert.equal(calls.length, 2, 'an implicit default branch must be resolved again');
+  const pinned = await tool.execute({ repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: 'src/core/agent-loop.mjs' });
+  assert.equal(pinned.content, read.content);
+  assert.equal(calls.length, 2, 'an explicitly pinned commit reuses the verified snapshot');
   assert.doesNotMatch(JSON.stringify({ listed, read }), /token|authorization/i);
 });
 
