@@ -11,7 +11,7 @@ import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION }
 import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
-import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { isGameWorkIntent, isStandaloneImageRequest } from '../core/game-requirement-contract.mjs';
 import { boundGameLedger, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { compactObservation } from '../core/observation-chain.mjs';
 
@@ -50,7 +50,7 @@ function latestBuildAttempt(receipts) {
  * while build budget remains.
  */
 export function createGameFinishGuard({ goal, buildsRemaining }) {
-  if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return null;
+  if (isStandaloneImageRequest(goal) || (!isGameWorkIntent(goal) && !extractGameClaims(goal).length)) return null;
   let repairNudged = false;
   let assetNudged = false;
   let lastBuildFailureNudge = null;
@@ -155,7 +155,7 @@ export function createProjectFinishGuard({ goal, buildsRemaining }) {
 }
 
 export function needsClosingRetest(receipts, goal) {
-  if (!isGameWorkIntent(goal) && !extractGameClaims(goal).length) return false;
+  if (isStandaloneImageRequest(goal) || (!isGameWorkIntent(goal) && !extractGameClaims(goal).length)) return false;
   const rows = Array.isArray(receipts) ? receipts : [];
   if (!rows.some(row => row?.name !== 'game_register_requirements' && projectMutation(row))) return false;
   // A failed/blocked build is still an attempt. Do not spend the reserved closing
@@ -201,6 +201,8 @@ export function withGameLedgerAnswerPolicy(basePolicy) {
 
 /** Deterministic owner-facing protocol appended to the final answer when a ledger exists. */
 export function appendLedgerToAnswer(answer, receipts, outcome = null) {
+  // An explicitly non-applicable project outcome must not inherit an unrelated game ledger.
+  if (outcome?.status === 'not_applicable' && outcome.gameRequired === false) return answer;
   const latest = latestBuildLedger(receipts);
   if (outcome?.reason === 'PROJECT_CHANGED_AFTER_BUILD') {
     return 'Projektet ändrades efter bygget. Den aktuella versionen behöver byggas om och testas igen.';

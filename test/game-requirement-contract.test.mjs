@@ -44,3 +44,12 @@ test('game intent detection recognizes common genre-only prompts without selecti
   assert.equal(isGameWorkIntent('Bygg ett slotspel i premiumklass'), true);
   assert.equal(isGameWorkIntent('Skapa ett plattformsspel'), true);
 });
+
+test('standalone reference images do not require a playable game', async () => {
+ const {isGameWorkIntent,isStandaloneImageRequest}=await import('../src/core/game-requirement-contract.mjs');
+ for(const goal of ['Generera en riktigt cool bild på sindragosa som vi kan göra en riktigt snygg animation från till ett spel','Create a concept image for a game']) {
+  assert.equal(isStandaloneImageRequest(goal),true); assert.equal(isGameWorkIntent(goal),false);
+ }
+ assert.equal(isGameWorkIntent('Create a playable game with an image'),true);
+ assert.equal(isGameWorkIntent('Generate an image and build a game'),true);
+});

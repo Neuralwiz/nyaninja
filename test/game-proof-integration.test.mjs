@@ -194,3 +194,18 @@ test('a failed build is diagnosed once instead of being mistaken for a build tha
   assert.equal(rebuild.reason, 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD');
   assert.match(rebuild.message, /Run project_build once now/);
 });
+
+test('reference image delivery does not trigger game finish or closing retest', () => {
+ const goal = 'Generera en bild på en boss med attacker och loot till ett spel';
+ const asset = {kind:'tool',name:'game_asset_generate',status:'ok',output:{path:'public/assets/boss.png',sha256:'a'.repeat(64)}};
+ assert.equal(createGameFinishGuard({goal,buildsRemaining:()=>3}),null);
+ assert.equal(createProjectFinishGuard({goal,buildsRemaining:()=>3})([asset]),null);
+ assert.equal(needsClosingRetest([asset],goal),false);
+ assert.equal(createProjectFinishGuard({goal,buildsRemaining:()=>3})([asset,write('index.html')]).reason,'PROJECT_NEVER_BUILT');
+ assert.equal(needsClosingRetest([asset],GOAL),true);
+});
+
+test('non-applicable project outcome preserves asset answer despite unrelated ledger', () => {
+ const answer = 'Bilden är skapad och sparad.';
+ assert.equal(appendLedgerToAnswer(answer,[build(ledgerFor('ok'))],{status:'not_applicable',gameRequired:false}),answer);
+});

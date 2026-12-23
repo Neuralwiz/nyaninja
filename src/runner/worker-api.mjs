@@ -73,7 +73,7 @@ import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGamepla
 import { explorationNotRun, explorationStatusLabel, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
-import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent, isStandaloneImageRequest } from '../core/game-requirement-contract.mjs';
 import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy, inspectionStillValid } from '../core/current-project-task.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
@@ -5188,7 +5188,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         experiments: missionExecutionReady,
         research: Boolean(projectCoordinator && missionId && missionRunStarted)
       }) : []),
-      gameProductionGuidance({ slotRequested, newGame: newGameCreation }),
+      ...(isStandaloneImageRequest(policyMessage) ? ['The requested deliverable is a standalone reference image, not a playable game. Prefer one available image generation tool, retain its stored asset receipt and deliver the image directly. Do not start a game build, playtest, terminal file search or Linux synchronization merely to rediscover a successfully stored image. If visual inspection is unavailable, state that limitation without claiming visual verification. Keep the final text concise.'] : [gameProductionGuidance({ slotRequested, newGame: newGameCreation })]),
       ...(!slotRequested ? ['SLOT_GAME_MODE_NOT_REQUESTED: Slot-specific tools are unavailable in this run. Do not invoke them or infer a slot-game task from unrelated game or news requests.'] : []),
       webProductionGuidance(),
       ...(executionAgent && projectCoordinator && /\b(?:codebase|repository|refactor|debug|kodbas\w*|felsök\w*|omstrukturera|arkitektur|kodförbättring\w*)\b/i.test(policyMessage) ? [engineeringProductionGuidance()] : []),
@@ -5474,6 +5474,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
+    evidenceCompletion: !agentGrant && !engineering && !productTurn && !continuationResumeNote &&
+      isStandaloneImageRequest(policyMessage) && isStandaloneImageRequest(ownerGoal) && projectOwned && projectCoordinator &&
+      env.GAME_ASSETS ? async rows => {
+        // Only a single successful new image generation is eligible. Mixed work stays in the agent loop.
+        const tools = rows.filter(row => row.kind === 'tool');
+        if (tools.length !== 1) return null;
+        const row = tools[0];
+        if (row.name !== 'game_asset_generate' || row.status !== 'ok' || row.input?.expectedSha256 !== null) return null;
+        const assetId = row.input?.assetId;
+        const output = row.output;
+        if (typeof assetId !== 'string' || !/^[a-f0-9]{64}$/.test(output?.sha256 ?? '') ||
+            !Number.isSafeInteger(output?.size) || output.size <= 0) return null;
+        const asset = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        if (!asset || asset.sha256 !== output.sha256 || asset.path !== output.path ||
+            asset.size !== output.size || !/^image\/(png|jpeg|webp|avif)$/.test(asset.contentType ?? '') ||
+            typeof asset.objectKey !== 'string') return null;
+        const object = await env.GAME_ASSETS.head(asset.objectKey);
+        if (!object || object.size !== asset.size) return null;
+        // Storage confirmation is not a visual quality assessment.
+        return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
+      } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
       const constructionGuard = constructionFinishGuard(rows, { goal: policyMessage, available: Boolean(registry.get('chat_asset_compile_graph')) });
       if (constructionGuard) return constructionGuard;
