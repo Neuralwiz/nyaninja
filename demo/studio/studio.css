@@ -1793,7 +1793,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 
 .workspace-sync-panel { position: fixed; inset: 0; z-index: 70; display: grid; place-items: safe center; padding: 16px; background: rgb(0 0 0 / 52%); overflow: auto; overscroll-behavior: contain; }
 .workspace-sync-panel[hidden] { display: none; }
-.workspace-sync-card { width: min(420px, 100%); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--ink-1); box-shadow: var(--shadow-pop); color: var(--text-1); }
+.workspace-sync-card { width: min(420px, 100%); min-width: 0; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--ink-1); box-shadow: var(--shadow-pop); color: var(--text-1); }
 .workspace-sync-field { display: grid; gap: 6px; color: var(--text-3); font-size: var(--fs-sm); }
 .workspace-sync-field input { min-width: 0; text-transform: uppercase; min-height: var(--control-touch); padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--ink-2); color: var(--text-1); }
 .workspace-sync-code, .workspace-sync-recovery { margin: 0; font-family: var(--font-mono); letter-spacing: .08em; word-break: break-all; }
@@ -1801,7 +1801,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .workspace-sync-card .rail-action[hidden],
 .workspace-sync-recovery[hidden] { display: none; }
 .workspace-sync-card .rail-action:hover { background: var(--ink-3); border-color: var(--line-3); }
-.workspace-sync-devices { display: grid; gap: 8px; }
+.workspace-sync-devices { display: grid; gap: 8px; max-height: min(40dvh, 320px); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .workspace-sync-devices[hidden] { display: none; }
 .workspace-sync-device { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .workspace-sync-device .rail-action { flex: none; padding: 0 10px; }
