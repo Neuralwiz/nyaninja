@@ -483,7 +483,16 @@ export function gameFeedback(rows, revision, prior, contractDigest) {
   const { build, ledger, index, changedAfter } = latestBuildLedger(rows);
   const chain = build?.observationChain && !changedAfter && revision === build.workspaceRevision
     ? compactObservation(build.observationChain) : null;
-  const withChain = value => chain ? { ...(value ?? { revision }), observationChain: chain } : value;
+  const artifactDigest = build?.artifactManifest?.artifactDigest;
+  const spatial = !changedAfter && revision === build?.workspaceRevision && /^[a-f0-9]{64}$/.test(artifactDigest ?? '')
+    ? rows.slice(index + 1).findLast(row => row?.kind === 'tool' && row.name === 'gameplay_probe_artifact' &&
+        row.status === 'ok' && row.output?.artifactDigest === artifactDigest &&
+        row.output?.scope !== 'exploration_only' && row.output?.spatialObservation?.status === 'observed')?.output.spatialObservation
+    : null;
+  const withChain = value => chain || spatial ? { ...(value ?? { revision }),
+    ...(chain ? { observationChain: chain } : {}),
+    ...(spatial ? { spatialDiagnostic: { artifactDigest, causalVerification: 'not_run',
+      comparisons: spatial.comparisons?.slice(0, 12) ?? [] } } : {}) } : value;
   if ((changedAfter && rows.slice(index + 1).some(row => row.name !== 'game_register_requirements' && projectMutation(row))) ||
       (build?.qualityFeedback && (changedAfter || revision !== build.workspaceRevision))) {
     return {revision, next:'verify_changed_source'};
