@@ -112,3 +112,23 @@ test('cyclic prerequisites cannot manufacture their own inputs', () => {
   assert.equal(analyzeCapabilityPrerequisites(graph,{target:a.id}).potentiallyReachable,false);
   assert.equal(analyzeCapabilityPrerequisites(graph,{target:b.id,supplied:[{capability:a.id,port:'in'}]}).potentiallyReachable,true);
 });
+
+test('target planning excludes unrelated branches and already supplied dependencies', () => {
+  const verified = nodes.map(node => ({...node,maturity:{...node.maturity,deployment:'verified'}}));
+  const graph = createCapabilityGraph({capabilities:[...verified,{...verified[0],id:'unrelated'}],connections:links});
+  const full = analyzeCapabilityPrerequisites(graph,{target:'act'});
+  assert.deepEqual(full.relevantCapabilities,['act','observe','reason']);
+  assert.deepEqual(full.stages,[['observe'],['reason'],['act']]);
+  const supplied = analyzeCapabilityPrerequisites(graph,{target:'act',supplied:[{capability:'act',port:'signals'}]});
+  assert.deepEqual(supplied.relevantCapabilities,['act']);
+  assert.deepEqual(supplied.stages,[['act']]);
+  assert.equal(supplied.potentiallyReachable,true);
+});
+test('runtime prerequisite projection does not promote unverified deployment into execution evidence', () => {
+  const runtime = createNyaNinjaRuntime({runId:'runtime-prerequisite-projection'});
+  const result = runtime.analyzeCapabilityPrerequisites({target:'agent-loop'});
+  assert.equal(result.graphDigest,runtime.getCapabilityGraph().digest);
+  assert.equal(result.potentiallyReachable,false);
+  assert.equal(result.execution,'not_performed');
+  assert.equal(result.permissionsChanged,false);
+});
