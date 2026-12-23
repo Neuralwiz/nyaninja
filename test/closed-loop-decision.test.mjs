@@ -124,5 +124,6 @@ test('historical observations are revision-bound and do not replace current veri
   assert.ok(current.observations.retained.some(item => item.path === 'src/cause.mjs'));
   const stale = composeMissionIntelligence({ priorReceipts, workspaceRevision: 3 });
   assert.equal(stale.observations.retained.some(item => item.path === 'src/cause.mjs'), false);
-  assert.deepEqual(current.verification, composeMissionIntelligence({ workspaceRevision: 2 }).verification);
+  assert.equal(current.verify.status, 'not_run');
+  assert.deepEqual(current.verify, composeMissionIntelligence({ workspaceRevision: 2 }).verify);
 });
