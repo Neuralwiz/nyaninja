@@ -166,7 +166,7 @@ export function focusMissionTools(tools, {
       + (tool.name === alternative ? 2 : 0)
       + (boosted.has(tool.name) ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
-      + (evidenceHints.has(tool.name) ? 2 : 0)
+      + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
       + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0);
   }
