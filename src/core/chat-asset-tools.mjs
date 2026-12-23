@@ -283,7 +283,25 @@ export function createChatAssetTools({
         try { candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph }); }
         catch (error) {
           if (!String(error?.message).startsWith('ASSET_GRAPH_INVALID:')) throw error;
-          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, next: 'No asset was stored. Correct the submitted graph against the indexed diagnostic and tool schema; do not read or revise a nonexistent asset. Select another verified construction capability if needed.' };
+          const draftJson = JSON.stringify(graph);
+          let draft = null;
+          // Rejected input is editable workspace data, never a published asset.
+          if (Buffer.byteLength(draftJson, 'utf8') <= 128000 &&
+              typeof projectCoordinator.writeWorkspaceFile === 'function' &&
+              typeof projectCoordinator.readWorkspaceFile === 'function') {
+            const sha256 = createHash('sha256').update(draftJson).digest('hex');
+            const path = 'assets/construction/drafts/' + sha256 + '.json';
+            try {
+              await projectCoordinator.writeWorkspaceFile({ path, content: draftJson, mode: 'create', expectedSha256: null,
+                ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
+            } catch (writeError) {
+              if (!['PROJECT_WORKSPACE_FILE_ALREADY_EXISTS', 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION'].includes(writeError?.message)) throw writeError;
+            }
+            const stored = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 1 });
+            if (stored?.sha256 !== sha256) fail('CHAT_ASSET_DRAFT_HASH_MISMATCH');
+            draft = { path, sha256 };
+          }
+          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, draft, next: 'No asset was stored. If draft is present, recover the submitted graph from its workspace path and verify its hash. Correct the indexed diagnostic and resubmit; do not read or revise a nonexistent asset.' };
         }
         const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
         let motion;
