@@ -177,7 +177,7 @@ export function focusMissionTools(tools, {
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
     (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
     boosted.has(item.tool.name) ||
-    index < 8 || (repair && REPAIR_KEEP.has(item.tool.name))
+    (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
 }
