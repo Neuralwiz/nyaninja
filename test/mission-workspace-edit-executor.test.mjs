@@ -50,6 +50,37 @@ test('workspace_apply_edits becomes a snapshot-bound candidate and never calls t
   assert.equal(reviewed.changedFiles[0].content, 'export const value = 2;\n');
 });
 
+test('workspace_write_file becomes a snapshot-bound candidate and never calls the shared tool', async () => {
+  const executor = createMissionWorkspaceEditExecutor({
+    reviewCandidate: async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'test-reviewer' })
+  });
+  const created = await executor({
+    task: { id: 'write-ui', goal: 'Create a file' },
+    tool: { name: 'workspace_write_file', effects: ['workspace.write'] },
+    arguments: { path: 'src/new.js', content: 'export const created = true;\n', mode: 'create', expectedSha256: null },
+    taskWorkspace
+  });
+  assert.equal(created.output.path, 'src/new.js');
+  assert.equal(created.output.sha256, sha256('export const created = true;\n'));
+  assert.equal(created.edits[0].op, 'create');
+  const replaced = await executor({
+    task: { id: 'write-ui', goal: 'Replace a file' },
+    tool: { name: 'workspace_write_file', effects: ['workspace.write'] },
+    arguments: {
+      path: 'src/app.js', content: 'export const value = 4;\n', mode: 'replace',
+      expectedSha256: sha256('export const value = 1;\n')
+    },
+    taskWorkspace
+  });
+  assert.equal(replaced.edits[0].op, 'replace');
+  await assert.rejects(() => executor({
+    task: { id: 'write-ui' },
+    tool: { name: 'workspace_write_file', effects: ['workspace.write'] },
+    arguments: { path: 'src/app.js', content: 'stale', mode: 'replace', expectedSha256: '0'.repeat(64) },
+    taskWorkspace
+  }), /MISSION_WORKSPACE_WRITE_HASH_MISMATCH/);
+});
+
 test('workspace edit executor rejects unsupported tools and dry-run requests', async () => {
   const executor = createMissionWorkspaceEditExecutor({ reviewCandidate: async () => ({ status: 'passed' }) });
   await assert.rejects(() => executor({

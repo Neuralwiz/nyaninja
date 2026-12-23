@@ -51,7 +51,11 @@ const ACTION_BOOST = Object.freeze({
   ]),
   reuse_observations: new Set(['update_plan', 'workspace_search', 'github_inspect_public_source']),
   change_strategy: new Set(['workspace_search', 'github_inspect_public_source', 'update_plan', 'product_source_checkout']),
-  advance_plan: new Set(['update_plan'])
+  advance_plan: new Set(['update_plan']),
+  reconcile: new Set([
+    'workspace_read_file', 'workspace_search', 'workspace_list_files', 'terminal_batch',
+    'github_inspect_public_source', 'github_inspect_source'
+  ])
 });
 const GAP_BOOST = Object.freeze({
   source_not_read: ACTION_BOOST.diagnose,
@@ -65,7 +69,13 @@ const GAP_BOOST = Object.freeze({
   browser_tab_lost: new Set(['browser_snapshot', 'browser_tabs']),
   browser_auth_blocked: new Set(['secrets_list', 'browser_handoff', 'browser_snapshot']),
   browser_auth_loop: new Set(['browser_snapshot', 'browser_handoff']),
-  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff'])
+  browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff']),
+  browser_handoff_waiting: new Set(['browser_handoff', 'browser_snapshot']),
+  browser_observation_stale_after_act: new Set(['browser_snapshot']),
+  browser_page_changed: new Set(['browser_snapshot']),
+  browser_prediction_mismatch: new Set(['browser_snapshot', 'browser_devtools']),
+  browser_action_failed: new Set(['browser_snapshot', 'browser_find']),
+  browser_action_loop: new Set(['browser_snapshot', 'update_plan'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {
@@ -100,8 +110,10 @@ export function focusMissionTools(tools, {
   const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts);
   const nextAction = intelligence.execute.nextAction;
   const evidenceBound = receipts.some(row => row?.kind === 'tool') ||
+    (Array.isArray(priorReceipts) && priorReceipts.some(row => row?.kind === 'tool')) ||
     intelligence.plan.openCount > 0 ||
-    intelligence.observations.knowledgeGaps.length > 0;
+    intelligence.observations.knowledgeGaps.length > 0 ||
+    intelligence.understand?.unknownWrite === true;
   const actionable = nextAction === 'diagnose' || nextAction === 'reuse_observations' ||
     nextAction === 'change_strategy' || nextAction === 'reconcile' ||
     intelligence.observations.knowledgeGaps.length > 0 ||
@@ -129,7 +141,13 @@ export function focusMissionTools(tools, {
   }
   const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
-  const currentFailures = recent.filter(row => row?.workspaceRevision == null || workspaceRevision == null || row.workspaceRevision === workspaceRevision);
+  const revisionOf = row => Number.isSafeInteger(row?.workspaceRevision) ? row.workspaceRevision
+    : Number.isSafeInteger(row?.output?.workspaceRevision) ? row.output.workspaceRevision : null;
+  const currentFailures = [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
+    .filter(row => {
+      const observed = revisionOf(row);
+      return observed == null || workspaceRevision == null || observed === workspaceRevision;
+    });
   for (const row of currentFailures) {
     if (row.kind !== 'tool') continue;
     if (row.status === 'ok') failures.delete(row.name);
@@ -137,8 +155,19 @@ export function focusMissionTools(tools, {
       failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
   }
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
+  // Current knowledge gaps and the fail-closed next action may still name the
+  // capability that can produce the missing observation.
   const required = new Set(Array.isArray(requiredCapabilities) ? requiredCapabilities.filter(value => typeof value === 'string') : []);
+  if (evidenceBound && (nextAction === 'reconcile' ||
+      intelligence.observations.knowledgeGaps.some(gap => /source_|stale_|check_/.test(gap)))) {
+    required.add('workspace.read');
+  }
+  if (evidenceBound && intelligence.observations.knowledgeGaps.some(gap => String(gap).startsWith('browser_'))) {
+    required.add('browser.inspect');
+  }
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
+  const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
+    (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
   const evidenceHints = new Set(Array.isArray(evidenceToolHints) ? evidenceToolHints.filter(name => typeof name === 'string').slice(0, 24) : []);
   const counts = new Map();
   const candidates = tools.map((tool, index) => {
@@ -169,7 +198,8 @@ export function focusMissionTools(tools, {
       + (coversRequirement(tool) ? 4 : 0)
       + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
       + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
-      - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0);
+      - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
+      - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
   if (!budgetPressure) return ranked.map(item => item.tool);

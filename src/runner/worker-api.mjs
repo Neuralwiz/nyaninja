@@ -103,6 +103,7 @@ import {
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
+import { createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
@@ -621,15 +622,6 @@ const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'repair.execute'
 ]);
 
-function optionalMissionBindings(env, key, max = 64) {
-  const encoded = env?.[key];
-  if (encoded == null || encoded === '') return null;
-  if (typeof encoded !== 'string' || encoded.length > 64 * 1024) throw new Error(key + '_INVALID');
-  let value;
-  try { value = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
-  if (!Array.isArray(value) || value.length < 1 || value.length > max) throw new Error(key + '_INVALID');
-  return value;
-}
 function restoreGameRequirementContract(events, ownerGoal) {
   const priorRequirementActivity = (Array.isArray(events) ? events : []).flatMap(event =>
     event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
@@ -3222,8 +3214,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           ? 'BROWSER_ACTIVE_TAB_AMBIGUOUS' : 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
         if (!canWait) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_RESUME_UNAVAILABLE' };
+        const persistedTakeover = typeof executionAgent?.getBrowserTakeover === 'function'
+          ? await executionAgent.getBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => null)
+          : null;
+        const lastJournalHandoff = [...(runtime?.journal?.entries ?? [])].reverse().find(entry =>
+          entry?.kind === 'tool' && entry.name === 'browser_handoff' && typeof entry.output?.handoffId === 'string'
+        );
+        const resumeHandoffId = requestedHandoffId
+          ?? (persistedTakeover?.status === 'waiting' ? persistedTakeover.handoffId : null)
+          ?? (lastJournalHandoff?.output?.status === 'still_waiting' ? lastJournalHandoff.output.handoffId : null);
         const handoffId = resolveBrowserHandoffId({
-          requestedHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
+          requestedHandoffId: resumeHandoffId, runId: context.runId, step: context.step, toolCallIndex: context.toolCallIndex
         });
         const initialEvents = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
         if (!Array.isArray(initialEvents)) return { handoffRequired: false, status: 'failed', reason: 'BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE' };
@@ -3253,6 +3254,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           resumePoint,
           attemptCount: priorHandoffAttempts + 1
         });
+        const persistTakeover = async (status, observationDigest = null) => {
+          if (typeof executionAgent?.setBrowserTakeover !== 'function') return;
+          try {
+            await executionAgent.setBrowserTakeover({
+              missionFence: currentMissionRunFence(),
+              takeover: {
+                status, handoffId,
+                resumePoint: takeover.resumePoint,
+                expectedPostCondition: takeover.expectedPostCondition,
+                domain: takeover.domain, idpDomain: takeover.idpDomain,
+                tabId: takeover.tabId, url: target.pageUrl,
+                observationDigest
+              }
+            });
+          } catch {
+            // Takeover persistence is recovery metadata, not permission and not proof.
+          }
+        };
         const verifyAfterRelease = async (ownerMessage, ownerAction = null) => {
           if (isOwnerHandoffDecline(ownerMessage, ownerAction)) {
             return {
@@ -3305,11 +3324,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const ownerAction = priorReply.payload?.action ?? null;
           const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
           emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
+          await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
+          if (typeof executionAgent?.clearBrowserTakeover === 'function') {
+            await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
+          }
           if (verification.status === 'handoff_declined') {
             return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true, takeover, verification };
           }
           return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason };
         }
+        await persistTakeover('waiting', activeSnapshot?.observation?.digest ?? null);
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
         const started = Date.now();
         let lastNotice = started;
@@ -3324,6 +3348,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const waitedMs = Date.now() - started;
             const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
             emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
+            await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
+            if (typeof executionAgent?.clearBrowserTakeover === 'function') {
+              await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
+            }
             if (verification.status === 'handoff_declined') {
               return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs, pageUrl: target.pageUrl, title: target.title, reason, takeover, verification };
             }
@@ -3331,7 +3359,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
-        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+        return { handoffRequired: true, status: 'still_waiting', handoffId, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason, takeover };
+      },
+      reconcile: async ({ handoffId: requestedHandoffId } = {}) => {
+        const persisted = typeof executionAgent?.getBrowserTakeover === 'function'
+          ? await executionAgent.getBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => null)
+          : null;
+        const handoffId = requestedHandoffId ?? persisted?.handoffId ?? null;
+        const events = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
+        if (!Array.isArray(events) || !handoffId) {
+          return { status: 'not_applied', evidence: { handoffId, waiting: true, reason: 'HANDOFF_WAIT_INTERRUPTED' } };
+        }
+        const reply = [...events].reverse().find(event =>
+          event?.type === 'mission.message_received' && event.actor?.id === 'studio-handoff' &&
+          event.payload?.handoffId === handoffId && typeof event.payload?.message === 'string'
+        );
+        if (!reply) return { status: 'not_applied', evidence: { handoffId, waiting: true, reason: 'HANDOFF_WAIT_INTERRUPTED' } };
+        return {
+          status: 'not_applied',
+          evidence: { handoffId, ownerReplied: true, reason: 'HANDOFF_REPLY_RECORDED_RESUME_WAIT' }
+        };
       },
       toModelOutput: ({ output }) => [{ type: 'input_text', text: output?.status === 'declined' || output?.verification?.status === 'handoff_declined'
         ? 'The owner declined or cancelled the browser handoff (reply: ' + JSON.stringify(output.ownerMessage ?? '') + '). Verification: handoff_declined. Stop gracefully and report what remains blocked; do NOT call browser_handoff again for this blocker.'
@@ -4499,6 +4546,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() })
     });
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator })) registry.register(tool);
   }
 
 
@@ -4692,9 +4740,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
     return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
   };
-  if (projectCoordinator && projectOwned && missionId) {
-    const executionBindings = optionalMissionBindings(env, 'MISSION_TOOL_BINDINGS_JSON');
-    const verifierBindings = optionalMissionBindings(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON');
+  if (projectCoordinator && projectOwned && missionId &&
+      typeof projectCoordinator.createOwnerPermit === 'function' &&
+      typeof projectCoordinator.consumeOwnerPermit === 'function') {
+    const productionBindings = resolveProductionMissionBindings(env);
+    const executionBindings = productionBindings.executionBindings;
+    const verifierBindings = productionBindings.verifierBindings;
     if (executionBindings && verifierBindings) {
       const verifier = createRegistryMissionVerifier({
         registry,
@@ -8220,9 +8271,31 @@ export async function handleRepairControlRequest(request, env) {
             authorization.planDigest !== mission.planDigest) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_NOT_AUTHORIZED' });
         }
-        const previous = await project.getMissionRunLease({ missionId });
-        if (!previous || previous.status !== 'completed' || !previous.runId || !previous.attemptId ||
-            !Number.isSafeInteger(previous.generation)) {
+        let previous = await project.getMissionRunLease({ missionId });
+        if (previous?.status === 'running') {
+          const host = liveRunHost(env, projectId, missionId);
+          if (!host) return response(409, { ok: false, error: 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          const idleResponse = await host.fetch('https://live-run/idle-proof');
+          const idle = await idleResponse.json().catch(() => null);
+          if (!idleResponse.ok || idle?.idle !== true || !idle.proof) {
+            return response(409, { ok: false, error: 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          }
+          const abandoned = await project.abandonInterruptedMissionRun({
+            missionId, runId: previous.runId, attemptId: previous.attemptId,
+            generation: previous.generation, now,
+            terminationProof: {
+              ...idle.proof,
+              previousRunId: previous.runId,
+              previousAttemptId: previous.attemptId
+            }
+          });
+          if (!abandoned?.abandoned) {
+            return response(409, { ok: false, error: abandoned?.reason || 'MISSION_RUN_TERMINATION_UNPROVEN' });
+          }
+          previous = await project.getMissionRunLease({ missionId });
+        }
+        if (!previous || !(previous.status === 'completed' || (previous.status === 'unknown' && previous.interrupted === true)) ||
+            !previous.runId || !previous.attemptId || !Number.isSafeInteger(previous.generation)) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED' });
         }
         const budgetSnapshot = await project.getMissionModelCostBudget({ missionId });

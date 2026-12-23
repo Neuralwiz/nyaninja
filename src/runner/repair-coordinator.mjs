@@ -38,17 +38,14 @@ import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 import { assertExpectedMissionFence, isDeferredTaskFenceRejection } from './mission-fence.mjs';
 import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs';
 import { continuationCheckpointSequence, createMissionContinuationCheckpoint, decideMissionContinuation } from '../core/mission-supervisor.mjs';
+import { resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
-  const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
-  if (typeof encoded !== 'string' || !encoded.trim()) return null;
-  let profiles;
-  try { profiles = JSON.parse(encoded); }
-  catch { throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID'); }
-  if (!Array.isArray(profiles) || profiles.length === 0 || profiles.length > 64) {
-    throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID');
+  try { return resolveProductionMissionBindings(env).capabilityProfiles; }
+  catch (error) {
+    if (String(error?.message ?? '').endsWith('_INVALID')) throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID');
+    throw error;
   }
-  return profiles;
 }
 
 function missionBotProfilesFromEnvironment(env) {
@@ -80,13 +77,8 @@ function requireVerifierExecutionAttestationFromEnvironment(env) {
 }
 
 function missionBindingsFromEnvironment(env, key) {
-  const encoded = env[key];
-  if (encoded == null || encoded === '') return null;
-  if (typeof encoded !== 'string' || encoded.length > 64 * 1024) throw new Error(key + '_INVALID');
-  let bindings;
-  try { bindings = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
-  if (!Array.isArray(bindings) || bindings.length < 1 || bindings.length > 64) throw new Error(key + '_INVALID');
-  return bindings;
+  const resolved = resolveProductionMissionBindings(env);
+  return key === 'MISSION_TOOL_BINDINGS_JSON' ? resolved.executionBindings : resolved.verifierBindings;
 }
 
 /**
@@ -649,7 +641,9 @@ export class RepairCoordinator extends DurableObject {
       return { claimed: false, reason: 'MISSION_CONTINUATION_CLAIM_ALREADY_SETTLED' };
     }
     const lease = await this.missionRunLeaseStore.get({ missionId });
-    if (!lease || lease.status !== 'completed' || lease.runId !== previousRunId ||
+    const continuable = lease && (lease.status === 'completed' ||
+      (lease.status === 'unknown' && lease.interrupted === true));
+    if (!continuable || lease.runId !== previousRunId ||
         lease.attemptId !== previousAttemptId || lease.generation !== previousGeneration) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_PREVIOUS_RUN_FENCE_MISMATCH' };
     }
@@ -682,6 +676,7 @@ export class RepairCoordinator extends DurableObject {
   assertMissionContinuationClaim(input) { return this.missionRunLeaseStore.assertContinuationClaim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
+  abandonInterruptedMissionRun(input) { return this.missionRunLeaseStore.abandonInterrupted(input); }
   assertMissionRunFence(input = {}) {
     // Callers may forward the durable fence identity without a clock. The store
     // still requires one, so the coordinator stamps the current time.

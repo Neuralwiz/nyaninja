@@ -15,7 +15,7 @@ import {
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
-import { browserResumeUrlFromPayload, createBrowserResumeUrlStore } from "./browser-resume-url-store.mjs";
+import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -293,6 +293,10 @@ export class NyaNinjaExecutionAgent extends Agent {
       assertMissionRunFence: fence => this.assertMissionRunFence(fence)
     });
     this.browserResumeUrlStore = createBrowserResumeUrlStore({
+      storage: ctx.storage,
+      assertMissionRunFence: fence => this.assertMissionRunFence(fence)
+    });
+    this.browserTakeoverStore = createBrowserTakeoverStore({
       storage: ctx.storage,
       assertMissionRunFence: fence => this.assertMissionRunFence(fence)
     });
@@ -1228,6 +1232,18 @@ export class NyaNinjaExecutionAgent extends Agent {
 
   async clearBrowserTabScope({ missionFence } = {}) {
     return this.browserTabScopeStore.clear({ missionFence });
+  }
+
+  async getBrowserTakeover({ missionFence } = {}) {
+    return this.browserTakeoverStore.get({ missionFence });
+  }
+
+  async setBrowserTakeover({ takeover, missionFence } = {}) {
+    return this.browserTakeoverStore.set({ takeover, missionFence });
+  }
+
+  async clearBrowserTakeover({ missionFence } = {}) {
+    return this.browserTakeoverStore.clear({ missionFence });
   }
 
   getBrowserLiveView({ missionFence } = {}) {

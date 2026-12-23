@@ -476,3 +476,34 @@ test('continuation run is hard-bounded by owner authorization expiry', async () 
     /MISSION_CONTINUATION_CLAIM_REJECTED/);
 });
 
+test('an expired lease alone cannot abandon or continue an interrupted run', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  await claim(store);
+  const expired = await store.abandonInterrupted({
+    ...identity, generation: 1, now: 20_000
+  });
+  assert.equal(expired.abandoned, false);
+  assert.equal(expired.reason, 'MISSION_RUN_TERMINATION_UNPROVEN');
+  assert.equal((await store.get({ missionId: identity.missionId })).status, 'running');
+  await continuationAuthorization(store);
+  const blocked = await store.claimContinuation(continuationClaim({ now: 20_000 }));
+  assert.equal(blocked.claimed, false);
+});
+
+test('verified host termination can settle an interrupted lease for continuation', async () => {
+  const store = createDurableObjectMissionRunLeaseStore({ storage: storage(), leaseMs: 10_000 });
+  await claim(store);
+  const abandoned = await store.abandonInterrupted({
+    ...identity, generation: 1, now: 2_000,
+    terminationProof: proofFor({ ...identity, hostEpoch: 'host-epoch-1' }, 2_000)
+  });
+  assert.equal(abandoned.abandoned, true);
+  const lease = await store.get({ missionId: identity.missionId });
+  assert.equal(lease.status, 'unknown');
+  assert.equal(lease.interrupted, true);
+  await continuationAuthorization(store);
+  const continued = await store.claimContinuation(continuationClaim({ now: 2_100 }));
+  assert.equal(continued.claimed, true);
+  assert.equal(continued.generation, 2);
+});
+

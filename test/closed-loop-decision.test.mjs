@@ -118,6 +118,52 @@ test('an unknown write forces reconcile and a stalled run asks for a strategy ch
 });
 
 
+test('a prior-run unknown write still forces reconcile and never authorizes a retry', () => {
+  const priorReceipts = [{
+    id: 'old:r4', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_write_file',
+    status: 'unknown', hash: 'c'.repeat(64), contractDigest: 'd'.repeat(64),
+    input: { path: 'src/a.mjs' },
+    output: { effectRisk: 'write', idempotencyKey: 'op-1', effectState: 'reconciliation_required' }
+  }];
+  const snapshot = composeMissionIntelligence({ receipts: [], priorReceipts, workspaceRevision: 2 });
+  assert.equal(snapshot.execute.nextAction, 'reconcile');
+  assert.equal(snapshot.execute.retryAllowed, false);
+  assert.equal(snapshot.execute.equivalentMutationAllowed, false);
+  assert.equal(snapshot.understand.unknownWrite, true);
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.match(formatMissionIntelligence(snapshot), /unknown write is still open/);
+
+  const reconciled = composeMissionIntelligence({
+    receipts: [],
+    priorReceipts: [
+      ...priorReceipts,
+      {
+        id: 'old:r5', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_write_file',
+        status: 'duplicate', hash: 'e'.repeat(64), contractDigest: 'd'.repeat(64),
+        input: { path: 'src/a.mjs' },
+        output: { effectRisk: 'write', idempotencyKey: 'op-1', priorStatus: 'completed', reconciled: true }
+      }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(reconciled.understand.unknownWrite, false);
+  assert.notEqual(reconciled.execute.nextAction, 'reconcile');
+});
+
+test('an active experiment selection changes the intelligence snapshot without becoming verification', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [{
+      id: 'r8', kind: 'tool', name: 'mission_active_experiment_select', status: 'ok',
+      output: { selection: { selectedExperimentId: 'probe-a', status: 'selected' } }
+    }]
+  });
+  assert.equal(snapshot.experiment.status, 'selected_not_executed');
+  assert.equal(snapshot.experiment.selectedExperimentId, 'probe-a');
+  assert.equal(snapshot.experiment.eligible, false);
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.match(formatMissionIntelligence(snapshot), /selected_not_executed \(probe-a\)/);
+});
+
 test('historical observations are revision-bound and do not replace current verification', () => {
   const priorReceipts = [{ id: 'old:r1', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/cause.mjs' }, output: { path: 'src/cause.mjs', content: 'broken', sha256: 'a'.repeat(64), workspaceRevision: 2 } }];
   const current = composeMissionIntelligence({ priorReceipts, workspaceRevision: 2 });

@@ -114,6 +114,7 @@ export function createNyaNinjaRuntime({
       return {
         status: complete ? 'passed' : 'not_run',
         reviewer: 'subninja-consensus-gate',
+        candidateDigest: input.candidateDigest,
         reviewStatus: review.status,
         reviewDigest: createHash('sha256').update(canonicalJson(review)).digest('hex')
       };

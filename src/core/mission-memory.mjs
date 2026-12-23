@@ -193,12 +193,20 @@ export function receiptDigest(receipts, limit = 60) {
       output.title ? '\"' + String(output.title).slice(0, 80) + '\"' : null,
       output.reason ?? output.error ?? null
     ].filter(Boolean).map(value => String(value).slice(0, 140)).join(' · ');
-    return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status + (detail ? ' · ' + detail : '');
+    return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status +
+      (receipt.historical === true ? ' · historical' : '') + (detail ? ' · ' + detail : '');
   }).join('\n');
 }
 
 /** Compact brief that replaces the conversation when the context is rebuilt. */
-export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit' } = {}) {
+export function missionBrief(memory, receipts, {
+  step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit',
+  priorReceipts = [], workspaceRevision = null, repository = null, sourceCommitSha = null
+} = {}) {
+  const historical = (Array.isArray(priorReceipts) ? priorReceipts : [])
+    .filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool')
+    .slice(-80);
+  const evidence = [...historical, ...(Array.isArray(receipts) ? receipts : [])];
   return [
     'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
       'Receipts listed here record observed outcomes, including failures and blocked actions. Do not treat failed or partial reads as completed work. Revalidate observations when the revision changes; continue from the next open plan step.',
@@ -210,9 +218,13 @@ export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxT
         '. For claims of external work, inspect relevant receipts or perform targeted verification. Pure reasoning does not require a tool. Do not repeat work solely to obtain a receipt.']
       : []),
     'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
-    'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)'),
-    formatObservationWorkingSet(composeObservationWorkingSet({ receipts })),
-    formatCausalHypothesisSet(composeCausalHypothesisSet({ receipts }))
+    'Receipts so far (newest last):\n' + (receiptDigest(evidence) || '(none)'),
+    formatObservationWorkingSet(composeObservationWorkingSet({
+      receipts: evidence, workspaceRevision, repository, sourceCommitSha
+    })),
+    formatCausalHypothesisSet(composeCausalHypothesisSet({
+      receipts: evidence, workspaceRevision, repository, sourceCommitSha
+    }))
   ].filter(Boolean).join('\n\n');
 }
 

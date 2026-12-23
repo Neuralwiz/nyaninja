@@ -162,8 +162,10 @@ export function decideMissionContinuation({
   if (!validateCheckpoint(checkpoint, { ...identity, taskStates, runFence })) {
     return decision('blocked', 'MISSION_CONTINUATION_CHECKPOINT_UNTRUSTED');
   }
-  if (!isRecord(runFence) || runFence.missionId !== mission.missionId ||
-      !['completed'].includes(runFence.status) ||
+  const continuableFence = isRecord(runFence) && (
+    runFence.status === 'completed' || (runFence.status === 'unknown' && runFence.interrupted === true)
+  );
+  if (!continuableFence || runFence.missionId !== mission.missionId ||
       typeof runFence.runId !== 'string' || !runFence.runId.trim() ||
       typeof runFence.attemptId !== 'string' || !runFence.attemptId.trim() ||
       !Number.isSafeInteger(runFence.generation) || runFence.generation < 1) {
