@@ -2,13 +2,14 @@
 
 ## Goal
 
-Keep direct-to-main development fast without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only an eligible main commit whose authoritative checks passed. Later documentation-only commits can legitimately leave the deployed runtime tag behind main; compare changed paths and deployment evidence before diagnosing drift.
+Keep `development` as the shared integration branch and `main` as the production branch without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only an eligible main commit whose authoritative checks passed. Later documentation-only commits can legitimately leave the deployed runtime tag behind main; compare changed paths and deployment evidence before diagnosing drift.
 
 ## Default integration model
 
-- Work in small, coherent commits directly on `main` for this repository's current single-maintainer workflow. Do not create a PR solely to merge routine implementation work.
-- Use a PR when an external contributor needs review, a change is intentionally held for review, or a risky migration needs a separately reviewable proposal. A PR is not a substitute for tests.
-- Never force-push `main`, rewrite published history, or push while a production migration is only partially applied.
+- `main` is the stable production branch. `development` is the shared active development branch. Temporary branches are created only when isolation is required.
+- Integrate recovered or new work on `development` first. Promote to `main` only after the relevant exact-SHA checks pass. Only `main` is deployed to production.
+- Reuse an existing active branch or PR. Do not open a competing implementation of the same capability. The full contract is in [Branch governance](branch-governance.md).
+- Never force-push `main` or `development`, rewrite published history, or push while a production migration is only partially applied.
 - Keep commits narrow enough to revert independently. Prefer one behavior change plus its tests and documentation over a broad mixed commit.
 - After every code commit, inspect the exact SHA, CI run, changed-path-triggered checks and Cloudflare deployment status. Do not infer success from a previous SHA.
 

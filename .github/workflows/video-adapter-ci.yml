@@ -9,7 +9,7 @@ on:
       - 'src/adapters/video/two-stage-analysis.mjs'
       - '.github/workflows/video-adapter-ci.yml'
   push:
-    branches: [main]
+    branches: [main, development]
     paths:
       - 'src/adapters/video/**'
       - 'src/reality/video-*.mjs'
