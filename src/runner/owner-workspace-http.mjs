@@ -277,6 +277,10 @@ async function openAccountSession(request, env, email) {
       ok: true, created: false, account: true, merged: true, ...finished.snapshot
     }, ownerWorkspaceCookieHeader(finished.issued.workspaceId, finished.issued.sessionId, finished.issued.sessionSecret));
   }
+  // A validated session already bound to this account needs no new credential.
+  if (bound && current && !current.mergedInto && current.workspaceId === bound) {
+    return accountSnapshot(current.workspace, current.session, { created: false });
+  }
   if (bound) {
     const target = coordinator(env, ownerWorkspaceCoordinatorName(bound));
     const issued = await target.issueOwnerWorkspaceSession({ workspaceId: bound });

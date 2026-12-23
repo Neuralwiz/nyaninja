@@ -498,3 +498,22 @@ test('an Access login opens the same workspace on every device and retires pairi
   }), env);
   assert.equal(recovery.status, 410);
 });
+
+
+test('reopening an authenticated account reuses the existing browser session', async () => {
+  const env = harness();
+  enableAccess(env);
+  const open = cookie => handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/session', { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: '{}' }), env);
+  const first = await open();
+  assert.equal(first.status, 200);
+  const cookie = cookieFrom(first);
+  const initial = await first.json();
+  const second = await open(cookie);
+  assert.equal(second.status, 200);
+  const reopened = await second.json();
+  assert.equal(reopened.workspaceId, initial.workspaceId);
+  assert.equal(reopened.sessionId, initial.sessionId);
+  const listed = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/devices', { headers: { cookie } }), env);
+  assert.equal(listed.status, 200);
+  assert.equal((await listed.json()).devices.length, 1);
+});
