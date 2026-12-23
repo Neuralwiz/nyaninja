@@ -185,3 +185,14 @@ test('knowledge gaps and repeated reads reorder the catalog without granting too
   assert.equal(focused[0],specialist);
   assert.ok(focused.length<tools.length);
  });
+
+test('declared capability requirements preserve unfamiliar tools under budget pressure without expanding authority', () => {
+  const tools = Array.from({length: 12}, (_, i) => ({name: 'incidental_'+i, capabilities:['workspace.read']}));
+  const specialist = {name:'novel_solver', capabilities:['simulation.solve']};
+  tools.push(specialist);
+  const focused = focusMissionTools(tools, {goal:'Debug the experiment', budgetPressure:true, requiredCapabilities:['simulation.solve','private.write']});
+  assert.equal(focused[0], specialist);
+  assert.ok(focused.every(tool => tools.includes(tool)));
+  assert.ok(focused.length < tools.length);
+  assert.ok(!focused.some(tool => tool.capabilities.includes('private.write')));
+});
