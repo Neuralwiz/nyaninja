@@ -1719,3 +1719,23 @@ test('a long-context request is fitted before the first paid model call', async 
   assert.equal(result.receipts.some(receipt => receipt.name === 'budget_recovery'), false);
 });
 
+
+test('host evidence completion saves a model call and preserves answer policy and finish guard',async()=>{
+ for(const mode of ['accept','reject','guard','missing-receipt']){
+  let calls=0;
+  const registry=new ToolRegistry().register({name:'read_probe',description:'Read a stable probe',risk:'read',execute:async()=>({value:'observed'})});
+  const result=await runAgent({
+   runId:'evidence-completion-'+mode,goal:'Observe a probe',registry,authorizeTool:allow,
+   answerPolicy:{validate:async text=>({ok:mode!=='reject'||text!=='Direct result'}),strip:async text=>text},
+   finishGuard:()=>mode==='guard'?{reason:'MORE_EVIDENCE',message:'More evidence required'}:null,
+   maxFinishGuardContinuations:0,
+   evidenceCompletion:rows=>({answer:'Direct result',receiptId:mode==='missing-receipt'?'missing':rows.find(row=>row.kind==='tool'&&row.status==='ok')?.id}),
+   model:{complete:async()=>++calls===1?{kind:'tool_calls',calls:[{id:'probe',name:'read_probe',arguments:{}}]}:{kind:'final',text:'Normal result'}},
+   policy:runPolicy({maxSteps:4})
+  });
+  assert.equal(result.status,'completed');
+  assert.equal(calls,mode==='accept'?1:2);
+  assert.equal(result.answer,mode==='accept'?'Direct result':'Normal result');
+  assert.equal(result.receipts.some(row=>row.name==='evidence_completion'),mode==='accept');
+ }
+});
