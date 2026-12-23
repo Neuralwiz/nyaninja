@@ -191,7 +191,7 @@ svg { display: block; }
   text-overflow: ellipsis;
   transition: color var(--fast) var(--ease);
 }
-.studio-crumb-sep, .studio-crumb-chat { display: none; }
+.studio-crumb-sep, .studio-crumb-chat,
 .studio .studio-header .studio-brand.crumb-same :is(.studio-brand-context, .studio-crumb-sep) { display: none; }
 .studio-brand:has(.studio-crumb-chat:not(:empty)) .studio-crumb-sep {
   display: block;
@@ -946,7 +946,7 @@ svg { display: block; }
 .turn-work[data-signal="stale"] .turn-meta { color: var(--warn); }
 
 /* Working: three status dots that breathe in turn, and the label in full colour. */
-.turn-work[data-state="working"] > summary { color: var(--text-1); }
+.turn-work[data-state="working"] > summary,
 .turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
   display: block;
@@ -1912,7 +1912,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
     opacity: 1;
   }
 }
-.studio.preview-expanded .studio-panel-head { display: none; }
+.studio.preview-expanded .studio-panel-head,
 .studio.preview-expanded.preview-active .workspace-panel,
 .studio.preview-expanded.preview-active .studio-empty { display: none; }
 .studio.preview-expanded .preview-inspect {
@@ -1958,7 +1958,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .preview-exit-full,
 .preview-exit-short,
 .preview-expand-label,
-.play-chat-label { display: none; }
+.play-chat-label,
 .play-chat-toggle[hidden] { display: none; }
 .preview-chrome svg {
   width: 15px;
@@ -2375,8 +2375,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .send, .attach-screenshot { width: 44px; min-width: 44px; height: 44px; }
   .rail-new, .rail-chat-open, .rail-project-head,
   .studio-rail .rail-foot :is(.rail-action, .sonic-toggle, summary) { min-height: var(--control-touch); }
-  .rail-search input { height: var(--control-touch); }
-  .memory-form select, .memory-save { height: var(--control-touch); }
+  .rail-search input,
+.memory-form select, .memory-save { height: var(--control-touch); }
   .memory-actions button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 12px; }
   .rail-chat-delete { width: var(--control-touch); height: var(--control-touch); opacity: .75; }
   .rail-confirm button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 16px; }
@@ -2467,8 +2467,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 .workspace-diff .diff-add { display: block; color: #4fd6a0; background: var(--ok-soft); }
 .workspace-diff .diff-del { display: block; color: #ff7482; background: var(--bad-soft); }
 .workspace-diff .diff-ctx { display: block; color: var(--text-2); }
-.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden] { display: none; }
-#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty { display: none; }
+.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden],
+#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty,
 #gameRoom:has(.build-board) #workspacePanel { display: none; }
 @container workspace (max-width: 450px) {
   .workspace-tab { padding-inline: 8px; font-size: var(--fs-xs); }
