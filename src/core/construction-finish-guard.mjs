@@ -5,6 +5,13 @@ export function isModelDeliveryRequest(goal = '') {
   return /\b(?:skapa|bygg|konstruera|modellera|generate|create|construct|build|make)\b/i.test(value) &&
     /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh)\b/i.test(value);
 }
+// Explicit visual ambitions require actual pixels, not just structural validity.
+export function requiresVisualReview(goal = '') {
+  return /\b(?:AAA|world[- ]class|high[- ]end|photorealistic|fotorealistisk\w*|världsklass|visuell\w*|visual\w*|render\w*|snygg\w*|detaljrik\w*|cinematic|filmisk\w*)\b/iu.test(String(goal ?? ''));
+}
+function suppliedVisualInputs(state) {
+  return Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
+}
 const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest','chat_asset_revise_graph']);
 // Project only trusted tool receipts; a new revision invalidates prior inspection.
 export function constructionState(rows = []) {
@@ -31,6 +38,10 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
   if (state.candidate) {
     if (/\b(?:inspektera|inspect|granska|analyze|analyse|analysera)\b/i.test(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'A candidate is stored. Inspect its exact asset ID with chat_asset_inspect before concluding; prior revision evidence does not apply. Report any remaining visual or physical verification gaps.'};
+    if (requiresVisualReview(goal) && !state.inspection)
+      return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
+    if (requiresVisualReview(goal) && !suppliedVisualInputs(state))
+      return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'The requested visual ambition requires rendered pixels of the current candidate. Obtain suitable views using authorized rendering tools and submit them through chat_asset_render_evidence. If unavailable or over budget, report the candidate as visually unverified. Do not claim AAA quality from geometry statistics.'};
     return null;
   }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
@@ -69,7 +80,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
     attempts.slice(-2).every(r => r.name === failure.tool &&
       r.output?.status !== 'candidate_stored' &&
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
-  const hasSuppliedViews = Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
+  const hasSuppliedViews = suppliedVisualInputs(state);
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
@@ -82,9 +93,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
     candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
     inspection:state.inspection ? 'observed' : 'not_run',
     renderInputs:state.render ? 'verified' : 'not_run',
+    visualReviewRequired:requiresVisualReview(goal),
+    visualReviewGuidance:requiresVisualReview(goal) ? 'Assess silhouette, proportion, coherent forms, surface detail, materials and presentation against the owner brief using current rendered views. Identify localized defects and compare revisions under comparable viewing conditions. Supplied pixels do not establish rendering provenance or AAA quality.' : null,
     visualInputs:hasSuppliedViews ? 'supplied' : 'not_supplied',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
     next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : !candidate ? 'construct_candidate' :
-      !state.inspection ? 'inspect_current_revision' : 'evaluate_remaining_owner_requirements'};
+      !state.inspection ? 'inspect_current_revision' : requiresVisualReview(goal) && !hasSuppliedViews ? 'obtain_current_revision_visual_inputs' : 'evaluate_remaining_owner_requirements'};
 }

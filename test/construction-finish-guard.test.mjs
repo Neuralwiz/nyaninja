@@ -88,3 +88,21 @@ test('verified raster identities without supplied pixels do not suppress visual 
  assert.equal(feedback.visualQuality,'not_verified');
  assert.deepEqual(feedback.toolHints,['chat_asset_render_evidence']);
 });
+
+
+test('high visual ambition requires exact revision inspection and supplied pixels',()=>{
+ const opts={goal:'Skapa en 3D-modell i världsklass',available:true};
+ const candidate=id=>({kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:id,sha256:id.repeat(64)}}});
+ const inspect=id=>({kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:id,sha256:id.repeat(64)}});
+ const render=(id,views)=>({kind:'tool',name:'chat_asset_render_evidence',status:'ok',output:{model:{assetId:id,sha256:id.repeat(64)},inputEvidence:'verified',suppliedViewIds:views}});
+ const rows=[candidate('a')];
+ assert.equal(constructionFinishGuard(rows,opts).reason,'MODEL_INSPECTION_INCOMPLETE');
+ rows.push(inspect('a'),render('a',[]));
+ assert.equal(constructionFinishGuard(rows,opts).reason,'MODEL_VISUAL_EVIDENCE_INCOMPLETE');
+ assert.equal(constructionFeedback(rows,opts.goal).next,'obtain_current_revision_visual_inputs');
+ rows.push(render('a',['front']));
+ assert.equal(constructionFinishGuard(rows,opts),null);
+ assert.equal(constructionState(rows).visualQuality,'not_verified');
+ rows.push(candidate('b'),inspect('b'));
+ assert.equal(constructionFinishGuard(rows,opts).reason,'MODEL_VISUAL_EVIDENCE_INCOMPLETE');
+});
