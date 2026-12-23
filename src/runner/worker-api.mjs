@@ -103,7 +103,7 @@ import {
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
-import { createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
+import { createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { engineeringProductionGuidance } from '../core/engineering-production-guidance.mjs';
 import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
@@ -257,7 +257,7 @@ function computeAssetInventoryDigest(scopedAssets) {
 }
 
 const REVISION_BOUND_TOOLS = new Set([
-  'project_build', 'workspace_reconcile', 'finance_review', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
+  'project_build', 'workspace_reconcile', 'finance_review', 'workspace_list_files', 'mission_workspace_list', 'workspace_read_file', 'workspace_search',
   'workspace_analyze_project', 'workspace_analyze_product_experience', 'game_inspect_project', 'game_validate_assets'
 ]);
 
@@ -4546,6 +4546,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() })
     });
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
+    if (missionWorkspaceList) registry.register(missionWorkspaceList);
     for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator })) registry.register(tool);
   }
 
