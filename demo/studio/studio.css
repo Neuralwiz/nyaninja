@@ -1599,7 +1599,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .jump-latest:hover { background: var(--ink-3); }
 
 /* 9. Libraries & menu ------------------------------------------------------ */
-/* The chats & projects menu: a floating overlay drawer at every viewport size. */
+/* Shared navigation surface: docked on wide screens, drawer on compact screens. */
 .studio-rail {
   z-index: 40;
   top: calc(var(--studio-header-height) + 8px);
@@ -1608,15 +1608,15 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   width: min(var(--rail-width), calc(100vw - 16px));
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 8px;
+  padding: 10px;
   border: 1px solid var(--line-1);
   background: var(--ink-1);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   animation: rail-in .16s var(--ease) both;
 }
-.studio .studio-rail { position: absolute; border-radius: 18px; }
+.studio .studio-rail { position: absolute; border-radius: 10px; }
 .studio-rail[hidden], .studio-menu-backdrop[hidden] { display: none !important; }
 .studio.studio-open { --studio-offset: var(--studio-panel-width); }
 .studio-rail svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -1627,11 +1627,11 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--line-2);
-  border-radius: 10px;
-  background: var(--ink-2);
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-1);
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -1647,7 +1647,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   height: 36px;
   padding: 0 34px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   outline: 0;
   background: var(--ink-0);
   box-shadow: inset 0 0 0 1px var(--line-1);
@@ -1676,7 +1676,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .rail-section[hidden] { display: none; }
 .rail-heading, .rail-group {
   margin: 0;
-  padding: 16px 10px 6px;
+  padding: 12px 8px 5px;
   color: var(--text-4);
   font-size: var(--fs-xs);
   font-weight: 550;
@@ -1688,13 +1688,13 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .rail-chats > .rail-group:first-child { padding-top: 6px; }
 .rail-chat { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--radius-sm); transition: background var(--fast) var(--ease); }
 .rail-chat:hover, .rail-chat:focus-within { background: var(--ink-2); }
-.rail-chat[aria-current="true"] { background: var(--accent-soft); }
+.rail-chat[aria-current="true"] { background: var(--ink-3); }
 .rail-chat-open {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 36px;
+  min-height: 32px;
   padding: 6px 10px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1735,14 +1735,14 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 10px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-2);
   font-size: var(--fs-sm);
-  font-weight: 550;
+  font-weight: 450;
   text-align: left;
 }
 .rail-project-head:hover { background: var(--ink-2); color: var(--text-1); }
@@ -1787,7 +1787,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .rail-tools-chevron { margin-left: auto; color: var(--text-3); transition: transform var(--fast) var(--ease); }
 .rail-tools[open] .rail-tools-chevron { transform: rotate(180deg); }
 .rail-tools-menu { margin: 4px 0 0 18px; padding-left: 6px; border-left: 1px solid var(--line-2); }
-.rail-foot .rail-tools-menu :is(.rail-action, .sonic-toggle) { min-height: 36px; color: var(--text-3); }
+.rail-foot .rail-tools-menu :is(.rail-action, .sonic-toggle) { min-height: 32px; color: var(--text-3); }
 .rail-foot .sonic-toggle[aria-pressed="true"] { color: var(--accent-strong); }
 .rail-foot :is(a, summary):focus-visible { outline-offset: -2px; }
 
@@ -2173,6 +2173,33 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 }
 @keyframes caret { to { opacity: 0; } }
 @keyframes studio-in { from { transform: translateX(100%); } to { transform: none; } }
+/* Desktop navigation is a quiet, flush surface; mobile retains its touch drawer. */
+@media (min-width: 701px) {
+  .studio .studio-rail {
+    top: var(--studio-header-height);
+    bottom: 0;
+    left: 0;
+    border: 0;
+    border-right: 1px solid var(--line-1);
+    border-radius: 0;
+    box-shadow: none;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .studio-rail .rail-scroll, .studio-rail .rail-foot {
+    flex: none;
+    max-height: none;
+    overflow: visible;
+  }
+  .studio-rail .rail-foot { margin-top: auto; }
+}
+
+@media (min-width: 1100px) {
+  .studio.rail-docked { --rail-offset: var(--rail-width); }
+  .studio.rail-docked.studio-open { --studio-panel-width: clamp(340px, 35vw, 760px); }
+  .studio.rail-docked .studio-rail { width: var(--rail-width); animation: none; }
+}
+
 @keyframes rail-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
 
 /* 11. Responsive ----------------------------------------------------------- */
