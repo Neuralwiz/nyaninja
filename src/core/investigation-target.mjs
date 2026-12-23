@@ -594,8 +594,9 @@ export function composeObservationWorkingSet({
   if (source.contradicted) knowledgeGaps.push('source_contradicted');
   const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && WORKSPACE_MUTATION_TOOLS.has(entry.name) && entry.status === 'ok');
   if (lastWrite) {
-    const laterCheck = rows.some(entry => ['passed', 'failed'].includes(classifyEngineeringCheck(entry)) &&
-      (typeof entry.seq === 'number' && typeof lastWrite.seq === 'number' ? entry.seq > lastWrite.seq : rows.indexOf(entry) > rows.indexOf(lastWrite)));
+    const laterCheck = rows.slice(rows.lastIndexOf(lastWrite) + 1).some(entry =>
+      ['passed', 'failed'].includes(classifyEngineeringCheck(entry)) &&
+      (lastWrite.historical === true || entry.historical !== true));
     if (!laterCheck) knowledgeGaps.push('check_missing_after_write');
   }
   const lastCheck = [...rows].reverse().find(entry => entry?.kind === 'tool' && CHECK_TOOLS.has(entry.name));
