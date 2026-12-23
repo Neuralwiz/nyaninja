@@ -66,6 +66,8 @@ export async function loadPriorMissionReceipts({
     try {
       await journal.hydrate();
       if (!await journal.verify()) continue;
+      // A valid hash chain alone does not establish ownership of its contents.
+      if (journal.entries.some(row => row.runId !== runId || row.projectId !== projectId || row.missionId !== missionId)) continue;
       runs.push({ runId, receipts: journal.entries });
     } catch {
       // A corrupt prior journal is omitted. It must not become current evidence.
