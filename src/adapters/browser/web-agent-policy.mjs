@@ -206,6 +206,10 @@ export function verifyBrowserAct({ action, evidence } = {}) {
   const { before, after } = evidence;
   if (evidence.navigation?.errorText) return { status: 'failed', reason: 'NAVIGATION_FAILED', detail: String(evidence.navigation.errorText).slice(0, 120) };
   if (!after) return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
+  // Without a baseline, differences against null are not evidence of an action's effect.
+  if (!before || typeof before !== 'object' || Array.isArray(before) || typeof before.url !== 'string' || !before.url) {
+    return { status: 'unknown', reason: 'PAGE_BASELINE_UNAVAILABLE' };
+  }
   if (/^chrome-error:/i.test(after.url ?? '')) return { status: 'failed', reason: 'NAVIGATION_FAILED' };
   const changes = {
     url: changed(before?.url, after.url), content: changed(before?.textDigest, after.textDigest),

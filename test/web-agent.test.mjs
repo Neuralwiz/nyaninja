@@ -781,3 +781,12 @@ test('scoped browser programs restore the Mission tab and run the tool in one ex
   assert.ok(program.length < MAX_BROWSER_PROGRAM_CHARS);
   assert.throws(() => buildScopedBrowserProgram({ preflight: '', tool: 'async () => ({})' }), /BROWSER_SCOPED_PROGRAM_INVALID/);
 });
+
+
+test('browser action cannot claim an effect without a usable pre-action baseline', () => {
+  for (const before of [undefined, null, {}, [], { url: '' }]) {
+    for (const action of [{ type: 'click', ref: 'e1' }, { type: 'navigate', url: 'https://example.com/cart' }, { type: 'type', ref: 'e1', text: 'hej' }]) {
+      assert.deepEqual(verifyBrowserAct({ action, evidence: { kind: 'act', before, after: state({ target: { found: true, value: 'hej' } }), visual: true } }), { status: 'unknown', reason: 'PAGE_BASELINE_UNAVAILABLE' });
+    }
+  }
+});
