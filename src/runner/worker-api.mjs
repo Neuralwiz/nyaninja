@@ -6056,7 +6056,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
               phase: 'run_budget_exhausted', tone: 'warning',
               reason: event.reason ?? 'RUN_TIME_BUDGET',
               label: event.reason === 'COST_CEILING_EXCEEDED'
-                ? 'Pausad · det som redan gjorts finns kvar'
+                ? 'Pausad · kostnadsgränsen nådd'
                 : 'Körningens tidsbudget är slut · återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
@@ -6391,7 +6391,12 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
         else if (result.status === 'awaiting_input') answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
         else if (result.reason === 'COST_CEILING_EXCEEDED') {
           answer = 'Jag pausade innan nästa modellsteg, eftersom det inte rymdes i den återstående budgeten. Det som redan gjorts finns kvar.';
-          answer += '\n\nSkriv fortsätt, så tar jag vid där med ett mindre nästa steg.';
+          const remaining = result.budgetDetails?.remainingMicroUsd;
+          const requested = result.budgetDetails?.requestedMicroUsd;
+          if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested >= 0) {
+            answer += '\n\nÅterstående budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
+          }
+          answer += '\n\nKontrollera budgeten innan du fortsätter samma uppdrag.';
         }
         else if (result.reason === 'RUN_TIME_BUDGET') {
           const read = sourcesReadFromReceipts(result.receipts);

@@ -10,7 +10,9 @@ function stableValue(value) {
 }
 
 function stableKey(value) {
-  return JSON.stringify(stableValue(value));
+  // Expectations describe verification, not the physical action being retried.
+  const { expect, ...physicalAction } = value;
+  return JSON.stringify(stableValue(physicalAction));
 }
 
 function observedProgress(changes) {

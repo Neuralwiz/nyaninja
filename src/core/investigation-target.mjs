@@ -476,6 +476,38 @@ function browserObservation(entry) {
   return browserComputerObservation(entry);
 }
 
+function terminalFailed(entry) {
+  const output = isRecord(entry?.output) ? entry.output : {};
+  return entry?.status === 'failed' || output.ok === false ||
+    (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0);
+}
+
+function terminalObservation(entry) {
+  if (entry?.kind !== 'tool' || entry.name !== 'terminal_exec') return null;
+  if (!['ok', 'failed'].includes(entry.status) && !terminalFailed(entry)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const command = clip(entry.input?.command, 160);
+  if (!command) return null;
+  const stdout = typeof output.stdout === 'string' ? output.stdout : '';
+  const stderr = typeof output.stderr === 'string' ? output.stderr : '';
+  const excerpt = (stderr || stdout).replace(/\s+/g, ' ').trim().slice(0, 180) || null;
+  const exitCode = Number.isSafeInteger(output.exitCode) ? output.exitCode : null;
+  const workspaceRevision = Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision
+    : Number.isSafeInteger(output.workspaceSync?.revision) ? output.workspaceSync.revision : null;
+  return {
+    kind: 'terminal_command',
+    tool: entry.name,
+    path: command,
+    command,
+    receiptId: clip(entry.id, 40),
+    exitCode,
+    failed: terminalFailed(entry),
+    workspaceRevision,
+    excerpt,
+    identity: JSON.stringify(['term', command, exitCode, excerpt ?? '', workspaceRevision ?? 'unknown'])
+  };
+}
+
 function terminalSyncedPaths(entry) {
   if (entry?.kind !== 'tool' || entry.name !== 'terminal_exec' || !['ok', 'unknown'].includes(entry.status)) return [];
   const sync = isRecord(entry.output?.workspaceSync) ? entry.output.workspaceSync : null;
@@ -556,7 +588,7 @@ export function composeObservationWorkingSet({
   }
 
   for (const [index, entry] of rows.entries()) {
-    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry);
+    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry) ?? terminalObservation(entry);
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
@@ -576,6 +608,12 @@ export function composeObservationWorkingSet({
       staleReason = 'workspace_revision_changed';
     } else if (observation.kind === 'browser_state') {
       staleReason = browserObservationStaleReason(observation, computer.latestBrowser);
+    } else if (observation.kind === 'terminal_command') {
+      if (currentRevision !== null && observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
+        staleReason = 'workspace_revision_changed';
+      } else if ([...mutated.values()].some(mutatedAt => mutatedAt > index)) {
+        staleReason = 'workspace_mutated';
+      }
     }
     if (staleReason) {
       invalidated.push({ ...observation, staleReason });
@@ -604,6 +642,10 @@ export function composeObservationWorkingSet({
   }
   const lastCheck = [...rows].reverse().find(entry => classifyEngineeringCheck(entry) !== null);
   if (classifyEngineeringCheck(lastCheck) === 'failed') knowledgeGaps.push('check_failed');
+  const lastTerminal = [...rows].reverse().find(entry => entry?.kind === 'tool' && entry.name === 'terminal_exec');
+  if (lastTerminal && classifyEngineeringCheck(lastTerminal) === null && terminalFailed(lastTerminal)) {
+    knowledgeGaps.push('terminal_command_failed');
+  }
 
   // Historical invalidations are audit evidence, not unresolved work if a fresh read supersedes them.
   const unresolvedInvalidations = invalidated.filter(old => !retained.some(fresh =>
@@ -611,7 +653,8 @@ export function composeObservationWorkingSet({
     (old.kind !== 'workspace_search' || fresh.query === old.query) &&
     (old.kind !== 'github_source' || (fresh.repository === old.repository && fresh.query === old.query)) &&
     (old.kind !== 'workspace_file' || fresh.offset === old.offset) &&
-    (old.kind !== 'github_source' || fresh.startLine === old.startLine)));
+    (old.kind !== 'github_source' || fresh.startLine === old.startLine) &&
+    (old.kind !== 'terminal_command' || fresh.command === old.command)));
   if (unresolvedInvalidations.length) knowledgeGaps.push('stale_observations_need_reread');
   const lastCheckout = [...rows].reverse().find(entry =>
     entry?.kind === 'tool' && entry.name === 'product_source_checkout');

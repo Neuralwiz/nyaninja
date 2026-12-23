@@ -60,7 +60,7 @@ export function resolveChatMissionRecovery(events, message, { continuation = fal
     // the same run so the checkpoint, journal and original goal stay bound.
     if (continuation) {
       const unfinished = [...runStates].filter(([runId, status]) =>
-        status === 'completed_with_caveat' && responseRuns.has(runId)
+        ['completed_with_caveat', 'blocked'].includes(status) && responseRuns.has(runId)
       );
       if (unfinished.length === 1) return { status: 'resume', runId: unfinished[0][0], continuation: true };
       if (unfinished.length > 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
@@ -69,5 +69,5 @@ export function resolveChatMissionRecovery(events, message, { continuation = fal
   }
   if (resumable.length !== 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
   if (latestUserMessage !== message && !continuation) return { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' };
-  return { status: 'resume', runId: resumable[0][0], ...(continuation && latestUserMessage !== message ? { continuation: true } : {}) };
+  return { status: 'resume', runId: resumable[0][0], ...(continuation ? { continuation: true } : {}) };
 }

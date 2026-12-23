@@ -205,12 +205,22 @@ export function verifyBrowserAct({ action, evidence } = {}) {
   if (evidence.target && evidence.target.found === false) return { status: 'stale_ref', reason: 'REF_NOT_ON_PAGE' };
   const { before, after } = evidence;
   if (evidence.navigation?.errorText) return { status: 'failed', reason: 'NAVIGATION_FAILED', detail: String(evidence.navigation.errorText).slice(0, 120) };
-  if (!after) return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
+  if (!after || typeof after !== 'object' || Array.isArray(after) || typeof after.url !== 'string' || !after.url.trim()) {
+    return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
+  }
+  // Without a baseline, differences against null are not evidence of an action's effect.
+  if (!before || typeof before !== 'object' || Array.isArray(before) || typeof before.url !== 'string' || !before.url) {
+    return { status: 'unknown', reason: 'PAGE_BASELINE_UNAVAILABLE' };
+  }
   if (/^chrome-error:/i.test(after.url ?? '')) return { status: 'failed', reason: 'NAVIGATION_FAILED' };
+  // Missing measurements are not changes. Explicit null remains meaningful for focus/target.
+  const comparable = key => Object.hasOwn(before, key) && Object.hasOwn(after, key) && before[key] !== undefined && after[key] !== undefined;
+  const delta = key => comparable(key) && changed(before[key], after[key]);
+  const digestDelta = key => typeof before[key] === 'string' && before[key].length > 0 && typeof after[key] === 'string' && after[key].length > 0 && delta(key);
   const changes = {
-    url: changed(before?.url, after.url), content: changed(before?.textDigest, after.textDigest),
-    target: changed(before?.target, after.target), focus: changed(before?.activeRef, after.activeRef),
-    scroll: changed(before?.scrollY, after.scrollY), game: Boolean(after.gameDigest) && changed(before?.gameDigest, after.gameDigest),
+    url: typeof after.url === 'string' && after.url.length > 0 && delta('url'), content: digestDelta('textDigest'),
+    target: delta('target'), focus: delta('activeRef'),
+    scroll: Number.isFinite(before.scrollY) && Number.isFinite(after.scrollY) && delta('scrollY'), game: digestDelta('gameDigest'),
     // true/false from a before/after frame comparison; null when not measured or the page animates by itself.
     visual: typeof evidence.visual === 'boolean' ? evidence.visual : null
   };

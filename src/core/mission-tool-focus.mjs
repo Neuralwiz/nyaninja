@@ -61,6 +61,7 @@ const GAP_BOOST = Object.freeze({
   source_not_read: ACTION_BOOST.diagnose,
   source_contradicted: ACTION_BOOST.diagnose,
   check_failed: new Set(['workspace_search', 'workspace_read_file', 'terminal_exec', 'project_build']),
+  terminal_command_failed: new Set(['workspace_search', 'workspace_read_file', 'terminal_exec', 'workspace_list_files']),
   check_missing_after_write: ACTION_BOOST.verify,
   stale_observations_need_reread: ACTION_BOOST.observe,
   checkout_missing_for_large_repository: new Set(['product_source_checkout', 'github_diagnose_source']),
@@ -186,7 +187,7 @@ export function focusMissionTools(tools, {
     const repeatedRead = intelligence.observations.radar.repeatedIdenticalReads > 0 &&
       lastTool?.name === tool.name &&
       ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
-        'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
+        'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(tool.name);
     const stalledRepeat = (nextAction === 'change_strategy' || nextAction === 'reuse_observations') &&
       lastTool?.name === tool.name;
     const refutedPathRepeat = (intelligence.hypotheses?.refutedIds ?? []).some(id => id.startsWith('cause_at:')) &&

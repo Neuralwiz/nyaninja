@@ -114,11 +114,13 @@ test('overall run deadline bounds model calls and prevents retrying beyond the b
 });
 
 test('tool timeout is capped by the remaining run deadline and recorded as unknown',async()=>{
+ const events=[];
  const registry=new ToolRegistry().register({name:'slow_tool',description:'Wait indefinitely',risk:'read',timeoutMs:1000,execute:async()=>new Promise(()=>{})});
  const model={complete:async()=>({kind:'tool_calls',calls:[{id:'slow-1',name:'slow_tool',arguments:{}}]})};
- const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
+ const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event),policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
  assert.equal(result.status,'blocked');
  assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.ok(events.some(event=>event.type==='agent.run_budget_exhausted'&&event.reason==='RUN_TIME_BUDGET'));
  assert.ok(result.receipts.some(receipt=>receipt.name==='slow_tool'&&receipt.status==='unknown'&&receipt.output.error==='RUN_TIME_BUDGET'));
 });
 
@@ -209,6 +211,38 @@ test('a closed-loop decision reads mission verification written directly to the 
     ?? journal.entries.find(row => row.name === 'closed_loop.decision');
   assert.equal(decision?.output?.verify?.status, 'passed');
   assert.equal(decision?.output?.authority?.claimsSuccess, false);
+});
+
+test('mission intelligence reads same-run verification written directly to the journal', async () => {
+  const journal = new RunJournal({ runId: 'intelligence-journal-verification', store: memoryJournalStore() });
+  const digest = 'c'.repeat(64);
+  let turns = 0;
+  let sawPassed = false;
+  const registry = new ToolRegistry().register({
+    name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+    execute: async () => {
+      await journal.append({
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: digest }
+      });
+      return { recorded: true };
+    }
+  });
+  await runAgent({
+    runId: 'intelligence-journal-verification', goal: 'Use verified mission evidence', journal, registry,
+    authorizeTool: allow, answerPolicy, missionMemory: true,
+    model: { complete: async ({ messages }) => {
+      turns += 1;
+      if (turns === 1) return { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] };
+      const intel = messages.filter(message => message.role === 'system' && typeof message.content === 'string')
+        .map(message => message.content).join('\n');
+      sawPassed = /Verification: passed/.test(intel);
+      return { kind: 'final', text: 'The current revision has independent verification.' };
+    } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(sawPassed, true);
+  assert.equal(journal.entries.some(row => row.name === 'mission.task_completed'), true);
 });
 
 test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
@@ -1749,6 +1783,15 @@ test('host evidence completion saves a model call and preserves answer policy an
   assert.equal(result.receipts.some(row=>row.name==='evidence_completion'),mode==='accept');
  }
 });
+
+ test('budget exhaustion event exposes bounded reservation diagnostics without granting spend',async()=>{
+ const events=[];
+ const error=Object.assign(new Error('COST_CEILING_EXCEEDED'),{code:'COST_CEILING_EXCEEDED',reservationReason:'MISSION_COST_CEILING_EXCEEDED',requestedMicroUsd:200000,budget:{remainingMicroUsd:100000,secret:'never expose'}});
+ const result=await runAgent({runId:'budget-diagnostics',goal:'Continue construction',registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,model:{complete:async()=>{throw error;}},policy:runPolicy({maxModelRetries:0}),onEvent:e=>events.push(e)});
+ assert.equal(result.reason,'COST_CEILING_EXCEEDED');
+ assert.deepEqual(events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails,{reservationReason:'MISSION_COST_CEILING_EXCEEDED',requestedMicroUsd:200000,remainingMicroUsd:100000});
+ assert.deepEqual(result.budgetDetails,events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails);
+ });
 
 test('budget recovery permits a bounded transient provider retry after fitting', async () => {
   const registry = new ToolRegistry();

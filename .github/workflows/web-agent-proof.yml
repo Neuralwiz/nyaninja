@@ -37,7 +37,7 @@ on:
       - 'package.json'
       - '.github/workflows/web-agent-proof.yml'
   push:
-    branches: [main]
+    branches: [main, development]
     paths:
       - 'src/adapters/browser/**'
       - 'src/runner/browser-handoff-target.mjs'

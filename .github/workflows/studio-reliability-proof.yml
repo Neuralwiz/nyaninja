@@ -14,7 +14,7 @@ on:
       - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
   push:
-    branches: [main]
+    branches: [main, development]
     paths:
       - 'demo/studio/**'
       - 'src/core/web-design-audit.mjs'

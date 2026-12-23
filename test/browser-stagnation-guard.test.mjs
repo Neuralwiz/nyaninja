@@ -70,3 +70,15 @@ test("bounds remembered actions to avoid unbounded per-run growth", () => {
   assert.equal(guard.shouldBlock(first), false);
   assert.equal(guard.shouldBlock({ type: "navigate", url: "https://example.com/32" }), true);
 });
+
+
+test("changing only the expected outcome cannot bypass stagnation protection", () => {
+  const guard = createBrowserStagnationGuard();
+  const click = { type: "click", ref: "e12" };
+  guard.record({ ...click, expect: { textIncludes: "Ready" } }, "no_effect");
+  assert.equal(guard.shouldBlock(click), true);
+  assert.equal(guard.shouldBlock({ ...click, expect: { urlIncludes: "/done" } }), true);
+  assert.equal(guard.shouldBlock({ ...click, ref: "e13" }), false);
+  guard.record({ type: "scroll", direction: "down" }, "ok", { scroll: true });
+  assert.equal(guard.shouldBlock(click), false);
+});

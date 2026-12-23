@@ -781,3 +781,36 @@ test('scoped browser programs restore the Mission tab and run the tool in one ex
   assert.ok(program.length < MAX_BROWSER_PROGRAM_CHARS);
   assert.throws(() => buildScopedBrowserProgram({ preflight: '', tool: 'async () => ({})' }), /BROWSER_SCOPED_PROGRAM_INVALID/);
 });
+
+
+test('browser action cannot claim an effect without a usable pre-action baseline', () => {
+  for (const before of [undefined, null, {}, [], { url: '' }]) {
+    for (const action of [{ type: 'click', ref: 'e1' }, { type: 'navigate', url: 'https://example.com/cart' }, { type: 'type', ref: 'e1', text: 'hej' }]) {
+      assert.deepEqual(verifyBrowserAct({ action, evidence: { kind: 'act', before, after: state({ target: { found: true, value: 'hej' } }), visual: true } }), { status: 'unknown', reason: 'PAGE_BASELINE_UNAVAILABLE' });
+    }
+  }
+});
+
+
+test('missing browser measurements cannot masquerade as action effects', () => {
+  const action = { type: 'click', ref: 'e1' };
+  const url = 'https://example.com/cart';
+  for (const [before, after] of [
+    [{ url }, { url, textDigest: 'new', gameDigest: 'new', target: { found: true }, activeRef: 'e2', scrollY: 10 }],
+    [{ url, textDigest: 'old', target: { found: true }, activeRef: 'e2', scrollY: 10 }, { url }],
+    [{ url, textDigest: null, gameDigest: '' }, { url, textDigest: 'new', gameDigest: 'new' }]
+  ]) {
+    const result = verifyBrowserAct({ action, evidence: { kind: 'act', before, after } });
+    assert.equal(result.status, 'no_effect');
+    assert.equal(Object.values(result.changes).some(value => value === true), false);
+  }
+  const result = verifyBrowserAct({ action, evidence: { kind: 'act', before: { url, activeRef: null }, after: { url, activeRef: 'e2' } } });
+  assert.equal(result.status, 'ok');
+});
+
+
+test('malformed post-action observations cannot verify a browser action', () => {
+  for (const after of [null, {}, [], 'page', { url: '' }, { url: '   ', textDigest: 'new' }]) {
+    assert.deepEqual(verifyBrowserAct({ action: { type: 'click', ref: 'e1' }, evidence: { kind: 'act', before: state(), after, visual: true } }), { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' });
+  }
+});

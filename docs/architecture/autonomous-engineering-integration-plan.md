@@ -97,7 +97,7 @@ Report sample size and uncertainty. Never compare systems using model self-repor
 ## Release gates
 
 - No merge based only on documentation or unit tests when a runtime integration test is required.
-- Run focused tests for each changed boundary, then the full repository CI on the exact candidate commit (PR head or authorized direct-to-main commit).
+- Run focused tests for each changed boundary, then the full repository CI on the exact candidate commit (PR head or authorized `development`/`main` commit).
 - Verify that all required checks belong to the exact head SHA.
 - No production deploy until the exact merged commit has passed the repository's required CI and the deployment target is confirmed.
 - No autonomous production mutation. The owner remains the approval authority for externally visible or destructive actions.

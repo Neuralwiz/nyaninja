@@ -204,7 +204,9 @@ export function missionBrief(memory, receipts, {
   priorReceipts = [], workspaceRevision = null, repository = null, sourceCommitSha = null
 } = {}) {
   const historical = (Array.isArray(priorReceipts) ? priorReceipts : [])
-    .filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool')
+    .filter(row => row?.historical === true && typeof row.priorRunId === 'string' &&
+      (row.kind === 'tool' || row.kind === 'verification' ||
+        (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name))))
     .slice(-80);
   const evidence = [...historical, ...(Array.isArray(receipts) ? receipts : [])];
   return [

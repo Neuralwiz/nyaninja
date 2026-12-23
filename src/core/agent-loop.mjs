@@ -157,6 +157,10 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
+ // Mission verification and other runtime receipts are appended to the same
+ // journal during a tool call. Intelligence must read that live journal, not
+ // only the agent-loop cache, or the next decision never sees the verifier.
+ const currentReceipts=()=>Array.isArray(journal?.entries)?journal.entries:allReceipts;
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
@@ -397,7 +401,7 @@ export async function runAgent({
   }
   return rankAdaptiveStrategies({
    environment,registry,failedToolName:toolName,diagnosis,failedStatus,failureSignature:failureCode,
-   projectId,receipts:allReceipts,admittedLessons,learningScope,learningLookupStatus
+   projectId,receipts:currentReceipts(),admittedLessons,learningScope,learningLookupStatus
   });
  };
  const composeClosedLoop=async({toolName,diagnosis,failedStatus,adaptive})=>{
@@ -490,7 +494,7 @@ export async function runAgent({
    }
   }
   const valueAt=level=>{
-   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission,receipts:allReceipts,priorReceipts:priorMissionReceipts,workspaceRevision:checkpointRevision??workspaceRevision,repository,sourceCommitSha});
+   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission,receipts:currentReceipts(),priorReceipts:priorMissionReceipts,workspaceRevision:checkpointRevision??workspaceRevision,repository,sourceCommitSha});
    return {
     schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision:checkpointRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
@@ -615,7 +619,7 @@ export async function runAgent({
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
-  if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+  if(remainingRunMs()<=0){emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};}
   if(policy.maxRunCostUsd>0&&runCostUsd>=policy.maxRunCostUsd){
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd});
    return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
@@ -638,7 +642,7 @@ export async function runAgent({
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
     const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
     if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
-    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
+    const brief=missionBrief(mission,currentReceipts(),{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
     messages.length=0;
     messages.push(...baseMessages,{role:'system',content:brief},...recent);
     lastStepStart=baseMessages.length+1;
@@ -682,8 +686,8 @@ export async function runAgent({
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
     const buildCall=async(pressure,compactLevel,narrow)=>{
      // Recompute from the journal before ranking; hints never grant authority.
-     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
+     const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
+     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
@@ -713,12 +717,12 @@ export async function runAgent({
      if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
      const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null;
      const capability=predictCapabilityBlockers({
-      receipts:allReceipts,
+      receipts:currentReceipts(),
       availableTools:requestTools.map(tool=>tool.name),
       remainingUsd:remainingNow
      });
      const intelligence=composeMissionIntelligence({
-      receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
+      receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
       workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
       remainingUsd:remainingNow,
       capability,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
@@ -824,9 +828,15 @@ export async function runAgent({
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
+   const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
+    reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,
+    requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,
+    remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null
+   }:null;
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
+    ...(budgetDetails?{budgetDetails}:{}),
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
-   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,...(!cancelled&&budgetDetails?{budgetDetails}:{}),receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
@@ -870,7 +880,7 @@ export async function runAgent({
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      const intelligence=composeMissionIntelligence({
-      receipts:allReceipts,openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
+      receipts:currentReceipts(),openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
      });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
@@ -1321,7 +1331,7 @@ export async function runAgent({
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
-   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    const pausesRunBudget=tool.pauseRunBudget===true;
    // A paused human wait uses its own registry-bounded timeout (up to five minutes),
    // not the much shorter ordinary tool timeout policy.
@@ -1476,7 +1486,7 @@ export async function runAgent({
      }
     }
     if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
-    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
    return null;
    };
@@ -1493,7 +1503,7 @@ export async function runAgent({
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
     const intelligence=composeMissionIntelligence({
-     receipts:allReceipts,openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
+     receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
     });
     messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
      formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});

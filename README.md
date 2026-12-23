@@ -83,7 +83,7 @@ node scripts/check-syntax.mjs
 
 Some workflows require additional local tools, credentials, browser support or environment configuration. A test skipped because a prerequisite is missing is not evidence that the corresponding integration works.
 
-Follow [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for test tiers, direct-to-main workflow, Browser Proof scope and release checks. Read [AGENTS.md](AGENTS.md) before making repository changes and [SECURITY.md](SECURITY.md) before changing execution, permissions, secrets, approvals or promotion.
+Follow [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for test tiers, the main/development branch contract, Browser Proof scope and release checks. Read [AGENTS.md](AGENTS.md) before making repository changes and [SECURITY.md](SECURITY.md) before changing execution, permissions, secrets, approvals or promotion.
 
 ## Deployment
 

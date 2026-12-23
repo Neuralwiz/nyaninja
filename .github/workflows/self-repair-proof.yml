@@ -2,7 +2,7 @@ name: Self-repair proof
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, development]
     paths:
       - ".github/workflows/self-repair-proof.yml"
       - "src/repair/bubblewrap-executor.mjs"

@@ -161,7 +161,26 @@ test('an active experiment selection changes the intelligence snapshot without b
   assert.equal(snapshot.experiment.selectedExperimentId, 'probe-a');
   assert.equal(snapshot.experiment.eligible, false);
   assert.equal(snapshot.verify.status, 'not_run');
+  assert.equal(snapshot.execute.nextAction, 'observe');
   assert.match(formatMissionIntelligence(snapshot), /selected_not_executed \(probe-a\)/);
+  assert.match(formatMissionIntelligence(snapshot), /has not been executed/);
+});
+
+test('historical independent verification stays historical and cannot pass the current revision', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [],
+    priorReceipts: [{
+      id: 'old:r9', priorRunId: 'old', historical: true, kind: 'mission',
+      name: 'mission.task_completed', status: 'completed',
+      input: { taskId: 'repair' },
+      output: { verification: 'passed', resultDigest: 'a'.repeat(64) }
+    }]
+  });
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.equal(snapshot.learn.priorVerificationCount, 1);
+  assert.equal(snapshot.learn.priorVerification[0].status, 'passed');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+  assert.match(formatMissionIntelligence(snapshot), /Historical verification cannot prove the current revision/);
 });
 
 test('historical observations are revision-bound and do not replace current verification', () => {
