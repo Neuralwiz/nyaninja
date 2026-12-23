@@ -167,7 +167,7 @@ test("Studio components are defined once, never layered with overriding passes",
   assert.ok(Buffer.byteLength(cssSource) < 140 * 1024, "stylesheet stays within the 140 KB budget");
 });
 
-test("Studio navigation is a deliberate overlay drawer at every viewport size", () => {
+test("Studio navigation docks on wide screens and remains a compact drawer", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
   assert.match(html, /id="studioRail" aria-label="Chattar och projekt" hidden/);
@@ -178,7 +178,7 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
   assert.match(html, /id="missionLibraryList"/);
   assert.match(html, /id="railProjectList"/);
   assert.match(html, /class="rail-tools"/);
-  assert.match(html, /<summary aria-label="Visa projektverktyg">/);
+  assert.match(html, /<summary aria-label="Visa bibliotek och inställningar">/);
   assert.match(html, /id="connectionsLink"/);
   assert.match(html, /id="importGameButton"/);
   assert.match(html, /id="memoryToggle"/);
@@ -606,7 +606,7 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   assert.match(html, /function chatGroup\(iso\)/);
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
   assert.match(markup, /class="rail-tools"/);
-  assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
+  assert.match(markup, /<summary aria-label="Visa bibliotek och inställningar">/);
   assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 2, "Mina spel and Enheter are the named rail destinations; other tools live in one group");
   assert.match(markup, /class="rail-action rail-library-action" id="workspaceSyncToggle"/, "the device list stays visible in the rail foot");
   assert.doesNotMatch(markup, /rail-tools-item" id="workspaceSyncToggle"/, "the device list is not buried in the project-tools group");
