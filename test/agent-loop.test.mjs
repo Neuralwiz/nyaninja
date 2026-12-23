@@ -1758,3 +1758,44 @@ test('host evidence completion saves a model call and preserves answer policy an
  assert.deepEqual(events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails,{reservationReason:'MISSION_COST_CEILING_EXCEEDED',requestedMicroUsd:200000,remainingMicroUsd:100000});
  assert.deepEqual(result.budgetDetails,events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails);
  });
+
+test('budget recovery permits a bounded transient provider retry after fitting', async () => {
+  const registry = new ToolRegistry();
+  for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'terminal_exec', 'game_asset_generate', 'search_images', 'slot_design_math', 'web_scaffold_app', 'chat_asset_produce']) {
+    registry.register({
+      name, risk: 'read', description: 'Observe ' + name + ' ' + 'x'.repeat(200),
+      execute: async () => ({ ok: true })
+    });
+  }
+  let calls = 0;
+  const seen = [];
+  const model = {
+    complete: async ({ tools }) => {
+      calls++;
+      seen.push(tools.map(tool => tool.name));
+      if (calls === 1) {
+        const error = new Error('COST_CEILING_EXCEEDED');
+        error.code = 'COST_CEILING_EXCEEDED';
+        error.safeContextRetry = true;
+        error.reservationReason = 'DELEGATED_AGENT_BUDGET_EXCEEDED';
+        error.budget = { remainingMicroUsd: 590_000 };
+        throw error;
+      }
+      if (calls === 2) { const error = new Error('XAI_NETWORK_ERROR'); error.retryable = true; throw error; }
+      return { kind: 'final', text: 'Continued with the repair tools.' };
+    }
+  };
+  const result = await runAgent({
+    runId: 'budget-recovery-tools',
+    goal: 'Reparera produktfelen och verifiera preview.',
+    model, registry, authorizeTool: allow, answerPolicy,
+    policy: runPolicy({ maxSteps: 2, maxModelRetries: 2 })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls, 3);
+  assert.ok(seen[1].length < seen[0].length);
+  assert.equal(seen[1].includes('project_build'), true);
+  assert.equal(seen[1].includes('browser_act'), true);
+  assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
+});
+
