@@ -683,7 +683,7 @@ export async function runAgent({
     const buildCall=async(pressure,compactLevel,narrow)=>{
      // Recompute from the journal before ranking; hints never grant authority.
      const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,requiredCapabilities,evidenceToolHints:feedback?.toolHints}));
+     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,requiredCapabilities,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
