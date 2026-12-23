@@ -1599,7 +1599,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .jump-latest:hover { background: var(--ink-3); }
 
 /* 9. Libraries & menu ------------------------------------------------------ */
-/* The chats & projects menu: a floating overlay drawer at every viewport size. */
+/* Shared navigation surface: docked on wide screens, drawer on compact screens. */
 .studio-rail {
   z-index: 40;
   top: calc(var(--studio-header-height) + 8px);
@@ -2192,7 +2192,12 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     overflow: visible;
   }
   .studio-rail .rail-foot { margin-top: auto; }
-  .studio-menu-backdrop { background: transparent; }
+}
+
+@media (min-width: 1100px) {
+  .studio.rail-docked { --rail-offset: var(--rail-width); }
+  .studio.rail-docked.studio-open { --studio-panel-width: clamp(340px, 35vw, 760px); }
+  .studio.rail-docked .studio-rail { width: var(--rail-width); animation: none; }
 }
 
 @keyframes rail-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
