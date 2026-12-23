@@ -42,7 +42,24 @@ export function inspectMotion(bytes,{samples=33}={}){
    if(path.some(x=>!Number.isFinite(x))||!Number.isFinite(path.reduce((a,b)=>a+b,0))||!Number.isFinite(Math.max(0,...path)/dt)||!Number.isFinite(distance(frames[0][j],frames.at(-1)[j])))throw Error('MOTION_METRIC_NONFINITE');
    return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,peakAccelerationTime,loopGap:distance(frames[0][j],frames.at(-1)[j])};
   });
-  reports.push({name:clip.name,status:targets.length?'measured':'not_run',duration,samples,measurement:'world_position_only',metrics});
+  // Refine around observed acceleration peaks, retaining the uniform baseline.
+  const centers=[...new Set(metrics.map(m=>m.peakAccelerationTime).filter(Number.isFinite))].sort((a,b)=>a-b).slice(0,8);
+  const refinement=[];
+  for(const center of centers){
+   const times=[center-dt/2,center,center+dt/2];
+   if(times[0]<0||times[2]>duration)continue;
+   const poses=times.map(t=>sampleNodePose(doc,bin,index,t,cache));
+   let peak=0;
+   for(const node of targets){
+    const p=poses.map(p=>p.position[node]);
+    if(p.some(v=>!v||v.length!==3||Array.from(v).some(x=>!Number.isFinite(x))))throw Error('MOTION_NONFINITE');
+    const value=Math.hypot(...Array.from(p[1],(x,k)=>p[2][k]-2*x+p[0][k]))/((dt/2)**2);
+    if(!Number.isFinite(value))throw Error('MOTION_METRIC_NONFINITE');
+    peak=Math.max(peak,value);
+   }
+   refinement.push({timeSeconds:center,intervalSeconds:dt/2,peakAcceleration:peak});
+  }
+  reports.push({refinement:{method:'bounded_peak_refinement',windows:refinement,coverage:'observed_peaks_only',missedEventsPossible:true},name:clip.name,status:targets.length?'measured':'not_run',duration,samples,measurement:'world_position_only',metrics});
  }
  return {status:reports.some(r=>r.status==='measured')?'measured':'not_run',clips:reports,visualQuality:'not_run',physicalValidity:'not_run'};
 }
