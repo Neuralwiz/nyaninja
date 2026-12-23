@@ -54,8 +54,6 @@
     "skill:proof": "node scripts/run-cognitive-skill-proof.mjs",
     "flywheel:proof": "node scripts/run-cognitive-flywheel-proof.mjs",
     "growth:proof": "node scripts/run-verified-intelligence-growth-proof.mjs",
-    "mission:acceptance": "node scripts/run-adaptive-mission-acceptance.mjs",
-    "mission:live-assignment": "node scripts/run-live-autonomous-assignment.mjs",
     "agent:external": "node scripts/run-external-agent-mission.mjs"
   },
   "dependencies": {
