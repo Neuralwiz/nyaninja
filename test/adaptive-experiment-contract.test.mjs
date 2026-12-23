@@ -190,3 +190,18 @@ test('rejects model-authored shell and command payloads from experiment steps', 
     }), /ADAPTIVE_EXPERIMENT_EXECUTABLE_PAYLOAD_FORBIDDEN/);
   }
 });
+
+ test('validated experiment is deeply immutable and detached from model input', () => {
+  const input = plan();
+  const validated = validateAdaptiveExperiment(input, {
+    expectedFence: fence, allowedCapabilities: ['browser.snapshot', 'browser.navigate'], now: 123
+  });
+  input.steps[0].input.maxNodes = 1;
+  assert.equal(validated.steps[0].input.maxNodes, 80);
+  assert.throws(() => { validated.steps[0].input.maxNodes = 1; }, TypeError);
+  assert.throws(() => { validated.budget.maxSteps = 99; }, TypeError);
+  assert.throws(() => { validated.fence.generation = 99; }, TypeError);
+  assert.throws(() => { validated.steps.push({}); }, TypeError);
+  assert.throws(() => { validated.observations[0].question = 'changed'; }, TypeError);
+  assert.equal(assertAdaptiveExperimentFence(validated, fence), true);
+});

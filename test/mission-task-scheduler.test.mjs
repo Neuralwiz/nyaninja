@@ -852,3 +852,29 @@ test('production durable task store records confirmed pre-dispatch cancellation 
   assert.equal(result.taskStates.mutate.reason, 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH');
   assert.equal(executions, 0);
 });
+
+test('cancelled resumed verification preserves persisted output and permits later recovery without replay', async () => {
+  const compiledPlan = plan([task('build'), task('review', ['build'])]);
+  const store = createMemoryMissionTaskStore();
+  const controller = new AbortController();
+  let clock = Date.now();
+  const executions = [];
+  const base = { compiledPlan, store, authorizeTask: allow, now: () => clock,
+    executeTask: async ({task}) => { executions.push(task.id); return {id:task.id}; } };
+  const initial = await runMissionTaskGraph({...base, verifyTask: async () => { throw Error('offline'); }});
+  assert.equal(initial.status, 'needs_verification');
+  clock += 60000;
+  let checks = 0;
+  const cancelled = await runMissionTaskGraph({...base, signal:controller.signal,
+    assertMissionRunFence: async () => controller.abort(),
+    verifyTask: async ({resultDigest}) => { checks++; return {status:'passed',resultDigest}; }});
+  assert.equal(cancelled.status, 'cancelled');
+  assert.equal(checks, 0);
+  assert.deepEqual(executions, ['build']);
+  const resumed = await runMissionTaskGraph({...base,
+    verifyTask: async ({resultDigest}) => ({status:'passed',resultDigest})});
+  assert.equal(resumed.status, 'completed');
+  assert.equal(resumed.taskStates.build.resultDigest, initial.taskStates.build.resultDigest);
+  assert.equal(resumed.taskStates.build.claimId, initial.taskStates.build.claimId);
+  assert.deepEqual(executions, ['build','review']);
+});

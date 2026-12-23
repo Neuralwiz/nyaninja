@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectActiveResearchExperiment, verifyActiveResearchSelection } from '../src/reality/active-experiment-selection.mjs';
+import { selectActiveResearchExperiment, verifyActiveResearchSelection, updateActiveResearchPosterior } from '../src/reality/active-experiment-selection.mjs';
 
 const prior = [
   { hypothesisId: 'hypothesis_a', probability: 0.5 },
@@ -51,4 +51,19 @@ test('detects tampering and rejects duplicate experiment ids', () => {
   assert.equal(verifyActiveResearchSelection(result), true);
   assert.equal(verifyActiveResearchSelection({ ...result, selectedExperimentId: 'other' }), false);
   assert.throws(() => selectActiveResearchExperiment({ prior, experiments: [perfect, perfect] }), /ACTIVE_RESEARCH_EXPERIMENT_DUPLICATE/);
+});
+
+test('conditional posterior feeds the next selection and retains evidence identity', () => {
+  const selection = selectActiveResearchExperiment({prior, experiments:[weak]});
+  const updated = updateActiveResearchPosterior({selection,outcomeId:'outcome_a',evidenceDigest:'a'.repeat(64)});
+  assert.deepEqual(updated.posterior,[{hypothesisId:'hypothesis_a',probability:0.6},{hypothesisId:'hypothesis_b',probability:0.4}]);
+  assert.equal(updated.selectionSha256,selection.selectionSha256);
+  assert.equal(updated.evidenceAuthentication,'caller_required');
+  assert.equal(verifyActiveResearchSelection(selectActiveResearchExperiment({prior:updated.posterior,experiments:[perfect]})),true);
+  assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'unknown',evidenceDigest:'a'.repeat(64)}),/OUTCOME_UNKNOWN/);
+  assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_a',evidenceDigest:'fake'}),/BINDING_INVALID/);
+});
+test('impossible observed outcome requires model revision instead of invented probabilities',()=>{
+  const selection=selectActiveResearchExperiment({prior:[{hypothesisId:'hypothesis_a',probability:1},{hypothesisId:'hypothesis_b',probability:0}],experiments:[perfect]});
+  assert.throws(()=>updateActiveResearchPosterior({selection,outcomeId:'outcome_b',evidenceDigest:'b'.repeat(64)}),/MODEL_CONTRADICTION/);
 });

@@ -238,3 +238,17 @@ test('experience consolidation refuses an invalid journal and excessive bounds',
   await assert.rejects(consolidateMissionExperience({ journal: runtime.journal, limit: 501 }),
     /COGNITIVE_CONSOLIDATION_LIMIT_INVALID/);
 });
+
+test('material observed priority changes shift focus while preserving the previous task', () => {
+  const current = signal('current');
+  const challenger = signal('challenger', { severity: 85, urgency: 80, impact: 95 });
+  const result = rankCognitiveAttention({ signals: [current, challenger], currentFocusId: 'current' });
+  assert.equal(result.focus.id, 'challenger');
+  assert.equal(result.status, 'focus_selected');
+  assert.equal(result.policy.focusSwitchReason, 'material_observed_priority_change');
+  assert.equal(result.ranked[1].id, 'current');
+  assert.equal(result.policy.actionTaken, false);
+  for (const alternative of [signal('minor', { severity: 45 }), {...challenger, evidence: [{kind:'inferred',ref:'model:guess'}]}]) {
+    assert.equal(rankCognitiveAttention({signals:[current,alternative],currentFocusId:'current'}).focus.id,'current');
+  }
+});

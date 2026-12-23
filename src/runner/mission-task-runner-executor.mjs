@@ -87,6 +87,7 @@ export function createMissionTaskRunnerExecutor({
       if (input.signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE');
       if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
 
+      if (input.signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE');
       const resolved = await resolveJobInput({
         task: structuredClone(input.task),
         dependencyResults: structuredClone(input.dependencyResults ?? {}),
@@ -99,6 +100,8 @@ export function createMissionTaskRunnerExecutor({
       validateResolvedJobInput(resolved);
       if (input.signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE');
       if (typeof input.assertMissionRunFence === 'function') await input.assertMissionRunFence();
+
+      if (input.signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_ENQUEUE');
 
       // Construct the bridge payload from trusted resolved execution fields and
       // scheduler-owned identity. Never spread a model- or resolver-owned object.

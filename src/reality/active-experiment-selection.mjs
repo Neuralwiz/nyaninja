@@ -194,3 +194,26 @@ export function verifyActiveResearchSelection(selection) {
     return replay.selectionSha256 === selectionSha256;
   } catch { return false; }
 }
+
+/** Compute a conditional posterior from an observed outcome. The caller must
+ * authenticate the evidence and its experiment binding before using this result.
+ * This function grants no execution authority and does not establish truth. */
+export function updateActiveResearchPosterior({ selection, outcomeId, evidenceDigest } = {}) {
+  if (!verifyActiveResearchSelection(selection) || selection.status !== 'selected' ||
+      typeof evidenceDigest !== 'string' || !/^[a-f0-9]{64}$/.test(evidenceDigest)) {
+    fail('ACTIVE_RESEARCH_OBSERVATION_BINDING_INVALID');
+  }
+  const experiment = selection.experimentModels.find(item => item.id === selection.selectedExperimentId);
+  const outcome = experiment?.outcomes.find(item => item.id === outcomeId);
+  if (!outcome) fail('ACTIVE_RESEARCH_OBSERVATION_OUTCOME_UNKNOWN');
+  const likelihoods = new Map(outcome.likelihoods.map(item => [item.hypothesisId, item.probability]));
+  const weighted = selection.prior.map(item => ({ hypothesisId: item.hypothesisId,
+    probability: item.probability * likelihoods.get(item.hypothesisId) }));
+  const probability = weighted.reduce((sum, item) => sum + item.probability, 0);
+  if (!(probability > 0)) fail('ACTIVE_RESEARCH_OBSERVATION_MODEL_CONTRADICTION');
+  const posterior = Object.freeze(weighted.map(item => Object.freeze({ ...item, probability: item.probability / probability })));
+  const body = { schema: 'nyaninja/research/conditional-posterior/v1',
+    selectionSha256: selection.selectionSha256, experimentId: experiment.id, outcomeId, evidenceDigest,
+    posterior, predictiveProbability: probability, evidenceAuthentication: 'caller_required' };
+  return Object.freeze({ ...body, receiptSha256: digest(body) });
+}

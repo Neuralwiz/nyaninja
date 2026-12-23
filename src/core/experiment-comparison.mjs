@@ -2,7 +2,9 @@
 export function compareExperiment({ objectives, baseline, candidate }) {
   if (!Array.isArray(objectives) || !objectives.length) throw new TypeError('objectives required');
   const ids = new Set();
-  const results = objectives.map(({ id, direction, tolerance = 0 }) => {
+  const results = Array.from(objectives, objective => {
+    if (!objective || typeof objective !== 'object') throw new TypeError('invalid objective');
+    const { id, direction, tolerance = 0 } = objective;
     if (typeof id !== 'string' || !id || ids.has(id) || !['min','max'].includes(direction) || !Number.isFinite(tolerance) || tolerance < 0) throw new TypeError('invalid objective');
     ids.add(id);
     const a = Object.hasOwn(baseline ?? {}, id) ? baseline[id] : undefined;
