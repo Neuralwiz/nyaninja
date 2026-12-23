@@ -27,7 +27,7 @@ export function projectPriorMissionReceipts(runs, { currentRunId = null, limit =
       }));
     }
   }
-  const bound = Number.isSafeInteger(limit) && limit > 0 ? limit : MAX_PRIOR_RECEIPTS;
+  const bound = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, MAX_PRIOR_RECEIPTS) : MAX_PRIOR_RECEIPTS;
   return Object.freeze(projected.slice(-bound));
 }
 
