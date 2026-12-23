@@ -659,7 +659,7 @@ export async function runAgent({
    toolsForModel().some(tool=>tool.name===initialInspection);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
-  let budgetContextRetry=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
+  let budgetContextRetry=false, pendingBudgetFit=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const hold=await refreshReadiness();
@@ -750,7 +750,8 @@ export async function runAgent({
      built=await buildCall(true,1,narrowTools);
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     }
-    if(budgetContextRetry&&built.footprint>=previousRequestFootprint)break;
+    if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
+    pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
@@ -777,6 +778,7 @@ export async function runAgent({
      ['MISSION_COST_CEILING_EXCEEDED','MISSION_CONTINUATION_MODEL_COST_LIMIT','DELEGATED_AGENT_BUDGET_EXCEEDED'].includes(error.reservationReason)&&
      Number.isSafeInteger(error.budget?.remainingMicroUsd)&&error.budget.remainingMicroUsd>0){
      budgetContextRetry=true;
+     pendingBudgetFit=true;
      budgetCompactLevel=Math.max(2,budgetCompactLevel+1);
      narrowTools=true;
      runBudgetPressure=true;
@@ -824,9 +826,15 @@ export async function runAgent({
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
+   const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
+    reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,
+    requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,
+    remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null
+   }:null;
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
+    ...(budgetDetails?{budgetDetails}:{}),
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
-   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,...(!cancelled&&budgetDetails?{budgetDetails}:{}),receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
