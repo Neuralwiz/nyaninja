@@ -143,3 +143,11 @@ test('prior verified lessons stay historical evidence and do not claim current s
   assert.match(formatMissionIntelligence(snapshot), /Prior verified lessons/);
   assert.match(formatMissionIntelligence(snapshot), /historical evidence/);
 });
+
+ test('a fresh check after a historical write is ordered by receipt position, not local sequence', () => {
+  const write = {id:'old:r90',seq:90,historical:true,priorRunId:'old',kind:'tool',name:'workspace_write_file',status:'ok',input:{path:'src/a.mjs'},output:{path:'src/a.mjs',sha256:sha}};
+  const check = {id:'r1',seq:1,kind:'tool',name:'run_tests',status:'ok',output:{exitCode:0}};
+  assert.ok(composeObservationWorkingSet({receipts:[write]}).knowledgeGaps.includes('check_missing_after_write'));
+  assert.ok(!composeObservationWorkingSet({receipts:[write,check]}).knowledgeGaps.includes('check_missing_after_write'));
+  assert.ok(composeObservationWorkingSet({receipts:[{...check,historical:true},{...write,historical:false}]}).knowledgeGaps.includes('check_missing_after_write'));
+});
