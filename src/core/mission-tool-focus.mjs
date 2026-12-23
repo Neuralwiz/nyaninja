@@ -68,14 +68,15 @@ const GAP_BOOST = Object.freeze({
   browser_handoff_still_blocked: new Set(['browser_snapshot', 'browser_handoff'])
 });
 
-function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons) {
+function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {
   return composeMissionIntelligence({
     receipts,
     openPlanSteps: Array.isArray(mission?.plan) ? mission.plan.filter(step => step?.status === 'pending' || step?.status === 'in_progress') : [],
     workspaceRevision,
     repository,
     sourceCommitSha,
-    priorVerifiedLessons
+    priorVerifiedLessons,
+    priorReceipts
   });
 }
 
@@ -84,7 +85,7 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 export function focusMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
-  requiredCapabilities = [], evidenceToolHints = []
+  requiredCapabilities = [], evidenceToolHints = [], priorReceipts = []
 } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
@@ -96,7 +97,7 @@ export function focusMissionTools(tools, {
   const last = recent.findLast(row => row.kind === 'tool' || row.name === 'adaptive.strategy_decision');
   const lastTool = [...recent].reverse().find(row => row.kind === 'tool') ?? null;
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
-  const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons);
+  const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts);
   const nextAction = intelligence.execute.nextAction;
   const evidenceBound = receipts.some(row => row?.kind === 'tool') ||
     intelligence.plan.openCount > 0 ||
