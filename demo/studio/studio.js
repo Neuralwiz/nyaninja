@@ -1092,7 +1092,8 @@ const TURN_TOOL_TEXT={
  github_snapshot_repository:s=>s?"Låser "+s:"Låser en GitHub-källversion",github_materialize_workspace:()=>"Importerar GitHub-källan till projektet",
  github_writeback_prepare:s=>s?"Förbereder publicering av "+s:"Förbereder GitHub-publicering",github_writeback_publish:s=>s?"Publicerar "+s:"Publicerar en godkänd GitHub-ändring",github_writeback_verify:()=>"Verifierar GitHub-publiceringen",
  product_source_checkout:s=>s?"Hämtar "+s:"Hämtar källkoden",product_source_save_patch:()=>"Sparar ändringarna som en patch",
- terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet"
+ terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet",
+ engine_runtime_probe:()=>"Kontrollerar tillgängliga motorer",chat_asset_compile_graph:()=>"Konstruerar en 3D-modell",chat_asset_revise_graph:()=>"Förfinar 3D-modellen",chat_asset_render_evidence:()=>"Hämtar modellens renderade vyer",chat_asset_reference_brief:()=>"Bearbetar modellens referenser",chat_asset_reference_comparison:()=>"Jämför modellen med referenserna"
 };
 function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
 function turnToolText(name,subject,fallback){
