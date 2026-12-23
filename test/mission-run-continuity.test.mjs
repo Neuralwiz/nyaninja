@@ -103,3 +103,11 @@ test('unavailable mission history does not prevent fresh execution or invent rec
   assert.deepEqual(receipts, []);
   assert.equal(Object.isFrozen(receipts), true);
 });
+
+test('historical receipt projection cannot exceed its working-set ceiling', () => {
+  const receipts = Array.from({length: 120}, (_, i) => ({id: 'r' + i}));
+  const projected = projectPriorMissionReceipts([{runId:'previous',receipts}], {limit: 10000});
+  assert.equal(projected.length, 80);
+  assert.equal(projected[0].id, 'previous:r40');
+  assert.equal(projected.at(-1).id, 'previous:r119');
+});
