@@ -1756,4 +1756,5 @@ test('host evidence completion saves a model call and preserves answer policy an
  const result=await runAgent({runId:'budget-diagnostics',goal:'Continue construction',registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,model:{complete:async()=>{throw error;}},policy:runPolicy({maxModelRetries:0}),onEvent:e=>events.push(e)});
  assert.equal(result.reason,'COST_CEILING_EXCEEDED');
  assert.deepEqual(events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails,{reservationReason:'MISSION_COST_CEILING_EXCEEDED',requestedMicroUsd:200000,remainingMicroUsd:100000});
+ assert.deepEqual(result.budgetDetails,events.find(e=>e.type==='agent.run_budget_exhausted').budgetDetails);
  });
