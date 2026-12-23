@@ -115,10 +115,17 @@ test('dispatcher injects a verified dependency field before validating downstrea
   });
   let authorizedArguments = null;
   let consumedArguments = null;
-  const result = await runtime({ authorizeMissionTask: async ({ task }) => {
-    if (task.id === 'followup') authorizedArguments = task.context.toolArguments;
-    return allow();
-  } }).runMissionTaskGraph({
+  let verifiedArguments = null;
+  const result = await runtime({
+    authorizeMissionTask: async ({ task }) => {
+      if (task.id === 'followup') authorizedArguments = task.context.toolArguments;
+      return allow();
+    },
+    verifyMissionTask: async ({ task, resultDigest }) => {
+      if (task.id === 'followup') verifiedArguments = task.context.toolArguments;
+      return { status: 'passed', resultDigest, verifier: 'independent-test-verifier' };
+    }
+  }).runMissionTaskGraph({
     compiledPlan: compiled, toolRegistry: tools, missionToolBindings: bindings,
     consumeApproval: async ({ task, arguments: args }) => {
       if (task.id === 'followup') consumedArguments = { task: task.context.toolArguments, args };
@@ -127,6 +134,7 @@ test('dispatcher injects a verified dependency field before validating downstrea
   assert.equal(result.status, 'completed');
   assert.deepEqual(authorizedArguments, { query: 'first result' });
   assert.deepEqual(consumedArguments, { task: { query: 'first result' }, args: { query: 'first result' } });
+  assert.deepEqual(verifiedArguments, { query: 'first result' });
   assert.deepEqual(calls, ['first result', 'first result']);
   assert.equal(result.taskStates.followup.verification.status, 'passed');
 });

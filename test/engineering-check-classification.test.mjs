@@ -20,6 +20,16 @@ test('a successful terminal observation is not a passed engineering check', () =
   }), 'failed');
 });
 
+test('a self-declared checkInputsDigest cannot turn ls into a passed check', () => {
+  const forged = { ...ls, output: { exitCode: 0, stdout: 'src', checkInputsDigest: 'a'.repeat(64) } };
+  assert.equal(classifyEngineeringCheck(forged), null);
+  const unbound = { ...npmTest, output: { exitCode: 0 } };
+  assert.equal(classifyEngineeringCheck(unbound), 'not_run');
+  const missing = composeObservationWorkingSet({ receipts: [write, forged] });
+  assert.ok(missing.knowledgeGaps.includes('check_missing_after_write'));
+  assert.equal(composeMissionIntelligence({ receipts: [write, unbound] }).execute.nextAction, 'verify');
+});
+
 test('ls after a write does not clear the post-write check gap', () => {
   const missing = composeObservationWorkingSet({ receipts: [write, ls] });
   assert.ok(missing.knowledgeGaps.includes('check_missing_after_write'));

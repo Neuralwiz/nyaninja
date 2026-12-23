@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
 import { BrowserWorldState } from './browser-world-state.mjs';
 import { assembleBrowserObservation, observationReceipt } from './browser-observation.mjs';
-import { classifyBrowserAuthState } from './browser-auth-state.mjs';
+import { classifyBrowserAuthState, evaluateSignInEscalation } from './browser-auth-state.mjs';
 import { evaluateVisualAttention } from './browser-visual-attention.mjs';
 import { locateClickTarget, revalidateClickTarget } from './browser-target-fusion.mjs';
 import { compareBrowserPrediction, forecastBrowserAction } from './browser-prediction.mjs';
@@ -51,7 +51,17 @@ function browserReceipt(output) {
     ...(output?.observation ? { observation: (({ observedAt, ...observation }) => observation)(output.observation) } : {}),
     ...(rest.worldState ? { worldState: { digest: rest.worldState.digest ?? null } } : {}),
     ...(output?.attention ? { attention: { level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells } } : {}),
-    ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {})
+    ...(output?.prediction ? { prediction: { status: output.prediction.status, reason: output.prediction.reason, investigate: output.prediction.investigate } } : {}),
+    ...(output?.authState ? { authState: {
+      state: output.authState.state, domain: output.authState.domain, idpDomain: output.authState.idpDomain,
+      requiresTakeover: output.authState.requiresTakeover, takeoverReason: output.authState.takeoverReason,
+      dismissible: output.authState.dismissible
+    } } : {}),
+    ...(output?.signInEscalation ? { signInEscalation: {
+      step: output.signInEscalation.step, action: output.signInEscalation.action,
+      needsHandoff: output.signInEscalation.needsHandoff, reason: output.signInEscalation.reason
+    } } : {}),
+    ...(output?.changes ? { changes: output.changes } : {})
   };
 }
 
@@ -61,6 +71,17 @@ function withImage(text, output, attachImage) {
     { type: 'input_text', text: sanitizeBrowserText(text) },
     { type: 'input_image', image_url: 'data:' + output.screenshot.mediaType + ';base64,' + output.screenshot.data }
   ];
+}
+
+/** Reuse a cached frame when attention says the page did not change. Pointer actions still attach. */
+export function shouldAttachScreenshot(output, { pointerAction = false } = {}) {
+  if (!output?.screenshot) return false;
+  if (output.attention?.reuseCached === true && output.status === 'ok' && !pointerAction) return false;
+  if (output.status && output.status !== 'ok') return true;
+  if (output.attention?.level === 'reason') return true;
+  if (output.attention?.reason === 'FIRST_OBSERVATION') return true;
+  if (pointerAction) return true;
+  return output.marked === true && output.attention?.reuseCached !== true;
 }
 
 /**
@@ -196,16 +217,17 @@ export function createBrowserTools({
         priorUrl: lastUrl, targetHost: lastDestinationHost
       }) : null;
       if (authState) rememberAuthDestination(authState, payload.snapshot.url);
+      const signInEscalation = authState ? evaluateSignInEscalation({ authState }) : null;
       const output = payload?.snapshot && !observed && worldState.current('active')
         ? { status: 'failed', reason: 'BROWSER_OBSERVATION_SUPERSEDED', notice: noticeOf(raw), screenshot: null }
         : payload?.snapshot
-        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, observation: observationReceipt(observation), ...(authState ? { authState } : {}), attention, ...(fusedTarget ? { fusedTarget } : {}), ...(strategyRecall ? { strategyRecall } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap }, worldState: observed ? { seq: observed.seq, digest: observed.digest, diff: observed.diff } : null, observation: observationReceipt(observation), ...(authState ? { authState } : {}), ...(signInEscalation ? { signInEscalation } : {}), attention, ...(fusedTarget ? { fusedTarget } : {}), ...(strategyRecall ? { strategyRecall } : {}), ...(taskPlan ? { taskPlan } : {}), marked: payload.marked === true, notice: noticeOf(raw), screenshot }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;
     },
     toModelOutput: ({ output }) => output?.status === 'ok'
-      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.observation ? '\nUnified observation: ' + JSON.stringify(output.observation) : '') + (output.authState ? '\nBrowser auth state: ' + JSON.stringify({ state: output.authState.state, domain: output.authState.domain, idpDomain: output.authState.idpDomain, requiresTakeover: output.authState.requiresTakeover, takeoverReason: output.authState.takeoverReason, dismissible: output.authState.dismissible }) : '') + (output.attention ? '\nVisual attention: ' + JSON.stringify({ level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells, changedRegion: output.attention.changedRegion, reuseCached: output.attention.reuseCached }) : '') + (output.fusedTarget ? '\nFused click target (advisory): ' + JSON.stringify(output.fusedTarget) : '') + (output.strategyRecall ? '\nVerified strategy recall: ' + JSON.stringify(output.strategyRecall) : '') + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, true)
+      ? withImage('browser_snapshot ok. Use refs from this snapshot with browser_act or browser_act_sequence' + (output.marked ? '; the screenshot shows each ref as a labelled box' : '') + '.\n' + snapshotModelText(output.snapshot) + (output.observation ? '\nUnified observation: ' + JSON.stringify(output.observation) : '') + (output.authState ? '\nBrowser auth state: ' + JSON.stringify({ state: output.authState.state, domain: output.authState.domain, idpDomain: output.authState.idpDomain, requiresTakeover: output.authState.requiresTakeover, takeoverReason: output.authState.takeoverReason, dismissible: output.authState.dismissible }) : '') + (output.signInEscalation ? '\nSign-in ladder: ' + JSON.stringify({ step: output.signInEscalation.step, action: output.signInEscalation.action, needsHandoff: output.signInEscalation.needsHandoff, reason: output.signInEscalation.reason }) : '') + (output.attention ? '\nVisual attention: ' + JSON.stringify({ level: output.attention.level, reason: output.attention.reason, changedCells: output.attention.changedCells, changedRegion: output.attention.changedRegion, reuseCached: output.attention.reuseCached }) : '') + (output.fusedTarget ? '\nFused click target (advisory): ' + JSON.stringify(output.fusedTarget) : '') + (output.strategyRecall ? '\nVerified strategy recall: ' + JSON.stringify(output.strategyRecall) : '') + (output.worldState ? '\nObservation metadata: ' + JSON.stringify(output.worldState) : '') + (output.taskPlan ? '\nOperator-derived task candidate ranking (advisory only):\n' + fenceUntrusted(JSON.stringify(output.taskPlan), 'browser task plan') : '') + noticeText(output), output, shouldAttachScreenshot(output))
       : [{ type: 'input_text', text: JSON.stringify({ status: output?.status, reason: output?.reason, ...(output?.reason === 'BROWSER_OBSERVATION_SUPERSEDED' ? { next: 'Take a fresh browser_snapshot; do not act on superseded observations.' } : {}), ...(['BROWSER_SESSION_RECOVERED', 'BROWSER_SESSION_UNAVAILABLE'].includes(output?.reason) ? { next: 'The browser session was restored at the last verified URL. Take a fresh browser_snapshot; do not repeat the previous click or navigation.' } : {}) }) + noticeText(output) }],
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
@@ -310,7 +332,7 @@ export function createBrowserTools({
       ...(output?.authState ? { authState: { state: output.authState.state, domain: output.authState.domain, idpDomain: output.authState.idpDomain, requiresTakeover: output.authState.requiresTakeover, dismissible: output.authState.dismissible } } : {}),
       nextEvidence: output?.nextEvidence ?? [],
       next: output?.reason === 'BROWSER_SESSION_RECOVERED' ? 'The browser session was restored at the last verified URL. Take a fresh browser_snapshot; do not repeat this click or navigation.' : output?.reason === 'BROWSER_SESSION_UNAVAILABLE' ? 'The browser session could not be recovered. Stop retrying the previous click and report the blocker.' : output?.reason === 'BROWSER_STAGNATION_LIMIT' ? 'This exact click or navigation just produced no observable change. Do not repeat it; inspect the page and choose a different target or approach.' : output?.prediction?.status === 'mismatch' ? 'The expected result did not happen. Investigate with ' + (output.prediction.investigate ?? []).join(', ') + '; do not report success.' : output?.status === 'ok' ? 'Take browser_snapshot before using refs again if the page changed.' : output?.reason === 'PAGE_CONFIRM_DIALOG' ? 'The page asked for confirmation and was answered no, so nothing happened. If the owner wants it, repeat the same action with acceptDialog: true (it pauses for owner approval).' : output?.reason === 'TARGET_COVERED' ? 'Something lies over the target: dismiss it (e.g. its close or accept button) and retry.' : 'Not achieved. Take browser_snapshot, then choose a different ref, point or approach; do not report success.'
-    })) + noticeText(output), output, output?.status !== 'ok' || !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type)),
+    })) + noticeText(output), output, shouldAttachScreenshot(output, { pointerAction: !output?.action?.ref && ['click', 'hover', 'drag', 'press', 'scroll'].includes(output?.action?.type) })),
     toReceiptOutput: ({ output }) => browserReceipt(output)
   };
 

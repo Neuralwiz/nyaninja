@@ -330,6 +330,24 @@ export function createMissionTaskDispatcher({
     return decision;
   };
 
+  const verify = async input => {
+    let task = input.task;
+    try {
+      if ((task?.context?.inputBindings ?? []).length) {
+        const args = resolveTaskArguments(task, input.dependencyResults);
+        task = { ...task, context: { ...task.context, toolArguments: args } };
+      }
+    } catch (error) {
+      return {
+        status: 'not_run',
+        resultDigest: input.resultDigest,
+        reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+          ? String(error.message) : 'MISSION_TASK_INPUT_BINDING_INVALID'
+      };
+    }
+    return verifyTask({ ...input, task });
+  };
+
   return Object.freeze({
     run(input = {}) {
       return runMissionTaskGraph({
@@ -337,7 +355,7 @@ export function createMissionTaskDispatcher({
         store: input.store,
         getConcurrencyBudget: input.getConcurrencyBudget,
         executeTask,
-        verifyTask,
+        verifyTask: verify,
         authorizeTask: authorize,
         ...(now ? { now } : {}),
         ownerId: input.ownerId ?? ownerId

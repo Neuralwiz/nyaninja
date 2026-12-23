@@ -39,6 +39,19 @@ test('workspace reads stay retained until the file hash, revision or mutation ch
   assert.ok(mutated.knowledgeGaps.includes('check_missing_after_write'));
 });
 
+test('computer knowledge gaps stay visible when source gaps already fill the working set', () => {
+  const receipts = [
+    { id: 's1', kind: 'tool', name: 'github_diagnose_source', status: 'ok', output: { repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40) } },
+    { id: 'w1', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/a.mjs' }, output: { path: 'src/a.mjs' } },
+    {
+      id: 'b1', kind: 'tool', name: 'browser_snapshot', status: 'ok',
+      output: { url: 'https://example.com/login', authState: { state: 'needs_sign_in', domain: 'example.com', requiresTakeover: true }, observation: { digest: 'b'.repeat(64) } }
+    }
+  ];
+  const state = composeObservationWorkingSet({ receipts });
+  assert.ok(state.knowledgeGaps.includes('browser_auth_blocked'));
+});
+
 test('a terminal workspace sync invalidates the previous file observation and requires a check', () => {
   const read = {
     id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',

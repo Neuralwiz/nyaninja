@@ -44,7 +44,7 @@ If the isolated executor is not configured, the task fails closed with `MISSION_
 
 The project runtime factory now binds the existing RepairCoordinator's project Durable Object snapshot/read/apply methods to the task workspace store adapter. This reuses the same project revision history and blob store; it does not create another registry or task database.
 
-The production sandbox executor remains an explicit adapter boundary: this change does not claim that every deployed Worker currently has a configured `executeWorkspaceTask` materializer. Until that adapter is supplied, workspace-writing Mission tasks are deliberately blocked rather than run unsafely. The existing runner snapshot materializer is the required building block for that adapter.
+The default isolated adapter now accepts both `workspace_apply_edits` and `workspace_write_file`. Each produces a snapshot-bound candidate; the shared coordinator writer is never called. Independent SubNinja review must echo the exact `candidateDigest` before revision-CAS integration. Until that review passes, workspace-writing Mission tasks stay blocked rather than running unsafely.
 
 
 ## First wired write-tool path

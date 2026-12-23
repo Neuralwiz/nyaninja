@@ -61,6 +61,27 @@ function validateStore(store) {
   }
 }
 
+function collectVerifiedDependencyResults(task, states) {
+  const dependencyResults = {};
+  let dependencyInputBytes = 0;
+  const requiredDependencyIds = [...new Set((task.context?.inputBindings ?? []).map(binding => binding.fromTaskId))];
+  for (const dependencyId of requiredDependencyIds) {
+    const dependency = states[dependencyId];
+    if (dependency?.status !== 'completed' || dependency.verification?.status !== 'passed' ||
+        !isRecord(dependency.result) || typeof dependency.resultDigest !== 'string' ||
+        digest(canonicalJson(dependency.result)) !== dependency.resultDigest) {
+      return { ok: false, reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' };
+    }
+    const dependencyResult = boundedRecord(dependency.result, 'MISSION_DEPENDENCY_RESULT_INVALID');
+    dependencyInputBytes += new TextEncoder().encode(canonicalJson(dependencyResult)).byteLength;
+    if (dependencyInputBytes > MAX_DEPENDENCY_INPUT_BYTES) {
+      return { ok: false, reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' };
+    }
+    dependencyResults[dependencyId] = { result: dependencyResult, resultDigest: dependency.resultDigest };
+  }
+  return { ok: true, dependencyResults };
+}
+
 /**
  * Execute a compiled mission DAG through an atomic task-store adapter.
  * A task becomes a dependency only after its result is independently verified.
@@ -119,7 +140,10 @@ export async function runMissionTaskGraph({
         if (signal?.aborted) controller.abort();
         const raw = await Promise.race([Promise.resolve().then(() => {
           if (controller.signal.aborted) throw new Error('TIMEOUT');
-          return verifyTask({ ...identity, task: clone(compiledPlan.tasks.find(t => t.id === taskId)),
+          const task = compiledPlan.tasks.find(t => t.id === taskId);
+          const collected = collectVerifiedDependencyResults(task, states);
+          return verifyTask({ ...identity, task: clone(task),
+            dependencyResults: clone(collected.ok ? collected.dependencyResults : {}),
             result: clone(result), resultDigest, signal: controller.signal });
         }), stopped]);
         verification = raw?.resultDigest === resultDigest && ['passed', 'failed', 'not_run'].includes(raw.status)
@@ -191,25 +215,12 @@ export async function runMissionTaskGraph({
     await emit({ type: 'mission.tasks_ready', taskIds: ready });
     const outcomes = await Promise.all(ready.map(async taskId => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
-      const dependencyResults = {};
-      let dependencyInputBytes = 0;
-      const requiredDependencyIds = [...new Set((task.context?.inputBindings ?? []).map(binding => binding.fromTaskId))];
-      for (const dependencyId of requiredDependencyIds) {
-        const dependency = states[dependencyId];
-        if (dependency?.status !== 'completed' || dependency.verification?.status !== 'passed' ||
-            !isRecord(dependency.result) || typeof dependency.resultDigest !== 'string' ||
-            digest(canonicalJson(dependency.result)) !== dependency.resultDigest) {
-          await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' });
-          return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' };
-        }
-        const dependencyResult = boundedRecord(dependency.result, 'MISSION_DEPENDENCY_RESULT_INVALID');
-        dependencyInputBytes += new TextEncoder().encode(canonicalJson(dependencyResult)).byteLength;
-        if (dependencyInputBytes > MAX_DEPENDENCY_INPUT_BYTES) {
-          await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' });
-          return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' };
-        }
-        dependencyResults[dependencyId] = { result: dependencyResult, resultDigest: dependency.resultDigest };
+      const collected = collectVerifiedDependencyResults(task, states);
+      if (!collected.ok) {
+        await emit({ type: 'mission.task_blocked', taskId, reason: collected.reason });
+        return { taskId, claimed: false, status: 'blocked', reason: collected.reason };
       }
+      const dependencyResults = collected.dependencyResults;
       const claimId = randomUUID();
       let authorization;
       try { authorization = await authorizeTask({ task: clone(task), dependencyResults: clone(dependencyResults), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
@@ -299,6 +310,7 @@ export async function runMissionTaskGraph({
               if (controller.signal.aborted) throw new Error('MISSION_TASK_ABORTED');
               return verifyTask({
                 task: clone(task), result: clone(result), resultDigest,
+                dependencyResults: clone(dependencyResults),
                 missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
                 planDigest: compiledPlan.planDigest, signal: controller.signal
               });

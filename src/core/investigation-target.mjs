@@ -289,8 +289,12 @@ const PENDING_CHECK_STATUSES = new Set([
 const SHA256 = /^[a-f0-9]{64}$/;
 
 function terminalCheckCommand(entry) {
-  if (workspaceCheck(entry?.input)) return true;
-  // Receipts stamp checkInputsDigest only for the exact workspace-check contract.
+  // A digest is runtime evidence for an exact workspace check. It is never
+  // sufficient by itself: a self-declared hash on `ls` is not a check.
+  return Boolean(workspaceCheck(entry?.input));
+}
+
+function stampedCheckInputsDigest(entry) {
   return SHA256.test(entry?.output?.checkInputsDigest ?? '');
 }
 
@@ -310,6 +314,11 @@ export function classifyEngineeringCheck(entry) {
     if (entry.status === 'ok' && output?.schema === 'nyaninja/project-build-result/v1' &&
         output?.status === 'commands_passed') return 'passed';
     if (entry.status === 'ok' && (output?.status === 'passed' || output?.ok === true)) return 'passed';
+    return 'not_run';
+  }
+  if (entry.name === 'terminal_exec') {
+    // Passed terminal checks must be bound to the worker-stamped input digest.
+    if (entry.status === 'ok' && output?.exitCode === 0 && stampedCheckInputsDigest(entry)) return 'passed';
     return 'not_run';
   }
   if (entry.status === 'ok' && (output?.exitCode === 0 || output?.status === 'passed' || output?.ok === true)) return 'passed';
@@ -634,10 +643,11 @@ export function composeObservationWorkingSet({
   if (lastOpsMutationIdx >= 0 && lastOpsVerifyIdx < lastOpsMutationIdx) {
     knowledgeGaps.push('ops_mutation_unverified');
   }
-  knowledgeGaps.push(...computer.knowledgeGaps);
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
   if (engineeringReads && !lastCheckout) knowledgeGaps.push('checkout_missing_for_large_repository');
+  // Computer gaps change the next browser action; keep them ahead of the bound.
+  const orderedGaps = [...computer.knowledgeGaps, ...knowledgeGaps];
 
   return Object.freeze({
     schema: OBSERVATION_WORKING_SET_SCHEMA,
@@ -666,7 +676,7 @@ export function composeObservationWorkingSet({
       }) : null,
       escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
     }),
-    knowledgeGaps: Object.freeze([...new Set(knowledgeGaps)].slice(0, 8)),
+    knowledgeGaps: Object.freeze([...new Set(orderedGaps)].slice(0, 12)),
     authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
   });
 }
@@ -693,7 +703,8 @@ export function formatObservationWorkingSet(workingSet) {
   if (!workingSet || workingSet.schema !== OBSERVATION_WORKING_SET_SCHEMA) return null;
   if (!workingSet.retained.length && !workingSet.invalidated.length && !workingSet.knowledgeGaps.length &&
       !workingSet.radar.repeatedIdenticalReads && !workingSet.identity.repository && !workingSet.identity.commitSha &&
-      !Number.isSafeInteger(workingSet.identity.workspaceRevision)) {
+      !Number.isSafeInteger(workingSet.identity.workspaceRevision) &&
+      !workingSet.computer?.latestBrowser && !workingSet.computer?.escalation) {
     return null;
   }
   const identity = [
@@ -713,12 +724,28 @@ export function formatObservationWorkingSet(workingSet) {
     ? workingSet.invalidated.map(item => (item.path ?? item.tool) + ' (' + item.staleReason + ')').join('; ')
     : 'none';
   const gaps = workingSet.knowledgeGaps.length ? workingSet.knowledgeGaps.join(', ') : 'none';
+  const computer = workingSet.computer?.latestBrowser
+    ? 'Computer: ' + [
+        workingSet.computer.latestBrowser.authState,
+        workingSet.computer.latestBrowser.domain,
+        workingSet.computer.latestBrowser.url,
+        workingSet.computer.latestBrowser.digest ? 'obs ' + workingSet.computer.latestBrowser.digest.slice(0, 12) : null
+      ].filter(Boolean).join(' ') +
+      (workingSet.computer.escalation
+        ? '; escalation ' + (workingSet.computer.escalation.step ?? 'observe') +
+          ' → ' + (workingSet.computer.escalation.action ?? 'browser_snapshot')
+        : '') + '.'
+    : workingSet.computer?.escalation
+      ? 'Computer escalation: ' + (workingSet.computer.escalation.step ?? 'observe') +
+        ' → ' + (workingSet.computer.escalation.action ?? 'browser_snapshot') + '.'
+      : null;
   return [
     'OBSERVATION WORKING SET (journal-derived; reuse still-valid receipts; not permission and not proof):',
     'Identity: ' + identity + '.',
     'Retained observations:\n' + retained,
     'Invalidated: ' + stale + '.',
     'Knowledge gaps: ' + gaps + '.',
+    ...(computer ? [computer] : []),
     ...(workingSet.failureFrames?.length ? ['Failure location candidates (validate against current source; not root cause): ' + workingSet.failureFrames.map(frame => frame.path + ':' + frame.line).join(', ')] : []),
     workingSet.radar.repeatedIdenticalReads
       ? 'Radar: ' + workingSet.radar.repeatedIdenticalReads + ' repeated identical read(s). Reuse the retained receipt instead of reading the same unchanged source again.'
