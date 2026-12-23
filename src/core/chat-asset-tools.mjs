@@ -283,7 +283,7 @@ export function createChatAssetTools({
         const graphPath = 'assets/construction/' + graphSha256 + '.json';
         const files = await readWorkspaceFiles(projectCoordinator);
         if (!files.some(file => file.path === graphPath)) {
-          await projectCoordinator.writeWorkspaceFile({ path: graphPath, content: candidate.graphJson, expectedSha256: null,
+          await projectCoordinator.writeWorkspaceFile({ path: graphPath, content: candidate.graphJson, mode: 'create', expectedSha256: null,
             ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
         }
         const storedGraph = await projectCoordinator.readWorkspaceFile({ path: graphPath, offset: 0, maxChars: 1 });
