@@ -55,7 +55,7 @@
     const activeMission = typeof snapshot.active?.missionId === "string" ? snapshot.active.missionId : null;
     const canFollow = /^[a-f0-9]{32}$/.test(activeProject || "") && list.some(item => item.id === activeProject);
     // Sync imports projects and credentials, but never replaces an existing local selection.
-    if (canFollow && !currentId) {
+    if (followActive && canFollow && !currentId) {
       nextId = activeProject;
       try { localStorage.setItem(PROJECT_KEY, nextId); } catch {}
       if (activeMission) {

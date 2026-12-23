@@ -392,7 +392,7 @@ test("Continuing or improving a game never silently creates a new project", () =
     assert.equal(requestsNewProject(prompt), true, prompt);
   }
   assert.match(appScript, /function submitNewProjectPrompt\(message,resumed=false\)/);
-  assert.match(appScript, /const title=startScreenActive\(\)\?"":stored;/, "the empty start screen does not keep a leftover project title");
+  assert.match(appScript, /const title=stored;/, "the selected project remains identifiable even with an empty chat");
 });
 test("Game library groups versions by project and exposes a real owner-authorized delete action", () => {
   assert.match(appScript, /function deleteSavedGame\(game,button\)/);
