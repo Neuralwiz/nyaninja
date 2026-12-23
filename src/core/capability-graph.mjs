@@ -190,10 +190,29 @@ export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } 
     if (!nodes.get(item?.capability)?.inputs.some(port => port.id === item.port)) fail('CAPABILITY_GRAPH_SUPPLIED_PORT_UNKNOWN');
     available.add(key(item.capability, item.port));
   }
+  // Walk backwards only through required, unsupplied ports. Unrelated
+  // capabilities must not inflate a target's hypothetical execution plan.
+  const relevant = new Set([target]);
+  const pending = [target];
+  const incoming = new Map();
+  for (const edge of validated.connections) {
+    const list = incoming.get(edge.to.capability) ?? [];
+    list.push(edge);
+    incoming.set(edge.to.capability, list);
+  }
+  for (let cursor = 0; cursor < pending.length; cursor++) {
+    const id = pending[cursor];
+    const requiredPorts = new Set(nodes.get(id).inputs.filter(port => port.required && !available.has(key(id, port.id))).map(port => port.id));
+    for (const edge of incoming.get(id) ?? []) {
+      if (!requiredPorts.has(edge.to.port) || relevant.has(edge.from.capability)) continue;
+      relevant.add(edge.from.capability);
+      pending.push(edge.from.capability);
+    }
+  }
   const reachable = new Set();
   const stages = [];
   for (let round = 0; round < nodes.size; round++) {
-    const stage = validated.capabilities.filter(node => !reachable.has(node.id) &&
+    const stage = validated.capabilities.filter(node => relevant.has(node.id) && !reachable.has(node.id) &&
       node.maturity.implementation === 'present' && node.maturity.integration === 'connected' &&
       node.maturity.verification === 'passed' &&
       ['verified', 'not_applicable'].includes(node.maturity.deployment) &&
@@ -209,5 +228,6 @@ export function analyzeCapabilityPrerequisites(graph, { target, supplied = [] } 
   return Object.freeze({ target, graphDigest: validated.digest,
     potentiallyReachable: reachable.has(target),
     unresolvedInputs: Object.freeze(node.inputs.filter(port => port.required && !available.has(key(target, port.id))).map(port => port.id)),
+    relevantCapabilities: Object.freeze([...relevant].sort()),
     stages: Object.freeze(stages), authority: 'descriptive_only', execution: 'not_performed', permissionsChanged: false });
 }
