@@ -196,3 +196,19 @@ test('declared capability requirements preserve unfamiliar tools under budget pr
   assert.ok(focused.length < tools.length);
   assert.ok(!focused.some(tool => tool.capabilities.includes('private.write')));
 });
+
+test('agent forwards explicit capability needs to the authorized model catalog', async () => {
+  const registry = new ToolRegistry();
+  for (const [name, capability] of [['ordinary_probe','workspace.read'],['novel_solver','simulation.solve'],['hidden_solver','private.write']]) {
+    registry.register({name, risk:'read', description:'Observe a probe', capabilities:[capability], execute:async()=>({})});
+  }
+  let presented;
+  await runAgent({runId:'capability-focus-integration',goal:'Observe a probe',
+    registry, toolCapabilities:['workspace.read','simulation.solve'],
+    requiredCapabilities:['simulation.solve','private.write'],
+    authorizeTool:async()=>({allowed:true}),
+    answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},
+    model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Observation complete.'};}},
+    policy:runPolicy({maxSteps:1})});
+  assert.deepEqual(presented,['novel_solver','ordinary_probe']);
+});
