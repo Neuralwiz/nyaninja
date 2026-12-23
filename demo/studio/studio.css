@@ -716,7 +716,7 @@ svg { display: block; }
   width: auto;
   max-width: min(78%, 640px);
   padding: 9px 14px;
-  border-radius: 14px 14px 6px 14px;
+  border-radius: 20px 20px 8px 20px;
   background: var(--ink-2);
   box-shadow: none;
   font-size: var(--fs-md);
@@ -1434,13 +1434,13 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   min-height: 56px;
   margin: 0 var(--chat-gutter);
   padding: 8px;
-  border: 1px solid var(--line-3);
-  border-radius: 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 24px;
   background: var(--ink-2);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.prompt-row:focus-within { border-color: var(--line-3); box-shadow: 0 0 0 2px var(--accent-soft); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 .composer-context {
   display: flex;
@@ -1529,7 +1529,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 50%;
   background: var(--primary);
   box-shadow: none;
   color: var(--on-primary);
