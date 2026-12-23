@@ -148,7 +148,7 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
- missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
  resumeNote=null
 }={}) {
@@ -1497,6 +1497,20 @@ export async function runAgent({
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});
     messages.push({role:'system',content:'STOP: '+stalled+' steps without progress. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
+   }
+  }
+  // Trusted host policy may propose a receipt-backed answer after the entire batch settles.
+  // Never bypass cancellation, unresolved plans, dispatch holds or answer validation.
+  if(!dispatchHold&&!signal?.aborted&&(!mission||!openSteps(mission).length)&&typeof evidenceCompletion==='function'){
+   let candidate=null;
+   try{candidate=await evidenceCompletion(allReceipts,{step,workspaceRevision});}catch{}
+   if(typeof candidate?.answer==='string'&&candidate.answer.trim()&&typeof candidate.receiptId==='string'&&allReceipts.some(row=>row.id===candidate.receiptId&&row.kind==='tool'&&row.status==='ok')){
+    let checked=null,nudge=null,guardFailed=false;
+    try{checked=await answerPolicy.validate(candidate.answer,allReceipts);if(typeof finishGuard==='function')nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{guardFailed=true;}
+    if(checked?.ok&&!nudge&&!guardFailed&&!signal?.aborted){
+     await record({kind:'mission',name:'evidence_completion',status:'ok',input:{step},output:{sourceReceiptId:candidate.receiptId}});
+     return finishVisibleAnswer({step,status:'completed',answer:candidate.answer});
+    }
    }
   }
   const failure=await persistContinuation(step);
