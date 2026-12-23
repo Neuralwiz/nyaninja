@@ -212,3 +212,19 @@ test('agent forwards explicit capability needs to the authorized model catalog',
     policy:runPolicy({maxSteps:1})});
   assert.deepEqual(presented,['novel_solver','ordinary_probe']);
 });
+
+test('current evidence prioritizes an authorized specialist without adding unavailable tools',()=>{
+ const tools=Array.from({length:12},(_,i)=>({name:'ordinary_'+i}));
+ const specialist={name:'novel_inspector'};tools.push(specialist);
+ const ranked=focusMissionTools(tools,{goal:'Inspect',budgetPressure:true,evidenceToolHints:['novel_inspector','unavailable']});
+ assert.equal(ranked[0],specialist);
+ assert.ok(ranked.every(tool=>tools.includes(tool)));
+ assert.ok(ranked.length<tools.length);
+});
+test('agent uses current project feedback before presenting the authorized catalog',async()=>{
+ const registry=new ToolRegistry();
+ for(const name of ['ordinary_probe','novel_inspector','hidden_probe']) registry.register({name,risk:'read',description:'Observe',capabilities:[name==='hidden_probe'?'private.read':'workspace.read'],execute:async()=>({})});
+ let presented;
+ await runAgent({runId:'evidence-focus',goal:'Observe',registry,toolCapabilities:['workspace.read'],authorizeTool:async()=>({allowed:true}),projectFeedback:async()=>({toolHints:['novel_inspector','hidden_probe']}),answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Done'};}},policy:runPolicy({maxSteps:1})});
+ assert.deepEqual(presented,['novel_inspector','ordinary_probe']);
+});

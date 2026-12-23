@@ -84,7 +84,7 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 export function focusMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
-  requiredCapabilities = []
+  requiredCapabilities = [], evidenceToolHints = []
 } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
@@ -138,6 +138,7 @@ export function focusMissionTools(tools, {
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   const required = new Set(Array.isArray(requiredCapabilities) ? requiredCapabilities.filter(value => typeof value === 'string') : []);
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
+  const evidenceHints = new Set(Array.isArray(evidenceToolHints) ? evidenceToolHints.filter(name => typeof name === 'string').slice(0, 24) : []);
   const counts = new Map();
   const candidates = tools.map((tool, index) => {
     const names = terms(tool.name);
@@ -165,6 +166,7 @@ export function focusMissionTools(tools, {
       + (tool.name === alternative ? 2 : 0)
       + (boosted.has(tool.name) ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
+      + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
       + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0);
   }
@@ -181,7 +183,7 @@ export function focusMissionTools(tools, {
     ['workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
     (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
-    boosted.has(item.tool.name) || coversRequirement(item.tool) ||
+    boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
     (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
   return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
