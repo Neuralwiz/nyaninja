@@ -12,7 +12,7 @@ export function inspectMotion(bytes,{samples=33}={}){
   if(clip.samplers.length>129||clip.channels.length>129)throw Error('MOTION_COMPLEXITY_LIMIT');
   const duration=Math.max(0,...clip.samplers.map(s=>{
    const a=doc.accessors[s.input];
-   if(a?.type!=='SCALAR'||a.componentType!==5126||a.count>120)throw Error('MOTION_TIME_ACCESSOR_INVALID');
+   if(a?.type!=='SCALAR'||a.componentType!==5126||!Number.isInteger(a.count)||a.count<1||a.count>120)throw Error('MOTION_TIME_ACCESSOR_INVALID');
    const times=readAccessor(doc,bin,s.input);
    for(let i=0;i<times.length;i++)if(!Number.isFinite(times[i])||times[i]<0||(i&&times[i]<=times[i-1]))throw Error('MOTION_TIME_INVALID');
    return times[times.length-1];
@@ -25,11 +25,12 @@ export function inspectMotion(bytes,{samples=33}={}){
   for(let i=0;i<samples;i++){
    const pose=sampleNodePose(doc,bin,index,duration*i/(samples-1),cache);
    const frame=targets.map(j=>pose.position[j]);
-   if(frame.some(p=>!p||p.some(x=>!Number.isFinite(x))))throw Error('MOTION_NONFINITE');
+   if(frame.some(p=>!p||p.length!==3||Array.from(p).some(x=>!Number.isFinite(x))))throw Error('MOTION_NONFINITE');
    frames.push(frame);
   }
   const distance=(a,b)=>Math.hypot(...a.map((x,k)=>x-b[k]));
   const dt=duration/(samples-1);
+  if(!Number.isFinite(dt)||dt<=0||dt*dt===0)throw Error('MOTION_SAMPLE_INTERVAL_INVALID');
   const metrics=targets.map((node,j)=>{
    const path=frames.slice(1).map((f,i)=>distance(f[j],frames[i][j]));
    let acceleration=0, peakAccelerationTime=null;
@@ -38,6 +39,7 @@ export function inspectMotion(bytes,{samples=33}={}){
     if(!Number.isFinite(measured))throw Error('MOTION_METRIC_NONFINITE');
     if(measured>acceleration){acceleration=measured;peakAccelerationTime=(i-1)*dt;}
    }
+   if(path.some(x=>!Number.isFinite(x))||!Number.isFinite(path.reduce((a,b)=>a+b,0))||!Number.isFinite(Math.max(0,...path)/dt)||!Number.isFinite(distance(frames[0][j],frames.at(-1)[j])))throw Error('MOTION_METRIC_NONFINITE');
    return {node,name:nodes[node]?.name??String(node),travel:path.reduce((a,b)=>a+b,0),peakSpeed:Math.max(0,...path)/dt,peakAcceleration:acceleration,peakAccelerationTime,loopGap:distance(frames[0][j],frames.at(-1)[j])};
   });
   reports.push({name:clip.name,status:targets.length?'measured':'not_run',duration,samples,measurement:'world_position_only',metrics});
