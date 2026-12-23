@@ -15,6 +15,7 @@ import {
   PRODUCTION_MISSION_CAPABILITY_PROFILES,
   PRODUCTION_MISSION_TOOL_BINDINGS,
   PRODUCTION_MISSION_VERIFIER_BINDINGS,
+  createMissionWorkspaceListTool,
   createProductionMissionVerifierTools,
   resolveProductionMissionBindings
 } from '../src/runner/mission-production-bindings.mjs';
@@ -46,9 +47,10 @@ function workspaceCoordinator(files) {
 test('reviewed production bindings activate only when every Mission JSON surface is absent', () => {
   const defaults = resolveProductionMissionBindings({});
   assert.equal(defaults.source, 'reviewed_defaults');
-  assert.equal(defaults.executionBindings.length, 3);
-  assert.equal(defaults.verifierBindings.length, 3);
-  assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'workspace.list'), false);
+  assert.equal(defaults.executionBindings.length, 4);
+  assert.equal(defaults.verifierBindings.length, 4);
+  assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'workspace.list'), true);
+  assert.equal(defaults.executionBindings.find(binding => binding.capabilityId === 'workspace.list').toolName, 'mission_workspace_list');
   assert.equal(defaults.executionBindings.every((binding, index) =>
     binding.toolName !== defaults.verifierBindings[index].toolName), true);
   const partial = resolveProductionMissionBindings({
@@ -177,6 +179,87 @@ test('workspace_list_files cannot settle through the Mission dispatcher while it
   });
   const result = await dispatcher.run({ compiledPlan, store: createMemoryMissionTaskStore() });
   assert.notEqual(result.status, 'completed');
+});
+
+test('reviewed workspace.list binds a revision-bound inventory into a later dependent read', async () => {
+  const original = 'export const value = 1;\n';
+  const coordinator = {
+    ...workspaceCoordinator([{ path: 'src/value.mjs', content: original, sha256: sha256(original) }]),
+    async getWorkspaceRevision() { return 7; }
+  };
+  const registry = new ToolRegistry();
+  registry.register(createMissionWorkspaceListTool({ coordinator }));
+  registry.register({
+    name: 'workspace_read_file', description: 'Read a workspace file', risk: 'read', version: '1.0.0',
+    capabilities: ['workspace.read'], effects: ['workspace.read'],
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async ({ path }) => coordinator.readWorkspaceFile({ path })
+  });
+  for (const tool of createProductionMissionVerifierTools({ coordinator })) registry.register(tool);
+
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      missionId: 'mission-prod-list',
+      projectId: 'a'.repeat(32),
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inventory',
+        goal: 'Discover the current workspace files.',
+        capability: { id: 'workspace.list', version: '1.0.0' },
+        risk: 'read', permissions: ['workspace.read'], dependsOn: [],
+        context: { toolArguments: {} },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }, {
+        id: 'inspect',
+        goal: 'Read the discovered source file.',
+        capability: { id: 'workspace.read', version: '1.0.0' },
+        risk: 'read', permissions: ['workspace.read'], dependsOn: ['inventory'],
+        context: {
+          toolArguments: { path: 'placeholder' },
+          inputBindings: [{ fromTaskId: 'inventory', fromPath: '/files/0/path', toPath: '/path' }]
+        },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }]
+    },
+    capabilityProfiles: PRODUCTION_MISSION_CAPABILITY_PROFILES
+  });
+
+  const dispatcher = createMissionTaskDispatcher({
+    registry,
+    bindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: createRegistryMissionVerifier({
+      registry,
+      executionBindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+      verifierBindings: PRODUCTION_MISSION_VERIFIER_BINDINGS
+    })
+  });
+  const result = await dispatcher.run({ compiledPlan, store: createMemoryMissionTaskStore() });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.taskStates.inventory.verification.status, 'passed');
+  assert.equal(result.taskStates.inventory.result.count, 1);
+  assert.equal(result.taskStates.inventory.result.revision, 7);
+  assert.equal(result.taskStates.inspect.verification.status, 'passed');
+  assert.equal(result.taskStates.inspect.result.path, 'src/value.mjs');
+});
+
+test('independent workspace list verification rejects a substituted inventory', async () => {
+  const coordinator = {
+    ...workspaceCoordinator([{ path: 'src/value.mjs', content: 'ok', sha256: sha256('ok') }]),
+    async getWorkspaceRevision() { return 3; }
+  };
+  const tool = createProductionMissionVerifierTools({ coordinator }).find(item => item.name === 'mission_verify_workspace_list');
+  const honest = { files: [{ path: 'src/value.mjs', sha256: sha256('ok') }], count: 1, revision: 3 };
+  assert.equal((await tool.execute({
+    task: { id: 'inventory' }, result: honest, resultDigest: digest(honest),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  })).status, 'passed');
+  const forged = { files: [{ path: 'src/value.mjs', sha256: 'f'.repeat(64) }], count: 1, revision: 3 };
+  assert.equal((await tool.execute({
+    task: { id: 'inventory' }, result: forged, resultDigest: digest(forged),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  })).status, 'failed');
 });
 
 test('deletion verification requires a successful independent inventory read', async () => {

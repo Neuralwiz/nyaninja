@@ -17,6 +17,9 @@ export const PRODUCTION_MISSION_CAPABILITY_PROFILES = Object.freeze([
     id: 'workspace.read', version: '1.0.0', permissions: Object.freeze(['workspace.read']), maxRisk: 'read'
   }),
   Object.freeze({
+    id: 'workspace.list', version: '1.0.0', permissions: Object.freeze(['workspace.read']), maxRisk: 'read'
+  }),
+  Object.freeze({
     id: 'workspace.write', version: '1.0.0', permissions: Object.freeze(['workspace.write']), maxRisk: 'write'
   }),
   Object.freeze({
@@ -31,6 +34,11 @@ export const PRODUCTION_MISSION_TOOL_BINDINGS = Object.freeze([
     capabilityId: 'workspace.read', capabilityVersion: '1.0.0',
     toolName: 'workspace_read_file', toolVersion: '1.0.0',
     permissions: Object.freeze(['workspace.read']), toolCapabilities: Object.freeze(['workspace.read'])
+  }),
+  Object.freeze({
+    capabilityId: 'workspace.list', capabilityVersion: '1.0.0',
+    toolName: 'mission_workspace_list', toolVersion: '1.0.0',
+    permissions: Object.freeze(['workspace.read']), toolCapabilities: Object.freeze(['mission.workspace.list'])
   }),
   Object.freeze({
     capabilityId: 'workspace.write', capabilityVersion: '1.0.0',
@@ -49,6 +57,11 @@ export const PRODUCTION_MISSION_VERIFIER_BINDINGS = Object.freeze([
   Object.freeze({
     capabilityId: 'workspace.read', capabilityVersion: '1.0.0',
     toolName: 'mission_verify_workspace_read', toolVersion: '1.0.0',
+    toolCapabilities: Object.freeze(['mission.verify'])
+  }),
+  Object.freeze({
+    capabilityId: 'workspace.list', capabilityVersion: '1.0.0',
+    toolName: 'mission_verify_workspace_list', toolVersion: '1.0.0',
     toolCapabilities: Object.freeze(['mission.verify'])
   }),
   Object.freeze({
@@ -141,6 +154,56 @@ async function readCurrentFile(coordinator, path) {
   }
 }
 
+function inventoryDigest(files) {
+  if (!Array.isArray(files) || files.some(file => typeof file?.path !== 'string' || typeof file?.sha256 !== 'string')) {
+    return null;
+  }
+  return files.map(file => file.path + ':' + file.sha256).sort().join('|');
+}
+
+const LIST_OUTPUT_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    files: { type: 'array' },
+    count: { type: 'integer', minimum: 0 },
+    revision: { type: ['integer', 'null'] }
+  },
+  required: ['files', 'count'],
+  additionalProperties: false
+});
+
+/**
+ * Mission dispatcher requires a record result. Chat keeps the historical
+ * workspace_list_files array contract; this adapter is the Mission-facing list.
+ */
+export function createMissionWorkspaceListTool({ coordinator } = {}) {
+  if (!coordinator || typeof coordinator.listWorkspaceFiles !== 'function') return null;
+  return Object.freeze({
+    name: 'mission_workspace_list',
+    description: 'List the current project workspace as a revision-bound inventory record.',
+    risk: 'read',
+    version: '1.0.0',
+    capabilities: Object.freeze(['mission.workspace.list']),
+    effects: Object.freeze(['workspace.read']),
+    approvalPolicy: 'never',
+    inputSchema: Object.freeze({ type: 'object', properties: {}, additionalProperties: false }),
+    outputSchema: LIST_OUTPUT_SCHEMA,
+    execute: async () => {
+      const files = await coordinator.listWorkspaceFiles();
+      if (!Array.isArray(files)) throw new Error('MISSION_WORKSPACE_LIST_INVALID');
+      const inventory = files.map(file => ({
+        path: file.path, sha256: file.sha256, size: file.size, version: file.version
+      }));
+      let revision = null;
+      if (typeof coordinator.getWorkspaceRevision === 'function') {
+        const current = await coordinator.getWorkspaceRevision();
+        revision = Number.isSafeInteger(current) ? current : null;
+      }
+      return { files: inventory, count: inventory.length, revision };
+    }
+  });
+}
+
 function verifierTool({ name, description, execute }) {
   return Object.freeze({
     name,
@@ -189,12 +252,27 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
         }
         const listed = Array.isArray(input.result) ? input.result
           : Array.isArray(input.result?.files) ? input.result.files : null;
-        if (!Array.isArray(files) || !listed) {
+        const current = inventoryDigest(files);
+        const claimed = inventoryDigest(listed);
+        if (current == null || claimed == null) {
           return verdict('failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
         }
-        const current = files.map(file => file.path + ':' + file.sha256).sort().join('|');
-        const claimed = listed.map(file => file?.path + ':' + file?.sha256).sort().join('|');
-        return verdict(current === claimed ? 'passed' : 'failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
+        if (current !== claimed) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
+        }
+        if (Number.isSafeInteger(input.result?.revision) && typeof coordinator.getWorkspaceRevision === 'function') {
+          let revision;
+          try { revision = await coordinator.getWorkspaceRevision(); } catch {
+            return verdict('not_run', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
+          }
+          if (!Number.isSafeInteger(revision)) {
+            return verdict('not_run', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
+          }
+          if (revision !== input.result.revision) {
+            return verdict('failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
+          }
+        }
+        return verdict('passed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
       }
     }),
     verifierTool({
