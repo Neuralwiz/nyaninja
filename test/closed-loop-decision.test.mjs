@@ -116,3 +116,13 @@ test('an unknown write forces reconcile and a stalled run asks for a strategy ch
   });
   assert.equal(stalled.execute.nextAction, 'diagnose');
 });
+
+
+test('historical observations are revision-bound and do not replace current verification', () => {
+  const priorReceipts = [{ id: 'old:r1', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/cause.mjs' }, output: { path: 'src/cause.mjs', content: 'broken', sha256: 'a'.repeat(64), workspaceRevision: 2 } }];
+  const current = composeMissionIntelligence({ priorReceipts, workspaceRevision: 2 });
+  assert.ok(current.observations.retained.some(item => item.path === 'src/cause.mjs'));
+  const stale = composeMissionIntelligence({ priorReceipts, workspaceRevision: 3 });
+  assert.equal(stale.observations.retained.some(item => item.path === 'src/cause.mjs'), false);
+  assert.deepEqual(current.verification, composeMissionIntelligence({ workspaceRevision: 2 }).verification);
+});
