@@ -784,7 +784,7 @@ svg { display: block; }
 .message-body.markdown th { background: rgba(255,255,255,.035); color: var(--text-2); font-weight: 600; }
 .message-body.markdown tr:last-child td { border-bottom: 0; }
 .code-block { margin: 1em 0 1.15em; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--ink-1); }
-.code-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 14px; background: var(--ink-2); color: var(--text-3); }
+.code-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; background: var(--ink-2); color: var(--text-3); }
 .code-bar span { margin-right: auto; font: 500 12px/1.5 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-bar button { min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 500 12px/1.4 var(--font-sans); }
 .code-bar button:hover, .code-bar button[aria-pressed="true"] { background: var(--ink-4); color: var(--text-1); }
@@ -1114,7 +1114,7 @@ svg { display: block; }
 
 /* Under the answer: sources, source check, real warnings and two quiet actions in one row. */
 .turn-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
-.turn-actions { display: flex; gap: 2px; margin-left: -6px; opacity: 0; transition: opacity var(--fast) var(--ease); order: -1; }
+.turn-actions { display: flex; gap: 4px; margin-left: 0; opacity: 0; transition: opacity var(--fast) var(--ease); order: -1; }
 .chat-message.assistant:is(:hover, :focus-within) .turn-actions { opacity: 1; }
 .turn-action { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
 .turn-action:hover { background: var(--ink-3); color: var(--text-1); }
@@ -1705,7 +1705,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .rail-chat[aria-current="true"] .rail-chat-open { color: var(--text-1); font-weight: 550; }
 .rail-chat-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rail-chat-when { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; transition: opacity var(--fast) var(--ease); }
+.rail-chat-when { flex: 0 0 auto; color: var(--text-4); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; transition: opacity var(--fast) var(--ease); }
 .rail-chat-start .rail-chat-open { color: var(--accent-strong); }
 .rail-chat-delete {
   display: grid;
