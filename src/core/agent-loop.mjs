@@ -681,7 +681,9 @@ export async function runAgent({
     const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
     const buildCall=async(pressure,compactLevel,narrow)=>{
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,requiredCapabilities}));
+     // Recompute from the journal before ranking; hints never grant authority.
+     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
+     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:allReceipts,budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,requiredCapabilities,evidenceToolHints:feedback?.toolHints}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
@@ -708,8 +710,6 @@ export async function runAgent({
      if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
-     // Recompute from the journal after compaction and checkpoint restore. Never replay a cached verdict.
-     const feedback=await projectFeedback?.(allReceipts,workspaceRevision);
      if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
      const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null;
      const capability=predictCapabilityBlockers({
