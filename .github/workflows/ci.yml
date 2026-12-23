@@ -45,7 +45,22 @@ jobs:
         run: node --experimental-vm-modules scripts/check-syntax.mjs
 
       - name: Validate Cloudflare repair Worker bundle
-        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            log=$(mktemp)
+            if npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle 2>&1 | tee "$log"; then
+              rm -f "$log"
+              exit 0
+            fi
+            if ! grep -Eiq '429 Too Many Requests|toomanyrequests: Data limit exceeded' "$log" || [ "$attempt" -eq 3 ]; then
+              rm -f "$log"
+              exit 1
+            fi
+            rm -f "$log"
+            sleep "$((attempt * 20))"
+          done
+          exit 1
 
       - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |
