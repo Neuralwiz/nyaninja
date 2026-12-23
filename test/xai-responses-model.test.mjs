@@ -576,3 +576,8 @@ test('opt-in economy fallback preserves input and reserves before the only provi
   assert.equal(settlements[0].actualMicroUsd, 1500);
   assert.ok(reservations.at(-1).amountMicroUsd <= remainingMicroUsd);
 });
+
+ test('empty completed xAI output is a paid failure, not a final answer', async () => {
+  const model = createXaiResponsesModel({apiKey:'xai-test-secret',fetchImpl:async()=>sse({type:'response.completed',response:{output:[],usage:{input_tokens:1000,output_tokens:200}}})});
+  await assert.rejects(model.complete({messages:[{role:'user',content:'Continue'}]}), error=>error.code==='XAI_RESPONSE_EMPTY' && error.retryable===false && error.usage.input_tokens===1000 && !!error.telemetry);
+ });
