@@ -69,10 +69,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
     attempts.slice(-2).every(r => r.name === failure.tool &&
       r.output?.status !== 'candidate_stored' &&
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
+  const hasSuppliedViews = Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect'] : [...(state.render ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
+    : !state.inspection ? ['chat_asset_inspect'] : [...(hasSuppliedViews ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
@@ -81,6 +82,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
     candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
     inspection:state.inspection ? 'observed' : 'not_run',
     renderInputs:state.render ? 'verified' : 'not_run',
+    visualInputs:hasSuppliedViews ? 'supplied' : 'not_supplied',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
     next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : !candidate ? 'construct_candidate' :
