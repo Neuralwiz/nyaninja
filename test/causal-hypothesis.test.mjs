@@ -187,3 +187,15 @@ test('resume recomputes hypotheses from the hydrated same-run journal', async ()
   assert.ok(receipt.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'));
   assert.equal(result.receipts.some(item => item.kind === 'tool' && item.name === 'workspace_read_file' && item.status === 'failed'), true);
 });
+
+ test('a passing check on an older revision cannot support the current repair', () => {
+  const receipts = [
+    { id: 't1', seq: 1, kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 1, status: 'failed' } },
+    { id: 'w1', seq: 2, kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/cause.mjs' }, output: { path: 'src/cause.mjs', workspaceRevision: 2 } },
+    { id: 't2', seq: 3, kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 0, status: 'passed', workspaceRevision: 2 } }
+  ];
+  const current = composeCausalHypothesisSet({ receipts, workspaceRevision: 2 });
+  assert.equal(current.hypotheses.find(item => item.id === 'last_change_fixes_failure')?.status, 'supported');
+  const stale = composeCausalHypothesisSet({ receipts, workspaceRevision: 3 });
+  assert.equal(stale.hypotheses.find(item => item.id === 'last_change_fixes_failure')?.status, 'invalidated');
+});
