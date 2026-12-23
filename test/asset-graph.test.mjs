@@ -99,3 +99,36 @@ test('graph read tool resolves current revision and preserves explicit historica
  const first=await tool.execute({graph:graph()});assert.equal(first.status,'candidate_stored');assert.equal(first.graphSha256,files.get(first.graphPath).sha256);
  const second=await tool.execute({graph:graph()});assert.equal(second.assetId,first.assetId);assert.equal(writes,1);
  });
+
+ test('revision comparison records clip and motion observations without claiming improvement', async()=>{
+ const {createChatAssetTools}=await import('../src/core/chat-asset-tools.mjs');
+ const {createHash}=await import('node:crypto');
+ const digest=value=>createHash('sha256').update(value).digest('hex');
+ const files=new Map(),assets=new Map(),blobs=new Map();
+ const projectId='a'.repeat(32);
+ const coordinator={
+  listProjectAssets:async()=>[...assets.values()],
+  getProjectAsset:async({assetId})=>assets.get(assetId),
+  putProjectAsset:async input=>{const row={...input,sha256:digest(input.bytes),objectKey:input.assetId,contentType:'model/gltf-binary'};assets.set(input.assetId,row);blobs.set(input.assetId,input.bytes);return row;},
+  getWorkspaceReferenceSnapshot:async()=>({files:[...files.values()]}),
+  writeWorkspaceFile:async({path,content})=>{const row={path,content,sha256:digest(content)};files.set(path,row);return row;},
+  readWorkspaceFile:async({path})=>files.get(path)
+ };
+ const bucket={get:async key=>({arrayBuffer:async()=>Uint8Array.from(blobs.get(key)).buffer})};
+ const tools=createChatAssetTools({projectId,projectCoordinator:coordinator,bucket,getMissionRunFence:()=> 'test-fence'});
+ const compile=tools.find(t=>t.name==='chat_asset_compile_graph');
+ const compare=tools.find(t=>t.name==='chat_asset_compare_revisions');
+ const first=await compile.execute({graph:graph()});
+ const revised=graph(); revised.clips=[{name:'reach',duration:1.2,tracks:[{joint:1,euler:[[0,0,0],[0,0,1.2]]}]}];
+ const second=await compile.execute({graph:revised,baselineId:first.assetId});
+ assert.equal(second.revisionObservation.baselineSha256,first.sha256);
+ assert.equal(second.revisionObservation.improvement,'not_verified');
+ assert.equal(second.revisionObservation.visualQuality,'not_run');
+ const comparison=await compare.execute({baselineId:first.assetId,candidateId:second.assetId});
+ assert.equal(comparison.improvement,'not_verified');
+ assert.equal(comparison.visualEvidence,'not_run');
+ assert.equal(comparison.motionComparison.causalConclusion,'not_established');
+ assert.equal(comparison.motionComparison.quality,'not_verified');
+ assert.equal(comparison.motionComparison.baselineSha256,first.sha256);
+ assert.equal(comparison.motionComparison.candidateSha256,second.sha256);
+ });

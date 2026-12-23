@@ -7,6 +7,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
 const MODEL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -179,7 +180,10 @@ export function createChatAssetTools({
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
           ...(baselineStructural ? { revisionObservation: { baselineSha256: baseline.sha256, candidateSha256: sha256,
             baselineStatus: baselineStructural.status, candidateStatus: report.status,
-            visualQuality: 'not_run', motionQuality: 'not_run' } } : {}),
+            removedClips: (baselineStructural.clips ?? []).filter(clip => !(report.clips ?? []).includes(clip)),
+            addedClips: (report.clips ?? []).filter(clip => !(baselineStructural.clips ?? []).includes(clip)),
+            visualQuality: 'not_run', motionQuality: 'not_run', improvement: 'not_verified',
+            next: 'compare_against_owner_requirements' } } : {}),
           generationProof, visualEvidence: 'not_run' };
   };
 
@@ -1131,15 +1135,43 @@ export function createChatAssetTools({
           const bytes = await read(asset);
           const sha256 = createHash('sha256').update(bytes).digest('hex');
           if (sha256 !== asset.sha256) fail('CHAT_ASSET_HASH_MISMATCH');
-          return { assetId: id, sha256, report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
+          let motion;
+          try { motion = inspectMotion(bytes); }
+          catch (error) { motion = { status: 'not_run', reason: String(error?.message ?? 'MOTION_INSPECTION_FAILED').slice(0, 160) }; }
+          return { assetId: id, sha256, motion: { status: motion.status, reason: motion.reason ?? null,
+            clips: (motion.clips ?? []).map(clip => ({ name: clip.name, status: clip.status, duration: clip.duration, samples: clip.samples,
+              targetCount: clip.metrics?.length ?? 0,
+              accelerationPeaks: (clip.metrics ?? []).filter(metric => Number.isFinite(metric.peakAccelerationTime) && Number.isFinite(metric.peakAcceleration))
+                .sort((a, b) => b.peakAcceleration - a.peakAcceleration).slice(0, 8)
+                .map(metric => ({ node: metric.node, name: metric.name, timeSeconds: metric.peakAccelerationTime, acceleration: metric.peakAcceleration })) })) },
+            report: inspectChatAssetGlb(bytes, { category: asset.kind === 'enemy' ? 'boss' : 'character', profile: 'generic' }) };
         };
         const baseline = await inspect(baselineId);
         const candidate = await inspect(candidateId);
+        const unique = (clips, name) => clips.filter(clip => clip.name === name);
+        const motionChanges = baseline.sha256 === candidate.sha256 ? [] : baseline.motion.clips.flatMap(baseClip => {
+          const matches = unique(candidate.motion.clips, baseClip.name);
+          if (typeof baseClip.name !== 'string' || unique(baseline.motion.clips, baseClip.name).length !== 1 || matches.length !== 1 ||
+              baseClip.status !== 'measured' || matches[0].status !== 'measured') return [];
+          const next = matches[0];
+          return [{ clip: baseClip.name, baselineDuration: baseClip.duration, candidateDuration: next.duration,
+            baselineTargets: baseClip.targetCount, candidateTargets: next.targetCount,
+            baselineSampleIntervalSeconds: baseClip.duration / (baseClip.samples - 1),
+            candidateSampleIntervalSeconds: next.duration / (next.samples - 1),
+            timingMatched: baseClip.duration === next.duration && baseClip.samples === next.samples,
+            targetCorrespondence: 'not_verified', baselinePeaks: baseClip.accelerationPeaks, candidatePeaks: next.accelerationPeaks }];
+        });
         return { baseline, candidate, identical: baseline.sha256 === candidate.sha256,
           delta: { triangles: candidate.report.triangles - baseline.report.triangles,
             joints: candidate.report.joints - baseline.report.joints,
             addedClips: candidate.report.clips.filter(clip => !baseline.report.clips.includes(clip)),
             removedClips: baseline.report.clips.filter(clip => !candidate.report.clips.includes(clip)) },
+          motionComparison: { status: motionChanges.length ? 'observed' : 'not_run', clips: motionChanges,
+            matching: 'unique_clip_name_only',
+            reason: baseline.sha256 === candidate.sha256 ? 'identical_revision' : motionChanges.length ? null : 'no_unambiguous_measured_clip_pair',
+            causalConclusion: 'not_established', samplingLimit: 'short_events_may_be_missed',
+            baselineSha256: baseline.sha256, candidateSha256: candidate.sha256,
+            measurement: 'sampled_world_position_acceleration', quality: 'not_verified' },
           visualEvidence: 'not_run', improvement: 'not_verified' };
       }
     },
