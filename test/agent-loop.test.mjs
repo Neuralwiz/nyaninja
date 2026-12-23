@@ -1782,7 +1782,7 @@ test('host evidence completion saves a model call and preserves answer policy an
  }
 });
 
- test('budget exhaustion event exposes bounded reservation diagnostics without granting spend',async()=>{
+test('budget exhaustion event exposes bounded reservation diagnostics without granting spend',async()=>{
  const events=[];
  const error=Object.assign(new Error('COST_CEILING_EXCEEDED'),{code:'COST_CEILING_EXCEEDED',reservationReason:'MISSION_COST_CEILING_EXCEEDED',requestedMicroUsd:200000,budget:{remainingMicroUsd:100000,secret:'never expose'}});
  const result=await runAgent({runId:'budget-diagnostics',goal:'Continue construction',registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,model:{complete:async()=>{throw error;}},policy:runPolicy({maxModelRetries:0}),onEvent:e=>events.push(e)});
@@ -1829,5 +1829,11 @@ test('budget recovery permits a bounded transient provider retry after fitting',
   assert.equal(seen[1].includes('project_build'), true);
   assert.equal(seen[1].includes('browser_act'), true);
   assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
+});
+
+test('explicitly enabled timeout recovery retains the goal and attempts a bounded next action',async()=>{
+ let calls=0; const events=[];
+ const result=await runAgent({runId:'timeout-recovery-increment',goal:'Construct an original model',registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,model:{complete:async({messages})=>{calls++;if(calls===1)throw new Error('MODEL_TIMEOUT');assert.ok(messages.some(m=>String(m.content).includes('CONTINUATION RECOVERY')));return {kind:'final',text:'Next increment prepared.'};}},policy:runPolicy({maxModelTimeoutRetries:1,maxModelRetries:1,retryBaseDelayMs:0}),onEvent:e=>events.push(e)});
+ assert.equal(calls,2);assert.equal(result.status,'completed');assert.ok(events.some(e=>e.type==='agent.model_retry'&&e.reason==='MODEL_TIMEOUT'));
 });
 
