@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   classifyInvestigationTarget,
   composeSourceKnowledgeState,
+  composeObservationWorkingSet,
   resolveSourceInspectionRequest,
   sourceInvestigationFinishGuard,
   unsubstantiatedSourceClaim
@@ -184,4 +185,15 @@ test('Mission Replay binds goalDigest when the mission goal is supplied', async 
   assert.match(bound.outcome.goalDigest, /^[a-f0-9]{64}$/);
   assert.equal(bound.outcome.executionStatus, 'completed');
   assert.equal(bound.outcome.outcomeVerification, 'not_run');
+});
+
+
+test('observation retention distinguishes request-only page offsets and keeps latest duplicate', () => {
+  const read = (id, offset) => ({ id, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/a.mjs', offset }, output: { path: 'src/a.mjs', content: 'page '+offset, sha256: 'a'.repeat(64), workspaceRevision: 3 } });
+  const state = composeObservationWorkingSet({ receipts: [read('first', 0), read('second', 100), read('latest', 0)], workspaceRevision: 3 });
+  assert.equal(state.radar.repeatedIdenticalReads, 1);
+  assert.deepEqual(state.retained.map(row => [row.receiptId, row.offset]), [['second', 100], ['latest', 0]]);
+  const stale = composeObservationWorkingSet({ receipts: [read('first', 0)], workspaceRevision: 4 });
+  assert.equal(stale.retained.length, 0);
+  assert.equal(stale.invalidated[0].staleReason, 'workspace_revision_changed');
 });

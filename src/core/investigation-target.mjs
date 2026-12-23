@@ -312,6 +312,7 @@ function workspaceObservation(entry) {
   const path = observationPath(entry);
   if (!path || typeof output.content !== 'string') return null;
   const sha256 = SHA256.test(output.sha256 ?? '') ? output.sha256 : null;
+  const offset = Number.isSafeInteger(output.offset) ? output.offset : (Number.isSafeInteger(entry.input?.offset) ? entry.input.offset : 0);
   return {
     kind: 'workspace_file',
     tool: entry.name,
@@ -319,10 +320,10 @@ function workspaceObservation(entry) {
     receiptId: clip(entry.id, 40),
     sha256,
     version: Number.isSafeInteger(output.version) ? output.version : null,
-    offset: Number.isSafeInteger(output.offset) ? output.offset : (Number.isSafeInteger(entry.input?.offset) ? entry.input.offset : 0),
+    offset,
     workspaceRevision: Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null,
     excerpt: observationExcerpt(output),
-    identity: 'ws:' + path + ':' + (sha256 ?? 'unknown') + ':' + (Number.isSafeInteger(output.offset) ? output.offset : 0)
+    identity: JSON.stringify(['ws', path, sha256 ?? 'unknown', offset])
   };
 }
 
@@ -523,7 +524,6 @@ export function composeObservationWorkingSet({
   sourceCommitSha = null
 } = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  const retained = [];
   const invalidated = [];
   const seen = new Map();
   let repeatedIdenticalReads = 0;
@@ -582,11 +582,11 @@ export function composeObservationWorkingSet({
     const prior = seen.get(observation.identity);
     if (prior) {
       repeatedIdenticalReads += 1;
-      retained.splice(retained.findIndex(item => item.identity === observation.identity), 1);
+      seen.delete(observation.identity);
     }
     seen.set(observation.identity, observation);
-    retained.push(observation);
   }
+  const retained = [...seen.values()];
 
   const source = composeSourceKnowledgeState(rows);
   const knowledgeGaps = [];
