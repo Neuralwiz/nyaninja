@@ -42,6 +42,7 @@ function independentPassed(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
   let latest = null;
   for (const row of rows) {
+    if (row?.historical === true) continue;
     if (row?.kind === 'verification') {
       const status = row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
         : row.status === 'failed' || row.output?.status === 'failed' ? 'failed' : null;

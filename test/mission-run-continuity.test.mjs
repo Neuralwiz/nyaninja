@@ -3,14 +3,18 @@ import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import assert from 'node:assert/strict';
 import { projectPriorMissionReceipts, loadPriorMissionReceipts } from '../src/core/mission-run-continuity.mjs';
 
-test('historical projection excludes current run and non-tool receipts', () => {
+test('historical projection excludes current run and non-evidence receipts', () => {
   const result = projectPriorMissionReceipts([
-    { runId: 'old', receipts: [{ id: 'r1', kind: 'tool' }, { id: 'r2', kind: 'strategy' }] },
+    { runId: 'old', receipts: [
+      { id: 'r1', kind: 'tool' },
+      { id: 'r2', kind: 'strategy' },
+      { id: 'r3', kind: 'mission', name: 'mission.task_completed', output: { verification: 'passed', resultDigest: 'a'.repeat(64) } },
+      { id: 'r4', kind: 'verification', status: 'passed' }
+    ] },
     { runId: 'current', receipts: [{ id: 'r1', kind: 'tool' }] }
   ], { currentRunId: 'current' });
-  assert.equal(result.length, 1);
-  assert.equal(result[0].id, 'old:r1');
-  assert.equal(result[0].historical, true);
+  assert.deepEqual(result.map(row => row.id), ['old:r1', 'old:r3', 'old:r4']);
+  assert.equal(result.every(row => row.historical === true), true);
 });
 
 test('corrupt journals never become historical evidence', async () => {

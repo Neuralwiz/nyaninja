@@ -205,10 +205,14 @@ export function composeMissionIntelligence({
   priorVerifiedLessons = [],
   priorReceipts = []
 } = {}) {
-  const historical = (Array.isArray(priorReceipts) ? priorReceipts : []).filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
+  const prior = Array.isArray(priorReceipts) ? priorReceipts : [];
+  const historical = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
+  const historicalVerification = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' &&
+    (row.kind === 'verification' || (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)))).slice(-20);
   const evidence = [...historical, ...receipts];
+  // Historical verification is continuity evidence only. It cannot mark the current revision passed.
   const verification = verifierStatus(receipts);
-  const experiment = twinStatus(receipts);
+  const experiment = twinStatus([...historical, ...receipts]);
   const lastTool = lastToolReceipt(receipts);
   // Unknown writes survive a new run ID. Historical knowledge never authorizes a
   // repeated mutation; an unresolved prior effect still forces reconciliation.
@@ -228,7 +232,7 @@ export function composeMissionIntelligence({
   });
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
-      'github_inspect_public_source', 'github_inspect_source'].includes(lastTool.name) &&
+      'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(lastTool.name) &&
     observations.retained.some(item => item.receiptId && item.receiptId === lastTool.id));
   const priorLessons = (Array.isArray(priorVerifiedLessons) ? priorVerifiedLessons : [])
     .filter(lesson => lesson && (lesson.schema === 'nyaninja/verified-experience-memory/v1' ||
@@ -253,6 +257,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_contradicted')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('terminal_command_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('browser_handoff_declined')) nextAction = 'report_known_blocker';
   else if (observations.knowledgeGaps.includes('browser_auth_loop')) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('browser_tab_lost')) nextAction = 'observe';
@@ -264,6 +269,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('ops_mutation_unverified')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
+  else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
   else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||
       hypotheses.hypotheses.some(item => item.status === 'refuted' && item.id.startsWith('cause_at:'))) {
@@ -292,7 +298,8 @@ export function composeMissionIntelligence({
       invalidatedObservationCount: observations.radar.invalidatedCount,
       repeatedIdenticalReads: observations.radar.repeatedIdenticalReads,
       knowledgeGaps: observations.knowledgeGaps,
-      priorVerifiedLessonCount: priorLessons.length
+      priorVerifiedLessonCount: priorLessons.length,
+      priorVerificationCount: historicalVerification.length
     },
     observations,
     hypotheses,
@@ -317,7 +324,16 @@ export function composeMissionIntelligence({
       status: verification.status === 'passed' ? 'eligible_after_verification'
         : priorLessons.length ? 'prior_verified_lesson_available' : 'not_eligible',
       priorVerifiedLessonCount: priorLessons.length,
-      priorVerifiedLessons: priorLessons
+      priorVerifiedLessons: priorLessons,
+      priorVerificationCount: historicalVerification.length,
+      priorVerification: historicalVerification.map(row => ({
+        receiptId: text(row.id, 80),
+        status: row.kind === 'verification'
+          ? (row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
+            : row.status === 'failed' || row.output?.status === 'failed' ? 'failed' : 'not_run')
+          : (['passed', 'failed', 'not_run'].includes(row.output?.verification) ? row.output.verification : 'not_run'),
+        historical: true
+      }))
     },
     continue: continuation && typeof continuation.status === 'string'
       ? { status: text(continuation.status, 40), reason: text(continuation.reason, 80) }
@@ -355,6 +371,8 @@ export function formatMissionIntelligence(snapshot) {
               ? 'Unauthenticated GitHub reads are rate-limited. Use the authorized project installation identity for the same public read. Do not bypass the rate limit.'
           : snapshot.execute.nextAction === 'reuse_observations'
               ? 'The last source read repeated an observation that is still valid. Reuse the retained receipt and continue the next unmet information need. Do not re-read the same unchanged file.'
+              : snapshot.experiment.status === 'selected_not_executed'
+                ? 'An experiment was selected and has not been executed. Measure that selected experiment before treating the selection as evidence.'
               : 'Re-observe the current project state before claiming completion.',
     'Open plan: ' + open + '.',
     'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
@@ -367,6 +385,9 @@ export function formatMissionIntelligence(snapshot) {
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',
     snapshot.learn.priorVerifiedLessonCount
       ? 'Prior verified lessons: ' + snapshot.learn.priorVerifiedLessons.map(lesson => lesson.conclusion || lesson.resultDigest || 'verified lesson').join(' | ') + '. Treat them as historical evidence and re-check the current revision.'
+      : null,
+    snapshot.learn.priorVerificationCount
+      ? 'Prior independent verification: ' + snapshot.learn.priorVerification.map(item => item.status).join(', ') + '. Historical verification cannot prove the current revision.'
       : null,
     ...(Number.isFinite(snapshot.observe.remainingUsd)
       ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']

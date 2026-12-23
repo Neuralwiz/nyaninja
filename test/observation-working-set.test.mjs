@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyEngineeringCheck,
   composeObservationWorkingSet,
   formatObservationWorkingSet
 } from '../src/core/investigation-target.mjs';
@@ -50,6 +51,39 @@ test('computer knowledge gaps stay visible when source gaps already fill the wor
   ];
   const state = composeObservationWorkingSet({ receipts });
   assert.ok(state.knowledgeGaps.includes('browser_auth_blocked'));
+});
+
+test('a successful non-check terminal command is retained as an observation and is not verification', () => {
+  const terminal = {
+    id: 't1', seq: 1, kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 -c "import sys; print(sys.version.split()[0])"' },
+    output: { exitCode: 0, stdout: '3.12.4', stderr: '', workspaceRevision: 2 }
+  };
+  const working = composeObservationWorkingSet({ receipts: [terminal], workspaceRevision: 2 });
+  assert.equal(working.retained.length, 1);
+  assert.equal(working.retained[0].kind, 'terminal_command');
+  assert.match(working.retained[0].excerpt, /3\.12\.4/);
+  const snapshot = composeMissionIntelligence({ receipts: [terminal], workspaceRevision: 2 });
+  assert.equal(snapshot.verify.status, 'not_run');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+
+  const stale = composeObservationWorkingSet({ receipts: [terminal], workspaceRevision: 3 });
+  assert.equal(stale.retained.length, 0);
+  assert.equal(stale.invalidated[0].staleReason, 'workspace_revision_changed');
+});
+
+test('a failed non-check terminal command becomes a diagnosis gap', () => {
+  const failed = {
+    id: 't2', seq: 1, kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 missing.py' },
+    output: { exitCode: 1, stderr: 'FileNotFoundError: missing.py', workspaceRevision: 2 }
+  };
+  const working = composeObservationWorkingSet({ receipts: [failed], workspaceRevision: 2 });
+  assert.ok(working.knowledgeGaps.includes('terminal_command_failed'));
+  assert.equal(classifyEngineeringCheck(failed), null);
+  const snapshot = composeMissionIntelligence({ receipts: [failed], workspaceRevision: 2 });
+  assert.equal(snapshot.execute.nextAction, 'diagnose');
+  assert.equal(snapshot.verify.status, 'not_run');
 });
 
 test('a terminal workspace sync invalidates the previous file observation and requires a check', () => {
