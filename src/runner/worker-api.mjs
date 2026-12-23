@@ -5474,6 +5474,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
+    evidenceCompletion: !agentGrant && !engineering && !productTurn && !continuationResumeNote &&
+      isStandaloneImageRequest(policyMessage) && isStandaloneImageRequest(ownerGoal) && projectOwned && projectCoordinator &&
+      env.GAME_ASSETS ? async rows => {
+        // Only a single successful new image generation is eligible. Mixed work stays in the agent loop.
+        const tools = rows.filter(row => row.kind === 'tool');
+        if (tools.length !== 1) return null;
+        const row = tools[0];
+        if (row.name !== 'game_asset_generate' || row.status !== 'ok' || row.input?.expectedSha256 !== null) return null;
+        const assetId = row.input?.assetId;
+        const output = row.output;
+        if (typeof assetId !== 'string' || !/^[a-f0-9]{64}$/.test(output?.sha256 ?? '') ||
+            !Number.isSafeInteger(output?.size) || output.size <= 0) return null;
+        const asset = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        if (!asset || asset.sha256 !== output.sha256 || asset.path !== output.path ||
+            asset.size !== output.size || !/^image\/(png|jpeg|webp|avif)$/.test(asset.contentType ?? '') ||
+            typeof asset.objectKey !== 'string') return null;
+        const object = await env.GAME_ASSETS.head(asset.objectKey);
+        if (!object || object.size !== asset.size) return null;
+        // Storage confirmation is not a visual quality assessment.
+        return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
+      } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
       const constructionGuard = constructionFinishGuard(rows, { goal: policyMessage, available: Boolean(registry.get('chat_asset_compile_graph')) });
       if (constructionGuard) return constructionGuard;
