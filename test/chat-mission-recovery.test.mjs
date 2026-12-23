@@ -190,3 +190,13 @@ test('a latest user turn without sequence metadata never inherits an older turn 
  ];
  assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'resume',runId:'current-run'});
 });
+
+test('explicit continuation preserves a blocked run with a persisted response',()=>{
+ const rows=[event('mission.accepted',null,{goal:'Build a model'}),event('mission.agent_run_started','run-stable'),event('mission.agent_run_completed','run-stable',{status:'blocked'}),event('mission.assistant_response','run-stable',{message:'Budget paused'})];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'New task'),{status:'fresh',runId:null});
+});
+test('repeated explicit continuation retains its continuation marker',()=>{
+ const rows=[event('mission.accepted',null,{goal:'Build a model'}),event('mission.message_received',null,{message:'fortsätt'}),event('mission.agent_run_started','run-stable')];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
+});
