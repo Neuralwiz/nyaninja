@@ -55,7 +55,8 @@ test('chat failures are localized and never expose provider internals by default
   assert.match(chatFailureMessage('XAI_RATE_LIMITED', 'Can you continue?'), /Grok is temporarily busy/);
   assert.match(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /Inget obekräftat arbete/);
   assert.doesNotMatch(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /UNKNOWN_INTERNAL_ERROR/);
-  assert.match(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /Skriv fortsätt/);
+  assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /Skriv fortsätt/);
+  assert.match(chatFailureMessage('MODEL_TIMEOUT', 'Kan du fortsätta?'), /sparade framsteg/);
   assert.match(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /återstående budgeten/);
   assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /0\.\d{4}|USD/);
   assert.match(chatFailureMessage('OWNER_CONTINUATION_NOT_WAITING', 'Kan du publicera utkastet?'), /väntande godkännande eller val/);
