@@ -204,3 +204,8 @@ test('reference image delivery does not trigger game finish or closing retest', 
  assert.equal(createProjectFinishGuard({goal,buildsRemaining:()=>3})([asset,write('index.html')]).reason,'PROJECT_NEVER_BUILT');
  assert.equal(needsClosingRetest([asset],GOAL),true);
 });
+
+test('non-applicable project outcome preserves asset answer despite unrelated ledger', () => {
+ const answer = 'Bilden är skapad och sparad.';
+ assert.equal(appendLedgerToAnswer(answer,[build(ledgerFor('ok'))],{status:'not_applicable',gameRequired:false}),answer);
+});
