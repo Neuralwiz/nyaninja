@@ -820,7 +820,13 @@ export async function runAgent({
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
+   const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
+    reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,
+    requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,
+    remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null
+   }:null;
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
+    ...(budgetDetails?{budgetDetails}:{}),
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
