@@ -43,6 +43,10 @@ def main():
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.use_file_extension = True
+    scene.render.use_compositing = False
+    scene.render.use_sequencer = False
+    scene.render.use_multiview = False
+    scene.render.use_border = False
     frames = []
     for frame in sorted(args.frames):
         scene.frame_set(frame)
@@ -51,13 +55,17 @@ def main():
         bpy.ops.render.render(write_still=True)
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError("Missing rendered frame")
-        frames.append({"frame": frame, "file": path.name, "sha256": digest(path), "bytes": path.stat().st_size})
+        camera = scene.camera.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        frames.append({"frame": frame, "file": path.name, "sha256": digest(path), "bytes": path.stat().st_size,
+                       "camera": camera.name, "cameraMatrix": [list(row) for row in camera.matrix_world],
+                       "lensMm": camera.data.lens})
     if digest(source) != source_hash:
         raise RuntimeError("Scene changed during render")
     manifest = {"schema": "nyaninja/cinematic-preview/v1", "sceneSha256": source_hash,
                 "blenderVersion": bpy.app.version_string, "width": args.width, "height": args.height,
                 "fps": scene.render.fps / scene.render.fps_base, "frames": frames,
-                "visualQuality": "not_run", "motionContinuity": "not_run"}
+                "visualQuality": "not_run", "motionContinuity": "not_run", "compositing": "disabled_for_preview",
+                "renderEngine": "CYCLES", "samples": 8}
     (output / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
     print(json.dumps(manifest, sort_keys=True))
 
