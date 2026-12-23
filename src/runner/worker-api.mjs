@@ -2023,7 +2023,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'engine_runtime_probe',
-      description: 'Probe installed creative engine executables in the existing Linux execution computer. Reports actual command output and exit status, not rendering or simulation conformance. Use before selecting a construction engine; absent engines are not available through this computer.',
+      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute','workspace.read'], effects: ['process'],
       inputSchema: { type: 'object', properties: {
@@ -2034,7 +2034,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         await assertCurrentMissionRunFence();
-        const command = "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
+        const command = executable === 'mujoco'
+          ? "timeout 15s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'"
+          : "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
         const result = await executionAgent.executeTerminal({ command, timeoutSeconds: 25, session: false }, snapshot, [], currentMissionRunFence());
         return { executable, exitCode: result.exitCode, stdout: String(result.stdout ?? '').slice(0,4000), stderr: String(result.stderr ?? '').slice(0,2000),
           runtimeProbe: result.exitCode === 0 ? 'passed' : 'not_confirmed',
@@ -5459,7 +5461,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       const current = observation ?? base?.observationChain ?? null;
       const construction = constructionFeedback(rows, policyMessage, [
-        'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph',
+        'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
       ].filter(name => registry.get(name)));
@@ -6124,7 +6126,7 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             else if (event.type === 'agent.finish_guard') send('status', { phase: 'finish_guard', tone: 'working',
               label: event.reason === 'GAME_CHANGED_AFTER_BUILD' ? 'Sista ändringen är inte byggd än · bygger och speltestar den'
                 : event.reason === 'GAME_NEVER_BUILT' ? 'Spelet är inte byggt än · bygger och speltestar'
-                : 'Speltestet hittade fel · lagar dem innan svaret' });
+                : typeof event.reason === 'string' && event.reason.startsWith('GAME_') ? 'Spelkontrollen kräver fortsatt arbete' : 'Slutkontrollen kräver fortsatt arbete' });
             else if (event.type === 'build.closing_build_started') send('status', { phase: 'closing_build', tone: 'working', label: 'Sista bygget · provar den slutliga versionen' });
             else if (event.type === 'build.closing_retest_started') send('status', { phase: 'closing_retest', tone: 'working', label: 'Slutkontroll · bygger och speltestar den sista versionen' });
             else if (event.type === 'build.closing_retest_completed') send('status', { phase: 'closing_retest', tone: event.verdict === 'proven' ? 'success' : 'warning',

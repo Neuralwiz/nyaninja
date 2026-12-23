@@ -22,7 +22,7 @@ function fail(code) {
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph'].includes(receipt.name)) &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;
@@ -39,6 +39,7 @@ export function chatAssetCapabilityNote(assets, message = '') {
     'Separate structural validity, rendered appearance, runtime behavior and scientific validity. For research models derive assumptions, units, boundary conditions, measurable outputs and validation experiments from the question. A rendered animation or arena fixture is not a validated physical simulation.',
     'When graph compilation reports an indexed diagnostic or a calculated cell suggestion, repair only the offending field or resolution; retain the owner-derived design, joint hierarchy and unaffected geometry. A validation rejection is not missing engine capability. Do not wait for a validator to become available. If resolution must decrease, disclose provisional fidelity and retain editable source for later refinement.',
     'For latency and cost, construct the smallest meaningful original candidate first using a coarse graph and only the required animation tracks. Refine the same source revision rather than regenerate the entire design. Do not equate coarse geometry with final quality. Avoid expensive research or multiple variants until a working delivery path exists.',
+    'For physical simulation, absence of a dedicated catalog tool does not establish absence of a runtime capability. When terminal_exec is offered, probe the actual project execution environment for relevant installed engines. The container build may provide MuJoCo through /opt/mujoco/bin/python rather than system Python; verify the import and inspect /usr/local/bin/mujoco-experiment.py before using its bounded experiment interface. Treat these paths as discovery hints, not availability evidence. Record actual experiment outputs and distinguish same-solver replay from independent physical validation. If simulation remains unavailable, continue authorized reversible construction and disclose the unverified physics rather than asking permission to start the already requested model.',
     'When native engine availability or conformance is unknown, probe the actual runtime and test a minimal relevant operation before committing to an expensive build. Preserve the native editable source and use GLB as an inspection interchange, not as proof that all native capabilities survived export.',
     'Reference-to-3D: when the owner attaches an image and requests a similar but distinct model, treat the actual image as visual evidence, not a text-only factory preset. Extract observed silhouette, proportions, shape language, materials, palette, surface detail, articulation and quality target; distinguish visible facts from inferred hidden geometry. Derive an original construction brief preserving the requested style and changing distinctive design elements. Discover available construction capabilities, build an editable candidate, import the actual GLB, inspect geometry and render multiple views when possible. Compare the rendered candidate against the reference-derived brief and iterate on material discrepancies within budget. Do not equate structural validity with artistic fidelity, substitute a generic recipe without disclosure, or claim image analysis or visual comparison without actual evidence. Present the verified candidate inline with its limitations and available animations.',
     'For stored reference workflows, use chat_asset_reference_brief to pin the reference revision and design goals, chat_asset_render_evidence to supply actual candidate raster views to the model, and chat_asset_reference_comparison to bind comparison notes to exact revisions. Reuse verified evidence within the same revision instead of repeating reads. Inspect suppliedViewIds and omittedViewIds before making visual claims. Missing views, unknown rendering provenance and agent-reported comparisons are not independent verification. Do not call these tools merely to accumulate receipts; use them when their results change the next construction decision.',
@@ -50,7 +51,7 @@ export function chatAssetCapabilityNote(assets, message = '') {
     'For high-fidelity requests, derive an art direction and production plan from the requested object and target engine. Discover available sculpting, mesh synthesis, retopology, UV, PBR baking, rigging and rendering capabilities instead of assuming they are installed. Compare actual multi-view renders and motion against the brief; structural success, triangle count and lighting alone do not prove AAA quality. Keep high-resolution source and optimized runtime derivatives distinct. If a necessary capability is missing, report the gap rather than downgrade silently.',
     'Before expensive refinement, use chat_asset_revision_brief to persist owner-derived requirements, observed shortcomings and concrete next changes against the exact candidate hash. On continuation recover the brief with chat_asset_resume_revision using the saved receipt hash; if that hash is missing, use chat_asset_find_revision_briefs for the exact focused asset and select a relevant matching plan before resuming; if the baseline changed, inspect the current revision and replan rather than replaying stale changes. For consequential method choices, use chat_asset_strategy_review with actual offered capabilities and evidence-linked requirement coverage; probe unknown mandatory capabilities before expensive construction. Choose the simplest available construction method that can meet the requirements, escalate only when evidence shows a capability gap, and compare the new revision against the same requirements. Never treat a saved plan as completed work.',
     'Do not use the legacy factory for creative construction; structural Doctor success does not establish visual fidelity or originality. Inspect imported GLBs by exact inventory ID with chat_asset_inspect and compare candidates with chat_asset_compare_revisions. Generic inspection does not require a character rig or named animation; derive task-specific acceptance criteria from the owner goal.',
-    'For a request to continue improving a focused model without specific edits, recover its exact editable graph with chat_asset_read_graph when available, inspect its current revision and available evidence first. Derive improvement objectives from the owner goal and observed weaknesses rather than inventing a fixed checklist. Preserve identity and working features, compare the candidate against the baseline, and change strategy when the output is unchanged or worse. Do not claim visual improvement from a changed hash alone.',
+    'For a request to continue improving a focused model without specific edits, recover its exact editable graph with chat_asset_read_graph when available, use chat_asset_revise_graph for bounded replacements against the exact asset and graph hashes, inspect its current revision and available evidence first. Derive improvement objectives from the owner goal and observed weaknesses rather than inventing a fixed checklist. Preserve identity and working features, compare the candidate against the baseline, and change strategy when the output is unchanged or worse. Do not claim visual improvement from a changed hash alone.',
     'For externally constructed detailed models, use chat_asset_import_chunks with ordered workspace files and exact hashes generated by the execution tool; never ask the model to emit base64. Discover actual Blender or mesh-generation capability before promising high fidelity. For programmable models, use chat_asset_construction_evidence to observe exact source and asset revisions. Preserve the construction source in the durable workspace and record the observed pair in project memory when that capability is available. Recheck both hashes before reuse; a recorded pair is not generation proof. Never replace a verified source association with an inferred one.',
     'A stored or bound model is not gameplay proof. Binding keeps gameplay: not_run until a later build and Browser Run observe it.',
     focus
@@ -199,6 +200,36 @@ export function createChatAssetTools({
         const json = parts.join('');
         if (json.length > 512000 || createHash('sha256').update(json).digest('hex') !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
         return { status: 'passed', assetId, sha256: asset.sha256, graphSha256, graph: JSON.parse(json) };
+      }
+    },
+    {
+      name:'chat_asset_revise_graph',
+      description:'Apply bounded replacements to an exact editable baseline graph and compile a new candidate using the existing pipeline. Preserve untouched geometry and indices. Use read_graph first; never guess baseline hashes. No automatic visual improvement claim.',
+      risk:'write',version:'1.0.0',capabilities:['workspace.read','workspace.write'],effects:['workspace.write'],
+      inputSchema:{type:'object',properties:{
+        baselineId:{type:'string',maxLength:64},baselineSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},graphSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
+        changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{path:{type:'array',minItems:1,maxItems:8,items:{type:'string',maxLength:80}},value:{}},required:['path','value'],additionalProperties:false}}
+      },required:['baselineId','baselineSha256','graphSha256','changes'],additionalProperties:false},
+      execute:async({baselineId,baselineSha256,graphSha256,changes})=>{
+        const tools=createChatAssetTools({projectCoordinator,projectId,ownerGoal,bucket,emit,getMissionRunFence});
+        const source=await tools.find(t=>t.name==='chat_asset_read_graph').execute({assetId:baselineId});
+        if(source.status!=='passed'||source.sha256!==baselineSha256||source.graphSha256!==graphSha256)fail('GRAPH_REVISION_BASELINE_MISMATCH');
+        if(!Array.isArray(changes)||!changes.length||changes.length>32||JSON.stringify(changes).length>64000)fail('GRAPH_REVISION_CHANGE_LIMIT');
+        const graph=JSON.parse(JSON.stringify(source.graph));
+        for(const change of changes){
+          const p=change.path;
+          if(!Array.isArray(p)||!p.length||p.length>8||!['name','cell','materials','joints','primitives','clips'].includes(p[0])||p.some(k=>typeof k!=='string'||['__proto__','prototype','constructor','length'].includes(k)))fail('GRAPH_REVISION_PATH_INVALID');
+          let target=graph;
+          for(const k of p.slice(0,-1)){
+            if(!target||typeof target!=='object'||!Object.hasOwn(target,k))fail('GRAPH_REVISION_PATH_MISSING');
+            target=target[k];
+          }
+          const key=p.at(-1);
+          if(!target||typeof target!=='object'||!Object.hasOwn(target,key)||!Object.hasOwn(change,'value'))fail('GRAPH_REVISION_PATH_MISSING');
+          target[key]=JSON.parse(JSON.stringify(change.value));
+        }
+        if(JSON.stringify(graph)===JSON.stringify(source.graph))return {status:'not_run',reason:'GRAPH_REVISION_UNCHANGED',continueMission:true};
+        return tools.find(t=>t.name==='chat_asset_compile_graph').execute({graph,baselineId});
       }
     },
     {
