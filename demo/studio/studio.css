@@ -191,7 +191,7 @@ svg { display: block; }
   text-overflow: ellipsis;
   transition: color var(--fast) var(--ease);
 }
-.studio-crumb-sep, .studio-crumb-chat { display: none; }
+.studio-crumb-sep, .studio-crumb-chat,
 .studio .studio-header .studio-brand.crumb-same :is(.studio-brand-context, .studio-crumb-sep) { display: none; }
 .studio-brand:has(.studio-crumb-chat:not(:empty)) .studio-crumb-sep {
   display: block;
@@ -716,7 +716,7 @@ svg { display: block; }
   width: auto;
   max-width: min(78%, 640px);
   padding: 9px 14px;
-  border-radius: 14px 14px 6px 14px;
+  border-radius: 20px 20px 8px 20px;
   background: var(--ink-2);
   box-shadow: none;
   font-size: var(--fs-md);
@@ -729,7 +729,7 @@ svg { display: block; }
 .chat-message.assistant:has(.message-body.is-draft)::before {
   content: ""; position: absolute; top: 3px; bottom: 5px; left: -10px; width: 2px;
   border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-line) 72%, transparent);
-  opacity: .85;
+  opacity: .35;
 }
 .chat-message.assistant .message-body.is-draft { text-wrap: wrap; }
 .message-edit {
@@ -784,7 +784,7 @@ svg { display: block; }
 .message-body.markdown th { background: rgba(255,255,255,.035); color: var(--text-2); font-weight: 600; }
 .message-body.markdown tr:last-child td { border-bottom: 0; }
 .code-block { margin: 1em 0 1.15em; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--ink-1); }
-.code-bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 14px; background: var(--ink-2); color: var(--text-3); }
+.code-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; background: var(--ink-2); color: var(--text-3); }
 .code-bar span { margin-right: auto; font: 500 12px/1.5 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-bar button { min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 500 12px/1.4 var(--font-sans); }
 .code-bar button:hover, .code-bar button[aria-pressed="true"] { background: var(--ink-4); color: var(--text-1); }
@@ -946,7 +946,7 @@ svg { display: block; }
 .turn-work[data-signal="stale"] .turn-meta { color: var(--warn); }
 
 /* Working: three status dots that breathe in turn, and the label in full colour. */
-.turn-work[data-state="working"] > summary { color: var(--text-1); }
+.turn-work[data-state="working"] > summary,
 .turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
   display: block;
@@ -1114,7 +1114,7 @@ svg { display: block; }
 
 /* Under the answer: sources, source check, real warnings and two quiet actions in one row. */
 .turn-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
-.turn-actions { display: flex; gap: 2px; margin-left: -6px; opacity: 0; transition: opacity var(--fast) var(--ease); order: -1; }
+.turn-actions { display: flex; gap: 4px; margin-left: 0; opacity: 0; transition: opacity var(--fast) var(--ease); order: -1; }
 .chat-message.assistant:is(:hover, :focus-within) .turn-actions { opacity: 1; }
 .turn-action { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
 .turn-action:hover { background: var(--ink-3); color: var(--text-1); }
@@ -1338,9 +1338,9 @@ svg { display: block; }
   display: grid;
   gap: 0;
   margin: 2px 0 10px;
-  padding: 8px 10px 4px;
+  padding: 10px 12px 6px;
   border: 1px solid var(--line-1);
-  border-radius: 10px;
+  border-radius: 16px;
   background: transparent;
 }
 .mission-plan-card[hidden] { display: none !important; }
@@ -1360,8 +1360,8 @@ svg { display: block; }
 .mission-plan-card .turn-plan li { grid-template-columns: 15px minmax(0, 1fr); column-gap: 10px; padding: 5px 2px; font-size: 13px; line-height: 1.45; border-top: 1px solid rgba(255,255,255,.035); }
 .mission-plan-card .turn-plan li:first-child { border-top: 0; }
 .mission-plan-card .turn-plan li .turn-plan-title { min-width: 0; overflow-wrap: anywhere; }
-.mission-plan-card .turn-plan li[data-status="done"] .turn-plan-title { text-decoration: line-through; }
-.mission-plan-card .turn-plan li::before { width: 13px; height: 13px; margin-top: 3px; border-radius: 4px; box-shadow: inset 0 0 0 1.3px var(--line-3); }
+.mission-plan-card .turn-plan li[data-status="done"] .turn-plan-title { color: var(--text-4); text-decoration: line-through; text-decoration-color: var(--text-4); }
+.mission-plan-card .turn-plan li::before { width: 13px; height: 13px; margin-top: 3px; border-radius: 50%; box-shadow: inset 0 0 0 1.3px var(--line-3); }
 .mission-plan-card .turn-plan li[data-status="in_progress"] { color: var(--text-1); }
 .mission-plan-card .turn-plan li[data-status="in_progress"] .turn-plan-title { color: var(--text-1); text-decoration: none; }
 .mission-plan-card .turn-plan li[data-status="in_progress"]::before { border-radius: 50%; background: var(--accent-soft); box-shadow: inset 0 0 0 3px var(--accent); }
@@ -1434,13 +1434,13 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   min-height: 56px;
   margin: 0 var(--chat-gutter);
   padding: 8px;
-  border: 1px solid var(--line-3);
-  border-radius: 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 24px;
   background: var(--ink-2);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.prompt-row:focus-within { border-color: var(--line-3); box-shadow: 0 0 0 2px var(--accent-soft); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 .composer-context {
   display: flex;
@@ -1529,7 +1529,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 50%;
   background: var(--primary);
   box-shadow: none;
   color: var(--on-primary);
@@ -1705,7 +1705,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .rail-chat[aria-current="true"] .rail-chat-open { color: var(--text-1); font-weight: 550; }
 .rail-chat-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rail-chat-when { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; transition: opacity var(--fast) var(--ease); }
+.rail-chat-when { flex: 0 0 auto; color: var(--text-4); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; transition: opacity var(--fast) var(--ease); }
 .rail-chat-start .rail-chat-open { color: var(--accent-strong); }
 .rail-chat-delete {
   display: grid;
@@ -1912,7 +1912,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
     opacity: 1;
   }
 }
-.studio.preview-expanded .studio-panel-head { display: none; }
+.studio.preview-expanded .studio-panel-head,
 .studio.preview-expanded.preview-active .workspace-panel,
 .studio.preview-expanded.preview-active .studio-empty { display: none; }
 .studio.preview-expanded .preview-inspect {
@@ -2375,8 +2375,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .send, .attach-screenshot { width: 44px; min-width: 44px; height: 44px; }
   .rail-new, .rail-chat-open, .rail-project-head,
   .studio-rail .rail-foot :is(.rail-action, .sonic-toggle, summary) { min-height: var(--control-touch); }
-  .rail-search input { height: var(--control-touch); }
-  .memory-form select, .memory-save { height: var(--control-touch); }
+  .rail-search input,
+.memory-form select, .memory-save { height: var(--control-touch); }
   .memory-actions button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 12px; }
   .rail-chat-delete { width: var(--control-touch); height: var(--control-touch); opacity: .75; }
   .rail-confirm button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 16px; }
@@ -2467,8 +2467,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 .workspace-diff .diff-add { display: block; color: #4fd6a0; background: var(--ok-soft); }
 .workspace-diff .diff-del { display: block; color: #ff7482; background: var(--bad-soft); }
 .workspace-diff .diff-ctx { display: block; color: var(--text-2); }
-.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden] { display: none; }
-#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty { display: none; }
+.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden],
+#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty,
 #gameRoom:has(.build-board) #workspacePanel { display: none; }
 @container workspace (max-width: 450px) {
   .workspace-tab { padding-inline: 8px; font-size: var(--fs-xs); }
@@ -2488,18 +2488,6 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 @media (max-width: 700px), (pointer: coarse) {
   .workspace-tab, .workspace-file-list button, .workspace-file-search input, .workspace-copy { min-height: var(--control-touch); }
   .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
-}
-
-/* 12. Motion preferences (keep last) --------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
-    scroll-behavior: auto !important;
-  }
-  .studio.preview-expanded .studio-header { transition: none; }
-  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
 }
 
 /* Keep workspace tabs below the floating mobile navigation controls. */
@@ -2532,3 +2520,15 @@ html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) .pro
   overflow: hidden;
 }
 html.keyboard-open .studio .project-preview.active.browser-live iframe { min-height: 0; max-height: 100%; }
+
+/* 12. Motion preferences (keep last) --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .studio.preview-expanded .studio-header { transition: none; }
+  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
+}
