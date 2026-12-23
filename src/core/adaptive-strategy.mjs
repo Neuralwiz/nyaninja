@@ -12,7 +12,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 6,
+  version: 7,
   ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -225,7 +225,7 @@ export function rankAdaptiveStrategies({
     const approvalPenalty = requiresOwnerApproval ? 15 : 0;
     const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const completeCapabilityMatch = matchingCapabilities.length === failedCapabilities.size;
-    const score = matchingCapabilities.length * 100 + matchingEffects.length * 20 +
+    const score = (completeCapabilityMatch ? 1000 : 0) + matchingCapabilities.length * 100 + matchingEffects.length * 20 +
       history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
       (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
