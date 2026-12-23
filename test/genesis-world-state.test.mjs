@@ -14,3 +14,11 @@ test('reject cycles and mark missing dependencies stale',()=>{
  assert.throws(()=>buildWorldState({...input,nodes:[{...input.nodes[0],dependencies:[{id:'geometry',sha256:a}]}]}),/CYCLE/);
  assert.equal(buildWorldState({...input,nodes:input.nodes.slice(1)}).nodes[0].status,'stale');
 });
+
+test('updated dependency declaration does not validate unchanged downstream evidence',()=>{
+ const next={...input,nodes:input.nodes.map(n=>n.id==='geometry'?{...n,sha256:b}:n.id==='simulation'?{...n,dependencies:[{id:'geometry',sha256:b}]}:n)};
+ const r=compareWorldStates(input,next);
+ assert.deepEqual(r.changed,['geometry','simulation']);
+ assert.deepEqual(r.requiresRevalidation.map(n=>n.id),['conclusion']);
+ assert.equal(r.executionAuthorized,false);
+});
