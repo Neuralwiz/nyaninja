@@ -28,6 +28,9 @@ RUN /opt/mujoco/bin/python /usr/local/bin/mujoco-runtime-smoke.py
 COPY engine-export-glb.py /usr/local/bin/engine-export-glb.py
 RUN python3 /usr/local/bin/engine-export-glb.py --help
 
+COPY cinematic-preview.py /usr/local/bin/cinematic-preview.py
+RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
+
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
