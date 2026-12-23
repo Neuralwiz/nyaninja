@@ -947,7 +947,7 @@ svg { display: block; }
 
 /* Working: three status dots that breathe in turn, and the label in full colour. */
 .turn-work[data-state="working"] > summary,
-.turn-work[data-state="working"] .turn-label { color: var(--text-2); }
+.turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
   display: block;
   width: 4px;
@@ -1958,7 +1958,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .preview-exit-full,
 .preview-exit-short,
 .preview-expand-label,
-.play-chat-label,
+.play-chat-label { display: none; }
 .play-chat-toggle[hidden] { display: none; }
 .preview-chrome svg {
   width: 15px;
