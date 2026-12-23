@@ -254,7 +254,7 @@ if (await desktop.page.locator('#studioRail').evaluate(node => node.hidden)) awa
 await desktop.page.click('#workspaceSyncToggle');
 await desktop.page.waitForSelector('#workspaceDeviceList .workspace-sync-device');
 const phoneSession = [...sessions.entries()].find(([, item]) => !item.revoked && item.id !== '0000000000000001');
-await desktop.page.locator('#workspaceDeviceList .workspace-sync-device').filter({ hasText: 'Annan enhet' }).locator('button').click();
+await desktop.page.locator('#workspaceDeviceList .workspace-sync-device').filter({ hasText: 'Annan session' }).locator('button').click();
 await desktop.page.waitForFunction(() => document.querySelector('#workspaceSyncStatus')?.textContent.includes('frånkopplad'));
 check('the computer can disconnect the other device', Boolean(phoneSession) && [...sessions.values()].some(item => item.revoked));
 await phone.page.reload({ waitUntil: 'load' });
