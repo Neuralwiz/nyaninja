@@ -1128,6 +1128,11 @@ function turnPhaseFamily(phase){
   :/terminal|workspace_sync/.test(phase)?"terminal":/browser/.test(phase)?"browser":/build|artifact|preview/.test(phase)?"build":phase;
 }
 const TURN_FAMILY_TEXT={gameplay:"Speltestar kontrollerna",asset:"Skapar grafik",repair:"Reparerar felet",terminal:"Kör kommandon i en isolerad miljö",browser:"Testar i webbläsaren",build:"Bygger projektet"};
+function turnBudgetText(reason){
+ if(reason==="COST_CEILING_EXCEEDED")return "Kostnadsgränsen nådd · sparat arbete finns kvar";
+ if(reason==="RUN_TIME_BUDGET")return "Tiden för körningen tog slut · sparat arbete finns kvar";
+ return "Körningsgränsen nådd · sparat arbete finns kvar";
+}
 /** Every streamed status and every replayed journal activity goes through here. */
 function turnEvent(item,payload,{replay=false}={}){
  const turn=item?._turn;if(!turn||!payload)return;
@@ -1169,7 +1174,7 @@ function turnEvent(item,payload,{replay=false}={}){
    return;
   }
   case "mission_run_resumed":live("Fortsätter där körningen avbröts");addTurnStep(turn,{text:"Fortsatte efter ett avbrott · inget gjordes två gånger",state:"note",group:"note",at});return;
-  case "run_budget_exhausted":addTurnStep(turn,{text:"Tiden för körningen tog slut · sparat arbete finns kvar",state:"warning",group:"note",at});return;
+  case "run_budget_exhausted":addTurnStep(turn,{text:turnBudgetText(pick("reason")),state:"warning",group:"note",at});return;
   case "stall_detected":live("Byter angreppssätt");addTurnStep(turn,{text:"Kom inte vidare · byter angreppssätt",state:"warning",group:"note",at});return;
   case "stall_stop":addTurnStep(turn,{text:"Fastnade · sammanfattar vad som blockerar",state:"warning",group:"note",at});return;
   case "memory_updated":addTurnStep(turn,{text:plainServerLabel(label)||"Sparade i projektminnet",state:"done",group:"memory",at});return;
