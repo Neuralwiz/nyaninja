@@ -4406,6 +4406,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (Array.isArray(sourceInspectDispatchAllowlist) && !isSourceInspectToolAllowed(tool?.name, sourceInspectDispatchAllowlist)) {
       return { allowed: false, reason: 'SOURCE_INSPECT_TOOL_DENIED' };
     }
+    if (Array.isArray(sourceInspectDispatchAllowlist) && tool?.name === 'github_diagnose_source' &&
+        (typeof args?.repository !== 'string' || !args.repository.trim())) {
+      return { allowed: false, reason: 'REPOSITORY_REQUIRED' };
+    }
     if (agentGrant) {
       const capabilities = tool.capabilities ?? [];
       const allowed = new Set(delegatedGrantChatCapabilities(agentGrant));
@@ -5022,7 +5026,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     }
   }
-  let initialInspection = !inspectExisting
+  const namedFileFastPath = namedFileTarget.ready === true && sourceDiagnoseFirst &&
+    !isEngineeringRepairRequest(policyMessage);
+  let initialInspection = namedFileFastPath
+    ? { name: 'github_diagnose_source', arguments: { repository: knownInspectRepository } }
+    : !inspectExisting
     ? (sourceDiagnoseFirst ? { name: 'github_diagnose_source', arguments: { repository: knownInspectRepository } } : null)
     : engineering ? 'workspace_analyze_project'
     : currentProjectTask?.statusRequest ? currentProjectTask.inspection

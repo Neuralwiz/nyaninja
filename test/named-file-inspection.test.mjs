@@ -78,6 +78,53 @@ test('missing files, private denial and stale snapshots stay unread', async () =
   assert.equal(stale.reason, 'STALE_SNAPSHOT');
 });
 
+test('repository, path and unpinned revision mismatches stay unread', () => {
+  const repoMismatch = namedFileInspectionEvidence({
+    repository: 'Other/repo',
+    expectedRepository: 'Neuralwiz/nyaninja',
+    commitSha: SHA,
+    pinnedSha: SHA,
+    path: 'src/core/agent-loop.mjs',
+    expectedPath: 'src/core/agent-loop.mjs',
+    content: 'export const loop = true;',
+    startLine: 1,
+    endLine: 1,
+    sourceRead: true
+  });
+  assert.equal(repoMismatch.sourceRead, false);
+  assert.equal(repoMismatch.reason, 'REPOSITORY_MISMATCH');
+  assert.equal(repoMismatch.contentSha256, null);
+
+  const pathMismatch = namedFileInspectionEvidence({
+    repository: 'Neuralwiz/nyaninja',
+    expectedRepository: 'Neuralwiz/nyaninja',
+    commitSha: SHA,
+    pinnedSha: SHA,
+    path: 'src/core/chat-policy.mjs',
+    expectedPath: 'src/core/agent-loop.mjs',
+    content: 'export const loop = true;',
+    startLine: 1,
+    endLine: 1,
+    sourceRead: true
+  });
+  assert.equal(pathMismatch.sourceRead, false);
+  assert.equal(pathMismatch.reason, 'PATH_MISMATCH');
+
+  const unpinned = namedFileInspectionEvidence({
+    repository: 'Neuralwiz/nyaninja',
+    expectedRepository: 'Neuralwiz/nyaninja',
+    commitSha: SHA,
+    path: 'src/core/agent-loop.mjs',
+    expectedPath: 'src/core/agent-loop.mjs',
+    content: 'export const loop = true;',
+    startLine: 1,
+    endLine: 1,
+    sourceRead: true
+  });
+  assert.equal(unpinned.sourceRead, false);
+  assert.equal(unpinned.reason, 'REVISION_UNKNOWN');
+});
+
 test('unknown revision stops instead of reading an unpinned branch tip', async () => {
   const result = await executeNamedFileInspection({
     target: resolveNamedFileInspectionTarget('Read src/core/agent-loop.mjs in Neuralwiz/nyaninja'),

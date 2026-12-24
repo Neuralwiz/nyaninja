@@ -161,6 +161,7 @@ export async function runAgent({
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
  const pendingDeterministicCalls=[];
+ let namedFilePinnedSha=typeof deterministicNamedFile?.revision==='string'?deterministicNamedFile.revision.toLowerCase():null;
  // Mission verification and other runtime receipts are appended to the same
  // journal during a tool call. Intelligence must read that live journal, not
  // only the agent-loop cache, or the next decision never sees the verifier.
@@ -1102,6 +1103,12 @@ export async function runAgent({
    }
    if(mission&&call?.name==='update_plan') {
     {const early=await drain();if(early)return early;}
+    if(Array.isArray(toolNameAllowlist)&&!isSourceInspectToolAllowed('update_plan',toolNameAllowlist)){
+     const receipt=await record({kind:'mission',name:'update_plan',status:'blocked',input:{step},output:{reason:'SOURCE_INSPECT_TOOL_DENIED'}});
+     messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'blocked',reason:'SOURCE_INSPECT_TOOL_DENIED',receipt:receipt.id})});
+     emit({type:'agent.tool_blocked',name:'update_plan',reason:'SOURCE_INSPECT_TOOL_DENIED'});
+     continue;
+    }
     const validation=isPlainObject(call.arguments)?validateToolArguments(UPDATE_PLAN_TOOL.inputSchema,call.arguments):{ok:false,reason:'ARGUMENTS_MUST_BE_OBJECT'};
     if(!validation.ok) {
      const receipt=await record({kind:'mission',name:'update_plan',status:'blocked',input:{step},output:{reason:'PLAN_ARGUMENTS_INVALID',violation:validation}});
@@ -1466,19 +1473,23 @@ export async function runAgent({
     const knowledge=formatSourceKnowledgeInstruction(composeSourceKnowledgeState(allReceipts));
     if(knowledge&&['github_inspect_public_source','github_inspect_source'].includes(tool.name))
      messages.push({role:'system',content:knowledge});
-    if(deterministicNamedFile?.ready===true&&tool.name==='github_diagnose_source'&&output?.visibility==='public'&&typeof output?.commitSha==='string'&&/^[a-f0-9]{40}$/i.test(output.commitSha)){
+    if(deterministicNamedFile?.ready===true&&tool.name==='github_diagnose_source'&&output?.visibility==='public'&&typeof output?.commitSha==='string'&&/^[a-f0-9]{40}$/i.test(output.commitSha)&&
+       String(output?.repository??call.arguments?.repository??'').toLowerCase()===String(deterministicNamedFile.repository??'').toLowerCase()){
+     namedFilePinnedSha=(deterministicNamedFile.revision||output.commitSha).toLowerCase();
      if(registry.get('github_inspect_public_source')?.availability===true)pendingDeterministicCalls.push({
       name:'github_inspect_public_source',
-      arguments:{repository:deterministicNamedFile.repository,path:deterministicNamedFile.path,ref:deterministicNamedFile.revision||output.commitSha,startLine:1,lineCount:400}
+      arguments:{repository:deterministicNamedFile.repository,path:deterministicNamedFile.path,ref:namedFilePinnedSha,startLine:1,lineCount:400}
      });
     }
     if(deterministicNamedFile?.ready===true&&['github_inspect_public_source','github_inspect_source'].includes(tool.name)&&
        (call.arguments?.path===deterministicNamedFile.path||output?.path===deterministicNamedFile.path)){
      const evidence=namedFileInspectionEvidence({
-      repository:output?.repository??deterministicNamedFile.repository,
+      repository:output?.repository??call.arguments?.repository??null,
+      expectedRepository:deterministicNamedFile.repository,
       commitSha:output?.commitSha??null,
-      pinnedSha:deterministicNamedFile.revision||output?.commitSha||null,
-      path:output?.path??deterministicNamedFile.path,
+      pinnedSha:namedFilePinnedSha||deterministicNamedFile.revision||null,
+      path:output?.path??call.arguments?.path??null,
+      expectedPath:deterministicNamedFile.path,
       content:typeof output?.content==='string'?output.content:null,
       startLine:output?.startLine??null,endLine:output?.endLine??null,totalLines:output?.totalLines??null,
       sourceRead:output?.sourceRead===true&&output?.requestedPathRead!==false,

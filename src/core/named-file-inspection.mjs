@@ -75,10 +75,17 @@ export function resolveNamedFileInspectionTarget(message = '', {
   });
 }
 
+function sameRepository(left, right) {
+  return typeof left === 'string' && typeof right === 'string' &&
+    left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
 export function namedFileInspectionEvidence({
   repository = null,
+  expectedRepository = null,
   commitSha = null,
   path = null,
+  expectedPath = null,
   content = null,
   startLine = null,
   endLine = null,
@@ -89,15 +96,21 @@ export function namedFileInspectionEvidence({
   reason = null
 } = {}) {
   const observedSha = typeof commitSha === 'string' ? commitSha.toLowerCase() : null;
-  const expectedSha = typeof pinnedSha === 'string' ? pinnedSha.toLowerCase() : observedSha;
+  const expectedSha = typeof pinnedSha === 'string' ? pinnedSha.toLowerCase() : null;
+  const repositoryMismatch = Boolean(expectedRepository && repository && !sameRepository(expectedRepository, repository));
+  const pathMismatch = Boolean(expectedPath && path && expectedPath !== path);
   const stale = Boolean(observedSha && expectedSha && observedSha !== expectedSha);
-  const read = sourceRead === true && typeof content === 'string' && !stale;
+  const identityMismatch = repositoryMismatch || pathMismatch;
+  const pinned = Boolean(expectedSha);
+  const read = sourceRead === true && typeof content === 'string' && !stale && !identityMismatch && pinned;
   return Object.freeze({
     schema: NAMED_FILE_INSPECTION_SCHEMA,
-    repository,
+    repository: expectedRepository ?? repository,
+    observedRepository: repository,
     commitSha: observedSha,
     pinnedSha: expectedSha,
-    path,
+    path: expectedPath ?? path,
+    observedPath: path,
     contentSha256: read ? contentHash(content) : null,
     startLine: Number.isSafeInteger(startLine) ? startLine : null,
     endLine: Number.isSafeInteger(endLine) ? endLine : null,
@@ -105,7 +118,7 @@ export function namedFileInspectionEvidence({
     sourceRead: read,
     stale,
     access,
-    reason: stale ? 'STALE_SNAPSHOT' : reason,
+    reason: repositoryMismatch ? 'REPOSITORY_MISMATCH' : pathMismatch ? 'PATH_MISMATCH' : stale ? 'STALE_SNAPSHOT' : (!pinned && sourceRead === true ? 'REVISION_UNKNOWN' : reason),
     modelRequired: true
   });
 }
@@ -217,9 +230,11 @@ export async function executeNamedFileInspection({
   }
   const evidence = namedFileInspectionEvidence({
     repository: read?.repository ?? target.repository,
+    expectedRepository: target.repository,
     commitSha: read?.commitSha ?? diagnosedSha,
     pinnedSha: revision,
     path: read?.path ?? target.path,
+    expectedPath: target.path,
     content: typeof read?.content === 'string' ? read.content : null,
     startLine: read?.startLine ?? null,
     endLine: read?.endLine ?? null,

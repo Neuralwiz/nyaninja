@@ -28,11 +28,22 @@ This change stays inside the existing Operator, Mission, journal and tool regist
 - Named-file fast path only when repository and exact path are known. Unknown identity stops and investigates.
 - Deterministic diagnose, SHA pin and file read run through the existing dispatcher before the first model call.
 - Evidence records path, commit SHA, content hash and line range.
+- The inspect allowlist also gates `update_plan`. That tool may only update in-memory mission plan state; it cannot change the owner goal or reach writeback, workspace mutation or commit tools.
+- Named-file evidence stays unread when repository, path or commit SHA diverge from the diagnosed pin.
+- Diagnose on the inspect path requires an explicit repository and does not default to `Neuralwiz/nyaninja`.
+- A ready named-file target still starts with GitHub diagnose even when a Studio workspace already has files.
+
+## Remaining live-chain limits
+
+- GitHub diagnose and public inspect tools are registered only for an owned Studio project. Anonymous chat without that project cannot execute the named-file GitHub path.
+- `update_plan` remains a loop-native mission-memory tool. It does not go through `authorizeChatTool`, so a lost mission lease is not rechecked on that call.
+- Live model rounds, tool calls, repeated reads, cache hits, duration, cost and answer quality are still `not_run`.
 
 ## Measurement
 
 Policy classification, prompt character estimates and inspect catalog size are measured locally.
 Live model rounds, tool calls, repeated reads, cache hits, duration and cost remain `not_run` until a real mission supplies them.
+The seven baseline prompts must be measured on an owned project session, because that is where the GitHub inspect tools are registered.
 
 ## P1 proposal
 
