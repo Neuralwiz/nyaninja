@@ -306,6 +306,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         }
         try {
           providerDispatched = true;
+          onEvent?.({ type: 'model_progress', phase: 'provider_dispatched' });
           const response = await fetchImpl('https://api.x.ai/v1/responses', {
             method: 'POST',
             headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
@@ -317,6 +318,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             }),
             signal
           });
+          onEvent?.({ type: 'model_progress', phase: 'provider_headers' });
           return { response, reservationId, reservedMicroUsd };
         } catch (cause) {
           // A request may have reached the provider even when the transport failed.

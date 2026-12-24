@@ -739,6 +739,7 @@ export async function runAgent({
       :requestFootprint(callMessages,requestTools);
      return {requestTools,callMessages,footprint};
     };
+    const contextStartedAt=now();
     let built=await buildCall(budgetCompactLevel>0,budgetCompactLevel,narrowTools);
     // Fit the next reservation before any paid call when the serialized request would
     // cross long-context pricing. Compact history first and keep the authorized catalog
@@ -752,6 +753,7 @@ export async function runAgent({
     if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
+    emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
