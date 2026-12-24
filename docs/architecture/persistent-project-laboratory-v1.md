@@ -14,6 +14,7 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal and the existing
 | Repair computer | `NyaNinjaRepairSandbox` | Independently evaluates frozen acceptance tests with public egress disabled |
 | Studio workspace | durable project snapshot | Source of truth for files within 300 files / 4 MiB / 256 KiB |
 | Laboratory repository | `/opt/nyaninja-lab` | Project-bound Linux filesystem for repositories that exceed Studio limits |
+| Candidate worlds | `/opt/nyaninja-worlds/<name>` | Isolated experimental files; baseline `/workspace` stays unchanged |
 | Product source | `/opt/nyaninja-source` | Existing NyaNinja self-engineering checkout; unchanged |
 
 Filesystem snapshots restore writable files only. World identity lives in Durable Object storage and survives snapshot expiration. `processesPreserved` remains false.

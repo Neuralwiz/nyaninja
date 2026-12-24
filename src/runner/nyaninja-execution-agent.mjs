@@ -22,6 +22,8 @@ import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } 
 import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory, hashActionArtifacts } from "../core/action-memory.mjs";
 import { createRepositoryLaboratory, hashLaboratoryManifest, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace, assertLaboratoryPath } from "../core/repository-laboratory.mjs";
 import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs";
+import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
+import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
@@ -62,6 +64,7 @@ const WAKE_RECIPE_KEY = "nyaninja:wake-recipe:v1";
 const ACTION_MEMORY_KEY = "nyaninja:terminal:action-memory:v1";
 const ACTION_FLIGHT_KEY = "nyaninja:terminal:action-flight:v1";
 const LABORATORY_REPO_KEY = "nyaninja:repository-laboratory:v1";
+const CANDIDATE_WORLDS_KEY = "nyaninja:candidate-worlds:v1";
 const LABORATORY_MATERIALIZE_SCRIPT = [
   "import hashlib, json, os, pathlib, shutil, sys",
   "payload = json.load(sys.stdin)",
@@ -96,6 +99,50 @@ const LABORATORY_MATERIALIZE_SCRIPT = [
   "if backup.exists(): shutil.rmtree(backup)",
   "rows.sort(key=lambda row: row['path'])",
   "print(json.dumps({'written': written, 'fileCount': written, 'totalBytes': total, 'largestFileBytes': largest, 'files': rows}, separators=(',', ':')))"
+].join("\n");
+const CANDIDATE_MATERIALIZE_SCRIPT = [
+  "import hashlib, json, pathlib, re, shutil, sys",
+  "payload = json.load(sys.stdin)",
+  "name = payload['name']",
+  "if not re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name): raise SystemExit('CANDIDATE_WORLD_NAME_INVALID')",
+  "root = pathlib.Path('/opt/nyaninja-worlds') / name",
+  "if not str(root).startswith('/opt/nyaninja-worlds/'): raise SystemExit('CANDIDATE_WORLD_ROOT_DENIED')",
+  "if root.exists(): shutil.rmtree(root)",
+  "root.mkdir(mode=0o755, parents=True)",
+  "written = 0; rows = []",
+  "for item in payload['files']:",
+  "  rel = item['path']",
+  "  parts = rel.split('/')",
+  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') for p in parts): raise SystemExit('CANDIDATE_WORLD_PATH_DENIED')",
+  "  raw = item['content'].encode()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  if digest != item['sha256']: raise SystemExit('CANDIDATE_WORLD_HASH_MISMATCH')",
+  "  target = root.joinpath(*parts)",
+  "  target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)",
+  "  target.write_bytes(raw)",
+  "  written += 1",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "rows.sort(key=lambda row: row['path'])",
+  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
+  "print(json.dumps({'written': written, 'fileCount': written, 'treeDigest': tree, 'root': str(root)}, separators=(',', ':')))"
+].join("\n");
+const CANDIDATE_INSPECT_SCRIPT = [
+  "import hashlib, json, pathlib, re, sys",
+  "payload = json.load(sys.stdin)",
+  "name = payload['name']",
+  "if not re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name): raise SystemExit('CANDIDATE_WORLD_NAME_INVALID')",
+  "root = pathlib.Path('/opt/nyaninja-worlds') / name",
+  "if not root.is_dir(): raise SystemExit('CANDIDATE_WORLD_MISSING')",
+  "rows = []; files = []",
+  "for path in sorted(root.rglob('*')):",
+  "  if not path.is_file(): continue",
+  "  rel = path.relative_to(root).as_posix()",
+  "  raw = path.read_bytes()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "  files.append({'path': rel, 'content': raw.decode(), 'sha256': digest})",
+  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
+  "print(json.dumps({'fileCount': len(rows), 'treeDigest': tree, 'files': files, 'root': str(root)}, separators=(',', ':')))"
 ].join("\n");
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -1720,6 +1767,19 @@ export class NyaNinjaExecutionAgent extends Agent {
         missionFence
       });
     }
+    const candidateStore = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+    for (const candidate of Object.values(candidateStore)) {
+      if (!verifyIsolatedCandidateWorld(candidate)) continue;
+      await this.materializeCandidateWorld({
+        projectId: candidate.projectId,
+        name: candidate.name,
+        parentWorldId: candidate.parentWorldId,
+        sourceRevision: candidate.sourceRevision,
+        environmentGenomeDigest: candidate.environmentGenomeDigest,
+        files: candidate.files,
+        missionFence
+      });
+    }
     const observation = await this.observeComputer(missionFence);
     return {
       status: "ok",
@@ -2005,6 +2065,62 @@ export class NyaNinjaExecutionAgent extends Agent {
       })
       : null;
     return { status: "ok", laboratory, reconciliation, root: LABORATORY_ROOT };
+  }
+
+  async materializeCandidateWorld({
+    projectId, name, parentWorldId, sourceRevision, environmentGenomeDigest, files, missionFence = null
+  } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const world = createIsolatedCandidateWorld({
+        projectId, name, parentWorldId, sourceRevision, environmentGenomeDigest, files
+      });
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, CANDIDATE_MATERIALIZE_SCRIPT, {
+        name: world.name,
+        files: world.files
+      }));
+      const store = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+      store[world.name] = world;
+      await this.ctx.storage.put(CANDIDATE_WORLDS_KEY, store);
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        world,
+        root: candidateWorldRoot(world.name),
+        written: receipt.written,
+        treeDigest: receipt.treeDigest,
+        baselineWorkspaceMutated: false
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectCandidateWorld({ name } = {}) {
+    const store = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+    const world = name ? store[name] ?? null : null;
+    if (!world || !verifyIsolatedCandidateWorld(world)) return { status: "missing", world: null, files: [] };
+    const container = await this.ensureContainer();
+    const receipt = JSON.parse(await runPython(container, CANDIDATE_INSPECT_SCRIPT, { name: world.name }));
+    return {
+      status: "ok",
+      world,
+      files: receipt.files,
+      treeDigest: receipt.treeDigest,
+      root: candidateWorldRoot(world.name),
+      independent: true
+    };
+  }
+
+  async inspectCandidateTree({ name, claimedDigest = null } = {}) {
+    const inspected = await this.inspectCandidateWorld({ name });
+    if (inspected.status !== "ok") return { status: "failed", reason: "CANDIDATE_WORLD_MISSING", independent: true };
+    return inspectCandidateTreeDigest({
+      files: inspected.files,
+      claimedDigest,
+      maxFiles: 2000
+    });
   }
 }
 

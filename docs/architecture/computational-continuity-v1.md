@@ -32,6 +32,6 @@ Filesystem restore never preserves processes or memory. World identity, action m
 
 ## Smallest subsequent integration
 
-Isolated candidate worlds need a distinct laboratory subdirectory per `experimental_candidate` world, with the baseline `/workspace` left unchanged. Controlled tool improvement stays on HEPHAESTUS evaluation of existing tools. Neither requires a new Operator or scheduler.
+Isolated candidate worlds, the frozen Singular benchmark and the first acquired tree-inspect tool are recorded in [Project Singular v1](project-singular-v1.md).
 
 GPU, creative specialists and production deploy are outside this slice.

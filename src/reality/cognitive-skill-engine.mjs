@@ -74,6 +74,7 @@ export function createCognitiveSkillEngine({
 
   const skills = new Map();
   const laboratoryReuse = new Map();
+  const acquiredCapabilities = new Map();
   let restoredProjectSkills = null;
 
   function resolveJournalReceipts(sourceReceipts) {
@@ -114,7 +115,15 @@ export function createCognitiveSkillEngine({
     if (typeof patternEngine.hydrate === 'function') await patternEngine.hydrate();
     skills.clear();
     laboratoryReuse.clear();
+    acquiredCapabilities.clear();
     for (const entry of journal.entries ?? []) {
+      if (entry?.kind === 'cognition' && entry?.name === 'cognition.acquired_capability_recorded') {
+        const experience = entry.output?.experience;
+        if (experience?.schema === 'nyaninja/acquired-capability-experience/v1' && ID.test(experience.experienceId ?? '')) {
+          acquiredCapabilities.set(experience.experienceId, Object.freeze(structuredClone(experience)));
+        }
+        continue;
+      }
       if (entry?.kind === 'cognition' && entry?.name === 'cognition.laboratory_reuse_recorded') {
         const experience = entry.output?.experience;
         if (experience?.schema === 'nyaninja/laboratory-reuse-experience/v1' && ID.test(experience.experienceId ?? '')) {
@@ -476,7 +485,18 @@ export function createCognitiveSkillEngine({
       .filter(experience => laboratoryReuseApplicable(experience, query))
       .slice(0, limit - proven.length)
       .map(experience => structuredClone(experience));
-    return [...proven, ...laboratory];
+    if (proven.length + laboratory.length >= limit) return [...proven, ...laboratory];
+    const acquired = [...acquiredCapabilities.values()]
+      .filter(experience => acquiredCapabilityApplicable(experience, query))
+      .slice(0, limit - proven.length - laboratory.length)
+      .map(experience => structuredClone(experience));
+    return [...proven, ...laboratory, ...acquired];
+  }
+
+  function acquiredCapabilityApplicable(experience, query) {
+    if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
+        experience.grantsPermission !== false || experience.revoked === true) return false;
+    return /\b(?:laboratory_tree_inspect|acquired capability|tree digest|candidate world)\b/i.test(String(query ?? ''));
   }
 
   function laboratoryReuseApplicable(experience, query) {
@@ -531,6 +551,51 @@ export function createCognitiveSkillEngine({
       output: { experience: recorded, authority: 'reference_only', grantsPermission: false }
     });
     laboratoryReuse.set(experienceId, recorded);
+    return recorded;
+  }
+
+  async function recordAcquiredCapabilityExperience({
+    experience, sourceReceipts, experienceId = 'acquired-tree-inspect'
+  } = {}) {
+    if (!await journal.verify()) fail('COGNITIVE_SKILL_JOURNAL_INTEGRITY_FAILED');
+    if (!isRecord(experience) || !ID.test(experienceId) || !Array.isArray(sourceReceipts) ||
+        sourceReceipts.length < 1 || sourceReceipts.length > 8) {
+      fail('COGNITIVE_SKILL_EXPERIENCE_INVALID');
+    }
+    resolveJournalReceipts(sourceReceipts);
+    if (experience.independentVerification?.status !== 'passed' ||
+        experience.independentVerification?.independent !== true) {
+      fail('ACQUIRED_CAPABILITY_UNVERIFIED');
+    }
+    if (experience.revoked === true) fail('ACQUIRED_CAPABILITY_REVOKED');
+    const recorded = Object.freeze({
+      schema: 'nyaninja/acquired-capability-experience/v1',
+      experienceId,
+      skillId: experienceId,
+      name: experience.name ?? 'laboratory_tree_inspect',
+      version: experience.version ?? '1.0.0',
+      verificationDigest: experience.verificationDigest ?? null,
+      skillSha256: digest({
+        experienceId,
+        name: experience.name ?? 'laboratory_tree_inspect',
+        verificationDigest: experience.verificationDigest ?? null
+      }),
+      eligible: true,
+      revoked: false,
+      authority: 'reference_only',
+      grantsPermission: false,
+      changesApproval: false,
+      changesBudget: false,
+      changesVerification: false
+    });
+    await journal.append({
+      kind: 'cognition',
+      name: 'cognition.acquired_capability_recorded',
+      status: 'completed',
+      input: { experienceId, name: recorded.name },
+      output: { experience: recorded, authority: 'reference_only', grantsPermission: false }
+    });
+    acquiredCapabilities.set(experienceId, recorded);
     return recorded;
   }
 
@@ -624,7 +689,7 @@ export function createCognitiveSkillEngine({
 
   return Object.freeze({
     hydrate, hydrateProjectMemory, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
-    recordLaboratoryReuseExperience,
+    recordLaboratoryReuseExperience, recordAcquiredCapabilityExperience,
     evaluateApplicability, retireSkill, markSkillForReverification, composeSkills,
     selectNextObservation, summarizeCalibration: ({ projectId: scopedProjectId = null } = {}) =>
       summarizePredictionCalibration({ journal, projectId: scopedProjectId })

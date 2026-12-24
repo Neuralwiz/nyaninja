@@ -1885,20 +1885,42 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['establish', 'inspect', 'expire_snapshot', 'continuity'] },
+          action: { type: 'string', enum: ['establish', 'inspect', 'expire_snapshot', 'continuity', 'materialize_candidate', 'inspect_candidate'] },
           name: { type: 'string', minLength: 1, maxLength: 64 },
           kind: { type: 'string', enum: ['baseline', 'experimental_candidate', 'verified_delivery'] },
           parentWorldId: { type: 'string' },
-          verificationEvidenceDigest: { type: 'string' }
+          verificationEvidenceDigest: { type: 'string' },
+          files: { type: 'array', maxItems: 2000 }
         },
         required: ['action'],
         additionalProperties: false
       },
-      execute: async ({ action, name = 'baseline', kind = 'baseline', parentWorldId = null, verificationEvidenceDigest = null } = {}) => {
+      execute: async ({ action, name = 'baseline', kind = 'baseline', parentWorldId = null, verificationEvidenceDigest = null, files = [] } = {}) => {
         await assertCurrentMissionRunFence();
         if (action === 'inspect') return executionAgent.inspectProjectWorld({ name });
         if (action === 'continuity') return executionAgent.inspectComputationalContinuity({ projectId: requestedProjectId });
         if (action === 'expire_snapshot') return executionAgent.expireProjectWorldSnapshot({ name });
+        if (action === 'inspect_candidate') return executionAgent.inspectCandidateWorld({ name });
+        if (action === 'materialize_candidate') {
+          const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+          const observation = await executionAgent.observeComputer(currentMissionRunFence());
+          const genome = composeEnvironmentGenome({
+            observation,
+            workspaceDigest: laboratorySourceRevision(snapshot),
+            snapshotId: observation.snapshotId,
+            securityProfile: 'execution_internet'
+          });
+          const baseline = await executionAgent.inspectProjectWorld({ name: 'baseline' });
+          return executionAgent.materializeCandidateWorld({
+            projectId: requestedProjectId,
+            name,
+            parentWorldId: parentWorldId ?? baseline.world?.worldId,
+            sourceRevision: laboratorySourceRevision(snapshot),
+            environmentGenomeDigest: genome.compatibilityDigest,
+            files,
+            missionFence: currentMissionRunFence()
+          });
+        }
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         const observation = await executionAgent.observeComputer(currentMissionRunFence());
         const genome = composeEnvironmentGenome({
@@ -1982,12 +2004,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         type: 'object',
         properties: {
           candidateId: { type: 'string', minLength: 1, maxLength: 64 },
-          artifactDigest: { type: 'string' }
+          artifactDigest: { type: 'string' },
+          candidateWorld: { type: 'string', minLength: 1, maxLength: 64 }
         },
         required: ['candidateId', 'artifactDigest'],
         additionalProperties: false
       },
-      execute: async ({ candidateId, artifactDigest } = {}) => {
+      execute: async ({ candidateId, artifactDigest, candidateWorld = null } = {}) => {
         await assertCurrentMissionRunFence();
         const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName(requestedProjectId);
         if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
@@ -2004,12 +2027,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           snapshotId: observation.snapshotId,
           securityProfile: 'repair_egress_denied'
         });
-        const candidateFiles = snapshot.files.filter(file => !frozen.some(testFile => testFile.path === file.path));
+        const baselineFiles = snapshot.files.filter(file => !frozen.some(testFile => testFile.path === file.path));
+        let candidateFiles = baselineFiles;
+        if (candidateWorld) {
+          const isolated = await executionAgent.inspectCandidateWorld({ name: candidateWorld });
+          if (isolated.status !== 'ok') return { status: 'failed', reason: 'CANDIDATE_WORLD_MISSING' };
+          candidateFiles = isolated.files.filter(file => !frozen.some(testFile => testFile.path === file.path));
+        }
         const baseline = inspected.worlds.find(world => world.kind === 'baseline');
         const contract = createCandidateVerificationContract({
           candidateId,
           candidateFiles,
-          baselineFiles: candidateFiles,
+          baselineFiles,
           acceptanceTests: frozen,
           environmentDigest: genome.digest,
           artifactDigest,
@@ -2064,6 +2093,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           files,
           missionFence: currentMissionRunFence()
         });
+      }
+    });
+    registry.register({
+      name: 'laboratory_tree_inspect',
+      description: 'Independently hash files in an isolated candidate world. Constructor-reported digests are not proof. Read-only, bounded, and revocable through the existing tool registry.',
+      risk: 'read', version: '1.0.0', timeoutMs: 5000,
+      capabilities: ['workspace.read'],
+      effects: [],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 64 },
+          claimedDigest: { type: 'string' }
+        },
+        required: ['name'],
+        additionalProperties: false
+      },
+      execute: async ({ name, claimedDigest = null } = {}) => {
+        await assertCurrentMissionRunFence();
+        return executionAgent.inspectCandidateTree({ name, claimedDigest });
       }
     });
   }

@@ -55,6 +55,8 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(api, /name: 'laboratory_wake'/);
   assert.match(api, /name: 'laboratory_verify'/);
   assert.match(api, /name: 'laboratory_repository'/);
+  assert.match(api, /name: 'laboratory_tree_inspect'/);
+  assert.match(api, /materialize_candidate/);
   assert.match(api, /evaluateLaboratoryCandidate/);
   assert.match(api, /executionAgent\.observeComputer\(currentMissionRunFence\(\)\)/);
   assert.ok(api.indexOf('const executionAgent =') < api.indexOf('createProjectNyaNinjaRuntime({'), 'the project execution binding must exist before runtime composition');

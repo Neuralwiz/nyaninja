@@ -38,7 +38,8 @@ export const SOURCE_INSPECT_DENIED_TOOLS = Object.freeze([
   'laboratory_world',
   'laboratory_wake',
   'laboratory_verify',
-  'laboratory_repository'
+  'laboratory_repository',
+  'laboratory_tree_inspect'
 ]);
 
 export const SOURCE_INSPECT_WORKSPACE_READ_TOOLS = Object.freeze([

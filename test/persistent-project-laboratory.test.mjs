@@ -46,13 +46,15 @@ function localComputer() {
   const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-lab-'));
   const workspace = path.join(root, 'workspace');
   const laboratory = path.join(root, 'lab');
+  const worlds = path.join(root, 'worlds');
   mkdirSync(workspace, { recursive: true });
   mkdirSync(laboratory, { recursive: true });
+  mkdirSync(worlds, { recursive: true });
   const env = { ...process.env, NYANINJA_STATE: path.join(root, 'state'), NYANINJA_WORKSPACE: workspace };
   delete env.npm_config_prefix;
   delete env.NPM_CONFIG_PREFIX;
   const mapPath = value => typeof value === 'string'
-    ? value.replaceAll('/workspace', workspace).replaceAll('/opt/nyaninja-lab', laboratory)
+    ? value.replaceAll('/workspace', workspace).replaceAll('/opt/nyaninja-lab', laboratory).replaceAll('/opt/nyaninja-worlds', worlds)
     : value;
   const container = {
     running: true,
@@ -86,7 +88,7 @@ function localComputer() {
   } };
   agent.env = { REPAIR_COORDINATOR: { getByName: () => ({ assertMissionRunFence: async () => true }) } };
   agent.terminalQueue = Promise.resolve();
-  return { agent, root, workspace, laboratory, rows, cleanup: () => { spawnSync('bash', ['-c', 'pkill -f "http.server" || true']); rmSync(root, { recursive: true, force: true }); } };
+  return { agent, root, workspace, laboratory, worlds, rows, cleanup: () => { spawnSync('bash', ['-c', 'pkill -f "http.server" || true']); rmSync(root, { recursive: true, force: true }); } };
 }
 
 function localRepairComputer() {
