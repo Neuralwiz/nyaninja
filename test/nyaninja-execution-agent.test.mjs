@@ -331,15 +331,17 @@ test('terminal export failure cannot throw on an out-of-scope collector variable
 
 test('chat agent has a larger bounded action horizon and outcome-driven tool recovery guidance', async () => {
   const api = await read('../src/runner/worker-api.mjs');
+  const prompt = await read('../src/runner/chat-system-prompt.mjs');
   const policy = await read('../src/runner/chat-policy.mjs');
   assert.match(policy, /maxSteps:\s*quickGame \? 36 : directKnowledge \? 4 : resourcePlan\.promptScope === 'inspect' \|\| resourcePlan\.promptScope === 'compact' \? 24 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : directKnowledge \? 2 : resourcePlan\.promptScope === 'inspect' \|\| resourcePlan\.promptScope === 'compact' \? 16 : 300,[\s\S]*maxCallsPerStep:\s*6/);
   assert.match(policy, /maxRunMs:\s*Math\.max\(1, Math\.min\(quickGame \? 300_000 : 1_200_000, remainingHostMs - 15_000\)\)/);
   assert.match(policy, /toolTimeoutMs:\s*quickGame \? 180_000 : 360_000/);
   assert.match(policy, /modelTimeoutMs:\s*quickGame \? 240_000 : 300_000/);
-  assert.match(api, /observe → decide → act → inspect → adapt/);
-  assert.match(api, /Do not blindly repeat the same failed action/);
-  assert.match(api, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);
-  assert.match(api, /A tool call succeeding is not itself proof that the user outcome succeeded/);
+  assert.match(api, /composeChatOperatorSystemPrompt\(/);
+  assert.match(prompt, /observe → decide → act → inspect → adapt/);
+  assert.match(prompt, /Do not blindly repeat the same failed action/);
+  assert.match(prompt, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);
+  assert.match(prompt, /A tool call succeeding is not itself proof that the user outcome succeeded/);
   assert.match(api, /isBoundedSourceInspectRequest\(policyMessage\)/);
 });
 
