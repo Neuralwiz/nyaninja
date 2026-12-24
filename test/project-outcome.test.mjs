@@ -16,7 +16,7 @@ const build = (extra = {}) => tool('project_build', {
   schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified',
   artifactStatus: 'captured', artifactManifest: { artifactDigest: digest, workspaceRevision: 7 },
   artifactPreview: { status: 'available', url: '/v1/projects/p/artifacts/' + digest + '/cap/dist/index.html' },
-  browserStatus: 'inspected', assetAudit: { status: 'verified' }, claimLedger: ledger('ok'), ...extra
+  browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest }, assetAudit: { status: 'verified' }, claimLedger: ledger('ok'), ...extra
 });
 const probe = (hash = digest) => tool('gameplay_probe_artifact', { status: 'passed', verification: 'passed', artifactDigest: hash });
 
@@ -128,4 +128,15 @@ test('web source changes and mixed unknown mutations require build verification'
  assert.equal(mutationsNeedProjectBuild([tool('workspace_write_file',{path:'xai-site/src/App.tsx'})]),true);
  assert.equal(mutationsNeedProjectBuild([tool('workspace_write_file',{path:'math.js'}),tool('workspace_write_file',{})]),true);
  assert.equal(mutationsNeedProjectBuild([build(),tool('workspace_write_file',{path:'src/main.js'})]),true);
+});
+
+test('a green browser status without digest-bound inspection evidence cannot certify delivery', () => {
+  const noEvidence = build({ claimLedger: null, browserEvidence: null });
+  const wrongEvidence = build({ claimLedger: null, browserEvidence: { status: 'inspected', artifactDigest: 'b'.repeat(64) } });
+  for (const receipt of [noEvidence, wrongEvidence]) {
+    const outcome = summarizeProjectOutcome([receipt], 'Build a website');
+    assert.equal(outcome.status, 'incomplete');
+    assert.equal(outcome.reason, 'PROJECT_ARTIFACT_EVIDENCE_MISMATCH');
+    assert.equal(outcome.artifactPreviewUrl, null);
+  }
 });
