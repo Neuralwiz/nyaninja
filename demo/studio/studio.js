@@ -1918,11 +1918,13 @@ const buildBoard=(()=>{
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
+ const streamProjectId=projectId,streamAccessKey=projectAccessKey;
+ const ownsStream=()=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant.isConnected;
  return {
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
+  onArtifact:payload=>{if(!ownsStream())return;const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>{if(ownsStream())showProjectPreview(null,url);};if(!studioDismissed)showProjectPreview(null,url);},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
@@ -1937,6 +1939,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
   onDone:meta=>{
+   if(!ownsStream())return;
    // Streaming artifacts are previews. Only the final outcome can select a playable version.
    const outcome=meta.projectOutcome;
    // Durable receipts omit the signed URL. Rejoin it only for the same project and digest.
