@@ -208,7 +208,7 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
  const loop=await read('../src/core/agent-loop.mjs');
  assert.match(api,/toModelOutput: \(\{ output \}\) =>/);
  assert.match(api,/type: 'input_image'/);
- assert.match(api,/send\('screenshot'/);
+ assert.match(await read('../src/runner/chat-http-handler.mjs'),/send\('screenshot'/);
  assert.match(loop,/tool\.toModelOutput/);
  assert.match(loop,/tool\.toReceiptOutput/);
  assert.match(ui,/onScreenshot:payload=>\{if\(ownsStream\(\)\)renderAgentScreenshot/);
@@ -270,7 +270,7 @@ test('terminal execution is exposed only when the durable project workspace is a
   assert.match(api, /workspace\.snapshot_ready/);
   assert.match(api, /workspace\.sync_started/);
   assert.match(api, /workspaceSyncComplete: sync\.complete/);
-  assert.match(api, /event\.workspaceSyncComplete && event\.workspacePersistence === 'durable'/);
+  assert.match(await read('../src/runner/chat-http-handler.mjs'), /event\.workspaceSyncComplete && event\.workspacePersistence === 'durable'/);
 });
 
 
@@ -306,8 +306,9 @@ test('terminal stdout and stderr are returned to the owner as safe live chat out
   const api = await read('../src/runner/worker-api.mjs');
   const ui = await read('../demo/studio/studio.js');
   assert.match(api, /type: 'execution\.terminal_output'/);
-  assert.match(api, /send\('terminal_output'/);
-  assert.match(api, /stdout: String\(event\.stdout/);
+  const chatHttp = await read('../src/runner/chat-http-handler.mjs');
+  assert.match(chatHttp, /send\('terminal_output'/);
+  assert.match(chatHttp, /stdout: String\(event\.stdout/);
   assert.match(ui, /event==="terminal_output"/);
   assert.match(ui, /function renderTerminalOutput/);
   assert.match(ui, /onTerminalOutput:payload=>\{if\(ownsStream\(\)\)renderTerminalOutput\(assistant,payload\);\}/);
