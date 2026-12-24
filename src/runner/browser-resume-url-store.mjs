@@ -188,8 +188,18 @@ export function createBrowserTakeoverStore({ storage, assertMissionRunFence, now
         const normalized = compactTakeover(takeover);
         if (!normalized) throw new Error("BROWSER_TAKEOVER_INVALID");
         await assertMissionRunFence(missionFence);
+        const key = keyFor(missionFence.projectId, missionFence.missionId);
+        const prior = await storage.get(key);
+        const priorIsLive = prior?.version === 1 && prior.projectId === missionFence.projectId &&
+          prior.missionId === missionFence.missionId && Number.isSafeInteger(prior.expiresAt) &&
+          prior.expiresAt > now();
+        if (prior && !priorIsLive) await storage.delete(key);
+        if (priorIsLive && Number.isSafeInteger(prior.generation) && prior.generation > missionFence.generation) {
+          throw new Error("BROWSER_TAKEOVER_STALE_FENCE");
+        }
+        await assertMissionRunFence(missionFence);
         const timestamp = now();
-        await storage.put(keyFor(missionFence.projectId, missionFence.missionId), {
+        await storage.put(key, {
           version: 1, projectId: missionFence.projectId, missionId: missionFence.missionId,
           runId: missionFence.runId, attemptId: missionFence.attemptId, generation: missionFence.generation,
           takeover: normalized, updatedAt: timestamp, expiresAt: timestamp + ttlMs

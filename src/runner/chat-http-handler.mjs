@@ -473,7 +473,14 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             }
             else if (event.type === 'browser.handoff_waiting') send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · ' + Math.max(1, Math.round((event.waitedMs ?? 0) / 60000)) + ' min' });
             else if (event.type === 'browser.handoff_released') {
-              send('handoff_released', { missionId: event.missionId, handoffId: event.handoffId, message: String(event.ownerMessage ?? '').slice(0, 200) });
+              send('handoff_released', {
+                missionId: event.missionId, handoffId: event.handoffId, message: String(event.ownerMessage ?? '').slice(0, 200),
+                ...(event.verification && typeof event.verification === 'object' ? { verification: {
+                  status: event.verification.status ?? null, cleared: event.verification.cleared === true,
+                  reason: event.verification.reason ?? null, afterState: event.verification.afterState ?? null,
+                  afterUrl: event.verification.afterUrl ?? null, summary: event.verification.summary ?? null
+                } } : {})
+              });
               send('status', { phase: 'handoff_released', tone: 'success', label: 'Du är klar · NyaNinja tar över igen' });
             }
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
