@@ -23,6 +23,25 @@ const bwrapUsable = usable && spawnSync('bwrap', ['--version']).status === 0;
 const sha = value => createHash('sha256').update(value).digest('hex');
 const missionFence = { projectId: 'a'.repeat(32), missionId: 'lab-mission', runId: 'lab-run', attemptId: 'lab-attempt', generation: 1 };
 
+async function readStdinText(stdin) {
+  const reader = stdin.getReader();
+  const chunks = [];
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function nodeBindRoots(execPath) {
+  if (execPath.startsWith('/exec-daemon/')) return ['/exec-daemon'];
+  if (execPath.startsWith('/opt/hostedtoolcache/')) return ['/opt/hostedtoolcache'];
+  const dir = path.dirname(execPath);
+  if (dir.startsWith('/usr/') || dir === '/bin' || dir === '/usr/bin' || dir === '/usr/local/bin') return [];
+  return [dir];
+}
+
 function localComputer() {
   const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-lab-'));
   const workspace = path.join(root, 'workspace');
@@ -46,7 +65,7 @@ function localComputer() {
       const mappedArgv = argv.map(mapPath);
       const mappedCwd = !cwd || cwd === '/workspace' ? workspace : mapPath(cwd);
       const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
-      if (stdin) Readable.fromWeb(stdin).pipe(child.stdin); else child.stdin.end();
+      if (stdin) Readable.from([mapPath(await readStdinText(stdin))]).pipe(child.stdin); else child.stdin.end();
       const exitCode = new Promise(resolve => child.on('close', code => resolve(code ?? 1)));
       const collect = stream => new Promise(resolve => { const parts = []; stream.on('data', part => parts.push(part)); stream.on('end', () => resolve(new Uint8Array(Buffer.concat(parts)))); });
       let streams = null;
@@ -88,8 +107,10 @@ function localRepairComputer() {
         return arg.replaceAll('/workspace', workspace);
       });
       const bwrapIndex = mappedArgv.indexOf('bwrap');
-      if (bwrapIndex >= 0 && process.execPath.startsWith('/exec-daemon/')) {
-        mappedArgv.splice(bwrapIndex + 1, 0, '--ro-bind-try', '/exec-daemon', '/exec-daemon');
+      if (bwrapIndex >= 0) {
+        for (const root of nodeBindRoots(process.execPath).reverse()) {
+          mappedArgv.splice(bwrapIndex + 1, 0, '--ro-bind-try', root, root);
+        }
       }
       const mappedCwd = !cwd || cwd === '/workspace' ? workspace : cwd;
       const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
