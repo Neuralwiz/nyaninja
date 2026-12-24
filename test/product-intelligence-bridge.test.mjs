@@ -110,3 +110,17 @@ test('a verified product strategy is restored for a later mission in the same sc
   });
   assert.equal(plan.selected[0].reused, true);
 });
+
+
+test('failed product observation cannot become a positive research receipt when gaps are absent', async () => {
+  const journal = new RunJournal({runId:'product-empty-failure'});
+  const result = await journalProductKnowledgeGaps({journal,productReality:{status:'failed',knowledgeGaps:[],reason:'BROWSER_OBSERVATION_FAILED'}});
+  assert.equal(result.status,'failed');
+  assert.equal(result.gapCount,1);
+  assert.equal(result.receipts[0].status,'failed');
+});
+test('unknown product observation cannot become positive evidence', async () => {
+  const journal = new RunJournal({runId:'product-unknown'});
+  const result = await journalProductKnowledgeGaps({journal,productReality:{knowledgeGaps:[]}});
+  assert.equal(result.status,'not_run');
+});

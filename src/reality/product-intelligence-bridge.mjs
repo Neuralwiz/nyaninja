@@ -85,7 +85,7 @@ export async function journalProductKnowledgeGaps({ journal, productReality, que
     return { status: 'not_run', reason: productReality?.reason || 'PRODUCT_REALITY_NOT_OBSERVED' };
   }
   const observedGaps = productKnowledgeGapsFromReality(productReality);
-  const gaps = observedGaps.length ? observedGaps : productReality.status === 'not_run' ? [{
+  const gaps = observedGaps.length ? observedGaps : ['not_run', 'failed'].includes(productReality.status) ? [{
     id: 'gap_product_observation',
     invariant: 'observation',
     question: 'What independent observation is required before this product can be verified?',
@@ -95,7 +95,7 @@ export async function journalProductKnowledgeGaps({ journal, productReality, que
   }] : [];
   const failed = productReality.status === 'failed' || gaps.some(gap =>
     String(gap.reason).includes('contradicted') || productReality.reasons?.includes('INVARIANT_FAILED:' + gap.invariant));
-  const status = gaps.length ? (failed ? 'failed' : 'not_run') : 'ok';
+  const status = failed ? 'failed' : gaps.length ? 'not_run' : ['passed', 'ok'].includes(productReality.status) ? 'ok' : 'not_run';
   let research = null;
   try {
     research = compileProductResearchMemory({
