@@ -22,6 +22,8 @@ Give the existing chat Operator a job model, three operating modes and an evalua
 - An owner-authorized host continuation reconnects through the consumed grant and the stored execution namespace. It does not retain or replay the project key. The continuation keeps the same `missionId` and plan digest, binds a new run fence to the previous generation, and does not re-execute already verified tasks.
 - Chat history activity is bound to the interrupted run when recovery is pending, otherwise to the last answered run.
 - If the previous turn repeated identical failed actions, the next substantial turn receives that observation and tool ranking treats the next action as `change_strategy` unless reconciliation is required.
+- Verified experience lessons admit their bound source-run tool receipts only after the journal hash, project identity, consolidation receipt and independent verification digest still match. Those receipts change next-tool ranking on the real `/api/chat` path. Lesson text alone does not.
+- Two consecutive failures of the same tool select `change_strategy` unless a higher-priority reconcile or engineering diagnosis already applies. A failed check after a patch still diagnoses the refuted repair.
 - Deterministic `/health` observation answers only explicit version-tag questions. A later `/health` follow-up that asks about `ok` or another field stays on the Operator path.
 - If source inspection was attempted and the source remains unread, chat downgrades `completed` to `completed_with_caveat`. Diagnose-only receipts caveat a turn only when source inspection was requested.
 

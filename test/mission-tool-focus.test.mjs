@@ -260,6 +260,32 @@ test('semantic failure does not reset tool ranking penalty on transport success'
   assert.equal(focusMissionTools(tools,{receipts:[failed,incomplete,recovered]})[0].name,'probe_a');
 });
 
+test('verified experience receipts change the next tool instead of only adding lesson text', () => {
+  const tools = [
+    { name: 'probe_fail', description: 'Repeat the failed probe.' },
+    { name: 'workspace_search', description: 'Search the project.' },
+    { name: 'update_plan', description: 'Update the plan.' }
+  ];
+  const ranked = focusMissionTools(tools, {
+    goal: 'Repair the cause',
+    receipts: [],
+    priorVerifiedLessons: [{
+      metadata: {
+        schema: 'nyaninja/verified-experience-memory/v1',
+        verificationStatus: 'passed',
+        conclusion: 'Searching found the cause after the probe failed.'
+      }
+    }],
+    priorReceipts: [
+      { id: 'old:r1', historical: true, verifiedExperience: true, kind: 'tool', name: 'probe_fail', status: 'failed' },
+      { id: 'old:r2', historical: true, verifiedExperience: true, kind: 'tool', name: 'probe_fail', status: 'failed' },
+      { id: 'old:r3', historical: true, verifiedExperience: true, kind: 'tool', name: 'workspace_search', status: 'ok' }
+    ]
+  });
+  assert.equal(ranked[0].name, 'workspace_search');
+  assert.notEqual(ranked[0].name, 'probe_fail');
+});
+
 test('previous identical-failure stagnation changes tool ranking on the next turn', () => {
   const tools = [
     { name: 'terminal_exec', description: 'Run the same failing command again.' },

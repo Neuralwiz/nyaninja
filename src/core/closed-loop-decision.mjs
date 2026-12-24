@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -230,6 +231,15 @@ export function composeMissionIntelligence({
   const hypotheses = composeCausalHypothesisSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
+  const toolRows = evidence.filter(row => row?.kind === 'tool' && typeof row.name === 'string');
+  const lastToolFailure = toolRows.at(-1);
+  const previousToolFailure = toolRows.at(-2);
+  const repeatedToolFailure = Boolean(
+    lastToolFailure && previousToolFailure &&
+    lastToolFailure.name === previousToolFailure.name &&
+    classifyToolOutcome(lastToolFailure) === 'failure' &&
+    classifyToolOutcome(previousToolFailure) === 'failure'
+  );
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
       'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(lastTool.name) &&
@@ -249,7 +259,7 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'reconcile') nextAction = 'reconcile';
   else if (engineeringNext === 'diagnose') nextAction = 'diagnose';
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
-  else if (stalled >= 3) nextAction = 'change_strategy';
+  else if (stalled >= 3 || repeatedToolFailure) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';

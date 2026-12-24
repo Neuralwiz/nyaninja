@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import assert from 'node:assert/strict';
-import { projectPriorMissionReceipts, loadPriorMissionReceipts } from '../src/core/mission-run-continuity.mjs';
+import { projectPriorMissionReceipts, loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../src/core/mission-run-continuity.mjs';
 
 test('historical projection excludes current run and non-evidence receipts', () => {
   const result = projectPriorMissionReceipts([
@@ -53,4 +53,50 @@ test('historical tool evidence is bounded', () => {
     listJournalEntries:async({prefix})=>store.list(prefix==='run:wrong-run:'?'run:valid:':prefix)
   }});
   assert.deepEqual(result.map(row=>row.priorRunId),['valid']);
+});
+
+test('verified experience receipts are admitted only from a bound passed journal', async () => {
+  const projectId = 'a'.repeat(32);
+  const store = memoryJournalStore();
+  const journal = new RunJournal({ runId: 'verified-run', projectId, missionId: 'mission-old', store });
+  await journal.append({ kind: 'tool', name: 'workspace_search', status: 'ok', output: { matches: ['src/a.mjs'] } });
+  await journal.append({
+    kind: 'verification', name: 'independent', status: 'passed',
+    output: { status: 'passed', resultDigest: 'b'.repeat(64) }
+  });
+  const source = await journal.append({
+    kind: 'cognition', name: 'cognition.experience_consolidated', status: 'completed',
+    output: { sourceDigest: 'c'.repeat(64) }
+  });
+  const lesson = {
+    kind: 'lesson',
+    metadata: {
+      schema: 'nyaninja/verified-experience-memory/v1',
+      verificationStatus: 'passed',
+      independentVerifier: true,
+      resultDigest: 'b'.repeat(64),
+      sourceReceipt: { runId: 'verified-run', receiptId: source.id, receiptHash: source.hash }
+    }
+  };
+  const admitted = await loadVerifiedExperienceReceipts({
+    projectId, currentRunId: 'current', lessons: [lesson],
+    coordinator: { listJournalEntries: async ({ prefix }) => store.list(prefix) }
+  });
+  assert.equal(admitted.some(row => row.name === 'workspace_search' && row.verifiedExperience === true), true);
+  assert.equal(admitted.every(row => row.historical === true), true);
+
+  const mismatched = await loadVerifiedExperienceReceipts({
+    projectId, lessons: [{ ...lesson, metadata: { ...lesson.metadata, resultDigest: 'd'.repeat(64) } }],
+    coordinator: { listJournalEntries: async ({ prefix }) => store.list(prefix) }
+  });
+  assert.deepEqual(mismatched, []);
+
+  const foreign = await loadVerifiedExperienceReceipts({
+    projectId: 'e'.repeat(32), lessons: [lesson],
+    coordinator: { listJournalEntries: async ({ prefix }) => store.list(prefix) }
+  });
+  assert.deepEqual(foreign, []);
+
+  const merged = mergeHistoricalReceipts(admitted, admitted);
+  assert.equal(merged.length, admitted.length);
 });

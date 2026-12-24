@@ -117,6 +117,29 @@ test('an unknown write forces reconcile and a stalled run asks for a strategy ch
   assert.equal(stalled.execute.nextAction, 'diagnose');
 });
 
+test('a repeated tool failure changes strategy instead of repeating the same diagnosis', () => {
+  const once = composeMissionIntelligence({
+    receipts: [{ id: 'tool-4', kind: 'tool', name: 'terminal_exec', status: 'failed' }]
+  });
+  assert.equal(once.execute.nextAction, 'diagnose');
+  const repeated = composeMissionIntelligence({
+    receipts: [
+      { id: 'tool-4', kind: 'tool', name: 'terminal_exec', status: 'failed' },
+      { id: 'tool-5', kind: 'tool', name: 'terminal_exec', status: 'failed' }
+    ]
+  });
+  assert.equal(repeated.execute.nextAction, 'change_strategy');
+  assert.equal(repeated.authority.claimsSuccess, false);
+  const afterPatch = composeMissionIntelligence({
+    receipts: [
+      { id: 'tool-6', kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 1, status: 'failed' } },
+      { id: 'tool-7', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/decoy.mjs' }, output: { path: 'src/decoy.mjs' } },
+      { id: 'tool-8', kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 1, status: 'failed' } }
+    ]
+  });
+  assert.equal(afterPatch.execute.nextAction, 'diagnose');
+});
+
 
 test('a prior-run unknown write still forces reconcile and never authorizes a retry', () => {
   const priorReceipts = [{

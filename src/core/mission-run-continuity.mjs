@@ -7,6 +7,7 @@
  * and not proof.
  */
 import { RunJournal } from './journal.mjs';
+import { latestIndependentVerification } from './mission-outcome-verification.mjs';
 
 const RUN_ID = /^[A-Za-z0-9_-]{1,160}$/;
 const MAX_PRIOR_RUNS = 4;
@@ -77,4 +78,76 @@ export async function loadPriorMissionReceipts({
     }
   }
   return projectPriorMissionReceipts(runs, { currentRunId });
+}
+
+const RESULT_DIGEST = /^[a-f0-9]{64}$/;
+const RECEIPT_HASH = /^[a-f0-9]{64}$/;
+
+function verifiedLessonBinding(lesson) {
+  const metadata = lesson?.metadata ?? lesson;
+  if (metadata?.schema !== 'nyaninja/verified-experience-memory/v1') return null;
+  if (metadata.verificationStatus !== 'passed' || metadata.independentVerifier !== true) return null;
+  if (!RESULT_DIGEST.test(metadata.resultDigest ?? '')) return null;
+  const runId = metadata.sourceReceipt?.runId;
+  const receiptId = metadata.sourceReceipt?.receiptId;
+  const receiptHash = metadata.sourceReceipt?.receiptHash;
+  if (typeof runId !== 'string' || !RUN_ID.test(runId)) return null;
+  if (typeof receiptId !== 'string' || !/^r[1-9][0-9]*$/.test(receiptId)) return null;
+  if (!RECEIPT_HASH.test(receiptHash ?? '')) return null;
+  return { runId, receiptId, receiptHash, resultDigest: metadata.resultDigest };
+}
+
+/**
+ * Admit tool receipts from independently verified experience journals.
+ * A lesson conclusion alone is not evidence. The source run must still hash-verify,
+ * belong to this project, contain the bound consolidation receipt, and still show
+ * the same passed independent verification digest.
+ */
+export async function loadVerifiedExperienceReceipts({
+  coordinator,
+  projectId,
+  currentRunId = null,
+  lessons = []
+} = {}) {
+  if (!coordinator || typeof coordinator.listJournalEntries !== 'function' || typeof projectId !== 'string') {
+    return Object.freeze([]);
+  }
+  const store = { list: prefix => coordinator.listJournalEntries({ prefix }) };
+  const runs = [];
+  const seen = new Set();
+  for (const lesson of (Array.isArray(lessons) ? lessons : []).slice(0, 3)) {
+    const binding = verifiedLessonBinding(lesson);
+    if (!binding || binding.runId === currentRunId || seen.has(binding.runId)) continue;
+    seen.add(binding.runId);
+    const journal = new RunJournal({ runId: binding.runId, store, projectId });
+    try {
+      await journal.hydrate();
+      if (!await journal.verify() || !journal.entries.length) continue;
+      if (journal.entries.some(row => row.runId !== binding.runId || row.projectId !== projectId)) continue;
+      const source = journal.entries.find(row => row.id === binding.receiptId && row.hash === binding.receiptHash);
+      if (!source) continue;
+      const verification = latestIndependentVerification(journal.entries);
+      if (verification.status !== 'passed' || verification.resultDigest !== binding.resultDigest) continue;
+      runs.push({ runId: binding.runId, receipts: journal.entries });
+    } catch {
+      // A missing or corrupt experience journal is omitted. The lesson text stays historical only.
+    }
+  }
+  return Object.freeze(projectPriorMissionReceipts(runs, { currentRunId }).map(row => Object.freeze({
+    ...row,
+    verifiedExperience: true
+  })));
+}
+
+export function mergeHistoricalReceipts(...groups) {
+  const merged = [];
+  const seen = new Set();
+  for (const group of groups) {
+    for (const row of Array.isArray(group) ? group : []) {
+      if (!row || typeof row.id !== 'string' || seen.has(row.id)) continue;
+      seen.add(row.id);
+      merged.push(row);
+    }
+  }
+  return Object.freeze(merged.slice(-80));
 }
