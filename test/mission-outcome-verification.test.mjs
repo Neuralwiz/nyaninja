@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
 
 test('completed execution without independent verification is not a verified outcome', () => {
   const result = composeMissionOutcomeVerification({
@@ -44,4 +44,19 @@ test('a later failed reverification overrides an earlier pass', () => {
   });
   assert.equal(result.outcomeVerification, 'failed');
   assert.equal(result.recoveryNeeded, true);
+});
+
+test('substantial engineering without passed verification is completed_unverified', () => {
+  assert.equal(composeMissionDeliveryStatus({
+    executionStatus: 'completed', outcomeVerification: 'not_run', substantialEngineering: true
+  }), 'completed_unverified');
+  assert.equal(composeMissionDeliveryStatus({
+    executionStatus: 'completed', outcomeVerification: 'passed', substantialEngineering: true
+  }), 'verified');
+  assert.equal(composeMissionDeliveryStatus({
+    executionStatus: 'completed', outcomeVerification: 'not_run', substantialEngineering: false
+  }), 'completed');
+  assert.equal(composeMissionDeliveryStatus({
+    executionStatus: 'awaiting_approval', outcomeVerification: 'not_run'
+  }), 'awaiting_approval');
 });

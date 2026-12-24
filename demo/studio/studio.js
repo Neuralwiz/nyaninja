@@ -1279,6 +1279,8 @@ function turnEvent(item,payload,{replay=false}={}){
 }
 function turnVerdict(meta,{recovered=false,game=false}={}){
  const outcome=meta?.projectOutcome||null,status=meta?.status;
+ const receiptsPresent=Number.isSafeInteger(meta?.receiptCount)?meta.receiptCount>0:Array.isArray(meta?.receipts)&&meta.receipts.length>0;
+ const independentlyVerified=meta?.outcomeVerification==="passed"&&meta?.deliveryStatus!=="completed_unverified"&&receiptsPresent;
  let state,text;
  if(status==="blocked"&&["COST_CEILING_EXCEEDED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="failed"){state="error";text="Körningen misslyckades";}
@@ -1295,24 +1297,26 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.reason==="GAME_CLAIMS_UNPROVEN"){state="warning";text="Speltestet bekräftade inte alla funktioner";}
  else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
  else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text=outcome.gameRequired?"Spelversionen är inte verifierad":"Verifieringen är ofullständig";}
- else if(outcome?.status==="passed"){state="success";text=(outcome.gameRequired??game)?"Spelet är byggt och speltestat":"Byggt och testat";}
- else if(status==="completed"){
-  const receiptCount=Array.isArray(meta?.receipts)?meta.receipts.length:(Number.isSafeInteger(meta?.receiptCount)?meta.receiptCount:0);
-  if(meta?.outcomeVerification==="failed"){state="error";text="Verifieringen misslyckades";}
-  else if(meta?.outcomeVerification&&meta.outcomeVerification!=="passed"&&receiptCount>0){state="warning";text="Körningen är klar · resultatet är inte oberoende verifierat";}
-  else{state="success";text="Klart";}
+ else if(outcome?.status==="passed"){
+  if(independentlyVerified){state="success";text=(outcome.gameRequired??game)?"Spelet är byggt och speltestat":"Byggt och testat";}
+  else{state="warning";text="Klart men inte oberoende verifierat";}
  }
- else if(status==="completed_with_caveat"){state="warning";text="Klart med förbehåll";}
+ else if(status==="completed"||status==="completed_with_caveat"||meta?.deliveryStatus==="completed_unverified"||meta?.deliveryStatus==="verified"||meta?.deliveryStatus==="verification_failed"){
+  if(meta?.outcomeVerification==="failed"||meta?.deliveryStatus==="verification_failed"){state="error";text="Verifieringen misslyckades";}
+  else if(independentlyVerified){state="success";text=status==="completed_with_caveat"?"Verifierat klart med förbehåll":"Verifierat klart";}
+  else{state="warning";text="Klart men inte oberoende verifierat";}
+ }
  else{state="error";text="Det gick inte hela vägen";}
  if(recovered&&["success","warning"].includes(state)&&status!=="cancelled")text+=" · hämtat efter avbrott";
  return {state,text};
 }
-const GLOBAL_STATE_TEXT={success:"Klart",warning:"Klart med förbehåll",waiting:"Väntar på dig",error:"Stoppat",working:"Arbetar"};
+const GLOBAL_STATE_TEXT={success:"Verifierat klart",warning:"Klart med förbehåll",waiting:"Väntar på dig",error:"Stoppat",working:"Arbetar"};
 function finishTurn(item,{state,text},{steps=0}={}){
  const turn=item?._turn;if(!turn)return;
  turn.state=state;turn.endedAt=turn.startedAt?Date.now():null;
- // Unfinished steps are only marked done when the whole turn succeeded; otherwise they simply stopped.
- closeTurnSteps(turn,()=>true,state==="success"?"done":state==="waiting"?"waiting":"stopped");
+ // Unfinished steps are only marked done when the turn finished; cancelled, paused, waiting and failed turns stop.
+ const cancelledOrPaused=state==="warning"&&/Avbrutet|Pausad/.test(text);
+ closeTurnSteps(turn,()=>true,state==="waiting"?"waiting":state==="success"||(state==="warning"&&!cancelledOrPaused)?"done":"stopped");
  if(!turn.count&&steps)turn.count=steps;
  for(const work of turn.groups)if(work!==turn.work)settleTurnGroup(work,"done");
  turn.work.dataset.state=state;turn.work.open=false;
@@ -3125,8 +3129,11 @@ async function restoreChatSession({showError=false}={}){
     // Only the approval on the very last turn can still be decided; earlier ones are history.
     for(const card of log.querySelectorAll(".approval-card,.decision-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
+    lastAssistant._savedReason=typeof message.reason==="string"?message.reason:null;
     lastAssistant._savedOutcomeVerification=typeof message.outcomeVerification==="string"?message.outcomeVerification:null;
+    lastAssistant._savedDeliveryStatus=typeof message.deliveryStatus==="string"?message.deliveryStatus:null;
     lastAssistant._savedReceiptCount=Number.isSafeInteger(message.receiptCount)?message.receiptCount:null;
+    lastAssistant._savedProjectOutcome=message.projectOutcome&&typeof message.projectOutcome==="object"?message.projectOutcome:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
     for(const decision of message.ownerDecisions||[])renderOwnerDecision(item,decision);
     if(message.chatAsset)showChatAsset(item,message.chatAsset);
@@ -3154,13 +3161,22 @@ async function restoreChatSession({showError=false}={}){
    const fresh=document.createElement("button");fresh.type="button";fresh.className="button-primary";fresh.textContent="Ny chatt i projektet";
    fresh.addEventListener("click",()=>startNewMission());
    actions.append(fresh);assistant.append(actions);
-  }else if(lastAssistant&&activity.length){
-   createTurn(lastAssistant,{live:false});
-   for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
-   restoreChatTerminal(lastAssistant,activity);
-   const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed",outcomeVerification:lastAssistant._savedOutcomeVerification,receiptCount:lastAssistant._savedReceiptCount},{game:lastAssistant._turn.game});
-   finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
-  }else if(lastAssistant)restoreChatTerminal(lastAssistant,activity);
+  }else if(lastAssistant){
+   if(activity.length||lastAssistant._savedStatus){
+    createTurn(lastAssistant,{live:false});
+    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
+    restoreChatTerminal(lastAssistant,activity);
+    const verdict=turnVerdict({
+     status:lastAssistant._savedStatus||"completed",
+     reason:lastAssistant._savedReason,
+     outcomeVerification:lastAssistant._savedOutcomeVerification,
+     deliveryStatus:lastAssistant._savedDeliveryStatus,
+     receiptCount:lastAssistant._savedReceiptCount,
+     projectOutcome:lastAssistant._savedProjectOutcome
+    },{game:lastAssistant._turn.game});
+    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
+   }else restoreChatTerminal(lastAssistant,activity);
+  }
   if(["awaiting_approval","awaiting_input"].includes(lastAssistant?._savedStatus)){
    $("#commandInput").placeholder=lastAssistant._savedStatus==="awaiting_input"?DECISION_WAITING_PLACEHOLDER:APPROVAL_WAITING_PLACEHOLDER;
   }else{

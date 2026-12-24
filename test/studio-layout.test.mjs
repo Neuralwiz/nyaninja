@@ -681,7 +681,7 @@ test("Usage details are removed from the global header and live with project too
   assert.match(appScript, /function renderDiff\(/);
   assert.match(appScript, /workspacePanel\.restoreFromActivity\(activity\)/);
   assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\)/);
-  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\);\n   const verdict=/);
+  assert.match(appScript, /restoreChatTerminal\(lastAssistant,activity\);\n    const verdict=/);
   assert.match(appScript, /Körde ett kommando/);
   assert.match(markup, /id="workspaceFileSearch"/);
   assert.equal(decl(".workspace-file-view", "align-content"), "start");

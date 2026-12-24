@@ -106,6 +106,7 @@ test('running claim is settled before evidence is projected', async () => {
   assert.equal(result.settled, 1);
   assert.equal(result.projected, 1);
   assert.equal(result.pending, 0);
+  assert.deepEqual(result.missions, [{ projectId: 'project-1', missionId: 'mission-1' }]);
   assert.equal(deps.calls.settled, 1);
   assert.equal(deps.calls.evidence, 1);
 });

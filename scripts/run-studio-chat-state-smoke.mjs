@@ -437,7 +437,7 @@ check('the send button is the stop button while working', mid.mode === 'stop' &&
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
 releaseResearch();
 check('one owner message starts only one research run', chatCalls === 1, 'chat POSTs ' + chatCalls);
-await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work:last-of-type')?.dataset.state === 'success', null, { timeout: 10000 });
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work:last-of-type')?.dataset.state === 'warning', null, { timeout: 10000 });
 const done = await page.evaluate(() => {
   const item = document.querySelector('.chat-message.assistant'), groups = [...item.querySelectorAll('.turn-work')];
   return { summaries: groups.map(group => group.querySelector('.turn-label').textContent), meta: groups.at(-1).querySelector('.turn-meta').textContent, steps: item.querySelectorAll('.turn-step').length,
@@ -450,7 +450,7 @@ const done = await page.evaluate(() => {
     mode: document.querySelector('#commandForm').dataset.mode };
 });
 check('what NyaNinja wrote while working stays in the turn, between its step groups', done.order === 'steps > text:Jag läser Wikipedia först. > steps > answer', done.order);
-check('finished groups fold into plain summaries', done.summaries.join(' | ') === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest | Läste britannica.com/place/Mount-Everest' && done.closed && done.open === 0, done.summaries.join(' | '));
+check('finished groups fold into plain summaries', done.summaries[0] === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest' && done.summaries.at(-1) === 'Klart men inte oberoende verifierat' && done.closed && done.open === 0, done.summaries.join(' | '));
 check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
 const completed = page.locator('#chatLog .mission-plan-card [data-status="done"]:visible');
 check('completed checklist remains readable after the groups fold', await completed.count() === 3 &&
@@ -460,7 +460,7 @@ check('three real steps, nothing else', done.steps === 3, String(done.steps));
 check('Förlopp on the stage shows the finished plan and what was used', done.progress.visible && done.progress.plan === 'done,done,done' && done.progress.used === 'Webbsökning,Webbsidor', JSON.stringify(done.progress));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
 check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
-check('header returns to a single word', done.header.trim() === 'Klart', done.header);
+check('header stays honest when independent verification is missing', done.header.trim() === 'Klart med förbehåll', done.header);
 check('the model\'s next-step ideas become one-tap chips', done.suggestions.join(' | ') === 'Jämför med K2 | Hur mäts höjden?', done.suggestions.join(' | '));
 check('answer has copy and retry', done.actions.join(',') === 'Kopiera svaret,Gör om', done.actions.join(','));
 check('composer is back to Skicka', done.mode === 'idle');
@@ -499,7 +499,7 @@ const framedState = await page.evaluate(() => ({
   mode: document.querySelector('#commandForm').dataset.mode
 }));
 check('SSE multi-line data survives split network chunks', framedState.body.trim() === 'SSE stream', JSON.stringify(framedState));
-check('duplicate replay sequence is ignored and final answer is stable', framedState.body.trim() === 'SSE stream' && framedState.state === 'success', JSON.stringify(framedState));
+check('duplicate replay sequence is ignored and final answer is stable', framedState.body.trim() === 'SSE stream' && framedState.state === 'warning', JSON.stringify(framedState));
 
 // 3. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
 scenario = 'drop';chatCalls = 0;
@@ -524,7 +524,7 @@ check('http link clickable, javascript link dropped', after.links.length === 2 &
 check('table and list rendered', after.table && after.list === 2);
 check('heading rendered', after.h === 'Resultat', after.h);
 check('composer unlocked after answer', !after.locked && after.cancelHidden, after.status);
-check('turn line says the answer was recovered', after.status === 'Klart · hämtat efter avbrott', after.status);
+check('turn line says the answer was recovered', after.status === 'Klart men inte oberoende verifierat · hämtat efter avbrott', after.status);
 check('re-stream attempted while run active, not duplicated', chatCalls >= 2 && chatCalls <= 3, 'chat calls ' + chatCalls);
 await page.screenshot({ path: resolve(OUTPUT, 'recovered.png') });
 
@@ -630,7 +630,7 @@ const restored = await page.evaluate(() => {
     steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
     text: document.querySelector('#chatLog').innerText, header: document.querySelector('#headerOperatorState').textContent };
 });
-check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com, ett steg till' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
+check('restored turn stays unverified without bound verification evidence', restored.label === 'Klart men inte oberoende verifierat' && restored.state === 'warning', restored.label + ' · ' + restored.meta);
 check('restored steps keep their subject and show the verified background task', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com | done:Bakgrundsuppgift verifierad', restored.steps.join(' | '));
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
 check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);

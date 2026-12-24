@@ -16,6 +16,7 @@ import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 
 function snapshotProvider({ files, contents, failCreate = null }) {
   return {
+    probePublicRepository: async ({ repository }) => ({ repository, private: false, commitSha: 'a'.repeat(40) }),
     createSnapshot: async () => {
       if (failCreate) throw new Error(failCreate);
       return {

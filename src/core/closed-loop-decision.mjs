@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
+import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
+import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -203,7 +206,11 @@ export function composeMissionIntelligence({
   repository = null,
   sourceCommitSha = null,
   priorVerifiedLessons = [],
-  priorReceipts = []
+  priorReceipts = [],
+  goal = '',
+  projectId = null,
+  missionId = null,
+  runId = null
 } = {}) {
   const prior = Array.isArray(priorReceipts) ? priorReceipts : [];
   const historical = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
@@ -230,6 +237,24 @@ export function composeMissionIntelligence({
   const hypotheses = composeCausalHypothesisSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
+  const toolRows = evidence.filter(row => row?.kind === 'tool' && typeof row.name === 'string');
+  const lastToolFailure = toolRows.at(-1);
+  const previousToolFailure = toolRows.at(-2);
+  const repeatedToolFailure = Boolean(
+    lastToolFailure && previousToolFailure &&
+    lastToolFailure.name === previousToolFailure.name &&
+    classifyToolOutcome(lastToolFailure) === 'failure' &&
+    classifyToolOutcome(previousToolFailure) === 'failure'
+  );
+  const observationBatch = composeObservationBatch({
+    receipts: evidence, projectId, missionId, runId, repository, commitSha: sourceCommitSha
+  });
+  const observationFeedback = composeObservationFeedback({
+    goal, receipts: evidence, repository, sourceCommitSha, workspaceRevision, projectId, missionId, runId
+  });
+  const observationEfficiency = composeObservationEfficiency({
+    receipts: evidence.filter(entry => entry?.kind === 'tool' || entry?.kind === 'model')
+  });
   const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
     ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
       'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(lastTool.name) &&
@@ -249,13 +274,15 @@ export function composeMissionIntelligence({
   else if (engineeringNext === 'reconcile') nextAction = 'reconcile';
   else if (engineeringNext === 'diagnose') nextAction = 'diagnose';
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
-  else if (stalled >= 3) nextAction = 'change_strategy';
+  else if (stalled >= 3 || repeatedToolFailure) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
-  else if (observations.knowledgeGaps.includes('source_contradicted')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('source_contradicted') || observations.knowledgeGaps.includes('source_hash_conflict')) nextAction = 'diagnose';
+  else if (observationBatch && observationBatch.status !== 'complete') nextAction = 'observe';
+  else if (observationFeedback.changeStrategy) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('terminal_command_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('browser_handoff_declined')) nextAction = 'report_known_blocker';
@@ -302,6 +329,9 @@ export function composeMissionIntelligence({
       priorVerificationCount: historicalVerification.length
     },
     observations,
+    observationBatch,
+    observationFeedback,
+    observationEfficiency,
     hypotheses,
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -380,6 +410,8 @@ export function formatMissionIntelligence(snapshot) {
       ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
       : null,
     formatObservationWorkingSet(snapshot.observations),
+    formatObservationBatch(snapshot.observationBatch),
+    formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',

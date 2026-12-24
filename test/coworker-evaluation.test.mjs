@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeCoworkerEvaluation, classifyCoworkerFailure, compactCoworkerEvaluation, previousStrategyNote } from '../src/core/coworker-evaluation.mjs';
+import { composeCoworkerEvaluation, classifyCoworkerFailure, compactCoworkerEvaluation, previousFailureClass, previousStrategyNote } from '../src/core/coworker-evaluation.mjs';
 import { agentVisibleBenchmarkBrief, coworkerBenchmarkById, listCoworkerBenchmarks } from '../src/core/coworker-benchmark.mjs';
 
 test('evaluation keeps claims, actions, observations and verification separate', () => {
@@ -33,6 +33,10 @@ test('evaluation keeps claims, actions, observations and verification separate',
   assert.equal(previousStrategyNote([
     { type: 'mission.assistant_response', payload: { failureClass: 'strategy_stagnation' } }
   ]).includes('Change strategy'), true);
+  assert.equal(previousFailureClass([
+    { type: 'mission.assistant_response', payload: { failureClass: 'unverified_outcome' } },
+    { type: 'mission.assistant_response', payload: { failureClass: 'strategy_stagnation' } }
+  ]), 'strategy_stagnation');
 });
 
 test('independent verification can pass quality without using a default weighted score', () => {

@@ -801,6 +801,60 @@ test('project chat history is restored only through the matching owner cookie', 
   ]);
 });
 
+test('project chat history activity follows the interrupted run, not the previous completed turn', async () => {
+  const missionId = 'studio-history-activity-bind';
+  const events = [
+    { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Create a dark fantasy game.' } },
+    { eventId: 'evt-2', type: 'mission.agent_run_started', seq: 2, occurredAt: '2026-12-04T10:00:01.000Z', payload: { runId: 'run-1', attemptId: 'attempt-1' } },
+    {
+      eventId: 'evt-3', type: 'mission.agent_activity', seq: 3, occurredAt: '2026-12-04T10:00:02.000Z',
+      payload: {
+        runId: 'run-1', attemptId: 'attempt-1',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Första steget', tone: 'working', details: { step: 1 } }]
+      }
+    },
+    { eventId: 'evt-4', type: 'mission.assistant_response', seq: 4, occurredAt: '2026-12-04T10:01:00.000Z', payload: { message: 'The first playable slice is saved.', runId: 'run-1', status: 'completed', outcomeVerification: 'not_run', receiptCount: 1, projectOutcome: { status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameRequired: true } } },
+    { eventId: 'evt-5', type: 'mission.message_received', seq: 5, occurredAt: '2026-12-04T10:02:00.000Z', payload: { message: 'Add a ranged enemy.' } },
+    { eventId: 'evt-6', type: 'mission.agent_run_started', seq: 6, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted', attemptId: 'attempt-interrupted' } },
+    {
+      eventId: 'evt-7', type: 'mission.agent_activity', seq: 7, occurredAt: '2026-12-04T10:02:02.000Z',
+      payload: {
+        runId: 'run-interrupted', attemptId: 'attempt-interrupted',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Avbrutet steg', tone: 'working', details: { step: 2 } }]
+      }
+    }
+  ];
+  const chatCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(query) {
+      return { missionId: query.missionId, projectId: query.projectId, state: 'understanding', updatedAt: events.at(-1).occurredAt };
+    },
+    async listMissionEvents() { return structuredClone(events); }
+  };
+  const chatEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return chatCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat';
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET',
+    headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] }
+  }), chatEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.pendingRun.status, 'resume');
+  assert.equal(result.body.pendingRun.runId, 'run-interrupted');
+  assert.deepEqual(result.body.activity.map(item => item.label), ['Avbrutet steg']);
+  assert.deepEqual(result.body.messages[1].projectOutcome, {
+    status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameRequired: true
+  });
+});
+
 test('owner Mission Replay serves hash-verified durable run history without private payloads', async () => {
   const missionId = 'mission-replay-route';
   const runId = 'replay-route-run';
@@ -1864,6 +1918,195 @@ test('underspecified chat asks one clarification question without a model call',
     const saved = appended.find(item => item.type === 'mission.assistant_response');
     assert.equal(saved.payload.outcomeVerification, 'not_run');
     assert.equal(saved.payload.receiptCount, 0);
+    assert.equal(saved.payload.reason, 'CLARIFICATION_REQUIRED');
+    assert.equal(typeof saved.payload.projectOutcome?.status, 'string');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a cost-ceiling pause persists the same owner-facing answer that the live stream sends', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async reserveMissionModelCost() {
+      return { reserved: false, duplicate: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd: 0, requestedMicroUsd: 250_000 } };
+    },
+    async appendMissionEvent(command) {
+      appended.push(command);
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    throw new Error('MODEL_MUST_NOT_RUN');
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.114',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-0004',
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: previewProjectId,
+        missionId: 'mission-cost-pause',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 0);
+    assert.equal(done.status, 'blocked');
+    assert.equal(done.reason, 'COST_CEILING_EXCEEDED');
+    assert.match(done.answer, /återstående budgeten/);
+    const saved = appended.find(item => item.type === 'mission.assistant_response');
+    assert.equal(saved.payload.status, 'blocked');
+    assert.equal(saved.payload.reason, 'COST_CEILING_EXCEEDED');
+    assert.equal(saved.payload.message, done.answer);
+    assert.equal(saved.payload.outcomeVerification, 'not_run');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a failed model turn persists the same owner-facing answer that the live stream sends', async () => {
+  const originalFetch = globalThis.fetch;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async appendMissionEvent(command) {
+      appended.push(command);
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'rejected' } }), {
+    status: 400, headers: { 'content-type': 'application/json' }
+  });
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.115',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-0005',
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: previewProjectId,
+        missionId: 'mission-model-failed',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(response.status, 200);
+    assert.equal(done.status, 'failed');
+    assert.match(done.answer, /stoppades säkert/);
+    const saved = appended.find(item => item.type === 'mission.assistant_response');
+    assert.equal(saved.payload.status, 'failed');
+    assert.equal(saved.payload.message, done.answer);
+    assert.equal(saved.payload.outcomeVerification, 'not_run');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a failed chat turn restores the same delivery and resumes the original run', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [];
+  let mission = null;
+  let modelCalls = 0;
+  const missionStub = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission() { return mission; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({
+        seq: missionEvents.length + 1, eventId: 'evt-' + (missionEvents.length + 1),
+        type: command.type, payload: command.payload, actor: command.actor, causationId: command.causationId
+      });
+      if (command.type === 'mission.accepted') {
+        mission = { missionId: command.missionId, projectId: command.projectId, state: 'accepted', goal: command.payload.goal };
+      }
+      return { created: true, event: { seq: missionEvents.length }, mission: mission ?? { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    if (modelCalls === 1) {
+      return new Response(JSON.stringify({ error: { message: 'rejected' } }), {
+        status: 400, headers: { 'content-type': 'application/json' }
+      });
+    }
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'The prototype outline is saved.' }] }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const missionId = 'mission-failed-resume';
+    const message = 'Create an original dark fantasy game prototype.';
+    const first = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.116', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0006', message, projectId: previewProjectId, missionId, webSearch: false })
+    }), chatEnv);
+    const firstDone = [...(await first.text()).matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(firstDone.status, 'failed');
+    const firstRunId = firstDone.runId;
+    const history = await parsed(await handleRepairControlRequest(new Request(
+      'https://repair.example/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat',
+      { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+    ), chatEnv));
+    assert.equal(history.status, 200);
+    assert.equal(history.body.messages.at(-1).content, firstDone.answer);
+    assert.equal(history.body.messages.at(-1).status, 'failed');
+    assert.equal(history.body.pendingRun.status, 'resume');
+    assert.equal(history.body.pendingRun.runId, firstRunId);
+    const second = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.117', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0007', message, projectId: previewProjectId, missionId, webSearch: false })
+    }), chatEnv);
+    const secondDone = [...(await second.text()).matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(secondDone.runId, firstRunId);
+    assert.equal(secondDone.status, 'completed');
+    assert.match(secondDone.answer, /prototype outline is saved/);
   } finally {
     globalThis.fetch = originalFetch;
   }
