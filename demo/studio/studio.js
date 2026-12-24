@@ -1003,9 +1003,13 @@ function freezeNarration(turn){
  const body=turn.item.querySelector(".message-body");
  const text=String(body?._raw||"").replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,"").trim();
  if(!text)return;
- const note=document.createElement("div");note.className="turn-narration message-body markdown";
- renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");
+ const narrationKey=text.normalize("NFC").replace(/\s+/gu," ").trim();
+ const duplicate=turn.lastFrozenNarration===narrationKey;
+ const note=duplicate?null:document.createElement("div");
+ if(note){note.className="turn-narration message-body markdown";renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");}
  if(body._renderTimer)clearTimeout(body._renderTimer);cancelAnimationFrame(body._frame);body._renderTimer=0;body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;body._stable=null;body.classList.remove("is-draft","markdown");body.replaceChildren();
+ if(duplicate)return;
+ turn.lastFrozenNarration=narrationKey;
  if(!turn.steps.children.length){turn.item.insertBefore(note,turn.work);return;}
  turn.item.insertBefore(note,body);
  newTurnGroup(turn);
