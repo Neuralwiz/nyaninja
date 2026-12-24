@@ -37,6 +37,13 @@ export async function reconcileRunnerTaskSettlements({
   let settled = 0;
   let pending = 0;
   let projected = 0;
+  const missions = [];
+  const rememberMission = job => {
+    if (typeof job?.projectId === 'string' && job.projectId &&
+        typeof job?.missionId === 'string' && job.missionId) {
+      missions.push({ projectId: job.projectId, missionId: job.missionId });
+    }
+  };
   const projectEvidence = async (job, link, state, taskState) => {
     try {
       if (await appendEvidence(job, link, state, taskState)) projected++;
@@ -77,6 +84,7 @@ export async function reconcileRunnerTaskSettlements({
     // crashed. Mission event idempotency closes the state/evidence write gap.
     if (current?.status === 'completed' && current.claimId === link.claimId &&
         current.result?.runnerJobId === job.jobId) {
+      rememberMission(job);
       await projectEvidence(job, link, state, current);
       continue;
     }
@@ -88,7 +96,10 @@ export async function reconcileRunnerTaskSettlements({
       const result = await missionTaskStore.settleTask({
         ...identity, claimId: link.claimId, state, now: now(), missionFence: job.missionFence
       });
-      if (result?.settled) settled++;
+      if (result?.settled) {
+        settled++;
+        rememberMission(job);
+      }
       const after = await missionTaskStore.getTaskStates(identity);
       await projectEvidence(job, link, state, after?.[link.taskId]);
     } catch {
@@ -104,8 +115,16 @@ export async function reconcileRunnerTaskSettlements({
   const cursor = await persistRunnerSettlementCursor(storage, {
     cursorKey, afterJobId, nextCursor: page.nextCursor, pending
   });
+  const uniqueMissions = [];
+  const seen = new Set();
+  for (const mission of missions) {
+    const key = mission.projectId + ':' + mission.missionId;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueMissions.push(mission);
+  }
   return {
-    settled, pending, projected,
+    settled, pending, projected, missions: uniqueMissions,
     nextCursor: cursor.status === 'held_for_retry' ? page.nextCursor : cursor.cursor
   };
 }
