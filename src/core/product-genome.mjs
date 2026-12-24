@@ -3,8 +3,8 @@ import { canonicalJson } from './journal.mjs';
 
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
-const PRODUCT_RECEIPT_TOOL_NAME = /^(?:browser[._]|runtime[._]|game[._]|gameplay_|playtest[._]|build[._]|test[._]|reality[._]|project_build$|artifact_)/i;
-const RUNTIME_OBSERVATION_TOOL_NAME = /^(?:browser[._]|runtime[._]|game_(?:world_experiment|ecosystem_experiment)|gameplay_|playtest[._]|test[._]|reality[._])/i;
+const PRODUCT_RECEIPT_TOOL_NAME = /^(?:browser[._]|runtime[._]|game[._]|gameplay_|playtest[._]|build[._]|test[._]|reality[._]|project_build$|artifact_|computer_observe$|terminal_exec$)/i;
+const RUNTIME_OBSERVATION_TOOL_NAME = /^(?:browser[._]|runtime[._]|game_(?:world_experiment|ecosystem_experiment)|gameplay_|playtest[._]|test[._]|reality[._]|computer_observe$)/i;
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');

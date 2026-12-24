@@ -30,6 +30,9 @@ test('npm build runtime profile requires Node/npm but records Python and Git as 
   assert.match(source, /observeComputer\(currentMissionRunFence\(\)\)/);
   assert.match(source, /runtimeProfileFromComputerObservation\(computerObservation\)/);
   assert.match(source, /composeEnvironmentGenome\(/);
+  assert.match(source, /inspectVerifiedBuildReuse\(/);
+  assert.match(source, /recordReusableProjectBuild\(/);
+  assert.match(source, /verifiedBuildIdentity\(/);
   const genome = await readFile(new URL('../src/core/environment-genome.mjs', import.meta.url), 'utf8');
   assert.match(genome, /python3: python &&/);
   assert.match(genome, /status: 'unavailable', version: null/);

@@ -518,6 +518,54 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { recorded: true, key, artifactDigest };
   }
 
+  inspectVerifiedBuildReuse(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.inspectVerifiedBuildReuseSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectVerifiedBuildReuseSerial({
+    key, buildRoot = "", workspaceSnapshot = null, binaryAssets = [], missionFence = null
+  } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) {
+      throw new Error("VERIFIED_BUILD_IDENTITY_INVALID");
+    }
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const reusable = await this.getReusableProjectBuild({ key });
+      if (!reusable) return { reused: false, identity: key, independentVerificationRequired: true };
+      const container = await this.ensureContainer();
+      await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+      const cwd = buildRoot ? "/workspace/" + buildRoot : "/workspace";
+      const probe = await container.exec(["python3", "-c",
+        "import os,sys; root=sys.argv[1]; print('1' if os.path.isdir(os.path.join(root,'dist')) or os.path.isdir(os.path.join(root,'build')) else '0')",
+        cwd
+      ], { cwd: "/workspace" });
+      const output = await probe.output();
+      const present = decoder.decode(output.stdout).trim() === "1";
+      if (!present) return { reused: false, identity: key, distPresent: false, independentVerificationRequired: true };
+      const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+      if (guard) await guard.assertCurrent();
+      return {
+        reused: true,
+        identity: key,
+        independentVerificationRequired: true,
+        success: true,
+        exitCode: 0,
+        stdout: "Reused a previously verified build output for the same environment, plan and workspace. Tests still run.",
+        stderr: "",
+        outputTruncated: false,
+        workspaceFiles: collected.files,
+        workspaceExportComplete: collected.complete === true,
+        cacheHit: true,
+        artifactDigest: reusable.artifactDigest
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const execution = this.terminalQueue.then(() =>
       this.executeTerminalSerial(input, workspaceSnapshot, binaryAssets, missionFence));

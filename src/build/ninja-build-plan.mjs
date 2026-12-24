@@ -353,7 +353,7 @@ export function selectBuildRoot(files, { productTask = false, taskText = '' } = 
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
   files, buildRoot = '', includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null,
-  reuseDependencyInstall = null, recordDependencyInstall = null
+  reuseDependencyInstall = null, recordDependencyInstall = null, reuseVerifiedBuild = null
 } = {}) {
   const plan = createNinjaBuildPlan({ files: filesForBuildRoot(files, buildRoot), includeTests, runtimeProfile });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
@@ -422,6 +422,22 @@ export async function runNinjaBuildPlan({
         result = reusedInstall;
         notify({ type: 'build.dependency_install_reused', revision: workspaceRevision,
           identity: reusedInstall.identity ?? null });
+      }
+    }
+    // Skip a rebuild only when a later independent test still runs. Cached
+    // command success is not treated as proof, and a missing test keeps the rebuild.
+    if (!reused && command.id === 'build' && typeof reuseVerifiedBuild === 'function' &&
+        plan.commands.some(item => item.id === 'test')) {
+      const reusedBuild = await reuseVerifiedBuild({
+        planDigest: plan.digest,
+        workspaceDigest: plan.workspaceDigest,
+        runtimeProfileDigest: plan.runtimeProfileDigest
+      });
+      if (reusedBuild?.reused === true && reusedBuild?.independentVerificationRequired === true) {
+        reused = true;
+        result = reusedBuild;
+        notify({ type: 'build.verified_build_reused', revision: workspaceRevision,
+          identity: reusedBuild.identity ?? null });
       }
     }
     if (!reused) {

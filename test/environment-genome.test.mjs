@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation } from '../src/core/environment-genome.mjs';
+import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../src/core/environment-genome.mjs';
 
 const observation = {
   schema: 'nyaninja/linux-computer-observation/v1',
@@ -66,6 +66,22 @@ test('dependency preparation identity changes when the lockfile changes', () => 
     environmentDigest: 'e'.repeat(64),
     lockfileDigest: '2'.repeat(64),
     runtimeProfileDigest: '1'.repeat(64)
+  });
+  assert.notEqual(first, second);
+});
+
+test('verified build identity changes when the workspace digest changes', () => {
+  const first = verifiedBuildIdentity({
+    environmentDigest: 'e'.repeat(64),
+    planDigest: 'a'.repeat(64),
+    workspaceDigest: 'b'.repeat(64),
+    runtimeProfileDigest: 'c'.repeat(64)
+  });
+  const second = verifiedBuildIdentity({
+    environmentDigest: 'e'.repeat(64),
+    planDigest: 'a'.repeat(64),
+    workspaceDigest: 'd'.repeat(64),
+    runtimeProfileDigest: 'c'.repeat(64)
   });
   assert.notEqual(first, second);
 });

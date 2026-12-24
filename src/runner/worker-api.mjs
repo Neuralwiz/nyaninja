@@ -108,7 +108,7 @@ import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs
 
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
-import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation } from '../core/environment-genome.mjs';
+import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
@@ -2362,6 +2362,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 buildRoot
               });
               await executionAgent.recordDependencyInstall({ identity });
+            } : null,
+            reuseVerifiedBuild: environmentGenome && runtimeProfile && includeTests !== false ? async ({ planDigest, workspaceDigest, runtimeProfileDigest }) => {
+              if (!planDigest || !workspaceDigest || !runtimeProfileDigest) return { reused: false };
+              const key = verifiedBuildIdentity({
+                environmentDigest: environmentGenome.compatibilityDigest,
+                planDigest,
+                workspaceDigest,
+                runtimeProfileDigest,
+                buildRoot
+              });
+              return executionAgent.inspectVerifiedBuildReuse({
+                key, buildRoot, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
+              });
             } : null
           });
           result = { ...result, buildRoot: buildRoot || null, environmentGenome, cacheHit: result.stages?.some(stage => stage.reused === true) === true };
@@ -2450,6 +2463,33 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           genreGateStatus: genreGate.status,
           genreContractDigest: genreGate.contractDigest ?? null
         });
+        if (artifactCapture.status === 'captured' && artifactCapture.manifest?.artifactDigest &&
+            result.status === 'commands_passed' && environmentGenome && runtimeProfile && result.planDigest) {
+          try {
+            const builtPlan = createNinjaBuildPlan({
+              files: filesForBuildRoot(snapshot.files, buildRoot),
+              includeTests,
+              runtimeProfile
+            });
+            const key = verifiedBuildIdentity({
+              environmentDigest: environmentGenome.compatibilityDigest,
+              planDigest: result.planDigest,
+              workspaceDigest: builtPlan.workspaceDigest,
+              runtimeProfileDigest: runtimeProfile.digest,
+              buildRoot
+            });
+            await executionAgent.recordReusableProjectBuild({
+              key,
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              planDigest: result.planDigest,
+              environmentDigest: environmentGenome.compatibilityDigest
+            });
+            emit({ type: 'build.verified_build_recorded', revision: snapshot.revision, identity: key,
+              artifactDigest: artifactCapture.manifest.artifactDigest });
+          } catch {
+            emit({ type: 'build.verified_build_record_skipped', revision: snapshot.revision });
+          }
+        }
         let artifactCapability = null;
         if (artifactCapture.manifest) {
           try {

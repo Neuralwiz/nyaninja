@@ -122,3 +122,24 @@ export function dependencyPreparationIdentity({
     buildRoot: typeof buildRoot === 'string' ? buildRoot : ''
   });
 }
+
+export function verifiedBuildIdentity({
+  environmentDigest,
+  planDigest,
+  workspaceDigest,
+  runtimeProfileDigest,
+  buildRoot = ''
+} = {}) {
+  if (!SHA256.test(environmentDigest ?? '') || !SHA256.test(planDigest ?? '') ||
+      !SHA256.test(workspaceDigest ?? '') || !SHA256.test(runtimeProfileDigest ?? '')) {
+    throw new Error('VERIFIED_BUILD_IDENTITY_INVALID');
+  }
+  return digest({
+    schema: 'nyaninja/verified-build-identity/v1',
+    environmentDigest,
+    planDigest,
+    workspaceDigest,
+    runtimeProfileDigest,
+    buildRoot: typeof buildRoot === 'string' ? buildRoot : ''
+  });
+}

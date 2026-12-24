@@ -1,7 +1,7 @@
 # Cognitive compute fabric v1
 
-Status: source-grounded integration map plus Linux observation, environment genome and lockfile-pinned dependency reuse  
-Inspected revision: `development` at `0c676717` after merging observation P1; candidate branch includes that merge  
+Status: source-grounded integration map plus Linux observation, environment genome, dependency reuse and HEPHAESTUS verified-build reuse  
+Inspected revision: `development` at `5be8e353`; candidate branch includes that merge  
 Date: 2026-12-24 (Europe/Stockholm)
 
 This document records what the current source actually implements. Configuration, comments and older plans are not proof. Production `main` / live Worker tag at inspection: `edb1dbc1c2f575776ed03007fee29f3f33d9ad47`. This candidate is not deployed.
@@ -32,6 +32,8 @@ NyaNinja does not use the `@cloudflare/sandbox` SDK. Execution and repair are cu
 | Snapshot restore of running processes | no | restore receipt reports `processesPreserved: false` | local harness | Cloudflare docs: snapshots omit memory and processes |
 | Toolchain computational memory | yes | execution Durable Object cache reused by `computer_observe` | local harness | `not_run` |
 | Environment genome and compatible dependency reuse | yes, this slice | `project_build` observes the computer, stamps installs on the execution Durable Object, and reuses them after restore when `node_modules` is present. User workspace policy still keeps lockfiles out of snapshots, so live reuse keys the workspace digest unless a lockfile is present | local cold/warm/restore harness | `not_run` |
+| HEPHAESTUS verified-build reuse | yes, this slice | `project_build` records a captured artifact against environment, plan and workspace identity, then skips rebuild only when that identity, `dist`/`build` and the artifact still match. Tests still run. A plan with no test keeps the rebuild | local isolated candidate harness | `not_run` |
+| Product Genome Linux receipts | yes, this slice | `computer_observe` and `terminal_exec` journal receipts enter the existing Product Genome projection | unit | `not_run` |
 | Disk-aware Mission concurrency | yes, this slice | capacity telemetry → existing concurrency budget | unit + local harness | `not_run` |
 | Cgroup CPU/memory telemetry for Mission concurrency | yes | scheduler budget | unit + local harness | `not_run` |
 | Receipt-derived Linux computer observation | yes, this slice | `computer_observe` → journal → working set | focused unit + local harness | `not_run` |
@@ -67,16 +69,18 @@ Large bytes stay out of model context. Build artifact serving still materializes
 
 ## Smallest remaining sequence
 
-Keep Mission Reliability P0 work on its own branches. After this observation, genome and dependency-reuse slice:
+Keep Mission Reliability P0 work on its own branches. After this observation, genome, dependency-reuse and HEPHAESTUS slice:
 
 1. Stream large build artifacts instead of buffering them in the Worker.
 2. Connect the existing compute/work budget ledger to research/simulation dispatch.
 3. Only then consider generated tools, compiled deterministic programs, or optional GPU adapters. Generated tools must not register themselves or widen privileges.
 
-Environment identity is composed from the existing `computer_observe` receipt, lockfile or workspace digest, and restoration reference. Compatible reuse ignores live memory, disk and restore flags. A matching stamp plus present `node_modules` skips the install command; build and test still run. Cached command success is not treated as independent proof. User project policy still protects lockfile paths, so chat workspaces typically reuse from the workspace digest. Toolchain reuse remains computational memory on the existing execution Durable Object, not a second memory store.
+Environment identity is composed from the existing `computer_observe` receipt, lockfile or workspace digest, and restoration reference. Compatible reuse ignores live memory, disk and restore flags. A matching stamp plus present `node_modules` skips the install command. A matching verified-build identity plus present `dist`/`build` and a captured artifact skips the rebuild only when a later test still runs. Cached command success is not treated as independent proof. User project policy still protects lockfile paths, so chat workspaces typically reuse from the workspace digest. Toolchain reuse remains computational memory on the existing execution Durable Object, not a second memory store.
+
+HEPHAESTUS compared two isolated candidates against the current install-reuse baseline. Reusing a verified build and retesting was selected. Skipping the test was rejected by independent verification. The admitted lesson is scoped to the declared Linux `project_build` conditions. Mission evolution cycle evaluation now consumes those executed candidate reports; it still does not promote repository changes.
 
 Creative engines already present in the image remain environment capabilities. This slice observes them; it does not expand game, 3D or asset product surfaces.
 
 ## Verification for this slice
 
-Focused tests cover the observe script, toolchain reuse, restore reporting, environment genome compatibility, lockfile-pinned install reuse, poisoned-stamp rejection, disk-aware concurrency, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.
+Focused tests cover the observe script, toolchain reuse, restore reporting, environment genome compatibility, lockfile-pinned install reuse, verified-build reuse, HEPHAESTUS isolated candidates, poisoned-stamp rejection, disk-aware concurrency, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.
