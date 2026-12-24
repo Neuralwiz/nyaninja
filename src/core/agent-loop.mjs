@@ -843,6 +843,16 @@ export async function runAgent({
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
     providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
+   // A timed-out model step has not yielded a tool dispatch. Persist the current
+   // conversation and plan before advertising a resumable pause.
+   if(!cancelled&&failureCode==='MODEL_TIMEOUT'&&checkpointStore&&!checkpointDisabled&&mission&&openSteps(mission).length){
+    const failure=await persistContinuation(step-1);
+    if(failure)return failure;
+    if(!checkpointDisabled&&checkpointVersion>0){
+     emit({type:'agent.model_failed',step,reason:failureCode});
+     return {status:'blocked',reason:failureCode,receipts:allReceipts,journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:true};
+    }
+   }
    const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
     reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,
     requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,

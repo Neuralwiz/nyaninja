@@ -5192,6 +5192,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })) {
     initialInspection = null;
   }
+  // Migrate a legacy owner ceiling before resource planning, not after a denied
+  // model reservation. Delegated and autonomous runs cannot raise the ceiling.
+  if (missionContext?.resumed === true && !agentGrant && !missionContinuationAuthorization &&
+      projectCoordinator && missionId && typeof projectCoordinator.continueMissionModelCostBudget === 'function') {
+    try { await projectCoordinator.continueMissionModelCostBudget({ missionId, grantKey: runId }); }
+    catch { /* The atomic reservation remains authoritative if migration is unavailable. */ }
+  }
   let remainingUsd = Number.isFinite(agentGrant?.remainingUsd) ? agentGrant.remainingUsd : null;
   if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
     try {
@@ -6407,6 +6414,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             answer += '\n\nÅterstående budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
           }
           answer += '\n\nKontrollera budgeten innan du fortsätter samma uppdrag.';
+        }
+        else if (result.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
+          answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
         }
         else if (result.reason === 'RUN_TIME_BUDGET') {
           const read = sourcesReadFromReceipts(result.receipts);
