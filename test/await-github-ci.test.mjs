@@ -299,8 +299,73 @@ test("CI gate still fails closed when a changed commit never receives a workflow
     pollMs: 1_000,
     emptyCommitGraceMs: 0,
     commitChangesNothing: () => false,
+    commitChangedFiles: () => ["src/runner/worker-api.mjs"],
     log: () => {}
   }), /GITHUB_CI_WAIT_TIMEOUT/);
+});
+
+test("CI gate binds a documentation-only main HEAD to the verified ancestor", async () => {
+  const sha = "d".repeat(40);
+  const ancestor = "a".repeat(40);
+  let time = 0;
+  const logs = [];
+  const result = await waitForGitHubCheck({
+    sha,
+    fetcher: async url => {
+      if (url.includes(sha)) {
+        return url.includes("/actions/runs?")
+          ? response({ workflow_runs: [] })
+          : response({ check_runs: [] });
+      }
+      return url.includes("/actions/runs?")
+        ? response({ workflow_runs: [workflow(ancestor)] })
+        : response({ check_runs: [check("completed", "success")] });
+    },
+    now: () => time,
+    sleep: async ms => { time += ms; },
+    maxWaitMs: 10_000,
+    pollMs: 1_000,
+    emptyCommitGraceMs: 0,
+    commitChangesNothing: current => current === ancestor ? false : false,
+    commitChangedFiles: current => current === sha
+      ? ["docs/operations/production-worker.md"]
+      : ["src/runner/worker-api.mjs"],
+    parentSha: current => current === sha ? ancestor : null,
+    log: message => logs.push(message)
+  });
+  assert.equal(result.sha, sha);
+  assert.equal(result.conclusion, "success");
+  assert.match(logs.join("\n"), /documentation-only/);
+  assert.match(logs.join("\n"), /as evidence for documentation-only ddddddd/);
+});
+
+test("CI gate still fails closed when a documentation-only HEAD inherits a cancelled ancestor", async () => {
+  const sha = "d".repeat(40);
+  const ancestor = "a".repeat(40);
+  await assert.rejects(waitForGitHubCheck({
+    sha,
+    fetcher: async url => {
+      if (url.includes(sha)) {
+        return url.includes("/actions/runs?")
+          ? response({ workflow_runs: [] })
+          : response({ check_runs: [] });
+      }
+      return url.includes("/actions/runs?")
+        ? response({ workflow_runs: [workflow(ancestor, { conclusion: "cancelled" })] })
+        : response({ check_runs: [check("completed", "cancelled")] });
+    },
+    sleep: async () => {},
+    now: () => 1,
+    maxWaitMs: 10,
+    pollMs: 1,
+    emptyCommitGraceMs: 0,
+    commitChangesNothing: () => false,
+    commitChangedFiles: current => current === sha
+      ? ["docs/architecture/branch-governance.md"]
+      : ["src/runner/worker-api.mjs"],
+    parentSha: current => current === sha ? ancestor : null,
+    log: () => {}
+  }), /GITHUB_CI_WORKFLOW_NOT_GREEN:NyaNinja CI:cancelled/);
 });
 
 test("CI gate rejects missing or malformed commit SHAs", async () => {

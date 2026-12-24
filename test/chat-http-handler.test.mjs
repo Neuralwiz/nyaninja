@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  CHAT_BODY_LIMIT,
+  chatModelConfigured,
+  createChatHttpHandler,
+  handleXaiChat
+} from '../src/runner/chat-http-handler.mjs';
+import { handleXaiChat as exportedHandleXaiChat } from '../src/runner/worker-api.mjs';
+
+test('chat HTTP handler stays bound to the existing worker export', async () => {
+  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(api, /createChatHttpHandler\(\{\s*runChat: runNyaNinjaChat,/);
+  assert.match(api, /export async function handleXaiChat\(request, env, options\)/);
+  assert.match(api, /if \(url\.pathname === '\/api\/chat'\) return await routeChat\(request, env\);/);
+  assert.equal(typeof exportedHandleXaiChat, 'function');
+  assert.equal(CHAT_BODY_LIMIT, 4 * 1024 * 1024);
+});
+
+test('chat admission rejects method, origin and missing model before any runner call', async () => {
+  let runs = 0;
+  const handler = createChatHttpHandler({
+    runChat: async () => { runs += 1; return { status: 'completed', answer: 'nope' }; },
+    accruedRunCostUsd: () => null
+  });
+  const env = { XAI_API_KEY: 'xai-test-secret' };
+
+  const method = await handler(new Request('https://repair.example/api/chat', { method: 'GET' }), env);
+  assert.equal(method.status, 405);
+  assert.equal((await method.json()).error, 'METHOD_NOT_ALLOWED');
+
+  const origin = await handler(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+    body: '{}'
+  }), env);
+  assert.equal(origin.status, 403);
+  assert.equal((await origin.json()).error, 'CHAT_ORIGIN_REJECTED');
+
+  const missing = await handler(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}'
+  }), {});
+  assert.equal(missing.status, 503);
+  assert.equal((await missing.json()).error, 'XAI_API_KEY_NOT_CONFIGURED');
+  assert.equal(chatModelConfigured({ MODEL_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'https://ollama.example' }), true);
+  assert.equal(runs, 0);
+});
+
+test('chat admission still requires an owner mission message before the runner starts', async () => {
+  let runs = 0;
+  createChatHttpHandler({
+    runChat: async () => { runs += 1; return { status: 'completed', answer: 'nope' }; },
+    accruedRunCostUsd: () => null
+  });
+  const response = await handleXaiChat(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.44' },
+    body: JSON.stringify({ message: 'hej', history: [], webSearch: false })
+  }), { XAI_API_KEY: 'xai-test-secret' });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'MODEL_CALL_REQUIRES_USER_MISSION');
+  assert.equal(runs, 0);
+});

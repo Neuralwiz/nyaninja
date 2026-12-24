@@ -59,7 +59,7 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 1. Make application and infrastructure changes in `Neuralwiz/nyaninja`, not another repository.
 2. Change `wrangler.jsonc` as the source of truth; do not make dashboard-only binding changes that drift from Git.
 3. Deploy only the `main` branch to production, using the repository's existing validated deployment path. `development` may be verified by CI and must not be promoted to the production Worker.
-4. Before deployment, run the exact-head CI checks and Wrangler dry-run/build. A main commit that changes no files may pass the deploy gate after GitHub starts no workflow; a commit that changed files may not.
+4. Before deployment, run the exact-head CI checks and Wrangler dry-run/build. A main commit that changes no files may pass the deploy gate after GitHub starts no workflow. A documentation-only main commit may pass by binding to the nearest verified ancestor. A commit that changed runtime files may not pass without its own exact-SHA checks.
 5. Cloudflare Workers Builds runs `scripts/await-github-ci.mjs` against the GitHub Actions API before bundling. For a **private** repository, configure build secret `NYANINJA_CI_READ_TOKEN` with a fine-grained or classic PAT that can read repository metadata and Actions workflow/check runs. Public repositories work without it; if a token is configured but returns 404, the gate retries briefly and then uses unauthenticated API access when the repository is public.
 6. After deployment, verify the Worker version, 100% traffic allocation, custom domain, health endpoint, logs/traces and a bounded end-to-end smoke test.
 7. Never delete or recreate the canonical Worker, Durable Object namespaces, R2 bucket or rate-limit namespaces as a cleanup shortcut.
@@ -67,7 +67,7 @@ Never commit secret values. If a secret is rotated, update it on this canonical 
 
 ## Build trigger recovery
 
-Workers Builds currently includes production source, Studio, container, scripts, package and workflow paths, but not `test/**`. A test-only correction can make a previously blocked production tree eligible without triggering a new build. In that case inspect exact-head CI and existing builds, then manually queue the current main SHA through the existing Worker trigger if no build is active for it. Preserve `scripts/await-github-ci.mjs`, never retry an obsolete SHA as a substitute, and verify the resulting deployment and `/health` tag. Do not broaden path filters merely to force a release.
+Workers Builds currently includes production source, Studio, container, scripts, package and workflow paths, but not `test/**`. A test-only or documentation-only commit can leave production behind a tree whose runtime files already changed, because no new build starts. In that case inspect exact-head CI and existing builds, then manually queue the current main SHA through the existing Worker trigger if no build is active for it. The deploy gate can bind a documentation-only HEAD to its nearest verified ancestor. Preserve `scripts/await-github-ci.mjs`, never retry an obsolete SHA as a substitute, and verify the resulting deployment and `/health` tag. Do not broaden path filters merely to force a release.
 
 ## Historical verified Cloudflare snapshot (2026-12-20)
 

@@ -3488,7 +3488,8 @@ test('project_build and explore_signed_artifact run the live lane, and Studio ca
   const tool = source.slice(source.indexOf("name: 'explore_signed_artifact'"), source.indexOf("name: 'browser_handoff'"));
   assert.match(tool, /runArtifactExploration\(/);
   assert.match(tool, /LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE/);
-  assert.match(source, /phase: 'exploration'/);
+  const chatHttp = await readFile(new URL('../src/runner/chat-http-handler.mjs', import.meta.url), 'utf8');
+  assert.match(chatHttp, /phase: 'exploration'/);
   assert.match(activitySource, /'gameplay\.exploration_started', 'gameplay\.exploration_completed'/);
   const studio = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
   const board = studio.slice(studio.indexOf('const buildBoard='), studio.indexOf('return {status,ledger,finish,clear}'));

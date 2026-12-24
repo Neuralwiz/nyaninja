@@ -9,12 +9,38 @@ const DEFAULT_EMPTY_COMMIT_GRACE_MS = 3 * 60 * 1000;
 const TOKEN_404_MAX_RETRIES = 2;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function defaultCommitChangesNothing(sha) {
+function defaultCommitChangedFiles(sha) {
   try {
-    return execFileSync("git", ["diff", "--name-only", sha + "^", sha], { encoding: "utf8" }).trim() === "";
+    return execFileSync("git", ["diff", "--name-only", sha + "^", sha], { encoding: "utf8" })
+      .split("\n")
+      .map(file => file.trim())
+      .filter(Boolean);
   } catch {
-    return false;
+    return null;
   }
+}
+
+function defaultCommitChangesNothing(sha) {
+  const files = defaultCommitChangedFiles(sha);
+  return Array.isArray(files) && files.length === 0;
+}
+
+function defaultParentSha(sha) {
+  try {
+    const parent = execFileSync("git", ["rev-parse", sha + "^"], { encoding: "utf8" }).trim();
+    return /^[0-9a-f]{40}$/i.test(parent) ? parent : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Matches the CI workflow paths-ignore list: documentation-only commits start no verify run. */
+export function isDocumentationOnlyPath(file) {
+  return file === "README.md" || file === "AGENTS.md" || file.startsWith("docs/") || file.endsWith(".md");
+}
+
+function documentationOnlyChange(files) {
+  return Array.isArray(files) && files.length > 0 && files.every(isDocumentationOnlyPath);
 }
 
 function resolveGithubToken(explicitToken) {
@@ -105,6 +131,8 @@ export async function waitForGitHubCheck({
   githubToken: githubTokenOption = undefined,
   emptyCommitGraceMs = DEFAULT_EMPTY_COMMIT_GRACE_MS,
   commitChangesNothing = defaultCommitChangesNothing,
+  commitChangedFiles = defaultCommitChangedFiles,
+  parentSha = defaultParentSha,
   token404MaxRetries = TOKEN_404_MAX_RETRIES
 } = {}) {
   if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
@@ -117,17 +145,18 @@ export async function waitForGitHubCheck({
   }
 
   const configuredToken = resolveGithubToken(githubTokenOption);
-  const checkEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/commits/" + sha + "/check-runs?per_page=100";
-  const workflowEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/actions/runs?head_sha=" + sha + "&per_page=100";
   const started = now();
   const deadline = started + maxWaitMs;
   let lastState = "";
   let usePublicApiOnly = false;
   let token404Retries = 0;
+  let evidenceSha = sha;
 
   while (now() <= deadline) {
     let retryDelayMs = usePublicApiOnly ? Math.max(pollMs, DEFAULT_POLL_MS) : pollMs;
     let readyToParse = false;
+    const checkEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/commits/" + evidenceSha + "/check-runs?per_page=100";
+    const workflowEndpoint = "https://api.github.com/repos/" + REPOSITORY + "/actions/runs?head_sha=" + evidenceSha + "&per_page=100";
     try {
       const tokenForRequest = usePublicApiOnly ? null : configuredToken;
       let { checkResponse, workflowResponse } = await fetchStatusPair(
@@ -196,7 +225,7 @@ export async function waitForGitHubCheck({
         // attempts must not block a newer run for the same workflow.
         const byWorkflow = new Map();
         for (const run of workflowBody.workflow_runs
-          .filter(item => item?.head_sha === sha && item?.event === "push" && item?.head_branch === "main")
+          .filter(item => item?.head_sha === evidenceSha && item?.event === "push" && item?.head_branch === "main")
           .sort((a, b) => Number(b.id) - Number(a.id))) {
           const identity = String(run.workflow_id ?? run.path ?? run.name) + ":" + run.event + ":" + run.head_branch;
           if (!byWorkflow.has(identity)) byWorkflow.set(identity, run);
@@ -251,16 +280,34 @@ export async function waitForGitHubCheck({
           const ids = checks.map(run => run.id).join(",");
           log("GitHub Actions " + workflows.length + " workflow(s), " + verifyChecks.length +
             " required verify check(s) and " + (checks.length - verifyChecks.length) +
-            " other check(s) passed for " + sha.slice(0, 7) + " (checks " + ids + ").");
+            " other check(s) passed for " + evidenceSha.slice(0, 7) +
+            (evidenceSha === sha ? "" : " as evidence for documentation-only " + sha.slice(0, 7)) +
+            " (checks " + ids + ").");
           return { sha, checkRunId: verifyChecks[0].id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
         }
 
         // An empty merge can start Workers Builds while GitHub starts no workflow,
         // because the tree did not change. After a short grace period, accept that
         // unchanged tree. A commit that changed files still fails closed if CI never appears.
-        if (!workflows.length && now() - started >= emptyCommitGraceMs && commitChangesNothing(sha)) {
-          log("commit " + sha.slice(0, 7) + " changes no files and GitHub started no workflow; accepting the unchanged tree.");
+        if (!workflows.length && now() - started >= emptyCommitGraceMs && commitChangesNothing(evidenceSha)) {
+          log("commit " + evidenceSha.slice(0, 7) + " changes no files and GitHub started no workflow; accepting the unchanged tree.");
           return { sha, checkRunId: null, checkRunIds: [], conclusion: "success" };
+        }
+
+        // Documentation-only main commits are ignored by CI path filters, so the
+        // exact HEAD never receives a verify run. After the same grace period,
+        // bind the gate to the nearest ancestor whose production-relevant files
+        // actually changed, without accepting an unverified runtime tree.
+        if (!workflows.length && now() - started >= emptyCommitGraceMs &&
+            documentationOnlyChange(commitChangedFiles(evidenceSha))) {
+          const ancestor = parentSha(evidenceSha);
+          if (typeof ancestor === "string" && /^[0-9a-f]{40}$/i.test(ancestor) && ancestor !== evidenceSha) {
+            log("commit " + evidenceSha.slice(0, 7) + " changed only documentation and GitHub started no workflow; using ancestor " + ancestor.slice(0, 7) + ".");
+            evidenceSha = ancestor;
+            token404Retries = 0;
+            lastState = "waiting for ancestor " + ancestor.slice(0, 7) + " main-branch push workflows";
+            continue;
+          }
         }
 
         const pending = [
