@@ -28,6 +28,7 @@ import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
 import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
 import { deriveOperatorInvestigationResult } from '../reality/investigation-runtime.mjs';
+import { critiqueEngineeringCandidate } from './engineering-invariant-critic.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -91,6 +92,13 @@ export function createNyaNinjaRuntime({
   let missionWriteReviewCount = 0;
   const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({
     reviewCandidate: async input => {
+      const critic = critiqueEngineeringCandidate({
+        edits: Array.isArray(input.edits) ? input.edits : Array.isArray(input.changedFiles) ? input.changedFiles : []
+      });
+      if (critic.ok !== true) return {
+        status: 'rejected', reviewer: 'engineering-invariant-critic', reason: critic.reasons.join(','),
+        candidateDigest: input.candidateDigest
+      };
       if (missionWriteReviewCount >= 2) return {
         status: 'not_run', reviewer: 'subninja-review-budget', reason: 'MISSION_WRITE_REVIEW_BUDGET_EXHAUSTED'
       };

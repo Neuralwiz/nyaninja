@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { canonicalJson } from './journal.mjs';
+import { scanSourceDependencies } from './source-dependency-scan.mjs';
 
 export const MISSION_DEPENDENCY_IMPACT_SCHEMA = 'nyaninja/mission-dependency-impact/v1';
 const CODE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'];
@@ -32,11 +33,14 @@ function graphFor(files) {
     if (!CODE_EXTENSIONS.includes(posix.extname(file).toLowerCase())) continue;
     imports.set(file, new Set());
     importedBy.set(file, importedBy.get(file) ?? new Set());
-    const pattern = /(?:\bimport\s+(?:[\s\S]*?\s+from\s*)?|\bexport\s+[\s\S]*?\s+from\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["'](\.[^"']+)["']/g;
-    let match;
-    while ((match = pattern.exec(content)) !== null) {
-      const target = resolveRelative(file, match[1], files);
-      if (!target) { unresolvedImports.push({ from: file, specifier: match[1] }); continue; }
+    const scanned = scanSourceDependencies(content);
+    for (const item of scanned.unresolved) {
+      unresolvedImports.push({ from: file, specifier: item.specifier, reason: item.reason });
+    }
+    for (const specifier of scanned.specifiers) {
+      if (!specifier.startsWith('.')) continue;
+      const target = resolveRelative(file, specifier, files);
+      if (!target) { unresolvedImports.push({ from: file, specifier, reason: 'unresolved_static' }); continue; }
       imports.get(file).add(target);
       if (!importedBy.has(target)) importedBy.set(target, new Set());
       importedBy.get(target).add(file);
@@ -59,7 +63,7 @@ export function buildMissionDependencyGraph(files = []) {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     files: [...map.keys()].sort(),
     imports: [...graph.imports.entries()].map(([from, targets]) => [from, [...targets].sort()]).sort(([a], [b]) => a.localeCompare(b)),
-    unresolvedImports: graph.unresolvedImports.sort((a, b) => (a.from + a.specifier).localeCompare(b.from + b.specifier))
+    unresolvedImports: graph.unresolvedImports.sort((a, b) => (a.from + a.specifier + (a.reason ?? '')).localeCompare(b.from + b.specifier + (b.reason ?? '')))
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
@@ -105,7 +109,8 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   const affectedTests = [...new Set([...changedPaths, ...affected])]
     .filter(path => /(?:^|\/)(?:test|tests)\/|\.test\.[cm]?[jt]sx?$/i.test(path)).sort();
   const unresolvedImports = graph.unresolvedImports.filter(item =>
-    changedPaths.includes(item.from) || transitive.has(item.from));
+    changedPaths.includes(item.from) || transitive.has(item.from) || item.reason?.startsWith('dynamic'));
+  const impactComplete = unresolvedImports.every(item => !String(item.reason ?? '').startsWith('dynamic'));
   const body = {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     changedPaths: [...changedPaths].sort(),
@@ -113,6 +118,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
     transitiveDependents: affected,
     affectedTests,
     unresolvedImports,
+    impactComplete,
     blastRadius: affected.length
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });

@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { scanSourceDependencies } from '../src/core/source-dependency-scan.mjs';
+import { analyzeMissionDependencyImpact, buildMissionDependencyGraph } from '../src/core/mission-dependency-impact.mjs';
+import { applyCognitiveDelta, proveIncrementalAgainstClean } from '../src/core/cognitive-delta.mjs';
+import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from '../src/core/negative-knowledge.mjs';
+import { analyzeMissionTrajectory } from '../src/core/mission-trajectory.mjs';
+import { critiqueEngineeringCandidate } from '../src/core/engineering-invariant-critic.mjs';
+import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+test('dependency scan ignores comments and strings and marks dynamic imports unresolved', () => {
+  const scanned = scanSourceDependencies(`
+    // import './hidden.mjs'
+    const text = "import './also-hidden.mjs'";
+    import { run } from './runtime.mjs';
+    export { run } from './runtime.mjs';
+    const loaded = await import(variableName);
+  `);
+  assert.deepEqual(scanned.specifiers, ['./runtime.mjs']);
+  assert.equal(scanned.unresolved.some(item => item.reason === 'dynamic_import'), true);
+});
+
+test('unresolved dynamic dependencies make impact incomplete', () => {
+  const impact = analyzeMissionDependencyImpact({
+    files: [
+      { path: 'src/a.mjs', content: 'export const a = 1;' },
+      { path: 'src/b.mjs', content: 'const name = "./a.mjs"; await import(name);' }
+    ],
+    edits: [{ path: 'src/a.mjs', op: 'replace', content: 'export const a = 2;' }]
+  });
+  assert.equal(impact.impactComplete, false);
+  assert.ok(impact.unresolvedImports.some(item => item.reason === 'dynamic_import'));
+});
+
+test('incremental evidence preservation matches clean recomputation', () => {
+  const files = [
+    { path: 'lib/runtime.mjs', content: 'export const run = () => true;' },
+    { path: 'lib/other.mjs', content: 'export const other = 1;' },
+    { path: 'test/runtime.test.mjs', content: "import '../lib/runtime.mjs';" }
+  ];
+  const evidence = [
+    { id: 'obs-runtime', kind: 'observation', path: 'lib/runtime.mjs', contentSha256: sha256(files[0].content), verificationStatus: 'passed' },
+    { id: 'obs-other', kind: 'observation', path: 'lib/other.mjs', contentSha256: sha256(files[1].content), verificationStatus: 'passed' }
+  ];
+  const delta = applyCognitiveDelta({
+    files,
+    edits: [{ path: 'lib/runtime.mjs', op: 'replace', content: 'export const run = () => false;' }],
+    evidence
+  });
+  assert.deepEqual(delta.preserved, ['obs-other']);
+  assert.ok(delta.invalidated.includes('obs-runtime'));
+  assert.equal(proveIncrementalAgainstClean(delta).status, 'matched');
+  const graph = buildMissionDependencyGraph(files);
+  assert.match(graph.digest, /^[a-f0-9]{64}$/);
+});
+
+test('infrastructure failure is not negative strategy knowledge', () => {
+  const knowledge = projectNegativeKnowledge({
+    receipts: [
+      { id: 'r1', kind: 'tool', name: 'terminal_exec', status: 'timed_out', input: { command: 'npm test' }, output: { status: 'timed_out' } },
+      { id: 'r2', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION' } }
+    ],
+    workspaceRevision: 3
+  });
+  assert.equal(knowledge.infrastructureCount, 1);
+  assert.equal(knowledge.disprovenCount, 1);
+  assert.equal(strategyBlockedByNegativeKnowledge(knowledge, {
+    tool: 'workspace_write_file', workspaceRevision: 3, input: { path: 'a.mjs' }
+  }), true);
+  assert.equal(strategyBlockedByNegativeKnowledge(knowledge, {
+    tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
+  }), false);
+});
+
+test('trajectory prefers verified progress over tool activity', () => {
+  const trajectory = analyzeMissionTrajectory({
+    receipts: [
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', contentSha256: 'a'.repeat(64) } },
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', contentSha256: 'a'.repeat(64) } },
+      { kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs' } },
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', contentSha256: 'a'.repeat(64) } }
+    ],
+    verificationStatus: 'not_run',
+    claimedComplete: true
+  });
+  assert.ok(trajectory.findings.includes('repeated_reads'));
+  assert.ok(trajectory.findings.includes('strategy_oscillation'));
+  assert.ok(trajectory.findings.includes('invalid_completion'));
+  assert.equal(trajectory.verifiedProgress, 0);
+});
+
+test('invariant critic rejects weakened tests and cannot promote', () => {
+  const critic = critiqueEngineeringCandidate({
+    edits: [{
+      path: 'test/runtime.test.mjs',
+      before: 'assert.equal(run(), true);\nassert.equal(other(), 1);\n',
+      content: 'assert.equal(run(), true);\ntest.skip("later", () => {});\n'
+    }]
+  });
+  assert.equal(critic.ok, false);
+  assert.ok(critic.reasons.some(reason => reason.startsWith('ASSERTIONS_WEAKENED')));
+  assert.ok(critic.reasons.some(reason => reason.startsWith('TEST_SKIPPED')));
+  assert.equal(critic.authority.promotesChanges, false);
+});
+
+test('mission intelligence carries trajectory and negative knowledge without granting authority', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [
+      { id: 'r1', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', contentSha256: 'b'.repeat(64) } },
+      { id: 'r2', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', contentSha256: 'b'.repeat(64) } }
+    ]
+  });
+  assert.equal(snapshot.authority.claimsSuccess, false);
+  assert.ok(snapshot.trajectory.repeatedReads > 0);
+  assert.match(formatMissionIntelligence(snapshot), /NEGATIVE KNOWLEDGE/);
+  assert.match(formatMissionIntelligence(snapshot), /MISSION TRAJECTORY/);
+});
