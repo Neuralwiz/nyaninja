@@ -735,6 +735,7 @@ export function ledgerRepairBrief(ledger) {
     lines.push('Rendered frames still show a magenta key background: ' + (ledger.renderedVisuals.magentaFrames ?? []).join(', ') + '. Repair the bound sprite cutout or the draw path, rebuild, and compare a new playtest frame.');
   }
   if (open.some(row => row.reason === 'RENDERED_FRAME_UNIFORM')) lines.push('Uniform rendered frame is insufficient visual evidence. Capture gameplay after loading, inspect camera and visible scene objects, then reobserve the rebuilt artifact.');
+  if (ledger.renderedVisuals?.findings?.some(row => row.issue === 'FRAME_LOW_CONTRAST')) lines.push('Low contrast rendered frames warrant targeted visual inspection when relevant to the owner brief; darkness alone is not a defect. Compare camera framing and visible objects before changing art.');
   const visual = ledger.visualEvidence;
   if (visual?.artifactDigest === ledger.artifactDigest && Array.isArray(visual.scenarios)) {
     const relevant = new Set(open.map(row => row.scenario));
