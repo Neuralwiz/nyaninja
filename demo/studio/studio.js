@@ -500,6 +500,13 @@ function startsIndependentWebMission(message){
  const bareTarget=/^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(value);
  return bareTarget||((hostTarget||namedSurface)&&action);
 }
+function requestsIndependentWebsiteCreation(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(continuesCurrentProject(value)||promptNamesCurrentProject(value))return false;
+ return /^(?:(?:skapa|bygg(?:a)?|gör|designa|utveckla|create|build|make|design|develop)|(?:jag|vi)\s+vill\s+(?:skapa|bygga|göra))\b/i.test(value)
+ && /\b(?:hemsida|webbsida|webbplats|sajt|website|web\s*site)\b/i.test(value.slice(0,160))
+ && !/\b(?:till|för|for)\s+(?:det här spelet|spelet|this game|the game)\b/i.test(value);
+}
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
  // An explicitly targeted repository task must not inherit an unrelated game preview.
@@ -511,7 +518,7 @@ function submitNewProjectPrompt(message,resumed=false){
  }
  // A new creative game request must fork even when Askvakt (or any prior game) is open
  // with chat, mission or preview active — unless the owner continues/repairs/names it.
- if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message))){
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message)||requestsIndependentWebsiteCreation(message))){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }
@@ -563,6 +570,16 @@ let activeMissionId=(()=>{try{
  * and owner-triggered preview inspections that can happen before the composer is used. */
 function ensureActiveMissionId(){
  if(activeMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(activeMissionId))return activeMissionId;
+ // The landing page keeps history closed, but a later paid turn must resume the
+ // confirmed Mission for this project instead of minting a second identity.
+ try{
+  const confirmed=localStorage.getItem(missionConfirmationKey);
+  if(confirmed&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(confirmed)&&!missionBoundToOtherProject(confirmed)){
+   activeMissionId=confirmed;setMissionLocation(activeMissionId);announceMissionReplayContext();
+   try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+   return activeMissionId;
+  }
+ }catch{}
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
@@ -1552,9 +1569,12 @@ const workspacePanel=(()=>{
  async function refresh(){
   if(!projectId||!projectAccessKey)return;
   try{
-   const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/workspace",{headers:headers(),credentials:"same-origin",cache:"no-store"});
+   const boundProjectId=projectId,boundAccessKey=projectAccessKey;
+   const response=await fetch("/v1/projects/"+encodeURIComponent(boundProjectId)+"/workspace",{headers:headers(),credentials:"same-origin",cache:"no-store"});
    if(!response.ok)return;
    const payload=await response.json();
+   if(projectId!==boundProjectId||projectAccessKey!==boundAccessKey)return;
+   if(Number.isSafeInteger(payload?.revision)&&payload.revision<workspaceRevision)return;
    files=Array.isArray(payload?.files)?payload.files.filter(file=>typeof file?.path==="string"):[];
    if(Number.isSafeInteger(payload?.revision)&&payload.revision>=0)workspaceRevision=payload.revision;
    const nextKey=files.map(file=>file.path+":"+(file.version??"")).join("|")+"@"+workspaceRevision;
@@ -1908,25 +1928,29 @@ const buildBoard=(()=>{
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
+ const streamProjectId=projectId,streamAccessKey=projectAccessKey;
+ const ownsStream=()=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant.isConnected;
  return {
-  onDelta:text=>appendDraft(body,text),
-  onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
-  onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
-  onPlan:payload=>renderMissionPlan(assistant,payload),
-  onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
-  onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
-  onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
-  onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
-  onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+  onDelta:text=>{if(ownsStream())appendDraft(body,text);},
+  onStatus:(label,state={})=>{if(!ownsStream())return;turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
+  onHeartbeat:()=>{if(ownsStream())noteTurnSignal(assistant);},
+  onArtifact:payload=>{if(!ownsStream())return;const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>{if(ownsStream())showProjectPreview(null,url);};if(!studioDismissed)showProjectPreview(null,url);},
+  onPlan:payload=>{if(ownsStream())renderMissionPlan(assistant,payload);},
+  onApprovalRequired:payload=>{if(!ownsStream())return;renderOwnerApproval(assistant,payload);followChat();},
+  onOwnerDecisionRequired:payload=>{if(!ownsStream())return;renderOwnerDecision(assistant,payload);followChat();},
+  onReset:(payload)=>{if(!ownsStream())return;setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
+  onHandoff:payload=>{if(!ownsStream())return;renderBrowserHandoff(assistant,payload);followChat();},
+  onScreenshot:payload=>{if(ownsStream())renderAgentScreenshot(assistant,payload);},
   onSources:payload=>{
+   if(!ownsStream())return;
    const next=Array.isArray(payload?.sources)?payload.sources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12):[];
    if(next.length){progress.sources=next;renderProgressPanel();}
   },
-  onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
-  onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
-  onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
+  onLedger:payload=>{if(!ownsStream())return;renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
+  onAssetPack:payload=>{if(!ownsStream())return;renderAssetPack(assistant,payload);followChat();},
+  onTerminalOutput:payload=>{if(ownsStream())renderTerminalOutput(assistant,payload);},
   onDone:meta=>{
+   if(!ownsStream())return;
    // Streaming artifacts are previews. Only the final outcome can select a playable version.
    const outcome=meta.projectOutcome;
    // Durable receipts omit the signed URL. Rejoin it only for the same project and digest.
@@ -3795,6 +3819,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  const namedGame=!pendingHandoff&&namedGameContinuation(message);
  if(namedGame&&!await verifyNamedGame(namedGame,message,resumedFreshProjectDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
+ ensureActiveMissionId();
  showChatSurface();
  if(pendingHandoff){
   const text=message||"Klar";

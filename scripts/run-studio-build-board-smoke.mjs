@@ -82,6 +82,7 @@ const server = createServer(async (req, res) => {
         claims: [{ id: 'game_starts', label: 'Spelet startar', status: 'proven' }] };
       const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified',
         artifactStatus: 'captured', artifactManifest: { artifactDigest: digest, workspaceRevision: 7 }, browserStatus: 'inspected',
+        browserEvidence: { status: 'inspected', artifactDigest: digest },
         assetAudit: { status: 'verified' }, artifactPreview: { status: 'available', url: artifactUrl }, claimLedger: ledger };
       const projectOutcome = summarizeProjectOutcome([
         { kind: 'tool', name: 'project_build', status: 'ok', output: build },

@@ -10,22 +10,41 @@ export function projectPreviewUrl(requestUrl, projectId) {
   return url.toString();
 }
 
+function isSafeArtifactPath(path) {
+  return typeof path === 'string' && path.length > 0 && path.length <= 240 &&
+    !path.startsWith('/') && !path.includes('\\') &&
+    !path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'));
+}
+
+/** Resolve one HTML entrypoint. Ambiguous or unsafe manifests fail closed. */
+export function resolveBuildHtmlEntrypoint(manifest) {
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
+  const paths = files.map(file => file?.path).filter(isSafeArtifactPath);
+  const preferred = paths.filter(path => /(?:^|\/)(?:dist|build)\/index\.html$/i.test(path));
+  if (preferred.length === 1) return preferred[0];
+  if (preferred.length > 1) return null;
+  const nestedIndex = paths.filter(path =>
+    /^(?:dist|build)\//i.test(path) && /(?:^|\/)index\.html$/i.test(path)
+  );
+  return nestedIndex.length === 1 ? nestedIndex[0] : null;
+}
+
 export function buildArtifactPreviewUrl(requestUrl, {
   projectId, manifest, capability
 } = {}) {
-  const entry = manifest?.files?.find(file =>
-    file.path === 'dist/index.html' || file.path === 'build/index.html'
-  );
-  if (!entry || !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
+  const entrypoint = resolveBuildHtmlEntrypoint(manifest);
+  if (!entrypoint || typeof projectId !== 'string' || !projectId ||
+      !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
       typeof capability?.token !== 'string' || !Number.isSafeInteger(capability.expiresAt)) {
     return null;
   }
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + capability.token + '/' + entry.path;
+    manifest.artifactDigest + '/' + capability.token + '/' +
+    entrypoint.split('/').map(encodeURIComponent).join('/');
   url.search = '';
   url.hash = '';
-  return { url: url.toString(), entrypoint: entry.path, expiresAt: capability.expiresAt };
+  return { url: url.toString(), entrypoint, expiresAt: capability.expiresAt };
 }
 
 export function buildArtifactBrowserRunCode(artifactUrl) {
@@ -349,13 +368,17 @@ export function buildPlayableArtifactEvent(build, requestUrl) {
   const segments = target.pathname.split('/');
   const entrypoint = typeof preview.entrypoint === 'string' ? preview.entrypoint : '';
   const token = segments[6] ?? '';
+  const servedPath = segments.slice(7).map(part => {
+    try { return decodeURIComponent(part); } catch { return ''; }
+  }).join('/');
   if (target.origin !== base.origin || target.username || target.password ||
       target.search || target.hash ||
-      segments.length !== 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
+      segments.length < 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
       !segments[3] || segments[4] !== 'artifacts' || segments[5] !== digest ||
       !token || token.length > 1200 ||
-      !['dist/index.html', 'build/index.html'].includes(entrypoint) ||
-      segments.slice(7).join('/') !== entrypoint) return null;
+      !isSafeArtifactPath(entrypoint) ||
+      !/(?:^|\/)index\.html$/i.test(entrypoint) ||
+      servedPath !== entrypoint) return null;
   return {
     artifactUrl: target.toString(), artifactDigest: digest,
     entrypoint,

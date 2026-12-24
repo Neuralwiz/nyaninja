@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
+import { buildArtifactPreviewUrl, buildPlayableArtifactEvent, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
   const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
@@ -34,4 +34,39 @@ test('missing or malformed screenshots never receive a screenshot digest', () =>
   assert.equal(summary.status, 'inconclusive');
   assert.equal(summary.screenshotCaptured, false);
   assert.equal(summary.screenshotDigest, null);
+});
+
+test('nested dist HTML entrypoints resolve to their own signed artifact preview', () => {
+  const digest = 'd'.repeat(64);
+  const token = 'capability.' + 's'.repeat(43);
+  const preview = buildArtifactPreviewUrl('https://studio.example.test/ignored?old=1', {
+    projectId: 'website-project',
+    manifest: { artifactDigest: digest, files: [
+      { path: 'dist/assets/app.js' },
+      { path: 'dist/client/index.html' }
+    ] },
+    capability: { token, expiresAt: 1_900_000 }
+  });
+  assert.equal(preview.entrypoint, 'dist/client/index.html');
+  assert.ok(preview.url.endsWith('/v1/projects/website-project/artifacts/' + digest + '/' + token + '/dist/client/index.html'));
+  const event = buildPlayableArtifactEvent({
+    artifactDigest: digest,
+    artifactManifest: { artifactDigest: digest },
+    artifactPreview: { status: 'available', url: preview.url, entrypoint: preview.entrypoint, expiresAt: preview.expiresAt }
+  }, 'https://studio.example.test/api/chat');
+  assert.equal(event.entrypoint, 'dist/client/index.html');
+  assert.equal(event.artifactUrl, preview.url);
+});
+
+test('ambiguous or unsafe artifact entrypoints never choose a preview', () => {
+  const digest = 'd'.repeat(64);
+  const base = { projectId: 'website-project', capability: { token: 'capability.' + 's'.repeat(43), expiresAt: 1_900_000 } };
+  assert.equal(resolveBuildHtmlEntrypoint({ files: [{ path: 'dist/index.html' }, { path: 'build/index.html' }] }), null);
+  assert.equal(buildArtifactPreviewUrl('https://studio.example.test', { ...base, manifest: { artifactDigest: digest, files: [
+    { path: 'dist/index.html' }, { path: 'build/index.html' }
+  ] } }), null);
+  assert.equal(buildArtifactPreviewUrl('https://studio.example.test', { ...base, manifest: { artifactDigest: digest, files: [
+    { path: '../dist/index.html' }
+  ] } }), null);
+  assert.equal(buildArtifactPreviewUrl('https://studio.example.test', { ...base, projectId: '', manifest: { artifactDigest: digest, files: [{ path: 'dist/index.html' }] } }), null);
 });

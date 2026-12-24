@@ -3328,6 +3328,7 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
   const build={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available',url:'https://repair.example/v1/projects/'+previewProjectId+'/artifacts/'+digest+'/capability/dist/index.html'},browserStatus:'inspected',
+    browserEvidence:{status:'inspected',artifactDigest:digest},
     artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
   const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
   assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
@@ -3364,7 +3365,8 @@ test('project writes after a successful build invalidate its ready artifact unti
   const digest='b'.repeat(64);
   const successful={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',artifactPreview:{status:'available'},
-    browserStatus:'inspected',artifactManifest:{artifactDigest:digest},assetAudit:{status:'verified'}};
+    browserStatus:'inspected',browserEvidence:{status:'inspected',artifactDigest:digest},
+    artifactManifest:{artifactDigest:digest},assetAudit:{status:'verified'}};
   const outcome=summarizeProjectOutcome([
     {kind:'tool',name:'project_build',status:'ok',output:successful},
     {kind:'tool',name:'gameplay_probe_artifact',status:'ok',
@@ -3383,6 +3385,7 @@ test('asset mutations after a successful build invalidate the project outcome', 
     schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
     workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
     artifactPreview: { status: 'available' }, browserStatus: 'inspected',
+    browserEvidence: { status: 'inspected', artifactDigest: digest },
     artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'verified' }
   };
   for (const name of [
@@ -3406,11 +3409,16 @@ test('non-game project builds do not require a gameplay probe, but still require
   const output={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available'},browserStatus:'inspected',
+    browserEvidence:{status:'inspected',artifactDigest:'f'.repeat(64)},
     artifactManifest:{artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
   const outcome=summarizeProjectOutcome([{kind:'tool',name:'project_build',status:'ok',output}],
     'Build a simple static website');
   assert.equal(outcome.status,'passed');
   assert.equal(outcome.gameplayStatus,'not_required');
+  const missingEvidence=summarizeProjectOutcome([{kind:'tool',name:'project_build',status:'ok',output:{...output,browserEvidence:null}}],
+    'Build a simple static website');
+  assert.equal(missingEvidence.status,'incomplete');
+  assert.equal(missingEvidence.reason,'PROJECT_ARTIFACT_EVIDENCE_MISMATCH');
 });
 
 test('game requests use calibrated reasoning effort instead of default high deliberation', async () => {
@@ -3452,7 +3460,8 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
   const digest = 'd'.repeat(64);
   const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
     workspaceIntegrityStatus: 'verified', artifactStatus: 'captured', artifactPreview: { status: 'available' },
-    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
+    browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
+    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
   const receipt = { kind: 'tool', name: 'project_build', status: 'ok', output: build };
   const exploration = { kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok', output: {
     schema: 'nyaninja/artifact-exploration/v1', status: 'passed', verification: 'passed', verdict: 'exploration_only', artifactDigest: digest } };
@@ -3922,7 +3931,8 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   const build = claimLedger => ({ kind: 'tool', name: 'project_build', status: 'ok', output: {
     schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
     artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
-    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
+    browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
+    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
   const goal = 'Skapa ett action-RPG med attacker, loot och en boss';
   const ok = summarize([build(ledger('ok'))], goal);
   assert.equal(ok.status, 'passed');
@@ -3995,7 +4005,8 @@ test('a refused build after the attempt limit does not hide the last real build 
   const real = { kind: 'tool', name: 'project_build', status: 'ok', output: {
     schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
     artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
-    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } } };
+    browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
+    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } } };
   const refused = { kind: 'tool', name: 'project_build', status: 'ok', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', status: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
   const outcome = summarize([real, refused], 'Skapa ett Breakout-spel');
   assert.notEqual(outcome.reason, 'LATEST_PROJECT_BUILD_UNAVAILABLE');

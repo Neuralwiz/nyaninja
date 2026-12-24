@@ -13,6 +13,7 @@ import {
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
+import { resolveBuildHtmlEntrypoint } from "./artifact-browser-contract.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
@@ -895,7 +896,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       total: Number.isSafeInteger(total) ? total : null,
       rtp: typeof rtp === "number" && Number.isFinite(rtp) && rtp > 0 && rtp < 2 ? Math.round(rtp * 10000) / 10000 : null,
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : manifest.workspaceRevision ?? null,
-      entrypoint: manifest.files.find(file => file.path === "dist/index.html" || file.path === "build/index.html")?.path ?? null,
+      entrypoint: resolveBuildHtmlEntrypoint(manifest),
       fileCount: manifest.files.length, totalBytes: manifest.totalBytes,
       thumbnail: thumb, savedAt: Date.now()
     };
