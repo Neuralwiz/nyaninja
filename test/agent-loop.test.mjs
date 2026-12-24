@@ -1876,3 +1876,30 @@ test('plan evidence rejects uncertain and partial tool outcomes',()=>{
  assert.equal(isSuccessfulPlanToolReceipt({...receipt,name:'github_inspect_source',output:{sourceRead:false}}),false);
  assert.equal(isSuccessfulPlanToolReceipt({...receipt,output:{status:'ok'}}),true);
 });
+
+test('independent parallel reads overlap while a later write stays serial',async()=>{
+ let inFlight=0,maxInFlight=0,writeStartedWhileReading=false,turn=0;
+ const registry=new ToolRegistry()
+  .register({name:'read_a',description:'Read A',risk:'read',concurrency:'parallel',execute:async()=>{
+   inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);await new Promise(resolve=>setTimeout(resolve,30));inFlight--;return {value:'a'};
+  }})
+  .register({name:'read_b',description:'Read B',risk:'read',concurrency:'parallel',execute:async()=>{
+   inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);await new Promise(resolve=>setTimeout(resolve,30));inFlight--;return {value:'b'};
+  }})
+  .register({name:'write_c',description:'Write C',risk:'write',concurrency:'serial',execute:async()=>{
+   writeStartedWhileReading=inFlight>0;return {value:'c'};
+  }});
+ const result=await runAgent({
+  runId:'parallel-source-reads',goal:'Read two files then write',registry,authorizeTool:allow,answerPolicy,
+  model:{complete:async()=>++turn===1
+   ? {kind:'tool_calls',calls:[
+     {id:'read-a',name:'read_a',arguments:{}},
+     {id:'read-b',name:'read_b',arguments:{}},
+     {id:'write-c',name:'write_c',arguments:{}}
+   ]}
+   : {kind:'final',text:'The reads finished before the write.'}}
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(maxInFlight,2);
+ assert.equal(writeStartedWhileReading,false);
+});

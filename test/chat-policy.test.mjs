@@ -6,7 +6,8 @@ import {
   sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
   isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest,
-  isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan
+  isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan,
+  isSourceInspectionRequest, isEngineeringRepairRequest
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -248,4 +249,9 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(partner.maxOutputTokens, 1024);
   assert.equal(partner.raisesBudgetCeiling, false);
   assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxSteps, 4);
+  assert.equal(isSourceInspectionRequest('Hur fungerar NyaNinjas chat?'), true);
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Hur fungerar NyaNinjas chat?' }).toolScope, 'source_inspect');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
+  assert.equal(isEngineeringRepairRequest('Reparera felet i src/core/agent-loop.mjs'), true);
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Reparera felet i src/core/agent-loop.mjs' }).toolScope, 'full');
 });
