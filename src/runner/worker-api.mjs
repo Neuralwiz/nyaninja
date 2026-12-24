@@ -5192,6 +5192,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })) {
     initialInspection = null;
   }
+  // Migrate a legacy owner ceiling before resource planning, not after a denied
+  // model reservation. Delegated and autonomous runs cannot raise the ceiling.
+  if (missionContext?.resumed === true && !agentGrant && !missionContinuationAuthorization &&
+      projectCoordinator && missionId && typeof projectCoordinator.continueMissionModelCostBudget === 'function') {
+    try { await projectCoordinator.continueMissionModelCostBudget({ missionId, grantKey: runId }); }
+    catch { /* The atomic reservation remains authoritative if migration is unavailable. */ }
+  }
   let remainingUsd = Number.isFinite(agentGrant?.remainingUsd) ? agentGrant.remainingUsd : null;
   if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
     try {
