@@ -37,6 +37,8 @@ Keep these modules, routes, Studio panels and tests in the repository. Do not ex
 
 Browser Game Proof and related fixtures remain available as regression gates when a shared contract they cover changes. They are not the primary development target.
 
+[Genesis Forge](../architecture/genesis-forge.md) is a designed future track. It does not lift this pause.
+
 ## Canonical chain to finish
 
 Reuse the existing path. Repair and connect gaps; do not invent parallel stages.
