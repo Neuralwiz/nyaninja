@@ -61,12 +61,14 @@ function operatorAppliedSkill({ journal, retrieval, investigationResult } = {}) 
 }
 
 /**
- * Separate retrieved, selected, applied and verified skill effect.
- * Retrieval, journal integrity or a successful tool call alone is not improvement.
+ * Separate retrieved, selected, applied, successful application, measured
+ * improvement and causal evidence. Retrieval, journal integrity, a successful
+ * tool call or a missing baseline is not improvement.
  */
 export function attributeCognitiveSkillUse({
   journal, skillEngine = null, goal = '', retrieval = null,
-  investigationResult = null, verification = null, baselineCorrect = null
+  investigationResult = null, verification = null, baselineCorrect = null,
+  causalEvidence = null
 } = {}) {
   const retrievedIds = Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [];
   const selectedIds = retrievedIds.filter(skillId => {
@@ -79,8 +81,13 @@ export function attributeCognitiveSkillUse({
   });
   const application = operatorAppliedSkill({ journal, retrieval, investigationResult });
   const verified = investigationResult?.status === 'completed' && verification?.status === 'passed';
-  const verifiedEffect = selectedIds.length > 0 && application.applied && verified &&
-    (baselineCorrect == null || baselineCorrect === false);
+  const successfulApplication = selectedIds.length > 0 && application.applied && verified;
+  const baselineObserved = baselineCorrect === true || baselineCorrect === false;
+  const measuredImprovement = successfulApplication && baselineCorrect === false;
+  const causalEvidenceEstablished = measuredImprovement && causalEvidence === true;
+  // Compatibility field: older journals stored verifiedEffect. Missing baseline
+  // evidence must not establish improvement, so this now requires a measured gain.
+  const verifiedEffect = measuredImprovement;
   const falseAttribution = retrievedIds.length > 0 && !application.applied &&
     investigationResult?.status === 'completed';
   const negativeTransfer = application.applied && investigationResult != null &&
@@ -91,6 +98,10 @@ export function attributeCognitiveSkillUse({
     retrieved: retrievedIds.length > 0,
     selected: selectedIds.length > 0,
     applied: application.applied,
+    successfulApplication,
+    measuredImprovement,
+    causalEvidence: causalEvidenceEstablished,
+    baselineObserved,
     verifiedEffect,
     falseAttribution,
     negativeTransfer,
@@ -151,7 +162,8 @@ export async function recordFlywheelPrediction({
  */
 export async function closeCognitiveFlywheel({
   journal, skillEngine, projectId, goal = '',
-  observer = null, liveFetch = null, investigationResult = null
+  observer = null, liveFetch = null, investigationResult = null,
+  baselineCorrect = null, causalEvidence = null
 } = {}) {
   if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function') {
     fail('COGNITIVE_FLYWHEEL_JOURNAL_INVALID');
@@ -226,8 +238,15 @@ export async function closeCognitiveFlywheel({
     }
   }
 
+  const observedBaseline = baselineCorrect === true || baselineCorrect === false
+    ? baselineCorrect
+    : (investigationResult?.baselineCorrect === true || investigationResult?.baselineCorrect === false
+      ? investigationResult.baselineCorrect
+      : null);
   const attribution = attributeCognitiveSkillUse({
-    journal, skillEngine, goal, retrieval, investigationResult, verification
+    journal, skillEngine, goal, retrieval, investigationResult, verification,
+    baselineCorrect: observedBaseline,
+    causalEvidence: causalEvidence === true || investigationResult?.causalEvidence === true
   });
   await journal.append({
     kind: 'cognition', name: 'cognition.skill_attribution',
@@ -247,6 +266,9 @@ export async function closeCognitiveFlywheel({
       retrieved: attribution.retrieved,
       selected: attribution.selected,
       applied: attribution.applied,
+      successfulApplication: attribution.successfulApplication,
+      measuredImprovement: attribution.measuredImprovement,
+      causalEvidence: attribution.causalEvidence,
       verifiedEffect: attribution.verifiedEffect,
       falseAttribution: attribution.falseAttribution
     };

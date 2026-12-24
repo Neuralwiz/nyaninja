@@ -58,6 +58,8 @@ import { createResearchMemoryTool } from '../core/mission-research-memory-tool.m
 import { createResearchRoleProtocolTool } from '../core/mission-research-role-protocol-tool.mjs';
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
+import { createCapabilityAcquisitionTool, createCapabilityRevocationTool } from '../core/capability-acquisition-tool.mjs';
+import { compileMissionCapabilities } from '../core/mission-capability-compile.mjs';
 import {
   FRICTION_OBSERVATION_SCHEMA,
   createMirrorPacket,
@@ -3931,6 +3933,56 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createResearchRoleProtocolTool({ emit }));
     registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
     registry.register(createIntelligenceCycleTool({ emit, getJournal: () => runtime.journal, registry }));
+    registry.register(createCapabilityAcquisitionTool({
+      registry,
+      getJournal: () => runtime.journal,
+      getSkills: async () => {
+        try {
+          return runtime.cognitiveSkillEngine?.retrieveSkills
+            ? await runtime.cognitiveSkillEngine.retrieveSkills({ query: 'capability', limit: 8 })
+            : [];
+        } catch {
+          return [];
+        }
+      },
+      readSourceFile: async path => {
+        if (!projectCoordinator || typeof projectCoordinator.readWorkspaceFile !== 'function') {
+          throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
+        }
+        const file = await projectCoordinator.readWorkspaceFile({ path });
+        if (typeof file?.content !== 'string') throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
+        return file.content;
+      },
+      evaluateCandidate: async ({ candidateFiles, acceptanceTests, constructorId, evaluatorId }) => {
+        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
+        if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+          return {
+            status: 'not_run', independent: true, evaluatorId,
+            reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
+          };
+        }
+        const artifactDigest = createHash('sha256').update(JSON.stringify(candidateFiles.map(file => file.path))).digest('hex');
+        const environmentDigest = createHash('sha256').update('capability-acquisition').digest('hex');
+        const contract = createCandidateVerificationContract({
+          candidateId: 'capability-audit',
+          candidateFiles,
+          baselineFiles: candidateFiles,
+          acceptanceTests,
+          environmentDigest,
+          artifactDigest,
+          missionId
+        });
+        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract });
+        return {
+          status: evaluated?.testPassed === true ? 'passed' : 'failed',
+          independent: true,
+          evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
+          constructorId,
+          contractDigest: contract.digest
+        };
+      }
+    }));
+    registry.register(createCapabilityRevocationTool({ registry }));
     const researchRequested = isMissionResearchRequest(body.message, { ownerGoal });
     const gameSimulationRequested = isGameSimulationRequest(body.message, { ownerGoal });
     for (const name of [
@@ -5095,7 +5147,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             taskCount: committed.taskCount,
             created: committed.created
           });
-          return committed;
+          let capabilityCompile = null;
+          try {
+            const current = typeof projectCoordinator.getMission === 'function'
+              ? await projectCoordinator.getMission({ projectId, missionId })
+              : null;
+            if (current?.compiledPlan) {
+              capabilityCompile = compileMissionCapabilities({
+                compiledPlan: current.compiledPlan,
+                capabilityGraph: runtime.getCapabilityGraph()
+              });
+            }
+          } catch {
+            capabilityCompile = { status: 'not_run', reason: 'CAPABILITY_COMPILE_UNAVAILABLE' };
+          }
+          return { ...committed, capabilityCompile };
         }
       });
       registry.register({

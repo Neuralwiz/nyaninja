@@ -5,7 +5,7 @@ Inspected production: `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`
 Frozen local baseline: `f901ecb6ef30d03765cb510be5984bcc85e982c4`  
 Date: 2026-12-24 (Europe/Stockholm)
 
-NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing Linux laboratory and the separate repair computer. This slice closes isolated candidate-world reliability, freezes a 30-task engineering benchmark, runs one HEPHAESTUS comparison, acquires one independently verified tool, and compares computational reuse on unseen holdouts. It does not add a second intelligence system.
+NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing Linux laboratory and the separate repair computer. Adaptive capability acquisition continues in [Adaptive capability architecture v1](adaptive-capability-v1.md). This slice closes isolated candidate-world reliability, freezes a 30-task engineering benchmark, runs one HEPHAESTUS comparison, acquires one independently verified tool, and compares computational reuse on unseen holdouts. It does not add a second intelligence system.
 
 ## Integration map
 
