@@ -184,9 +184,11 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
     return { ...base, artifactPreviewUrl: null, status: 'incomplete',
       reason: 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH', gameplayStatus: 'not_run', claimLedgerArtifactMismatch: true };
   }
+  // A green browserStatus flag is not proof by itself. Require the actual browser
+  // inspection receipt to be bound to the exact artifact being delivered.
   if (!/^[a-f0-9]{64}$/.test(artifactDigest ?? '') ||
-      (build.browserEvidence && (build.browserEvidence.status !== 'inspected' ||
-        build.browserEvidence.artifactDigest !== artifactDigest))) {
+      build.browserEvidence?.status !== 'inspected' ||
+      build.browserEvidence?.artifactDigest !== artifactDigest) {
     return { ...base, artifactPreviewUrl: null, status: 'incomplete',
       reason: 'PROJECT_ARTIFACT_EVIDENCE_MISMATCH', gameplayStatus: 'not_run' };
   }
