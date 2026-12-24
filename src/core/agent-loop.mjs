@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { focusMissionTools } from './mission-tool-focus.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {redactSensitiveText} from './secret-redaction.mjs';
@@ -1095,8 +1096,7 @@ export async function runAgent({
     const applied=applyPlanUpdate(mission,call.arguments,{
      lockGoal:true,
      knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id)),
-     successfulToolReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&!failureOf(receipt)&&
-      !['failed','blocked','not_run','partial','error'].includes(receipt.output?.status)).map(receipt=>receipt.id))
+     successfulToolReceiptIds:new Set(allReceipts.filter(isSuccessfulPlanToolReceipt).map(receipt=>receipt.id))
     });
     mission=applied.memory;
     const evidenceGaps=mission.plan.filter(item=>item.status==='done'&&!(item.receipts?.length))
@@ -1564,4 +1564,9 @@ export async function runAgent({
   if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
  }
  return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal,...(mission?{mission}:{})};
+}
+
+export function isSuccessfulPlanToolReceipt(receipt) {
+ return receipt?.kind==='tool'&&receipt.status==='ok'&&classifyToolOutcome(receipt)==='success'&&!failureOf(receipt)&&
+  !['failed','blocked','not_run','partial','error'].includes(receipt.output?.status);
 }
