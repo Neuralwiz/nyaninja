@@ -83,7 +83,7 @@ test('primary chat stream renders a browser handoff instead of silently dropping
   // Every stream (new message, resume, recovery) shares one handler set, so none can drop a handoff.
   assert.match(firstStream, /\.\.\.turnStreamHandlers\(assistant,body,/);
   const handlers = html.slice(html.indexOf('function turnStreamHandlers'), html.indexOf('function addChatMessage'));
-  assert.match(handlers, /onHandoff:payload=>\{renderBrowserHandoff\(assistant,payload\);/);
+  assert.match(handlers, /onHandoff:payload=>\{if\(!ownsStream\(\)\)return;renderBrowserHandoff\(assistant,payload\);/);
   assert.match(html, /function normalizeBrowserLiveViewUrl\(raw\)/);
   assert.match(html, /origin!=="https:\/\/live\.browser\.run"/);
 });
@@ -211,7 +211,7 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
  assert.match(api,/send\('screenshot'/);
  assert.match(loop,/tool\.toModelOutput/);
  assert.match(loop,/tool\.toReceiptOutput/);
- assert.match(ui,/onScreenshot:payload=>renderAgentScreenshot/);
+ assert.match(ui,/onScreenshot:payload=>\{if\(ownsStream\(\)\)renderAgentScreenshot/);
  assert.match(ui,/function renderAgentScreenshot/);
 });
 
