@@ -494,3 +494,10 @@ test('Studio distinguishes cost and time exhaustion in live and replayed activit
   assert.match(text(null), /^Körningsgränsen/);
   assert.ok(source.includes('text:turnBudgetText(pick("reason"))'));
 });
+
+ test('budget pause takes precedence over an unfinished project build verdict', () => {
+  const verdictSource = source.slice(source.indexOf('function turnVerdict'), source.indexOf('const GLOBAL_STATE_TEXT'));
+  const verdict = new Function(verdictSource + '\nreturn turnVerdict;')();
+  assert.deepEqual(verdict({status:'blocked',reason:'COST_CEILING_EXCEEDED',projectOutcome:{status:'failed'}}), {state:'warning',text:'Pausad · arbetet finns kvar'});
+  assert.equal(verdict({status:'completed',projectOutcome:{status:'failed'}}).state,'error');
+});

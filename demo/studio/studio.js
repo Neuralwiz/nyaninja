@@ -1257,7 +1257,8 @@ function turnEvent(item,payload,{replay=false}={}){
 function turnVerdict(meta,{recovered=false,game=false}={}){
  const outcome=meta?.projectOutcome||null,status=meta?.status;
  let state,text;
- if(status==="failed"){state="error";text="Körningen misslyckades";}
+ if(status==="blocked"&&meta?.reason==="COST_CEILING_EXCEEDED"){state="warning";text="Pausad · arbetet finns kvar";}
+ else if(status==="failed"){state="error";text="Körningen misslyckades";}
  else if(outcome?.reason==="PROJECT_CHANGED_AFTER_BUILD"){state="warning";text="Projektet har ändrats och behöver byggas om";}
  else if(outcome?.reason==="PROJECT_ASSET_DELIVERY_FAILED"){state="error";text="Resurserna kunde inte verifieras";}
  else if(["GAME_UNPLAYABLE","GAMEPLAY_CONTRACT_FAILED"].includes(outcome?.reason)){state="error";text="Speltestet misslyckades";}
@@ -1266,7 +1267,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
  else if(status==="awaiting_input"){state="waiting";text="Väntar på ditt val";}
  else if(status==="cancelled"){state="warning";text="Avbrutet";}
- else if(status==="blocked"&&meta?.reason==="COST_CEILING_EXCEEDED"){state="warning";text="Pausad · arbetet finns kvar";}
+
  else if(status==="blocked"){state="error";text="Körningen stoppades";}
  else if(outcome?.reason==="GAME_CLAIMS_UNPROVEN"){state="warning";text="Speltestet bekräftade inte alla funktioner";}
  else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
