@@ -30,6 +30,10 @@ const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
 const TERMINAL_SNAPSHOT_SCHEMA = "nyaninja/linux-container-snapshot/v1";
 const TOOLCHAIN_CACHE_KEY = "nyaninja:terminal:toolchain-cache:v1";
 const TOOLCHAIN_CACHE_SCHEMA = "nyaninja/linux-toolchain-cache/v1";
+const DEPENDENCY_STAMP_KEY = "nyaninja:terminal:dependency-stamp:v1";
+const DEPENDENCY_STAMP_SCHEMA = "nyaninja/dependency-preparation-stamp/v1";
+const BUILD_REUSE_KEY = "nyaninja:terminal:project-build-reuse:v1";
+const BUILD_REUSE_SCHEMA = "nyaninja/project-build-reuse/v1";
 const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
 const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
@@ -334,7 +338,9 @@ export class NyaNinjaExecutionAgent extends Agent {
         !Number.isSafeInteger(telemetry.availableMemoryBytes) || telemetry.availableMemoryBytes < 1 ||
         !Number.isSafeInteger(telemetry.memoryPerTaskBytes) || telemetry.memoryPerTaskBytes < 1 ||
         !Number.isInteger(telemetry.runnerSlots) || telemetry.runnerSlots < 0 ||
-        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0) {
+        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0 ||
+        (telemetry.diskFreeBytes !== undefined && (!Number.isSafeInteger(telemetry.diskFreeBytes) || telemetry.diskFreeBytes < 0)) ||
+        (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1))) {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
     return telemetry;
@@ -381,6 +387,8 @@ export class NyaNinjaExecutionAgent extends Agent {
         memoryPressure: observed.memoryPressure ?? null,
         diskFreeBytes: observed.diskFreeBytes,
         diskTotalBytes: observed.diskTotalBytes,
+        os: typeof observed.os === "string" ? observed.os.slice(0, 80) : null,
+        arch: typeof observed.arch === "string" ? observed.arch.slice(0, 40) : null,
         jobs: observed.jobs.slice(0, 12).map(job => ({
           jobId: typeof job?.jobId === "string" ? job.jobId.slice(0, 16) : null,
           name: typeof job?.name === "string" ? job.name.slice(0, 60) : null,
@@ -391,6 +399,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         toolchain,
         imageIdentity,
         toolchainReused,
+        snapshotId: typeof lifecycle.snapshotId === "string" ? lifecycle.snapshotId.slice(0, 120) : null,
         restoredFromSnapshot: reportRestore,
         processesPreserved: reportRestore ? false : true
       };
@@ -414,6 +423,99 @@ export class NyaNinjaExecutionAgent extends Agent {
     } finally {
       guard?.close();
     }
+  }
+
+  inspectDependencyReuse(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.inspectDependencyReuseSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectDependencyReuseSerial({
+    identity, buildRoot = "", workspaceSnapshot = null, binaryAssets = [], missionFence = null
+  } = {}) {
+    if (typeof identity !== "string" || !/^[a-f0-9]{64}$/.test(identity)) {
+      throw new Error("DEPENDENCY_PREPARATION_IDENTITY_INVALID");
+    }
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+      const stamp = await this.ctx.storage.get(DEPENDENCY_STAMP_KEY);
+      const cwd = buildRoot ? "/workspace/" + buildRoot : "/workspace";
+      const probe = await container.exec(["python3", "-c",
+        "import os,sys; root=sys.argv[1]; print('1' if os.path.isdir(os.path.join(root,'node_modules')) else '0')",
+        cwd
+      ], { cwd: "/workspace" });
+      const output = await probe.output();
+      const present = decoder.decode(output.stdout).trim() === "1";
+      if (stamp?.schema !== DEPENDENCY_STAMP_SCHEMA || stamp.identity !== identity || !present) {
+        return { reused: false, identity, nodeModulesPresent: present };
+      }
+      const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+      if (guard) await guard.assertCurrent();
+      return {
+        reused: true,
+        identity,
+        success: true,
+        exitCode: 0,
+        stdout: "Reused previously installed dependencies for the same environment and lockfile.",
+        stderr: "",
+        outputTruncated: false,
+        workspaceFiles: collected.files,
+        workspaceExportComplete: collected.complete === true,
+        cacheHit: true
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  recordDependencyInstall(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.recordDependencyInstallSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async recordDependencyInstallSerial({ identity } = {}) {
+    if (typeof identity !== "string" || !/^[a-f0-9]{64}$/.test(identity)) {
+      throw new Error("DEPENDENCY_PREPARATION_IDENTITY_INVALID");
+    }
+    await this.ctx.storage.put(DEPENDENCY_STAMP_KEY, {
+      schema: DEPENDENCY_STAMP_SCHEMA,
+      identity,
+      installedAt: Date.now()
+    });
+    return { recorded: true, identity };
+  }
+
+  async getReusableProjectBuild({ key } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) return null;
+    const record = await this.ctx.storage.get(BUILD_REUSE_KEY);
+    if (record?.schema !== BUILD_REUSE_SCHEMA || record.key !== key || typeof record.artifactDigest !== "string") return null;
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest: record.artifactDigest });
+    if (!manifest || manifest.artifactDigest !== record.artifactDigest) return null;
+    return { ...record, cacheHit: true, artifactManifest: manifest };
+  }
+
+  async recordReusableProjectBuild({ key, artifactDigest, planDigest, environmentDigest } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key) ||
+        typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+      throw new Error("PROJECT_BUILD_REUSE_INVALID");
+    }
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest) throw new Error("PROJECT_BUILD_REUSE_ARTIFACT_MISSING");
+    await this.ctx.storage.put(BUILD_REUSE_KEY, {
+      schema: BUILD_REUSE_SCHEMA,
+      key,
+      artifactDigest,
+      planDigest: typeof planDigest === "string" ? planDigest : null,
+      environmentDigest: typeof environmentDigest === "string" ? environmentDigest : null,
+      recordedAt: Date.now()
+    });
+    return { recorded: true, key, artifactDigest };
   }
 
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {

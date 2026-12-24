@@ -107,7 +107,8 @@ import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
-import { runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
+import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation } from '../core/environment-genome.mjs';
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
@@ -195,37 +196,6 @@ import { createMissionAgentMessageTool } from '../core/mission-agent-team.mjs';
 
 const MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_PROJECT_BINARY_ASSET_IMPORT_FILES = 100;
-
-function createVerifiedRunnerRuntimeProfile(result) {
-  if (result?.success !== true || result.exitCode !== 0 || result.workspaceExportComplete !== true) {
-    throw new Error('BUILD_RUNTIME_PROBE_INCONCLUSIVE');
-  }
-  const lines = String(result.stdout ?? '').trim().split(/\r?\n/);
-  if (lines.length !== 4) throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
-  const [nodeVersion, npmVersion, pythonVersion, gitVersion] = lines;
-  if (!/^v?\d+\.\d+\.\d+$/.test(nodeVersion) ||
-      !/^\d+\.\d+\.\d+$/.test(npmVersion) ||
-      !(pythonVersion === 'MISSING' || /^Python \d+\.\d+/.test(pythonVersion)) ||
-      !(gitVersion === 'MISSING' || /^git version \d+\.\d+/.test(gitVersion))) {
-    throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
-  }
-  const body = {
-    schema: 'nyaninja/runtime-capability-profile/v1',
-    status: 'verified',
-    source: 'isolated_execution_container',
-    tools: {
-      node: { status: 'available', version: nodeVersion.replace(/^v/, '') },
-      npm: { status: 'available', version: npmVersion },
-      python3: pythonVersion === 'MISSING'
-        ? { status: 'unavailable', version: null }
-        : { status: 'available', version: pythonVersion.replace(/^Python /, '') },
-      git: gitVersion === 'MISSING'
-        ? { status: 'unavailable', version: null }
-        : { status: 'available', version: gitVersion.replace(/^git version /, '') }
-    }
-  };
-  return { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
-}
 
 
 /** Stable identity for the exact binary inputs copied into the build sandbox. Workspace revisions
@@ -1888,6 +1858,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         activeRunnerJobs: output?.activeRunnerJobs ?? null,
         jobs: Array.isArray(output?.jobs) ? output.jobs.slice(0, 12) : [],
         toolchain: Array.isArray(output?.toolchain) ? output.toolchain.slice(0, 12) : [],
+        os: output?.os ?? null,
+        arch: output?.arch ?? null,
         imageIdentity: output?.imageIdentity ?? null,
         toolchainReused: output?.toolchainReused === true,
         restoredFromSnapshot: output?.restoredFromSnapshot === true,
@@ -2282,19 +2254,34 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, digest: binaryAssetDigest, purpose: 'project_build' });
         let runtimeProfile = null;
         let runtimeProbeFailure = null;
+        let environmentGenome = null;
+        let computerObservation = null;
         const buildRoot = selectBuildRoot(snapshot.files, { productTask: productTurn, taskText: body.message });
         const buildCwd = buildRoot ? '/workspace/' + buildRoot : '/workspace';
         if (snapshot.files.some(file => file.path === (buildRoot ? buildRoot + '/package.json' : 'package.json'))) {
           emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
           try {
-            const runtimeProbeResult = await executionAgent.executeTerminal({
-              command: 'node --version && npm --version && (python3 --version 2>/dev/null || echo MISSING) && (git --version 2>/dev/null || echo MISSING)',
-              cwd: '/workspace',
-              timeoutSeconds: 30
-            }, snapshot, binaryAssets, currentMissionRunFence());
-            runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
+            computerObservation = await executionAgent.observeComputer(currentMissionRunFence());
+            runtimeProfile = runtimeProfileFromComputerObservation(computerObservation);
+            const lockfile = snapshot.files.find(file => file.path === (buildRoot ? buildRoot + '/package-lock.json' : 'package-lock.json'));
+            let workspaceDigest = null;
+            try {
+              workspaceDigest = createNinjaBuildPlan({
+                files: filesForBuildRoot(snapshot.files, buildRoot),
+                includeTests,
+                runtimeProfile
+              }).workspaceDigest;
+            } catch {}
+            environmentGenome = composeEnvironmentGenome({
+              observation: computerObservation,
+              lockfileDigest: lockfile?.sha256 ?? null,
+              workspaceDigest,
+              snapshotId: computerObservation.snapshotId ?? (computerObservation.restoredFromSnapshot ? 'restored' : null),
+              securityProfile: 'execution_internet'
+            });
             emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
-              profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
+              profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools,
+              environmentDigest: environmentGenome.digest, toolchainReused: computerObservation.toolchainReused === true });
           } catch (error) {
             runtimeProbeFailure = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
               ? String(error.message) : 'BUILD_RUNTIME_PROBE_FAILED';
@@ -2351,9 +2338,33 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               command,
               cwd: buildCwd,
               timeoutSeconds: 300
-            }, snapshot, binaryAssets, currentMissionRunFence())
+            }, snapshot, binaryAssets, currentMissionRunFence()),
+            reuseDependencyInstall: environmentGenome && runtimeProfile ? async ({ lockfileDigest, runtimeProfileDigest, workspaceDigest }) => {
+              const inputDigest = lockfileDigest ?? workspaceDigest;
+              if (!inputDigest) return { reused: false };
+              const identity = dependencyPreparationIdentity({
+                environmentDigest: environmentGenome.compatibilityDigest,
+                lockfileDigest: inputDigest,
+                runtimeProfileDigest,
+                buildRoot
+              });
+              return executionAgent.inspectDependencyReuse({
+                identity, buildRoot, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
+              });
+            } : null,
+            recordDependencyInstall: environmentGenome && runtimeProfile ? async ({ lockfileDigest, runtimeProfileDigest, workspaceDigest }) => {
+              const inputDigest = lockfileDigest ?? workspaceDigest;
+              if (!inputDigest) return;
+              const identity = dependencyPreparationIdentity({
+                environmentDigest: environmentGenome.compatibilityDigest,
+                lockfileDigest: inputDigest,
+                runtimeProfileDigest,
+                buildRoot
+              });
+              await executionAgent.recordDependencyInstall({ identity });
+            } : null
           });
-          result = { ...result, buildRoot: buildRoot || null };
+          result = { ...result, buildRoot: buildRoot || null, environmentGenome, cacheHit: result.stages?.some(stage => stage.reused === true) === true };
         } catch (error) {
           const failureCode = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
             ? String(error.message) : 'BUILD_PLAN_VALIDATION_FAILED';

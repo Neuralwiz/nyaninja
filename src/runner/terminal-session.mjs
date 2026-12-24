@@ -197,7 +197,7 @@ print(json.dumps(result))
 
 /** Read real Linux cgroup/process capacity from the isolated project computer. */
 export const EXECUTION_CAPACITY_SCRIPT = String.raw`
-import json, os, re
+import json, os, re, shutil
 def read(path):
     try:
         with open(path) as f: return f.read().strip()
@@ -258,13 +258,16 @@ result = {
     'runnerSlots': max(0, int(os.environ.get('NYANINJA_MAX_RUNNING_JOBS', '6')) - running_jobs),
     'activeRunnerJobs': running_jobs,
     'cpuPressure': pressure('/proc/pressure/cpu'),
-    'memoryPressure': pressure('/proc/pressure/memory')
+    'memoryPressure': pressure('/proc/pressure/memory'),
+    'diskFreeBytes': shutil.disk_usage('.').free,
+    'diskTotalBytes': shutil.disk_usage('.').total,
+    'diskPerTaskBytes': int(os.environ.get('NYANINJA_DISK_PER_TASK_BYTES', '268435456'))
 }
 print(json.dumps(result, separators=(',', ':')))
 `;
 /** Bounded Linux computer observation for the Operator working set. No process command lines. */
 export const COMPUTER_OBSERVE_SCRIPT = String.raw`
-import json, os, re, shutil, subprocess, sys
+import json, os, platform, re, shutil, subprocess, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
@@ -390,6 +393,8 @@ if not toolchain_reused:
 result = {
     'schema': 'nyaninja/linux-computer-observation/v1',
     'toolchainReused': toolchain_reused,
+    'os': (platform.system() + ' ' + platform.release()).strip()[:80],
+    'arch': platform.machine()[:40],
     'cpuSlots': cpu_count,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,

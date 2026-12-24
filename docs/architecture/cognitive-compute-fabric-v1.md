@@ -1,6 +1,6 @@
 # Cognitive compute fabric v1
 
-Status: source-grounded integration map plus Linux observation, snapshot restore reporting and toolchain reuse  
+Status: source-grounded integration map plus Linux observation, environment genome and lockfile-pinned dependency reuse  
 Inspected revision: `development` at `0c676717` after merging observation P1; candidate branch includes that merge  
 Date: 2026-12-24 (Europe/Stockholm)
 
@@ -30,7 +30,9 @@ NyaNinja does not use the `@cloudflare/sandbox` SDK. Execution and repair are cu
 | Agent-loop checkpoints | yes | coordinator store | unit | `not_run` |
 | Container filesystem snapshots | yes | `snapshotContainer` after terminal export | source assertions | Cloudflare restore of a live project container `not_run` |
 | Snapshot restore of running processes | no | restore receipt reports `processesPreserved: false` | local harness | Cloudflare docs: snapshots omit memory and processes |
-| Toolchain computational memory | yes, this slice | execution Durable Object cache reused by `computer_observe` | local harness | `not_run` |
+| Toolchain computational memory | yes | execution Durable Object cache reused by `computer_observe` | local harness | `not_run` |
+| Environment genome and compatible dependency reuse | yes, this slice | `project_build` observes the computer, stamps installs on the execution Durable Object, and reuses them after restore when `node_modules` is present. User workspace policy still keeps lockfiles out of snapshots, so live reuse keys the workspace digest unless a lockfile is present | local cold/warm/restore harness | `not_run` |
+| Disk-aware Mission concurrency | yes, this slice | capacity telemetry → existing concurrency budget | unit + local harness | `not_run` |
 | Cgroup CPU/memory telemetry for Mission concurrency | yes | scheduler budget | unit + local harness | `not_run` |
 | Receipt-derived Linux computer observation | yes, this slice | `computer_observe` → journal → working set | focused unit + local harness | `not_run` |
 | Disk / toolchain / job projection in Operator working set | yes, this slice | `composeComputerKnowledge` | focused unit | `not_run` |
@@ -65,16 +67,16 @@ Large bytes stay out of model context. Build artifact serving still materializes
 
 ## Smallest remaining sequence
 
-Keep Mission Reliability P0 work on its own branches. After this observation and restore slice:
+Keep Mission Reliability P0 work on its own branches. After this observation, genome and dependency-reuse slice:
 
 1. Stream large build artifacts instead of buffering them in the Worker.
 2. Connect the existing compute/work budget ledger to research/simulation dispatch.
 3. Only then consider generated tools, compiled deterministic programs, or optional GPU adapters. Generated tools must not register themselves or widen privileges.
 
-Toolchain reuse is computational memory on the existing execution Durable Object, not a second memory store. Live CPU, memory, disk and jobs are still measured on every `computer_observe`.
+Environment identity is composed from the existing `computer_observe` receipt, lockfile or workspace digest, and restoration reference. Compatible reuse ignores live memory, disk and restore flags. A matching stamp plus present `node_modules` skips the install command; build and test still run. Cached command success is not treated as independent proof. User project policy still protects lockfile paths, so chat workspaces typically reuse from the workspace digest. Toolchain reuse remains computational memory on the existing execution Durable Object, not a second memory store.
 
 Creative engines already present in the image remain environment capabilities. This slice observes them; it does not expand game, 3D or asset product surfaces.
 
 ## Verification for this slice
 
-Focused tests cover the observe script, toolchain reuse, restore reporting, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.
+Focused tests cover the observe script, toolchain reuse, restore reporting, environment genome compatibility, lockfile-pinned install reuse, poisoned-stamp rejection, disk-aware concurrency, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.

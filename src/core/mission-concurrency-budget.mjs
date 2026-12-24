@@ -21,7 +21,12 @@ export function deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism }
       (telemetry.modelSlots !== undefined && !isCount(telemetry.modelSlots)) ||
       (telemetry.apiSlots !== undefined && !isCount(telemetry.apiSlots)) ||
       (telemetry.cpuPressure !== undefined && (!Number.isFinite(telemetry.cpuPressure) || telemetry.cpuPressure < 0 || telemetry.cpuPressure > 1)) ||
-      (telemetry.memoryPressure !== undefined && (!Number.isFinite(telemetry.memoryPressure) || telemetry.memoryPressure < 0 || telemetry.memoryPressure > 1))) {
+      (telemetry.memoryPressure !== undefined && (!Number.isFinite(telemetry.memoryPressure) || telemetry.memoryPressure < 0 || telemetry.memoryPressure > 1)) ||
+      (telemetry.diskFreeBytes !== undefined && (!Number.isSafeInteger(telemetry.diskFreeBytes) || telemetry.diskFreeBytes < 0)) ||
+      (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1))) {
+    fail('MISSION_CONCURRENCY_TELEMETRY_INVALID');
+  }
+  if ((telemetry.diskFreeBytes !== undefined) !== (telemetry.diskPerTaskBytes !== undefined)) {
     fail('MISSION_CONCURRENCY_TELEMETRY_INVALID');
   }
   const caps = [
@@ -29,6 +34,9 @@ export function deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism }
     Math.max(0, telemetry.cpuSlots - activeCpuProcesses),
     Math.floor(telemetry.availableMemoryBytes / telemetry.memoryPerTaskBytes)
   ];
+  if (telemetry.diskFreeBytes !== undefined) {
+    caps.push(Math.floor(telemetry.diskFreeBytes / telemetry.diskPerTaskBytes));
+  }
   for (const key of ['runnerSlots', 'modelSlots', 'apiSlots']) {
     if (telemetry[key] !== undefined) caps.push(telemetry[key]);
   }

@@ -154,7 +154,7 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(api, /assertMissionRunFence\(\{ \.\.\.fence, now: Date\.now\(\) \}\)/);
   assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
-  assert.match(api, /timeoutSeconds: 30\n            \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
+  assert.match(api, /observeComputer\(currentMissionRunFence\(\)\)/);
   assert.match(api, /timeoutSeconds: 300\n            \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.doesNotMatch(api, /executeTerminal\([\s\S]*?\}, snapshot, binaryAssets\)/);
 });

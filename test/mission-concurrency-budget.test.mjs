@@ -35,6 +35,17 @@ test('zero available runner slots means wait instead of dispatch', () => {
   assert.equal(result.maxParallelism, 0);
 });
 
+test('low disk capacity reduces parallelism without raising the plan ceiling', () => {
+  const result = deriveMissionConcurrencyBudget({
+    planMaxParallelism: 4,
+    telemetry: {
+      cpuSlots: 8, availableMemoryBytes: 64_000, memoryPerTaskBytes: 4_000,
+      diskFreeBytes: 500, diskPerTaskBytes: 400
+    }
+  });
+  assert.equal(result.maxParallelism, 1);
+});
+
 test('missing or malformed telemetry is rejected rather than treated as unlimited capacity', () => {
   assert.throws(() => deriveMissionConcurrencyBudget({ planMaxParallelism: 4 }), /MISSION_CONCURRENCY_TELEMETRY_INVALID/);
   assert.throws(() => deriveMissionConcurrencyBudget({
