@@ -135,7 +135,7 @@ export function createDurableObjectMissionCostBudgetStore({
         if (reservation.status === 'settled') {
           // A timeout estimate is not final provider evidence. Reconcile once,
           // including upward corrections, without releasing an unknown charge.
-          if (reservation.reason === 'MODEL_RESERVATION_EXPIRED_OUTCOME_UNKNOWN' &&
+          if (reservation.outcome === 'unknown' &&
               reservation.costSource === 'conservative_estimate' && explicitProviderCost &&
               outcome !== 'unknown') {
             record.spentMicroUsd += actualMicroUsd - reservation.actualMicroUsd;

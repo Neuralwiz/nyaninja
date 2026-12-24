@@ -150,3 +150,21 @@ test('explicit late provider evidence reconciles expiry once in either direction
     assert.equal(store.get(input).spentMicroUsd, actualMicroUsd);
   }
 });
+
+test('explicit unknown settlement reconciles later provider evidence exactly once', () => {
+  for (const actualMicroUsd of [20_000, 180_000]) {
+    const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });
+    const input = { missionId: 'mission-a', reservationId: id(401) };
+    store.reserve(input);
+    store.settle({ ...input, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+    assert.equal(store.get(input).uncertainSpentMicroUsd, 150_000);
+    assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'estimate' }).duplicate, true);
+    assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'provider', outcome: 'unknown' }).duplicate, true);
+    const settled = store.settle({ ...input, actualMicroUsd, costSource: 'provider', outcome: 'completed' });
+    assert.equal(settled.settled, true);
+    assert.equal(settled.budget.spentMicroUsd, actualMicroUsd);
+    assert.equal(settled.budget.uncertainSpentMicroUsd, 0);
+    assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'provider' }).duplicate, true);
+    assert.equal(store.get(input).spentMicroUsd, actualMicroUsd);
+  }
+});
