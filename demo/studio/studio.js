@@ -848,10 +848,11 @@ function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)retu
 function followChat(force=false){
  const log=$("#chatLog");
  if(force||log._pinned!==false){
-  if(log._followFrame)cancelAnimationFrame(log._followFrame);
+  if(force)log._pinned=true;
+  if(log._followFrame)return;
   log._followFrame=requestAnimationFrame(()=>{
    log._followFrame=0;
-   if(force||log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
+   if(log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
   });
  }
  else $("#jumpToLatest").hidden=false;
