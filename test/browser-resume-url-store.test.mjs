@@ -84,5 +84,9 @@ test("human takeover checkpoints stay mission-fenced and never store live-view s
   assert.equal((await store.get({ missionFence: fence() })).handoffId, saved.handoffId);
   current = fence(2, "run-2", "attempt-2");
   assert.equal((await store.get({ missionFence: current })).status, "waiting");
+  await assert.rejects(() => store.set({
+    missionFence: fence(),
+    takeover: { handoffId: "handoff_" + "b".repeat(32), status: "waiting", domain: "example.com" }
+  }), /MISSION_RUN_FENCE_LOST|BROWSER_TAKEOVER_STALE_FENCE/);
   await assert.rejects(() => store.get({ missionFence: fence() }), /MISSION_RUN_FENCE_LOST/);
 });
