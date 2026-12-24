@@ -4,6 +4,7 @@
  * plan, authorize, execute, or declare completion.
  */
 import { createHash } from 'node:crypto';
+import { isSourceInspectionRequest } from './source-inspection-intent.mjs';
 
 export const WORK_UNDERSTANDING_SCHEMA = 'nyaninja/work-understanding/v1';
 export const OPERATING_MODES = Object.freeze(['coworker', 'candidate', 'apprentice', 'conversation']);
@@ -32,7 +33,8 @@ export function resolveOperatingMode(goal = '', explicit = null) {
     return 'conversation';
   }
   if (/^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(text.trim()) && text.length <= 240 &&
-      !/\b(?:fix|repair|implement|build|inspect|investigate|debug|deploy|write|edit)\b/i.test(text)) {
+      !/\b(?:fix|repair|implement|build|inspect|investigate|debug|deploy|write|edit)\b/i.test(text) &&
+      !isSourceInspectionRequest(text)) {
     return 'conversation';
   }
   return 'coworker';

@@ -14,6 +14,8 @@ import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptive
 import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
+import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
+import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -149,7 +151,7 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,cognitiveSkillEngine=null,toolCapabilities=null,findCausalLessons=null,observeReadiness=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
- missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,toolNameAllowlist=null,deterministicNamedFile=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
  resumeNote=null,requiredCapabilities=[]
 }={}) {
@@ -158,6 +160,7 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
+ const pendingDeterministicCalls=[];
  // Mission verification and other runtime receipts are appended to the same
  // journal during a tool call. Intelligence must read that live journal, not
  // only the agent-loop cache, or the next decision never sees the verifier.
@@ -576,7 +579,9 @@ export async function runAgent({
    const reason=suppressedTools.get(tool.name);
    if(reason==='TOOL_NOT_REGISTERED'||reason==='CAPABILITY_NOT_ENABLED_FOR_RUN')suppressedTools.delete(tool.name);
   }
-  return [...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+  const offered=[...available.filter(tool=>!suppressedTools.has(tool.name)),...(mission?[planTool]:[])];
+  if(!Array.isArray(toolNameAllowlist))return offered;
+  return offered.filter(tool=>isSourceInspectToolAllowed(tool.name,toolNameAllowlist));
  };
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=(requestTools=toolsForModel())=>{
@@ -654,10 +659,17 @@ export async function runAgent({
   }
   emit({type:'agent.step_started',step});
   // A preselected read still goes through the normal dispatcher, fences, limits and journal.
-  const inspect=!forceFinal&&toolCalls<policy.maxToolCalls&&
-   ((step===1&&toolCalls===0&&!allReceipts.some(row=>row.kind==='tool'))||(remapWorkspace&&step===nextStep))&&
-   initialInspection&&registry.get(initialInspection)?.risk==='read'&&
-   toolsForModel().some(tool=>tool.name===initialInspection);
+  const initialInspectionCall=typeof initialInspection==='string'?{name:initialInspection,arguments:{}}
+   :(initialInspection&&typeof initialInspection==='object'&&typeof initialInspection.name==='string'
+    ?{name:initialInspection.name,arguments:initialInspection.arguments&&typeof initialInspection.arguments==='object'?initialInspection.arguments:{}}
+    :null);
+  const queuedDeterministic=pendingDeterministicCalls[0]??null;
+  const inspectCall=queuedDeterministic??(
+   ((step===1&&toolCalls===0&&!allReceipts.some(row=>row.kind==='tool'))||(remapWorkspace&&step===nextStep))?initialInspectionCall:null
+  );
+  const inspect=!forceFinal&&toolCalls<policy.maxToolCalls&&inspectCall&&
+   registry.get(inspectCall.name)?.risk==='read'&&
+   toolsForModel().some(tool=>tool.name===inspectCall.name);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
   let budgetContextRetry=false, pendingBudgetFit=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
@@ -672,7 +684,8 @@ export async function runAgent({
     } catch {workspaceRevision=null;}
    }
    if(inspect){
-    response={kind:'tool_calls',calls:[{name:initialInspection,arguments:{}}]};
+    if(queuedDeterministic)pendingDeterministicCalls.shift();
+    response={kind:'tool_calls',calls:[{name:inspectCall.name,arguments:inspectCall.arguments??{}}]};
     break;
    }
    const modelBudget=remainingRunMs();
@@ -872,7 +885,7 @@ export async function runAgent({
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,...(!cancelled&&budgetDetails?{budgetDetails}:{}),receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
   }
   if(inspect){
-   await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
+   await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:inspectCall.name,arguments:inspectCall.arguments??{},workspaceRevision}});
   }else{
    const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
    if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)runCostUsd+=telemetry.costUsd;
@@ -1147,9 +1160,10 @@ export async function runAgent({
 
    emit({type:'agent.tool_started',step,name:requestedToolName,subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
-   if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
+   const allowlistDenied=Array.isArray(toolNameAllowlist)&&!isSourceInspectToolAllowed(String(call?.name||''),toolNameAllowlist);
+   if(!tool||!tool.availability||capabilityDenied||allowlistDenied||!isPlainObject(call?.arguments)) {
     const toolName=String(call?.name||'unknown');
-    const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE'):capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
+    const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE'):allowlistDenied?'SOURCE_INSPECT_TOOL_DENIED':capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
     const diagnosis=classifyExecutionBlocker({code:blockedReason,toolName,availabilityReason:tool?.availabilityReason});
     if(blockedReason!=='TOOL_ARGUMENTS_INVALID')suppressedTools.set(toolName,blockedReason);
@@ -1452,6 +1466,28 @@ export async function runAgent({
     const knowledge=formatSourceKnowledgeInstruction(composeSourceKnowledgeState(allReceipts));
     if(knowledge&&['github_inspect_public_source','github_inspect_source'].includes(tool.name))
      messages.push({role:'system',content:knowledge});
+    if(deterministicNamedFile?.ready===true&&tool.name==='github_diagnose_source'&&output?.visibility==='public'&&typeof output?.commitSha==='string'&&/^[a-f0-9]{40}$/i.test(output.commitSha)){
+     if(registry.get('github_inspect_public_source')?.availability===true)pendingDeterministicCalls.push({
+      name:'github_inspect_public_source',
+      arguments:{repository:deterministicNamedFile.repository,path:deterministicNamedFile.path,ref:deterministicNamedFile.revision||output.commitSha,startLine:1,lineCount:400}
+     });
+    }
+    if(deterministicNamedFile?.ready===true&&['github_inspect_public_source','github_inspect_source'].includes(tool.name)&&
+       (call.arguments?.path===deterministicNamedFile.path||output?.path===deterministicNamedFile.path)){
+     const evidence=namedFileInspectionEvidence({
+      repository:output?.repository??deterministicNamedFile.repository,
+      commitSha:output?.commitSha??null,
+      pinnedSha:deterministicNamedFile.revision||output?.commitSha||null,
+      path:output?.path??deterministicNamedFile.path,
+      content:typeof output?.content==='string'?output.content:null,
+      startLine:output?.startLine??null,endLine:output?.endLine??null,totalLines:output?.totalLines??null,
+      sourceRead:output?.sourceRead===true&&output?.requestedPathRead!==false,
+      access:'public',
+      reason:output?.sourceRead===true?null:(output?.reason??'SOURCE_NOT_READ')
+     });
+     await record({kind:'evidence',name:'named_file_inspection',status:evidence.sourceRead?'ok':'incomplete',input:{path:deterministicNamedFile.path,repository:deterministicNamedFile.repository},output:evidence});
+     messages.push({role:'system',content:renderNamedFileInspectionEvidence(evidence,evidence.sourceRead?output.content:null)});
+    }
    } catch(error) {
     resumeActiveBudget();
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const interrupted=error?.message==='AGENT_ABORTED';
