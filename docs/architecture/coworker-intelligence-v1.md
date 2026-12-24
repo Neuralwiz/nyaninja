@@ -47,4 +47,4 @@ Creative/3D benchmark E stays paused under the engineering-core focus.
 
 - Production still runs the previously deployed Worker until this change is released through the guarded path.
 - Live delegated grants in this environment can expire independently of the owner project key.
-- Alarm auto-resume (#134) and unbound production Mission DAG verifiers remain separate gaps.
+- After Runner settlement, the project coordinator alarm may wake the existing chat host for an owner-authorized Mission continuation. The host still rechecks the grant, plan digest and run fence. Unbound production Mission DAG verifiers remain a separate gap.

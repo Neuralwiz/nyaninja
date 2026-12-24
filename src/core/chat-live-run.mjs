@@ -9,8 +9,10 @@
 // watchdog never relaunch work. If the host is reset or the run is cut, the run is marked
 // "paused". After a completed or paused record, one owner-authorized compiled-plan
 // continuation may wake only when continueAuthorized is provided; stopped, failed and
-// timed-out runs stay idle. Recovery reuses journaled tool results, so a completed or
-// unknown effect is not executed again. An expired lease alone never authorizes resume.
+// timed-out runs stay idle. If that first wake finds Runner settlement still pending,
+// the project coordinator alarm may ask the same host to try again after settlement.
+// Recovery reuses journaled tool results, so a completed or unknown effect is not
+// executed again. An expired lease alone never authorizes resume.
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
