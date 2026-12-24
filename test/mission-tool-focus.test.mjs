@@ -250,3 +250,12 @@ test('agent uses current project feedback before presenting the authorized catal
  await runAgent({runId:'evidence-focus',goal:'Observe',registry,toolCapabilities:['workspace.read'],authorizeTool:async()=>({allowed:true}),projectFeedback:async()=>({toolHints:['novel_inspector','hidden_probe']}),answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Done'};}},policy:runPolicy({maxSteps:1})});
  assert.deepEqual(presented,['novel_inspector','ordinary_probe']);
 });
+
+test('semantic failure does not reset tool ranking penalty on transport success', () => {
+  const tools = [{name:'probe_a'}, {name:'probe_b'}];
+  const failed = {kind:'tool',name:'probe_a',status:'failed'};
+  const incomplete = {kind:'tool',name:'probe_a',status:'ok',output:{status:'unknown'}};
+  const recovered = {kind:'tool',name:'probe_a',status:'ok',output:{status:'ok'}};
+  assert.equal(focusMissionTools(tools,{receipts:[failed,incomplete]})[0].name,'probe_b');
+  assert.equal(focusMissionTools(tools,{receipts:[failed,incomplete,recovered]})[0].name,'probe_a');
+});
