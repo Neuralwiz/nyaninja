@@ -24,6 +24,7 @@ export function applyGraphReplacements(sourceGraph,changes) {
         if(!Array.isArray(changes)||!changes.length||changes.length>32||JSON.stringify(changes).length>64000)fail('GRAPH_REVISION_CHANGE_LIMIT');
         const graph=JSON.parse(JSON.stringify(sourceGraph));
         for(const change of changes){
+          if(!change||typeof change!=='object'||Array.isArray(change))fail('GRAPH_REVISION_PATH_INVALID');
           const p=change.path;
           if(!Array.isArray(p)||!p.length||p.length>8||!['name','cell','materials','joints','primitives','clips'].includes(p[0])||p.some(k=>typeof k!=='string'||['__proto__','prototype','constructor','length'].includes(k)))fail('GRAPH_REVISION_PATH_INVALID');
           let target=graph;
@@ -42,7 +43,7 @@ export function applyGraphReplacements(sourceGraph,changes) {
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph'].includes(receipt.name)) &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;
