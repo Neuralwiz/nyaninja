@@ -9,7 +9,7 @@
     "service": "nyaninja-repair-control",
     "tag": "f0ad2c8ccd30645589c58195a012bb7f67222013",
     "versionId": "8cebe04d-1943-4152-a06c-48822e77412f",
-    "matchesMain": true
+    "matchesMain": false
   },
   "counts": {
     "remoteBranches": 117,
@@ -28,9 +28,9 @@
     },
     "unknown": 0,
     "deletionCandidates": 112,
-    "deletedBranches": 0,
+    "deletedBranches": 115,
     "closedPrsThisPass": 2,
-    "integratedPrsThisPass": 1
+    "integratedPrsThisPass": 2
   },
   "openPrs": [
     {
@@ -70,13 +70,10 @@
     }
   ],
   "approvalRequired": [
-    "Wait for main f13d9ac3 exact-SHA CI and production health tag.",
-    "Merge #583 after its exact-head CI is green.",
-    "Fast-forward development to main.",
-    "Create missing archive tags, then delete remote branches from the prepared list after rechecking heads."
+    "Queue the current main SHA 54ec430cf75df2457427486c6687f4eb517ac639 through the existing Worker build trigger after confirming no build is active, then verify /health equals that SHA."
   ],
   "deletionListPrepared": true,
-  "deletionExecuted": false,
+  "deletionExecuted": true,
   "branches": [
     {
       "branch": "cursor/autonomous-loop-proof-5162",
@@ -5394,5 +5391,66 @@
       "archiveTags": [],
       "requiresArchiveTag": false
     }
-  ]
+  ],
+  "closeout": {
+    "recordedAt": "2026-12-24T17:06:00Z",
+    "main": "54ec430cf75df2457427486c6687f4eb517ac639",
+    "development": "54ec430cf75df2457427486c6687f4eb517ac639",
+    "remainingRemoteHeads": [
+      "main",
+      "development"
+    ],
+    "openPrs": [],
+    "mergedPrsThisPass": [
+      582,
+      583
+    ],
+    "closedSupersededPrsThisPass": [
+      579,
+      581
+    ],
+    "archiveTagsCreatedThisPass": [
+      "archive/2026-12-24/ead58af39f88",
+      "archive/2026-12-24/024a35753179",
+      "archive/2026-12-24/a863f5af7218",
+      "archive/2026-12-24/8309efa82786"
+    ],
+    "uniqueUnintegratedHeadsMissingArchiveTag": 0,
+    "preparedBranchesDeleted": 115,
+    "reconciliationBranchDeletedAfterMerge": "cursor/repo-reconciliation-fb04",
+    "deletionExecuted": true,
+    "developmentFastForwarded": true,
+    "mainExactShaCi": {
+      "sha": "54ec430cf75df2457427486c6687f4eb517ac639",
+      "verify": "success",
+      "webAgentChromium": "success",
+      "runs": [
+        "https://github.com/Neuralwiz/nyaninja/actions/runs/51629695372",
+        "https://github.com/Neuralwiz/nyaninja/actions/runs/51629695445"
+      ]
+    },
+    "productionHealth": {
+      "url": "https://nyaninja.cryptchat.chat/health",
+      "ok": true,
+      "service": "nyaninja-repair-control",
+      "tag": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+      "versionId": "8cebe04d-1943-4152-a06c-48822e77412f",
+      "matchesMain": false,
+      "observedAt": "2026-12-24T17:05:17Z"
+    },
+    "productionBuild": {
+      "sha": "f13d9ac3ba5d5c20a18bc201347ecd6dc903d2a4",
+      "check": "Workers Builds: nyaninja-repair-control",
+      "conclusion": "failure",
+      "completedAt": "2026-12-24T16:58:33Z",
+      "detailsUrl": "https://dash.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/workers/services/view/nyaninja-repair-control/production/builds/93d9ff5f-07f4-4c09-b268-4b49b430b9b1",
+      "mainWebAgentOnThatSha": "cancelled",
+      "note": "f13d9ac3 changed production build paths. Its Workers Build failed after the later main commit 54ec430c cancelled the in-progress web-agent proof. 54ec430c changed only docs and a test, so no new Workers Build check appeared. Production still reports f0ad2c8c. Current main CI is green. Manual queue of the current main SHA was not executed."
+    },
+    "notClaimed": [
+      "Production /health does not match main.",
+      "Cloudflare dashboard logs for the failed build were not readable from this environment.",
+      "No production deployment was started in this closeout."
+    ]
+  }
 }
