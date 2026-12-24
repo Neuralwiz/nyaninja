@@ -285,3 +285,18 @@ test('verified experience receipts change the next tool instead of only adding l
   assert.equal(ranked[0].name, 'workspace_search');
   assert.notEqual(ranked[0].name, 'probe_fail');
 });
+
+test('previous identical-failure stagnation changes tool ranking on the next turn', () => {
+  const tools = [
+    { name: 'terminal_exec', description: 'Run the same failing command again.' },
+    { name: 'workspace_search', description: 'Search the workspace for a different observation.' },
+    { name: 'update_plan', description: 'Revise the remaining plan.' }
+  ];
+  const ranked = focusMissionTools(tools, {
+    goal: 'Fix the failing test',
+    previousFailureClass: 'strategy_stagnation'
+  }).map(tool => tool.name);
+  assert.notEqual(ranked[0], 'terminal_exec');
+  assert.ok(ranked.indexOf('workspace_search') < ranked.indexOf('terminal_exec') ||
+    ranked.indexOf('update_plan') < ranked.indexOf('terminal_exec'));
+});

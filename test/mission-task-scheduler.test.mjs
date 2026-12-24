@@ -25,7 +25,7 @@ test('scheduler executes independent tasks concurrently and releases dependents 
   assert.equal(result.status, 'completed');
   assert.deepEqual(new Set(started), new Set(['inspect', 'audit', 'build', 'publish']));
   assert.ok(maxActive <= 2);
-  assert.ok(events.some(event => event.type === 'mission.task_completed' && event.verification === 'passed'));
+  assert.ok(events.some(event => event.type === 'mission.task_completed' && event.verification === 'passed' && typeof event.claimId === 'string'));
   assert.equal(Object.values(result.taskStates).filter(state => state.verification?.status === 'passed').length, 4);
 });
 

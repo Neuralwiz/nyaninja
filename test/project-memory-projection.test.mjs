@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext
+  missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext,
+  selectChatHistoryActivityFilter
 } from '../src/runner/project-memory-projection.mjs';
 
 test('mission history projection accepts only durable owner and assistant message events', () => {
@@ -43,7 +44,7 @@ test('project chat projection keeps owner decisions and hides control answers', 
       ] }]
     } },
     { eventId: 's2', type: 'mission.agent_run_started', payload: { runId: 'run-1' } },
-    { eventId: 'a2', type: 'mission.assistant_response', payload: { runId: 'run-1', message: 'Publicerat i Staging.', status: 'completed', outcomeVerification: 'not_run', receiptCount: 2 } }
+    { eventId: 'a2', type: 'mission.assistant_response', payload: { runId: 'run-1', message: 'Publicerat i Staging.', status: 'completed', outcomeVerification: 'not_run', deliveryStatus: 'completed_unverified', receiptCount: 2 } }
   ]);
   assert.deepEqual(resumed.map(item => [item.role, item.content, item.status ?? null]), [
     ['user', 'Publicera', null],
@@ -51,7 +52,58 @@ test('project chat projection keeps owner decisions and hides control answers', 
     ['assistant', 'Publicerat i Staging.', 'completed']
   ]);
   assert.equal(resumed[2].outcomeVerification, 'not_run');
+  assert.equal(resumed[2].deliveryStatus, 'completed_unverified');
   assert.equal(resumed[2].receiptCount, 2);
+  assert.equal(resumed[2].runId, 'run-1');
+});
+
+test('chat projection restores a failed turn with the same owner-facing delivery text', () => {
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Inspect the source' } },
+    { eventId: 'a1', type: 'mission.assistant_response', payload: {
+      runId: 'run-failed', message: 'Agentkörningen stoppades säkert (XAI_REQUEST_REJECTED). Inga obekräftade åtgärder rapporteras som utförda.',
+      status: 'failed', reason: 'XAI_REQUEST_REJECTED', outcomeVerification: 'not_run', receiptCount: 1
+    } }
+  ]);
+  assert.equal(messages[1].status, 'failed');
+  assert.equal(messages[1].reason, 'XAI_REQUEST_REJECTED');
+  assert.match(messages[1].content, /stoppades säkert/);
+  assert.equal(messages[1].outcomeVerification, 'not_run');
+});
+
+test('chat projection keeps compact project outcome and turn reason for restore', () => {
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Build the app' } },
+    { eventId: 'a1', type: 'mission.assistant_response', payload: {
+      runId: 'run-build', message: 'The build failed.', status: 'completed',
+      reason: 'PROJECT_BUILD_FAILED', outcomeVerification: 'not_run', receiptCount: 3,
+      projectOutcome: { status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameRequired: false, artifactPreviewUrl: 'https://example.invalid/secret' }
+    } }
+  ]);
+  assert.equal(messages[1].reason, 'PROJECT_BUILD_FAILED');
+  assert.deepEqual(messages[1].projectOutcome, {
+    status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameRequired: false
+  });
+  assert.equal(messages[1].projectOutcome.artifactPreviewUrl, undefined);
+});
+
+test('chat history activity binds to the interrupted run instead of a later start', () => {
+  const events = [
+    { type: 'mission.accepted', payload: { goal: 'Fix the failing test' } },
+    { type: 'mission.agent_run_started', payload: { runId: 'run-interrupted', attemptId: 'attempt-1' } },
+    { type: 'mission.agent_run_started', payload: { runId: 'run-later', attemptId: 'attempt-2' } }
+  ];
+  assert.deepEqual(selectChatHistoryActivityFilter(events, {
+    pendingRun: { status: 'resume', runId: 'run-interrupted' },
+    messages: [{ role: 'user', content: 'Fix the failing test' }]
+  }), { runId: 'run-interrupted', attemptId: 'attempt-1' });
+  assert.deepEqual(selectChatHistoryActivityFilter(events, {
+    pendingRun: null,
+    messages: [
+      { role: 'user', content: 'Fix the failing test' },
+      { role: 'assistant', content: 'Done', runId: 'run-interrupted' }
+    ]
+  }), { runId: 'run-interrupted', attemptId: 'attempt-1' });
 });
 
 test('project chat projection preserves run anchoring and bounds output', () => {
