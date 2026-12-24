@@ -4882,6 +4882,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const committedMission = await projectCoordinator.getMission({ projectId, missionId });
               const committedPlan = committedMission?.compiledPlan;
               if (Array.isArray(committedPlan?.tasks) && committedPlan.tasks.length > 1) {
+                const reviewStartedAt = Date.now();
+                emit({ type: 'mission.subninja_review_started', planDigest: committedPlan.planDigest, taskCount: committedPlan.tasks.length });
                 subninjaReview = await executeSubNinjaReview({
                   patternEngine: runtime.patternEngine, subNinja: runtime.subNinja, runId,
                   goal: 'Independently challenge the committed mission plan before execution. Find unsafe assumptions, missing dependencies, race conditions and verification gaps. This review is advisory and must never grant authorization.',
@@ -4899,6 +4901,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 });
                 emit({
                   type: 'mission.subninja_review_completed', status: subninjaReview.status,
+                  elapsedMs: Date.now() - reviewStartedAt,
                   patternId: subninjaReview.patternId, planDigest: committedPlan.planDigest,
                   specialists: subninjaReview.results.map(item => ({
                     specialist: item.specialist, status: item.status, receiptId: item.receiptId ?? null
