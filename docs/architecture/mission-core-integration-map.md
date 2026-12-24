@@ -45,9 +45,9 @@ The target is fewer independently authoritative concepts, not necessarily fewer 
 - Mission replay and signal projections: `src/core/mission-replay-projection.mjs`, `src/core/echo-field.mjs`, `src/core/echo-tomography.mjs`.
 - These are projections/evaluators over recorded facts. They must not silently promote model claims or unverified observations into authoritative state.
 
-## Current source refresh (2026-12-22)
+## Current source refresh (2026-12-24)
 
-Inspected main `800f78f1838d3c3d5529d416da7e72b7ce6bb2e8`: `worker-api.mjs` is approximately 8,827 lines / 576,500 characters. `runNyaNinjaChat` starts at line 916, `handleXaiChat` at 5721 and `handleRepairControlRequest` at 6978. GitHub routes, credentials, chat policy, HTTP contracts, activity/memory projections and artifact/browser contracts already have extracted modules. Continue extracting bounded factories, not another runtime. `runtime-factory.mjs` hydrates the remote journal and conditionally binds checkpoint, task, workspace and project-memory stores. Chat passes Runner bindings from `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`; the inspected Wrangler vars do not declare that setting. Do not infer production dispatch or independent task verification from module presence. The proposed `mission-production-bindings.mjs` was not present on inspected main.
+Inspected `development` `fede9ad67824734b2c1392ad4a45854cdd195ac9` and `main` `f7288f7374558dbb4d738867993adfd1ee38ed2d`. Production `/health` still reports tag `4baa29ecfc7265253728804f0dfc0d5ce0164fe5`. `src/runner/mission-production-bindings.mjs` is present. When all three Mission JSON variables are absent, chat uses the reviewed workspace defaults. A partial environment override does not fall back to those defaults; missing binding arrays stay unavailable. Chat still passes Runner bindings from `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`. Do not infer a production deploy or live DAG verification from module presence.
 
 ## Target ownership model
 

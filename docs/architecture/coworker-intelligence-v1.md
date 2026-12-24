@@ -16,6 +16,8 @@ Give the existing chat Operator a job model, three operating modes and an evalua
 - After a run, chat returns `nyaninja/coworker-evaluation/v1`. Independent verification remains `not_run` unless a bound verifier receipt exists. Compact verification fields are stored on `mission.assistant_response` so Studio restore stays honest.
 - Studio reports a tool-using `completed` turn as unverified unless `outcomeVerification` is `passed`.
 - If the previous turn repeated identical failed actions, the next substantial turn receives that observation and is told to change strategy.
+- Verified experience lessons admit their bound source-run tool receipts only after the journal hash, project identity, consolidation receipt and independent verification digest still match. Those receipts change next-tool ranking. Lesson text alone does not.
+- Two consecutive failures of the same tool select `change_strategy` unless a higher-priority reconcile or engineering diagnosis already applies. A failed check after a patch still diagnoses the refuted repair.
 - Deterministic `/health` observation answers only explicit version-tag questions. A later `/health` follow-up that asks about `ok` or another field stays on the Operator path.
 - If source inspection was attempted and the source remains unread, chat downgrades `completed` to `completed_with_caveat`. Diagnose-only receipts caveat a turn only when source inspection was requested.
 
