@@ -441,7 +441,9 @@ export async function runNinjaBuildPlan({
           identity: reusedBuild.identity ?? null });
       }
     }
-    if (!reused && (command.id === 'typecheck' || command.id === 'test') && typeof reuseAction === 'function') {
+    // Typecheck may reuse a matching action identity. Tests always re-run:
+    // cached command success is not independent verification.
+    if (!reused && command.id === 'typecheck' && typeof reuseAction === 'function') {
       const reusedAction = await reuseAction({
         kind: command.id,
         command: ninjaBuildCommand(command.argv),

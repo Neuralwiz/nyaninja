@@ -1876,14 +1876,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     )).digest('hex');
     registry.register({
       name: 'laboratory_world',
-      description: 'Establish or inspect a named project world on the existing Linux execution computer. Worlds are filesystem identities bound to source revision, environment genome, parent revision, snapshot reference, artifacts, wake recipe and verification evidence. Snapshot expiration does not erase world identity. Filesystem snapshots are never process or memory checkpoints.',
+      description: 'Establish or inspect a named project world on the existing Linux execution computer. Worlds are filesystem identities bound to source revision, environment genome, parent revision, snapshot reference, artifacts, wake recipe and verification evidence. Snapshot expiration does not erase world identity. Filesystem snapshots are never process or memory checkpoints. Action continuity inspects retained worlds, action memory and adaptive shell capacity after restore.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read'],
       effects: ['process'],
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['establish', 'inspect', 'expire_snapshot'] },
+          action: { type: 'string', enum: ['establish', 'inspect', 'expire_snapshot', 'continuity'] },
           name: { type: 'string', minLength: 1, maxLength: 64 },
           kind: { type: 'string', enum: ['baseline', 'experimental_candidate', 'verified_delivery'] },
           parentWorldId: { type: 'string' },
@@ -1895,6 +1895,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ action, name = 'baseline', kind = 'baseline', parentWorldId = null, verificationEvidenceDigest = null } = {}) => {
         await assertCurrentMissionRunFence();
         if (action === 'inspect') return executionAgent.inspectProjectWorld({ name });
+        if (action === 'continuity') return executionAgent.inspectComputationalContinuity({ projectId: requestedProjectId });
         if (action === 'expire_snapshot') return executionAgent.expireProjectWorldSnapshot({ name });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         const observation = await executionAgent.observeComputer(currentMissionRunFence());

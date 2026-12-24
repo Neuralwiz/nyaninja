@@ -268,7 +268,7 @@ test('a matching dependency stamp skips npm ci and still runs the build', async 
   assert.equal(result.status, 'commands_passed');
 });
 
-test('matching typecheck and test actions are reused without repeating those commands', async () => {
+test('matching typecheck actions are reused while tests always re-run', async () => {
   const project = files({
     scripts: { build: 'vite build', test: 'node --test', typecheck: 'tsc --noEmit' }
   });
@@ -293,10 +293,10 @@ test('matching typecheck and test actions are reused without repeating those com
       };
     }
   });
-  assert.deepEqual(executed, ['npm run build']);
-  assert.equal(result.stages.find(stage => stage.id === 'test')?.reused, true);
+  assert.deepEqual(executed, ['npm run build', 'npm test']);
+  assert.equal(result.stages.find(stage => stage.id === 'test')?.reused, false);
   assert.equal(result.stages.find(stage => stage.id === 'typecheck')?.reused, true);
-  assert.deepEqual(recorded, ['build']);
+  assert.deepEqual(recorded, ['build', 'test']);
   assert.equal(result.status, 'commands_passed');
 });
 

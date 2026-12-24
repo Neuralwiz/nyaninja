@@ -31,3 +31,5 @@ Filesystem snapshots restore writable files only. World identity lives in Durabl
 | Laboratory acceptance Mission with fault injection | yes | local execution + repair harness | focused test | production Mission `not_run` |
 
 GPU, creative specialists and production deploy are outside this slice.
+
+Continuity across a second compatible Mission is recorded in [Computational continuity v1](computational-continuity-v1.md).

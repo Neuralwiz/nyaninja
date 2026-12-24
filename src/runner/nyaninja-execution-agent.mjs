@@ -21,6 +21,7 @@ import { createProjectWorld, markProjectWorldSnapshot, verifyProjectWorld } from
 import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } from "../core/wake-recipe.mjs";
 import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory } from "../core/action-memory.mjs";
 import { createRepositoryLaboratory, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace } from "../core/repository-laboratory.mjs";
+import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
@@ -360,6 +361,15 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
     if (ctx.container?.running) {
       void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS));
+    }
+  }
+
+  async deriveAdaptiveShellBudget(planMaxParallelism = 4) {
+    try {
+      const telemetry = await this.getMissionConcurrencyTelemetry();
+      return deriveAdaptiveShellBudget({ telemetry, planMaxParallelism });
+    } catch {
+      return deriveAdaptiveShellBudget({ telemetry: null, planMaxParallelism });
     }
   }
 
@@ -812,9 +822,11 @@ export class NyaNinjaExecutionAgent extends Agent {
         const container = await this.ensureContainer();
         const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
         await guard.assertCurrent();
+        const shellBudget = await this.deriveAdaptiveShellBudget(4);
         const batch = await executeReadOnlyTerminalBatch({
           container, commands: request.commands,
           readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES,
+          maxParallelism: Math.max(1, shellBudget.maxParallelism),
           signal: guard.signal,
           assertCurrent: guard.assertCurrent,
           terminateProcessGroup: (pid) => this.terminateProcessGroup(container, pid)
@@ -1018,7 +1030,9 @@ export class NyaNinjaExecutionAgent extends Agent {
   async manageJobSerial(request, workspaceSnapshot = null, binaryAssets = []) {
     const container = await this.ensureContainer();
     const workspaceImport = request.op === "start" ? await this.importWorkspace(container, workspaceSnapshot, binaryAssets) : null;
-    const payload = { ...request, op: request.op === "preview" ? "port" : request.op, wrapper: TERMINAL_JOB_WRAPPER, maxRunning: MAX_RUNNING_JOBS,
+    const shellBudget = request.op === "start" ? await this.deriveAdaptiveShellBudget(4) : null;
+    const payload = { ...request, op: request.op === "preview" ? "port" : request.op, wrapper: TERMINAL_JOB_WRAPPER,
+      maxRunning: shellBudget ? Math.max(1, shellBudget.maxRunningJobs) : MAX_RUNNING_JOBS,
       // A server start waits for its port to listen (up to 20 s) unless told otherwise.
       ...(request.op === "start" && request.waitSeconds === undefined ? { waitSeconds: request.port ? 20 : 3 } : {}) };
     const result = JSON.parse(await runPython(container, TERMINAL_JOB_SCRIPT, payload));
@@ -1885,6 +1899,24 @@ export class NyaNinjaExecutionAgent extends Agent {
     } finally {
       guard?.close();
     }
+  }
+
+  async inspectComputationalContinuity({ projectId = null } = {}) {
+    const worlds = await this.inspectProjectWorld({});
+    const laboratory = await this.inspectLaboratoryRepository();
+    const actions = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    const shellBudget = await this.deriveAdaptiveShellBudget(4);
+    return {
+      status: "ok",
+      schema: "nyaninja/computational-continuity/v1",
+      projectId,
+      worlds: worlds.worlds,
+      laboratory: laboratory.status === "ok" ? laboratory.laboratory : null,
+      actionCount: Object.keys(actions).length,
+      shellBudget,
+      filesystemOnly: true,
+      processesPreserved: false
+    };
   }
 
   async inspectLaboratoryRepository({ workspaceDigest = null, workspaceFileCount = 0 } = {}) {
