@@ -120,7 +120,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage, budgetUsd: configuredAssetBudget
     });
     const configuredMissionCostBudgetUsd = env.MISSION_MODEL_COST_BUDGET_USD == null
-      ? 1 : Number(env.MISSION_MODEL_COST_BUDGET_USD);
+      ? 2 : Number(env.MISSION_MODEL_COST_BUDGET_USD);
     if (!Number.isFinite(configuredMissionCostBudgetUsd) ||
         configuredMissionCostBudgetUsd < 0.01 || configuredMissionCostBudgetUsd > 1000) {
       throw new Error('MISSION_MODEL_COST_BUDGET_CONFIG_INVALID');
