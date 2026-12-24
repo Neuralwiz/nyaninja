@@ -676,6 +676,7 @@ export async function runAgent({
    }
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
+   let providerDispatched=false;
    try {
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
@@ -772,7 +773,10 @@ export async function runAgent({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
-      if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
+      if(event?.type==='model_progress'){
+       if(event.phase==='provider_dispatched')providerDispatched=true;
+       emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
+      }
       else if(event?.type==='web_search_progress')emit({type:'agent.model_progress',step,phase:'web_search'});
       else if(event?.type==='text_delta'){if(!outputStarted){outputStarted=true;emit({type:'agent.model_output_progress',step});}emit({...event,step});}
       else emit(event);
@@ -805,6 +809,9 @@ export async function runAgent({
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      continue;
     }
+    // A dispatched provider request may still incur charges after local timeout.
+    // Preserve the checkpoint instead of automatically dispatching another paid request.
+    if(error?.message==='MODEL_TIMEOUT'&&providerDispatched)break;
     const timeoutRetryLimit=Number.isSafeInteger(policy.maxModelTimeoutRetries)
      ? Math.max(0,policy.maxModelTimeoutRetries) : 1;
     const retryLimit=error?.message==='MODEL_TIMEOUT'

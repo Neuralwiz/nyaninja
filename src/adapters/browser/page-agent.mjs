@@ -1052,7 +1052,16 @@ const ENGINE = `
       if (target.disabled) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_DISABLED', before: null, after: await stateIn(ctx, stateArg) };
       if (action.type === 'type' && target.sensitive) return { kind: 'act', target: stripCtx(target), blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
       if (['click', 'drag'].includes(action.type) && action.ref && target.coveredBy) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_COVERED', before: null, after: await stateIn(ctx, stateArg) };
-      if (action.ref) { await sleep(120); const again = await locate(action.ref, false); if (again?.found) { target = { ...target, ...again }; ctx = again.ctx ?? ctx; } }
+      if (action.ref) {
+        await sleep(120);
+        const again = await locate(action.ref, false);
+        // Never dispatch at stale coordinates when the referenced element disappeared.
+        if (!again?.found) return { kind: 'act', target: { found: false }, blocked: 'TARGET_NOT_FOUND', before: null, after: await safeState({}) };
+        target = { ...target, ...again }; ctx = again.ctx ?? ctx;
+        if (target.disabled) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_DISABLED', before: null, after: await stateIn(ctx, stateArg) };
+        if (action.type === 'type' && target.sensitive) return { kind: 'act', target: stripCtx(target), blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
+        if (['click', 'drag'].includes(action.type) && target.coveredBy) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_COVERED', before: null, after: await stateIn(ctx, stateArg) };
+      }
       if (action.ref && target?.found && target.visible === false) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_NOT_VISIBLE', before: null, after: await stateIn(ctx, stateArg) };
     } else if (action.type === 'type' || (action.type === 'press' && ['Enter', 'Space'].includes(action.key))) {
       const focused = await safe('active');
