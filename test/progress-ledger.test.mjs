@@ -190,3 +190,16 @@ test('revision churn and TAP durations cannot disguise a repeated failure or mis
  ledger.observeStep([build('proven')]);
  assert.equal(ledger.observeStep([build('partial')]).transitions[0].transition,'REGRESSED');
 });
+
+test('incomplete source evidence cannot count as progress and recovery survives resume', () => {
+ for (const name of ['github_inspect_source','github_inspect_public_source']) {
+  const ledger = createProgressLedger();
+  const input = {repository:'owner/repo',path:'src/main.js'};
+  const read = (target, output) => target.observeStep([tool(name,input,output)]);
+  assert.equal(read(ledger,{sourceRead:false}).progressed,false);
+  const resumed = createProgressLedger(ledger.snapshot());
+  assert.equal(read(resumed,{status:'incomplete',durationMs:20}).transitions[0].transition,'STAGNATED');
+  assert.equal(read(resumed,{sourceRead:true,content:'export const x = 1;'}).transitions[0].transition,'RESOLVED');
+  assert.equal(read(resumed,{sourceRead:false}).transitions[0].transition,'REGRESSED');
+ }
+});
