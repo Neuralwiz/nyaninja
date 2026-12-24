@@ -18,7 +18,7 @@ The system is built around **one Operator, one Mission/task model, policy-govern
 - **Evidence and safety:** hash-bound receipts, explicit uncertain states, protected evaluation surfaces and owner approval for consequential actions.
 - **Preserved specialist slices:** game, asset, finance and related modules remain in the repository as earlier proving grounds; they are not the active expansion target while the engineering core is unfinished.
 
-See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state.
+See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md), the [autonomous development north star](docs/strategy/autonomous-development-north-star-2026-12-24.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state. The north star does not replace the active engineering-core queue.
 
 ## Architecture principles
 

@@ -10,6 +10,8 @@ Pause active development of game generation, asset production, 3D, robotics and 
 
 This is a reuse-and-connect program, not a greenfield intelligence rewrite. Do not add a second Operator, Mission engine, journal, project registry, memory database or speculative planner.
 
+The later product direction is recorded in [Autonomous development north star](autonomous-development-north-star-2026-12-24.md). That note does not lift this pause or replace this active queue.
+
 ## Active product outcome
 
 An owner should be able to give NyaNinja a real engineering objective in chat and get a coherent, resumable mission that:
