@@ -500,6 +500,13 @@ function startsIndependentWebMission(message){
  const bareTarget=/^(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i.test(value);
  return bareTarget||((hostTarget||namedSurface)&&action);
 }
+function requestsIndependentWebsiteCreation(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(continuesCurrentProject(value)||promptNamesCurrentProject(value))return false;
+ return /^(?:(?:skapa|bygg(?:a)?|gör|designa|utveckla|create|build|make|design|develop)|(?:jag|vi)\s+vill\s+(?:skapa|bygga|göra))\b/i.test(value)
+ && /\b(?:hemsida|webbsida|webbplats|sajt|website|web\s*site)\b/i.test(value.slice(0,160))
+ && !/\b(?:till|för|for)\s+(?:det här spelet|spelet|this game|the game)\b/i.test(value);
+}
 function submitNewProjectPrompt(message,resumed=false){
  if(resumed)return true;
  // An explicitly targeted repository task must not inherit an unrelated game preview.
@@ -511,7 +518,7 @@ function submitNewProjectPrompt(message,resumed=false){
  }
  // A new creative game request must fork even when Askvakt (or any prior game) is open
  // with chat, mission or preview active — unless the owner continues/repairs/names it.
- if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message))){
+ if(!pendingHandoff&&message&&(requestsNewProject(message)||requestsNewGameCreation(message)||startsFreshGameFromStartScreen(message)||requestsIndependentWebsiteCreation(message))){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }
@@ -1552,9 +1559,12 @@ const workspacePanel=(()=>{
  async function refresh(){
   if(!projectId||!projectAccessKey)return;
   try{
-   const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/workspace",{headers:headers(),credentials:"same-origin",cache:"no-store"});
+   const boundProjectId=projectId,boundAccessKey=projectAccessKey;
+   const response=await fetch("/v1/projects/"+encodeURIComponent(boundProjectId)+"/workspace",{headers:headers(),credentials:"same-origin",cache:"no-store"});
    if(!response.ok)return;
    const payload=await response.json();
+   if(projectId!==boundProjectId||projectAccessKey!==boundAccessKey)return;
+   if(Number.isSafeInteger(payload?.revision)&&payload.revision<workspaceRevision)return;
    files=Array.isArray(payload?.files)?payload.files.filter(file=>typeof file?.path==="string"):[];
    if(Number.isSafeInteger(payload?.revision)&&payload.revision>=0)workspaceRevision=payload.revision;
    const nextKey=files.map(file=>file.path+":"+(file.version??"")).join("|")+"@"+workspaceRevision;
