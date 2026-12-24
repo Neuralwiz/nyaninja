@@ -179,6 +179,7 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
   let latestFailedAction = null;
   let consecutiveFailedActions = 0;
   const authAttemptCounts = new Map();
+  const actualAuthAttempts = new Map();
 
   for (let i = 0; i < rows.length; i++) {
     const entry = rows[i];
@@ -196,17 +197,28 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
         consecutiveFailedActions = 0;
         latestFailedAction = latestFailedAction && latestFailedAction.index > i ? latestFailedAction : null;
       }
+      if (bObs.tool === 'browser_act' && bObs.requiresTakeover) {
+        const scope = bObs.domain ?? 'active';
+        actualAuthAttempts.set(scope, (actualAuthAttempts.get(scope) ?? 0) + 1);
+      }
       if (bObs.requiresTakeover || bObs.authState === 'blank_or_lost_tab' || bObs.recovered) {
         const key = (bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
         authAttemptCounts.set(key, (authAttemptCounts.get(key) ?? 0) + 1);
       } else if (bObs.authState === 'signed_in') {
+        actualAuthAttempts.delete(bObs.domain ?? 'active');
         for (const key of [...authAttemptCounts.keys()]) {
           if (key.startsWith((bObs.domain ?? 'active') + ':')) authAttemptCounts.delete(key);
         }
       }
     } else if (bObs?.kind === 'browser_handoff') {
       latestHandoff = { ...bObs, index: i };
+      if (bObs.handoffStatus === 'still_waiting' || bObs.verificationStatus === 'handoff_still_blocked') {
+        const scope = bObs.domain ?? 'active';
+        actualAuthAttempts.set(scope, (actualAuthAttempts.get(scope) ?? 0) + 1);
+      }
       if (bObs.verificationStatus === 'handoff_verified_cleared') {
+        if (bObs.domain) actualAuthAttempts.delete(bObs.domain);
+        else actualAuthAttempts.clear();
         for (const key of [...authAttemptCounts.keys()]) {
           if (!bObs.domain || key.startsWith(bObs.domain + ':')) authAttemptCounts.delete(key);
         }
@@ -264,11 +276,7 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
     requiresTakeover: latestBrowser.requiresTakeover,
     url: latestBrowser.url
   } : null;
-  const priorAuthAttempts = rows.filter(entry =>
-    entry?.kind === 'tool' && ['browser_act', 'browser_handoff'].includes(entry.name) &&
-    (entry.output?.authState?.requiresTakeover === true || entry.output?.status === 'still_waiting' ||
-      entry.output?.verification?.status === 'handoff_still_blocked')
-  ).length;
+  const priorAuthAttempts = latestAuth ? (actualAuthAttempts.get(latestAuth.domain ?? 'active') ?? 0) : 0;
   const escalation = latestAuth ? evaluateReceiptEscalation({
     authState: latestAuth,
     vaultSecrets: vaultSecretsFromReceipts(rows),
