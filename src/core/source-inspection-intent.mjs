@@ -75,6 +75,17 @@ export function isEngineeringRepairRequest(message = '') {
   return REPAIR_VERB.test(value);
 }
 
+const WORKSPACE_MISSION_WORK = /\b(?:independent(?:ly)? verif(?:y|ied|ication)|oberoende verifier\w*|confirm(?:s|ed)? (?:the current file |both )?digests?|mission_commit_plan|committed (?:mission )?plan|workspace_(?:read_file|write_file|apply_edits|search)|replace\b|write (?:the )?file|skriv(?:er)?(?:\s+\w+){0,3}\s+fil|(?:current )?project workspace|owner requirements|registering(?:\s+\w+){0,4}\s+requirements)\b/i;
+
+/**
+ * Bound Studio workspace Mission work is not GitHub source inspection.
+ * Independent verification, digest confirmation and workspace mutation need the
+ * engineering catalog, including mission_commit_plan.
+ */
+export function isWorkspaceMissionWorkRequest(message = '') {
+  return WORKSPACE_MISSION_WORK.test(String(message ?? ''));
+}
+
 function hasSourceContext(message) {
   const value = String(message ?? '');
   return OWN_PRODUCT.test(value) || SOURCE_SURFACE.test(value) ||
@@ -90,7 +101,7 @@ export function isSourceInspectionRequest(message = '') {
   const value = String(message ?? '').trim();
   if (!value) return false;
   if (EXTERNAL_RESEARCH.test(value) && !hasSourceContext(value)) return false;
-  if (isEngineeringRepairRequest(value)) return false;
+  if (isEngineeringRepairRequest(value) || isWorkspaceMissionWorkRequest(value)) return false;
   const files = extractNamedFilePaths(value);
   const namedFile = files.exact.length > 0 || files.basenames.length > 0;
   const sourceLikeFile = [...files.exact, ...files.basenames].some(path =>

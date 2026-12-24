@@ -3,7 +3,8 @@ import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import {
   isEngineeringRepairRequest,
   isReadOnlySourceDiagnosis,
-  isSourceInspectionRequest
+  isSourceInspectionRequest,
+  isWorkspaceMissionWorkRequest
 } from '../core/source-inspection-intent.mjs';
 import {
   isGameContinuationRequest,
@@ -135,7 +136,7 @@ export function isOwnProductSourceRequest(message = '') {
     /\b(?:nyaninja\w*|egen(?:\s+kodbas\w*)?|own codebase|your own|din egen)\b/i.test(value);
 }
 
-export { isEngineeringRepairRequest, isSourceInspectionRequest };
+export { isEngineeringRepairRequest, isSourceInspectionRequest, isWorkspaceMissionWorkRequest };
 
 // Construction and executable experiments must not be reduced to public research.
 export function isConstructionExecutionRequest(message = '') {
@@ -154,7 +155,7 @@ function isStandalonePublicResearch(message = '') {
 function missionKeepsEngineeringCatalog(ownerGoal = '') {
   const goal = String(ownerGoal ?? '').trim();
   if (!goal) return false;
-  if (isConstructionExecutionRequest(goal) || isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal)) return true;
+  if (isConstructionExecutionRequest(goal) || isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal) || isWorkspaceMissionWorkRequest(goal)) return true;
   return /\b(?:audit|refactor|debug|debugging|implement|implementation|codebase|repository|workspace|website|web\s*app|webapp|hemsida|projekt|project files?)\b/i.test(goal);
 }
 
@@ -314,7 +315,8 @@ export function composeAdaptiveResourcePlan({
   const simple = webSearch !== true &&
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
-  const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage);
+  const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage) &&
+    !isWorkspaceMissionWorkRequest(policyMessage);
   const research = !simple && !inspect && isPublicResearchRequest(policyMessage, { ownerGoal });
   // An open engineering Mission keeps the full catalog for short defect follow-ups.
   const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&

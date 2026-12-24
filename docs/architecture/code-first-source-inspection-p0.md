@@ -32,6 +32,7 @@ This change stays inside the existing Operator, Mission, journal and tool regist
 - Named-file evidence stays unread when repository, path or commit SHA diverge from the diagnosed pin.
 - Diagnose on the inspect path requires an explicit repository and does not default to `Neuralwiz/nyaninja`.
 - A ready named-file target still starts with GitHub diagnose even when a Studio workspace already has files.
+- Bound Studio workspace Mission work stays on the engineering catalog. Independent verification, workspace mutation and requirement registration are not GitHub source inspection, so Mission plan commit and DAG tools remain available.
 
 ## Remaining live-chain limits
 

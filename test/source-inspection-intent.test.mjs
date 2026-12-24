@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   classifyChatExecutionIntent,
   isEngineeringRepairRequest,
-  isSourceInspectionRequest
+  isSourceInspectionRequest,
+  isWorkspaceMissionWorkRequest
 } from '../src/core/source-inspection-intent.mjs';
 import {
   composeAdaptiveResourcePlan,
@@ -48,4 +49,19 @@ test('mixed inspection and repair stays on the repair path', () => {
   assert.equal(isEngineeringRepairRequest(mixed), true);
   assert.equal(isSourceInspectionRequest(mixed), false);
   assert.equal(composeAdaptiveResourcePlan({ message: mixed }).toolScope, 'full');
+});
+
+test('workspace Mission verification and writes stay off the inspect-only catalog', () => {
+  const verifiedRead = 'Read src/value.mjs and confirm the current file digest with independent verification.';
+  const dagRead = 'Read src/a.mjs, then read src/b.mjs after the first result is independently verified.';
+  const replace = 'Replace src/value.mjs twice if needed and report the failure.';
+  const mapping = 'Read src/a.mjs and src/b.mjs after registering both owner requirements.';
+  const workspace = 'Inspect the current project workspace and report what is already there.';
+  for (const message of [verifiedRead, dagRead, replace, mapping, workspace]) {
+    assert.equal(isWorkspaceMissionWorkRequest(message), true);
+    assert.equal(isSourceInspectionRequest(message), false);
+    assert.equal(isBoundedSourceInspectRequest(message), false);
+    assert.equal(composeAdaptiveResourcePlan({ message }).toolScope, 'full');
+  }
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
 });
