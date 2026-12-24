@@ -108,7 +108,7 @@ test("Visual assets are delivered inside chat with a larger single-image preview
 
 test("Assistant answers stream in calm batches and render safe, attributed inline visuals", () => {
   assert.match(appScript, /setTimeout\(\(\)=>\{/);
-  assert.match(appScript, /\},48\);/, "provider token bursts are coalesced before Markdown is rebuilt");
+  assert.match(appScript, /\},64\);/, "provider token bursts are coalesced before Markdown is rebuilt");
   assert.match(appScript, /function safeChatImageHref\(/);
   assert.match(appScript, /img\.loading="lazy"/);
   assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
