@@ -117,6 +117,8 @@ import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemo
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
 import { createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
+import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
+import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousStrategyNote } from '../core/coworker-evaluation.mjs';
 import { slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
@@ -147,6 +149,7 @@ import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.
 import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import {
+  sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
 } from '../core/investigation-target.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
@@ -528,9 +531,10 @@ function accruedRunCostUsd(result) {
 async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], hostedRunEpoch = null, hostedRunRecoveryProof = null, ownerContinuation = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
+  // A requested Mission identity is authoritative. Reminting a new ID after a
+  // terminal state silently disconnects Studio, the journal and later resume.
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
-    missionId = randomUUID();
-    current = null;
+    throw new Error('MISSION_NOT_ACTIVE');
   }
   const priorEvents = current
     ? await projectCoordinator.listMissionEvents({ projectId, missionId })
@@ -661,8 +665,15 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
       'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
   }
+  let recordedUnderstanding = null;
   if (current.state === 'accepted') {
-    await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
+    recordedUnderstanding = composeWorkUnderstanding({
+      goal: current.goal ?? message,
+      message,
+      projectId,
+      missionId
+    });
+    await append('mission.understanding_started', { workUnderstanding: recordedUnderstanding }, 'chat-understanding:' + missionId, missionId);
   }
   if (!isNewMission && (!resumed || recovery.continuation === true)) {
     await append('mission.message_received', {
@@ -691,7 +702,11 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   // The eight-message model window is not the owner of the Mission objective.
   const ownerGoal = priorEvents.find(event => event?.type === 'mission.accepted' &&
     typeof event.payload?.goal === 'string')?.payload.goal ?? current.goal ?? message;
+  const workUnderstanding = recordedUnderstanding ?? workUnderstandingFromEvents(historyEvents, {
+    goal: ownerGoal, message, projectId, missionId
+  });
   return { missionId, ownerGoal, history, events: priorEvents, runId: effectiveRunId, resumed,
+    workUnderstanding,
     continuationResume: recovery.continuation === true,
     leaseGeneration: lease.generation, images: persistedImage ? [persistedImage] : [],
     ownerContinuationNote: ownerContinuation
@@ -829,7 +844,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     images = continuationImages;
     missionContext = {
       missionId: body.missionId, history, events, runId, attemptId,
-      resumed: true, leaseGeneration: missionContinuation.generation, images: continuationImages
+      resumed: true, leaseGeneration: missionContinuation.generation, images: continuationImages,
+      workUnderstanding: workUnderstandingFromEvents(events, {
+        goal: originalGoal, message: body.message, projectId, missionId: body.missionId
+      })
     };
   } else if (projectCoordinator) {
     missionContext = await recordChatMission(projectCoordinator, {
@@ -849,6 +867,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const browserExecutionReady = Boolean(executionAgent && projectCoordinator && missionId);
   const handoffReadiness = resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId });
   const ownerGoal = missionContext?.ownerGoal || body.message;
+  if (missionContext) {
+    missionContext.workUnderstanding = composeTurnWorkUnderstanding({
+      goal: ownerGoal,
+      message: body.message,
+      projectId,
+      missionId,
+      repositoryKnown: isOwnProductSourceRequest(ownerGoal) || isOwnProductSourceRequest(body.message)
+    });
+  }
   // A new web-app request in a project that previously held a game is this turn's task.
   // A new creative game request uses the current message as design authority — never a prior
   // Mission's Askvakt/ARPG goal — unless the owner is explicitly continuing that game.
@@ -5054,6 +5081,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: projectMemoryContext.content
     }] : []),
+    ...(resourcePlan.promptScope !== 'simple' && missionContext?.workUnderstanding ? [{
+      role: 'system',
+      content: renderWorkUnderstanding(missionContext.workUnderstanding)
+    }] : []),
+    ...(resourcePlan.promptScope !== 'simple' && previousStrategyNote(missionContext?.events) ? [{
+      role: 'system',
+      content: previousStrategyNote(missionContext.events)
+    }] : []),
     ...(missionContext?.ownerGoal && !newGameCreation && missionContext.ownerGoal !== body.message &&
         !missionContext.history.some(item => item.role === 'user' && item.content === missionContext.ownerGoal)
       ? [{ role: 'user', content: 'Original Mission goal (historical context): ' + missionContext.ownerGoal }] : []),
@@ -5196,8 +5231,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ].filter(Boolean).join(' ');
   }
   let result;
+  const clarificationAnswer = ownerClarificationAnswer(missionContext?.workUnderstanding);
+  const askClarification = Boolean(clarificationAnswer) &&
+    missionContext?.resumed !== true &&
+    missionContinuation == null &&
+    !(Array.isArray(images) && images.length) &&
+    deterministicHealth !== true;
   try {
-    result = deterministicHealth
+    result = askClarification
+      ? {
+        status: 'completed_with_caveat',
+        reason: 'CLARIFICATION_REQUIRED',
+        answer: clarificationAnswer,
+        receipts: [],
+        progress: { modelCalls: 0, costUsd: 0, openPlanSteps: 0, successfulTools: 0 }
+      }
+      : deterministicHealth
       ? await answerDeterministicHealthObservation({ journal: runtime.journal, env })
       : await runtime.runAgent({
     runId, goal: agentGoal,
@@ -5460,6 +5509,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       result = { ...result, status: 'completed_with_caveat' };
     }
   }
+  // A finished model turn is not completion when the requested source was never read.
+  const sourceInspectRequested = isBoundedSourceInspectRequest(policyMessage) ||
+    isBoundedSourceInspectRequest(ownerGoal) ||
+    isOwnProductSourceRequest(policyMessage) ||
+    isOwnProductSourceRequest(ownerGoal) ||
+    isRepositoryEngineeringRequest(policyMessage) ||
+    isRepositoryEngineeringRequest(ownerGoal);
+  if (result.status === 'completed' && sourceInspectionRemainsIncomplete(receipts, { sourceInspectRequested })) {
+    result = { ...result, status: 'completed_with_caveat' };
+  }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
   if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
       (Array.isArray(result.receipts) && result.receipts.some(receipt => receipt?.closingRetest === true)))) {
@@ -5562,6 +5621,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   await missionLeaseTail;
   if (missionLeaseLost) throw new Error('MISSION_RUN_LEASE_LOST');
+  const coworkerEvaluation = composeCoworkerEvaluation({
+    missionId,
+    projectId,
+    environment: env.CF_VERSION_METADATA?.tag ?? 'worker',
+    operatingMode: missionContext?.workUnderstanding?.operatingMode ?? 'coworker',
+    goal: ownerGoal,
+    answer: result.answer,
+    receipts: result.receipts,
+    events: [
+      ...(Array.isArray(missionContext?.events) ? missionContext.events : []),
+      ...(Array.isArray(result.events) ? result.events : [])
+    ],
+    executionStatus: result.status,
+    costUsd: accruedRunCostUsd(result),
+    humanInterventions: result.status === 'awaiting_approval' || result.status === 'awaiting_input' ||
+      result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0
+  });
+  const compactEvaluation = compactCoworkerEvaluation(coworkerEvaluation);
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
       ['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked'].includes(result.status)) {
@@ -5574,7 +5651,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         correlationId: missionId,
         causationId: runId,
         idempotencyKey: 'chat-response:' + runId + ':' + attemptId,
-        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12), ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [], ...(result.chatAsset ? { chatAsset: result.chatAsset } : {}) }
+        payload: {
+          message: result.answer, runId, status: result.status,
+          ownerApprovals: ownerApprovalRequests.slice(0, 12),
+          ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [],
+          outcomeVerification: compactEvaluation?.outcomeVerification ?? composeMissionOutcomeVerification({
+            receipts: result.receipts, executionStatus: result.status, goal: body.message
+          }).outcomeVerification,
+          receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
+          ...(compactEvaluation?.digest ? { evaluationDigest: compactEvaluation.digest } : {}),
+          ...(compactEvaluation?.failureClass ? { failureClass: compactEvaluation.failureClass } : {}),
+          ...(result.chatAsset ? { chatAsset: result.chatAsset } : {})
+        }
       });
       missionResponsePersisted = true;
     } catch {
@@ -5615,6 +5703,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ...result,
     projectOutcome,
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
+    coworkerEvaluation,
+    workUnderstanding: missionContext?.workUnderstanding ?? null,
     suggestions: ['completed', 'completed_with_caveat'].includes(result.status) ? suggestions : [],
     runId,
     missionId,

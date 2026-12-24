@@ -60,6 +60,8 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         role: 'assistant', content: payload.message.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null,
         status: typeof payload.status === 'string' ? payload.status : 'unknown',
+        ...(typeof payload.outcomeVerification === 'string' ? { outcomeVerification: payload.outcomeVerification } : {}),
+        ...(Number.isSafeInteger(payload.receiptCount) && payload.receiptCount >= 0 ? { receiptCount: payload.receiptCount } : {}),
         ...(payload.chatAsset && typeof payload.chatAsset === 'object' && typeof payload.chatAsset.path === 'string' ? { chatAsset: payload.chatAsset } : {}),
         ownerDecisions: Array.isArray(payload.ownerDecisions) ? payload.ownerDecisions
           .filter(item => item && typeof item.decisionId === 'string' && /^d_[a-f0-9]{32}$/.test(item.decisionId) &&

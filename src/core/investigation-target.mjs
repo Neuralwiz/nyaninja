@@ -244,6 +244,15 @@ export function formatSourceKnowledgeInstruction(state) {
     'Preserve uncertainty and classify the result as incomplete. Do not invent a root cause or patch.';
 }
 
+export function sourceInspectionRemainsIncomplete(receipts = [], { sourceInspectRequested = true } = {}) {
+  const state = composeSourceKnowledgeState(receipts);
+  if (state.incomplete) return true;
+  if (sourceInspectRequested !== true) return false;
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const diagnoseAttempted = rows.some(entry => entry?.kind === 'tool' && entry.name === 'github_diagnose_source');
+  return diagnoseAttempted && !state.sourceRead;
+}
+
 export function sourceInvestigationFinishGuard(receipts = []) {
   const state = composeSourceKnowledgeState(receipts);
   if (!state.applies || state.sourceRead) return null;
