@@ -1,0 +1,5428 @@
+{
+  "schema": "nyaninja/branch-reconciliation-register/v1",
+  "inspectedAt": "2026-12-24T16:50:00Z",
+  "main": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+  "development": "684de9bebbd76b6158ed5191efc452da26ccff88",
+  "productionHealth": {
+    "url": "https://nyaninja.cryptchat.chat/health",
+    "ok": true,
+    "service": "nyaninja-repair-control",
+    "tag": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+    "versionId": "8cebe04d-1943-4152-a06c-48822e77412f",
+    "matchesMain": true
+  },
+  "counts": {
+    "remoteBranches": 117,
+    "openPrs": 3,
+    "draftPrs": 0,
+    "closedPrs": 559,
+    "closedUnmergedPrs": 165,
+    "reviewedBranches": 117,
+    "categories": {
+      "SUPERSEDED": 38,
+      "MERGED": 55,
+      "INTEGRATE": 1,
+      "ACTIVE": 2,
+      "ARCHIVE": 19,
+      "DUPLICATE": 2
+    },
+    "unknown": 0,
+    "deletionCandidates": 112,
+    "deletedBranches": 0,
+    "closedPrsThisPass": 0
+  },
+  "openPrs": [
+    {
+      "baseRefName": "main",
+      "headRefName": "cursor/delivery-evidence-identity-7b47",
+      "headRefOid": "6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24",
+      "isDraft": false,
+      "mergeStateStatus": "UNSTABLE",
+      "mergeable": "MERGEABLE",
+      "number": 582,
+      "title": "Bind delivery to digest-bound browser evidence and Studio identity",
+      "updatedAt": "2026-12-24T16:45:02Z",
+      "url": "https://github.com/Neuralwiz/nyaninja/pull/582"
+    },
+    {
+      "baseRefName": "main",
+      "headRefName": "fix/require-bound-browser-evidence",
+      "headRefOid": "a863f5af721852bc2b05461875909ea6738b42d3",
+      "isDraft": false,
+      "mergeStateStatus": "UNSTABLE",
+      "mergeable": "MERGEABLE",
+      "number": 581,
+      "title": "Require digest-bound browser evidence before product delivery",
+      "updatedAt": "2026-12-24T16:01:41Z",
+      "url": "https://github.com/Neuralwiz/nyaninja/pull/581"
+    },
+    {
+      "baseRefName": "main",
+      "headRefName": "fix/studio-workspace-identity-fence",
+      "headRefOid": "8309efa827867b7b4ad61a73d7170fc534654a10",
+      "isDraft": false,
+      "mergeStateStatus": "UNSTABLE",
+      "mergeable": "MERGEABLE",
+      "number": 579,
+      "title": "Prevent stale workspace and unrelated game reuse for website creation",
+      "updatedAt": "2026-12-24T15:27:57Z",
+      "url": "https://github.com/Neuralwiz/nyaninja/pull/579"
+    }
+  ],
+  "recoveredThisPass": [
+    {
+      "source": "cursor/computer-intelligence-core-fbf9",
+      "destination": "test/computer-intelligence-core.test.mjs",
+      "change": "Recovered regression: repeated failed browser actions and prediction mismatch require change_strategy and browser_action_assumption."
+    }
+  ],
+  "integrationOrder": [
+    {
+      "priority": "P0",
+      "item": "PR #582 digest-bound browser evidence, nested artifact entrypoints, Studio identity fence",
+      "status": "open_waiting_ci"
+    },
+    {
+      "priority": "P0",
+      "item": "Close #579 and #581 after #582 lands",
+      "status": "blocked_on_582"
+    },
+    {
+      "priority": "P1",
+      "item": "Recovered computer-intelligence action-loop regression",
+      "status": "in_this_pr"
+    },
+    {
+      "priority": "P3",
+      "item": "Asset, 3D, Genesis, cinematic and MuJoCo unique heads",
+      "status": "archive_only"
+    }
+  ],
+  "approvalRequired": [
+    "Merge PR #582 only after exact-head CI including Browser Game Proof is green.",
+    "Close superseded PRs #579 and #581 after #582 lands.",
+    "Fast-forward development to main.",
+    "Create missing archive tags for superseded heads that lack them.",
+    "Delete remote branches on the prepared deletion list after rechecking heads."
+  ],
+  "deletionListPrepared": true,
+  "deletionExecuted": false,
+  "branches": [
+    {
+      "branch": "cursor/autonomous-loop-proof-5162",
+      "headSha": "3e3016469030b8209a9471356cdfee09a8680c0b",
+      "mergeBase": "3a3f3f372b3cf23ba8f418a609e93cbd2fa328df",
+      "lastCommitAt": "2026-12-22 01:02:40 +0000",
+      "ahead": 6,
+      "behind": 292,
+      "uniqueCommits": 6,
+      "cherryPlus": 6,
+      "cherryMinus": 0,
+      "fileCount": 32,
+      "files": [
+        "docs/architecture/closed-loop-intelligence-map.md",
+        "docs/architecture/closed-loop.md",
+        "docs/architecture/mission-task-execution.md",
+        "docs/architecture/runner-fabric.md",
+        "docs/strategy/engineering-core-focus-2026-12-21.md",
+        "scripts/run-studio-chat-state-smoke.mjs",
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/chat-live-run.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/durable-object-mission-run-lease-store.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-memory.mjs",
+        "src/core/mission-run-continuity.mjs",
+        "src/core/mission-supervisor.mjs",
+        "src/core/runtime.mjs",
+        "src/runner/chat-run-host.mjs",
+        "src/runner/mission-production-bindings.mjs",
+        "src/runner/repair-coordinator.mjs",
+        "src/runner/runtime-factory.mjs",
+        "src/runner/worker-api.mjs",
+        "src/runner/worker-environment.mjs",
+        "test/chat-live-run.test.mjs",
+        "test/durable-object-mission-run-lease-store.test.mjs",
+        "test/github-writeback.test.mjs",
+        "test/mission-production-bindings.test.mjs",
+        "test/mission-run-continuity.test.mjs",
+        "test/mission-supervisor.test.mjs",
+        "test/nyaninja-execution-agent.test.mjs",
+        "test/observation-working-set.test.mjs",
+        "test/worker-api.test.mjs",
+        "test/worker-environment.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 470,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Resume interrupted Missions and connect production DAG bindings",
+          "base": "main",
+          "headSha": "3e3016469030b8209a9471356cdfee09a8680c0b"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3e3016469030"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/branch-governance-32a6",
+      "headSha": "ae75e0833e3263ee8414682b9f2fcd0910d3cdab",
+      "mergeBase": "ae75e0833e3263ee8414682b9f2fcd0910d3cdab",
+      "lastCommitAt": "2026-12-23 20:51:34 +0000",
+      "ahead": 0,
+      "behind": 121,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 545,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Land causal closure, spatial observation recovery, and branch governance",
+          "base": "development",
+          "headSha": "ae75e0833e3263ee8414682b9f2fcd0910d3cdab"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/causal-hypothesis-closure-6907",
+      "headSha": "28c42f53f8169fa6b102783de6ea8cd312e619e8",
+      "mergeBase": "28c42f53f8169fa6b102783de6ea8cd312e619e8",
+      "lastCommitAt": "2026-12-22 00:26:13 +0000",
+      "ahead": 0,
+      "behind": 296,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 466,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Close causal hypotheses into Operator Mission Intelligence",
+          "base": "cursor/cognitive-loop-closure-6907",
+          "headSha": "28c42f53f8169fa6b102783de6ea8cd312e619e8"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/coevolution-loop-db3e",
+      "headSha": "caa9f85e7e2f868fabd84d6ef4a2799fb2cacb1f",
+      "mergeBase": "caa9f85e7e2f868fabd84d6ef4a2799fb2cacb1f",
+      "lastCommitAt": "2026-12-21 23:55:18 +0000",
+      "ahead": 0,
+      "behind": 300,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 461,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Close co-evolution investigation and Access fail-closed gaps",
+          "base": "main",
+          "headSha": "caa9f85e7e2f868fabd84d6ef4a2799fb2cacb1f"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/cognitive-consolidation-ii-db3e",
+      "headSha": "1f115b426f9fc5a8ce3f4d7eff86ff410bc6d805",
+      "mergeBase": "1f115b426f9fc5a8ce3f4d7eff86ff410bc6d805",
+      "lastCommitAt": "2026-12-21 23:43:47 +0000",
+      "ahead": 0,
+      "behind": 303,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 460,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Consolidate engineering core, identity, and observation intelligence",
+          "base": "main",
+          "headSha": "1f115b426f9fc5a8ce3f4d7eff86ff410bc6d805"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/cognitive-loop-closure-6907",
+      "headSha": "9f9300b408e37b68295a847161e659a045073bf1",
+      "mergeBase": "9f9300b408e37b68295a847161e659a045073bf1",
+      "lastCommitAt": "2026-12-22 00:26:12 +0000",
+      "ahead": 0,
+      "behind": 297,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 463,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Bind observation gaps and verified lessons into Operator decisions",
+          "base": "main",
+          "headSha": "9f9300b408e37b68295a847161e659a045073bf1"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/computer-intelligence-core-fbf9",
+      "headSha": "92dea0f0ebe4a89ebdf54a47030621b97b6f862c",
+      "mergeBase": "3a3f3f372b3cf23ba8f418a609e93cbd2fa328df",
+      "lastCommitAt": "2026-12-22 01:07:11 +0000",
+      "ahead": 1,
+      "behind": 292,
+      "uniqueCommits": 1,
+      "cherryPlus": 1,
+      "cherryMinus": 0,
+      "fileCount": 20,
+      "files": [
+        ".github/workflows/web-agent-proof.yml",
+        "docs/architecture/web-agent-v1.md",
+        "fixtures/computer-intelligence/app.html",
+        "fixtures/computer-intelligence/login.html",
+        "fixtures/computer-intelligence/lost.html",
+        "package.json",
+        "scripts/run-computer-intelligence-proof.mjs",
+        "src/adapters/browser/browser-tools.mjs",
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/computer-working-set.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-tool-focus.mjs",
+        "src/runner/browser-resume-url-store.mjs",
+        "src/runner/nyaninja-execution-agent.mjs",
+        "src/runner/worker-api.mjs",
+        "test/computer-intelligence-core.test.mjs",
+        "test/nyaninja-execution-agent.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 473,
+          "state": "closed",
+          "merged": false,
+          "draft": true,
+          "title": "Bind computer observations and Human Takeover checkpoints into Mission Core",
+          "base": "main",
+          "headSha": "92dea0f0ebe4a89ebdf54a47030621b97b6f862c"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/92dea0f0ebe4"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Old computer-intelligence tree. Main already has later working-set, takeover and proof coverage. Remaining unique tests were re-expressed; action-loop regression recovered onto current hypothesis id browser_action_assumption."
+    },
+    {
+      "branch": "cursor/computer-intelligence-proof-d3ee",
+      "headSha": "901c18814fecc01d2ed95043696e464255e792df",
+      "mergeBase": "901c18814fecc01d2ed95043696e464255e792df",
+      "lastCommitAt": "2026-12-23 20:06:28 +0000",
+      "ahead": 0,
+      "behind": 140,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 544,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Recover computer-intelligence fixtures and Chromium proof",
+          "base": "main",
+          "headSha": "901c18814fecc01d2ed95043696e464255e792df"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/consolidate-main-32a6",
+      "headSha": "296aafb08642222d0a775042bb8df27098713e7a",
+      "mergeBase": "296aafb08642222d0a775042bb8df27098713e7a",
+      "lastCommitAt": "2026-12-23 19:47:14 +0000",
+      "ahead": 0,
+      "behind": 144,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 542,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Consolidate check classification, continuity evidence and fenced continuation",
+          "base": "main",
+          "headSha": "296aafb08642222d0a775042bb8df27098713e7a"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/delivery-evidence-identity-7b47",
+      "headSha": "6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24",
+      "mergeBase": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+      "lastCommitAt": "2026-12-24 16:44:45 +0000",
+      "ahead": 1,
+      "behind": 0,
+      "uniqueCommits": 1,
+      "cherryPlus": 1,
+      "cherryMinus": 0,
+      "fileCount": 12,
+      "files": [
+        "demo/studio/studio.js",
+        "docs/architecture/ninja-build-integration.md",
+        "scripts/run-studio-build-board-smoke.mjs",
+        "src/runner/artifact-browser-contract.mjs",
+        "src/runner/nyaninja-execution-agent.mjs",
+        "src/runner/project-outcome.mjs",
+        "src/runner/worker-api.mjs",
+        "test/artifact-browser-contract.test.mjs",
+        "test/nyaninja-execution-agent.test.mjs",
+        "test/project-outcome.test.mjs",
+        "test/studio-inline-script.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 582,
+          "state": "open",
+          "merged": false,
+          "draft": false,
+          "title": "Bind delivery to digest-bound browser evidence and Studio identity",
+          "base": "main",
+          "headSha": "6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24"
+        }
+      ],
+      "openPr": 582,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [],
+      "category": "INTEGRATE",
+      "risk": "high",
+      "recommendedAction": "review_and_merge_after_green_ci",
+      "note": "Open PR #582. Combined recovery of #579 and #581 plus nested HTML entrypoints. verify, Studio Chromium and web-agent Chromium succeeded; Playwright still running at inventory time."
+    },
+    {
+      "branch": "cursor/engineering-core-focus-704b",
+      "headSha": "af3dbc050dc8358acb9701843b9849c162657872",
+      "mergeBase": "af3dbc050dc8358acb9701843b9849c162657872",
+      "lastCommitAt": "2026-12-21 23:01:52 +0000",
+      "ahead": 0,
+      "behind": 319,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 458,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Focus development on the autonomous engineering core",
+          "base": "main",
+          "headSha": "af3dbc050dc8358acb9701843b9849c162657872"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/game-project-identity-0c15",
+      "headSha": "c4aeac49b12636536ab98c1a1065d0adf4c31a29",
+      "mergeBase": "c4aeac49b12636536ab98c1a1065d0adf4c31a29",
+      "lastCommitAt": "2026-12-21 23:04:16 +0000",
+      "ahead": 0,
+      "behind": 316,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 457,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix sticky Askvakt identity leaking into new game creation",
+          "base": "main",
+          "headSha": "c4aeac49b12636536ab98c1a1065d0adf4c31a29"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/integrate-mission-recovery-bbfa",
+      "headSha": "3edd3daef14d64020008f96abc0fc5417a85e421",
+      "mergeBase": "70f3ae23b088bf815f5fd449ee6f19e54f820d57",
+      "lastCommitAt": "2026-12-22 01:13:57 +0000",
+      "ahead": 8,
+      "behind": 291,
+      "uniqueCommits": 8,
+      "cherryPlus": 7,
+      "cherryMinus": 0,
+      "fileCount": 30,
+      "files": [
+        "docs/architecture/closed-loop-intelligence-map.md",
+        "docs/architecture/closed-loop.md",
+        "docs/architecture/mission-task-execution.md",
+        "docs/architecture/runner-fabric.md",
+        "docs/strategy/engineering-core-focus-2026-12-21.md",
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/chat-live-run.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/durable-object-mission-run-lease-store.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-memory.mjs",
+        "src/core/mission-run-continuity.mjs",
+        "src/core/mission-supervisor.mjs",
+        "src/core/runtime.mjs",
+        "src/runner/chat-run-host.mjs",
+        "src/runner/mission-production-bindings.mjs",
+        "src/runner/repair-coordinator.mjs",
+        "src/runner/runtime-factory.mjs",
+        "src/runner/worker-api.mjs",
+        "src/runner/worker-environment.mjs",
+        "test/chat-live-run.test.mjs",
+        "test/durable-object-mission-run-lease-store.test.mjs",
+        "test/github-writeback.test.mjs",
+        "test/mission-production-bindings.test.mjs",
+        "test/mission-run-continuity.test.mjs",
+        "test/mission-supervisor.test.mjs",
+        "test/observation-working-set.test.mjs",
+        "test/worker-api.test.mjs",
+        "test/worker-environment.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 475,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Integrate Mission recovery and DAG bindings after the handoff restore",
+          "base": "cursor/restore-handoff-contracts-bbfa",
+          "headSha": "3edd3daef14d64020008f96abc0fc5417a85e421"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3edd3daef14d"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/mission-continuity-recovery-6907",
+      "headSha": "848a9acded9b53a998d18b57e963c0c702271787",
+      "mergeBase": "3f7a28aaf2df15bec8508c4838d32e8e0e198cd8",
+      "lastCommitAt": "2026-12-22 00:45:25 +0000",
+      "ahead": 2,
+      "behind": 294,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 18,
+      "files": [
+        "docs/architecture/closed-loop-intelligence-map.md",
+        "docs/architecture/closed-loop.md",
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/chat-live-run.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-memory.mjs",
+        "src/core/mission-run-continuity.mjs",
+        "src/runner/chat-run-host.mjs",
+        "src/runner/nyaninja-execution-agent.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-live-run.test.mjs",
+        "test/github-writeback.test.mjs",
+        "test/mission-run-continuity.test.mjs",
+        "test/nyaninja-execution-agent.test.mjs",
+        "test/observation-working-set.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 469,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Reuse revision-valid Mission evidence across runs and wake authorized continuations",
+          "base": "cursor/operational-writeback-catalog-6907",
+          "headSha": "848a9acded9b53a998d18b57e963c0c702271787"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/848a9acded9b"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/mission-url-isolation-0c15",
+      "headSha": "95ee990934c5fa8116b2dc07a0c3c73d631e57e4",
+      "mergeBase": "9648517e59bfcd5dabcad510af835569b2319f23",
+      "lastCommitAt": "2026-12-22 00:18:30 +0000",
+      "ahead": 1,
+      "behind": 299,
+      "uniqueCommits": 1,
+      "cherryPlus": 1,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "demo/studio/studio.js",
+        "test/studio-inline-script.test.mjs",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 465,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Keep Studio Mission deep links bound to the open project",
+          "base": "main",
+          "headSha": "95ee990934c5fa8116b2dc07a0c3c73d631e57e4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/95ee990934c5"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/observation-working-set-db3e",
+      "headSha": "29ddc0ff132f044bb7382b1e8cb44914ab0fbba9",
+      "mergeBase": "29ddc0ff132f044bb7382b1e8cb44914ab0fbba9",
+      "lastCommitAt": "2026-12-21 23:26:34 +0000",
+      "ahead": 0,
+      "behind": 316,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 459,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Carry receipt-bound observations into Mission Intelligence",
+          "base": "main",
+          "headSha": "29ddc0ff132f044bb7382b1e8cb44914ab0fbba9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/operational-writeback-catalog-6907",
+      "headSha": "e4ea436aa7560bfc45b6d83f92906b8a8c6270a4",
+      "mergeBase": "e4ea436aa7560bfc45b6d83f92906b8a8c6270a4",
+      "lastCommitAt": "2026-12-22 00:26:36 +0000",
+      "ahead": 0,
+      "behind": 295,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 468,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Expose owner GitHub writeback and bound delegated grant chat",
+          "base": "cursor/causal-hypothesis-closure-6907",
+          "headSha": "e4ea436aa7560bfc45b6d83f92906b8a8c6270a4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/promote-main-32a6",
+      "headSha": "ead58af39f889a46332c25b704a275ef7666d1a9",
+      "mergeBase": "e6fce776f25a56ac9162fd4f065f117bf08b64b1",
+      "lastCommitAt": "2026-12-23 21:02:20 +0000",
+      "ahead": 1,
+      "behind": 116,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 4,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/core/chat-experience.mjs",
+        "test/agent-loop.test.mjs",
+        "test/chat-experience.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 546,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Reconcile production timeout recovery onto development",
+          "base": "development",
+          "headSha": "ead58af39f889a46332c25b704a275ef7666d1a9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Timeout recovery text already exists on main, with later dispatched-timeout no-replay protection. Merging this head would drop later main work."
+    },
+    {
+      "branch": "cursor/release-main-32a6",
+      "headSha": "7587e33ad218632057eda73715b383209c118252",
+      "mergeBase": "7587e33ad218632057eda73715b383209c118252",
+      "lastCommitAt": "2026-12-23 21:07:21 +0000",
+      "ahead": 0,
+      "behind": 114,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 548,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Merge main history into development for a clean release",
+          "base": "development",
+          "headSha": "7587e33ad218632057eda73715b383209c118252"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/repair-handoff-contracts-db3e",
+      "headSha": "70f3ae23b088bf815f5fd449ee6f19e54f820d57",
+      "mergeBase": "70f3ae23b088bf815f5fd449ee6f19e54f820d57",
+      "lastCommitAt": "2026-12-22 01:04:13 +0000",
+      "ahead": 0,
+      "behind": 291,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 472,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Restore browser handoff contracts on main",
+          "base": "main",
+          "headSha": "70f3ae23b088bf815f5fd449ee6f19e54f820d57"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/restore-execution-agent-db3e",
+      "headSha": "166ee1977952f1e71b98176c411dd57adb366d36",
+      "mergeBase": "166ee1977952f1e71b98176c411dd57adb366d36",
+      "lastCommitAt": "2026-12-22 00:46:36 +0000",
+      "ahead": 0,
+      "behind": 293,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 471,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Restore truncated execution agent on main",
+          "base": "main",
+          "headSha": "166ee1977952f1e71b98176c411dd57adb366d36"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "cursor/restore-handoff-contracts-bbfa",
+      "headSha": "b8f5f2385b22935df79c11e4896895f6b71055d4",
+      "mergeBase": "70f3ae23b088bf815f5fd449ee6f19e54f820d57",
+      "lastCommitAt": "2026-12-22 01:12:09 +0000",
+      "ahead": 1,
+      "behind": 291,
+      "uniqueCommits": 1,
+      "cherryPlus": 1,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/worker-api.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 474,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Restore browser handoff contracts and stop a false remaining-blocker prompt",
+          "base": "main",
+          "headSha": "b8f5f2385b22935df79c11e4896895f6b71055d4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/b8f5f2385b22"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/studio-saved-game-wait-db3e",
+      "headSha": "936034161b056bfc59e291142c72ffa29d7d7735",
+      "mergeBase": "522bc8316d1c18310a7c85562a7e29658aaf3439",
+      "lastCommitAt": "2026-12-22 00:27:05 +0000",
+      "ahead": 1,
+      "behind": 298,
+      "uniqueCommits": 1,
+      "cherryPlus": 1,
+      "cherryMinus": 0,
+      "fileCount": 1,
+      "files": [
+        "scripts/run-studio-build-board-smoke.mjs"
+      ],
+      "prs": [
+        {
+          "number": 464,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Wait for saved-game artifact in Studio smoke",
+          "base": "main",
+          "headSha": "936034161b056bfc59e291142c72ffa29d7d7735"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/936034161b05"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "cursor/workspace-list-mission-d3ee",
+      "headSha": "3fe77e59a45dce14a43a6d62193ef2090cb6e12b",
+      "mergeBase": "3fe77e59a45dce14a43a6d62193ef2090cb6e12b",
+      "lastCommitAt": "2026-12-23 19:58:29 +0000",
+      "ahead": 0,
+      "behind": 142,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 543,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Bind Mission workspace.list to a revision-bound inventory record",
+          "base": "main",
+          "headSha": "3fe77e59a45dce14a43a6d62193ef2090cb6e12b"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "development",
+      "headSha": "684de9bebbd76b6158ed5191efc452da26ccff88",
+      "mergeBase": "684de9bebbd76b6158ed5191efc452da26ccff88",
+      "lastCommitAt": "2026-12-24 09:04:29 +0100",
+      "ahead": 0,
+      "behind": 73,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 555,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Prevent duplicate paid requests after provider timeout",
+          "base": "main",
+          "headSha": "684de9bebbd76b6158ed5191efc452da26ccff88"
+        },
+        {
+          "number": 554,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve resumable mission state after model timeout",
+          "base": "main",
+          "headSha": "d05f638c7ba203492ca4fa03af0c275d8bdfc1a9"
+        },
+        {
+          "number": 553,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Distinguish budget pauses from failed builds",
+          "base": "main",
+          "headSha": "45257799f9b4261457121413941d5b15796f04be"
+        },
+        {
+          "number": 552,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Correct hidden form field review evidence",
+          "base": "main",
+          "headSha": "888c8099b7ee011a34bdbcccf1e96f4238b95a24"
+        },
+        {
+          "number": 551,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve rejected construction graphs as verified workspace drafts",
+          "base": "main",
+          "headSha": "83a531ed482aa156ffea779c25746d89b7a1fb92"
+        },
+        {
+          "number": 550,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Scope creative construction prerequisites and rejected graph recovery",
+          "base": "main",
+          "headSha": "82c6652d22d8334b7929a3f7f4d797f3a9ceeb29"
+        },
+        {
+          "number": 549,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix Studio mission budget exhaustion labels",
+          "base": "main",
+          "headSha": "13cba0f924d5bbc4613c99e217f969b84495fbab"
+        },
+        {
+          "number": 547,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Release: integrated causal execution, spatial diagnostics and recovery",
+          "base": "main",
+          "headSha": "11ce90b02ad731ec3be48fad210c8716ac93bad0"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "ACTIVE",
+      "risk": "low",
+      "recommendedAction": "keep_permanent_fast_forward_later",
+      "note": "Permanent integration branch. Currently an ancestor of main and 73 commits behind; fast-forward requires approval."
+    },
+    {
+      "branch": "feat/capability-prerequisite-analysis",
+      "headSha": "f977ae8aef77549068dd32582dcf08ea2a415890",
+      "mergeBase": "c2ce6ebe43595e743d613fa31ab406eeb057849b",
+      "lastCommitAt": "2026-12-23 16:55:29 +0100",
+      "ahead": 11,
+      "behind": 166,
+      "uniqueCommits": 11,
+      "cherryPlus": 11,
+      "cherryMinus": 0,
+      "fileCount": 6,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/core/capability-graph.mjs",
+        "src/core/mission-tool-focus.mjs",
+        "src/core/runtime.mjs",
+        "test/capability-graph.test.mjs",
+        "test/mission-tool-focus.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 525,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Analyze capability prerequisites before execution planning",
+          "base": "main",
+          "headSha": "f977ae8aef77549068dd32582dcf08ea2a415890"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/f977ae8aef77"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feat/creative-visual-evidence-gate",
+      "headSha": "ee37910843db520dbbd4f16990ab56e55ef08cf9",
+      "mergeBase": "1283d4fafecd8d79a321e1a1b4db6cd1c702b51c",
+      "lastCommitAt": "2026-12-23 17:59:39 +0100",
+      "ahead": 2,
+      "behind": 157,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/construction-finish-guard.mjs",
+        "test/construction-finish-guard.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 535,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Creative Foundry: revision-bound visual evidence for ambitious model delivery",
+          "base": "main",
+          "headSha": "ee37910843db520dbbd4f16990ab56e55ef08cf9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/ee37910843db"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "feat/game-visual-reality-integration",
+      "headSha": "0c857edf66c43e8e08e17d94648410495061dbb4",
+      "mergeBase": "7749352cbede7cd0971bcfb3f03eee84637a1c6f",
+      "lastCommitAt": "2026-12-22 13:20:25 +0100",
+      "ahead": 2,
+      "behind": 253,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/game-proof-integration.mjs",
+        "src/runner/worker-api.mjs"
+      ],
+      "prs": [
+        {
+          "number": 485,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Connect visual game critique, asset delivery and animation repair",
+          "base": "main",
+          "headSha": "0c857edf66c43e8e08e17d94648410495061dbb4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/0c857edf66c4"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feat/universal-asset-graph-foundation",
+      "headSha": "d7c528ad7264fabd4ae59b0238ed1c833fa42df2",
+      "mergeBase": "fb17040ccbd95fe1c8a432236cc80a4ca2c6a4dd",
+      "lastCommitAt": "2026-12-22 16:51:37 +0100",
+      "ahead": 40,
+      "behind": 251,
+      "uniqueCommits": 40,
+      "cherryPlus": 40,
+      "cherryMinus": 0,
+      "fileCount": 20,
+      "files": [
+        "demo/studio/asset3d/asset-canvas.js",
+        "demo/studio/asset3d/asset-gltf-core.js",
+        "demo/studio/asset3d/asset-skin-core.js",
+        "demo/studio/asset3d/asset-viewport.js",
+        "demo/studio/asset3d/motion-clock.mjs",
+        "src/asset3d/asset-dna.mjs",
+        "src/asset3d/asset-graph-tool.mjs",
+        "src/asset3d/asset-graph.ts",
+        "src/asset3d/asset-revision.ts",
+        "src/asset3d/asset-vault.mjs",
+        "src/asset3d/asset-verifier.mjs",
+        "src/asset3d/motion-clock.mjs",
+        "src/asset3d/motion-inspector.mjs",
+        "src/asset3d/ninja-factory.ts",
+        "src/asset3d/procedural-fields.ts",
+        "src/asset3d/sky-shader.ts",
+        "src/asset3d/world-asset-manifest.mjs",
+        "test/asset-graph.test.mjs",
+        "test/asset-verifier.test.mjs",
+        "test/motion-clock.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 486,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Universal 3D asset graph compiler foundation",
+          "base": "main",
+          "headSha": "d7c528ad7264fabd4ae59b0238ed1c833fa42df2"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/d7c528ad7264"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feature/cinematic-render-bridge",
+      "headSha": "f260f7234c4c68b4267e911f00437d9930cdf7d7",
+      "mergeBase": "5fb903d65b01fa9b4c6f4eda7a71bc9cf77675da",
+      "lastCommitAt": "2026-12-23 14:58:05 +0100",
+      "ahead": 5,
+      "behind": 171,
+      "uniqueCommits": 5,
+      "cherryPlus": 5,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "container/Dockerfile",
+        "container/cinematic-preview.py",
+        "src/core/chat-asset-tools.mjs"
+      ],
+      "prs": [
+        {
+          "number": 517,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Cinematic Blender preview bridge",
+          "base": "main",
+          "headSha": "f260f7234c4c68b4267e911f00437d9930cdf7d7"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/f260f7234c4c"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feature/cinematic-video-assembly",
+      "headSha": "e058165ff4a04a48ac2228fd55002630267550a9",
+      "mergeBase": "677fc6885aa642fefba239d407592a8eac4ede06",
+      "lastCommitAt": "2026-12-23 15:27:16 +0100",
+      "ahead": 3,
+      "behind": 170,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "container/Dockerfile",
+        "container/cinematic-assemble.py",
+        "src/core/chat-asset-tools.mjs"
+      ],
+      "prs": [
+        {
+          "number": 518,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Cinematic video assembly with verified frame continuity",
+          "base": "main",
+          "headSha": "e058165ff4a04a48ac2228fd55002630267550a9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/e058165ff4a0"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feature/engineering-experiment-core",
+      "headSha": "dac761b1f0d8c5ce14e9d8a6a95c92fd86a645da",
+      "mergeBase": "dafcc2118227fd2ed42e9ad45f2cb83dbea737f8",
+      "lastCommitAt": "2026-12-22 23:51:47 +0100",
+      "ahead": 39,
+      "behind": 187,
+      "uniqueCommits": 39,
+      "cherryPlus": 39,
+      "cherryMinus": 0,
+      "fileCount": 18,
+      "files": [
+        "src/core/engineering-beam-discovery.mjs",
+        "src/core/engineering-beam-tool.mjs",
+        "src/core/engineering-curiosity.mjs",
+        "src/core/engineering-discovery-atlas.mjs",
+        "src/core/engineering-screening-tool.mjs",
+        "src/core/genesis-beam-verifier.mjs",
+        "src/core/genesis-experiment-runtime.mjs",
+        "src/core/genesis-world-state.mjs",
+        "src/runner/worker-api.mjs",
+        "test/engineering-beam-discovery.test.mjs",
+        "test/engineering-beam-tool.test.mjs",
+        "test/engineering-curiosity.test.mjs",
+        "test/engineering-discovery-atlas.test.mjs",
+        "test/engineering-screening-tool.test.mjs",
+        "test/genesis-beam-verifier.test.mjs",
+        "test/genesis-experiment-runtime.test.mjs",
+        "test/genesis-world-integration.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 501,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Engineering Lab: deterministic aerodynamic screening",
+          "base": "main",
+          "headSha": "dac761b1f0d8c5ce14e9d8a6a95c92fd86a645da"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/dac761b1f0d8"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feature/genesis-world-state",
+      "headSha": "469938c3c98d1b5e396b4b786df8fcbaa8ec34a9",
+      "mergeBase": "d4512caff20443e681074ed1ddd5a2008c27e703",
+      "lastCommitAt": "2026-12-23 14:19:10 +0100",
+      "ahead": 4,
+      "behind": 186,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/genesis-world-state.mjs",
+        "test/genesis-world-state.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 503,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Genesis: revision-bound world state and evidence invalidation",
+          "base": "main",
+          "headSha": "469938c3c98d1b5e396b4b786df8fcbaa8ec34a9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/469938c3c98d"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "feature/incremental-construction",
+      "headSha": "f61d52425b468890f2223bce2861258f4691c7a5",
+      "mergeBase": "dafcc2118227fd2ed42e9ad45f2cb83dbea737f8",
+      "lastCommitAt": "2026-12-22 21:00:01 +0100",
+      "ahead": 30,
+      "behind": 187,
+      "uniqueCommits": 30,
+      "cherryPlus": 30,
+      "cherryMinus": 0,
+      "fileCount": 5,
+      "files": [
+        "src/asset3d/asset-graph.ts",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/construction-finish-guard.mjs",
+        "src/runner/worker-api.mjs",
+        "test/construction-finish-guard.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 500,
+          "state": "closed",
+          "merged": false,
+          "draft": true,
+          "title": "Incremental construction: revision-bound graph edits",
+          "base": "main",
+          "headSha": "f61d52425b468890f2223bce2861258f4691c7a5"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/f61d52425b46"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "feature/mujoco-runtime-foundation",
+      "headSha": "e7a78fc8016ff3cf3f6925bb03c9ed90f4abc444",
+      "mergeBase": "a56fd14651518bd7c781ad12999078371c1f369e",
+      "lastCommitAt": "2026-12-23 00:21:12 +0100",
+      "ahead": 4,
+      "behind": 183,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "container/Dockerfile",
+        "container/mujoco-experiment.py",
+        "container/mujoco-runtime-smoke.py"
+      ],
+      "prs": [
+        {
+          "number": 507,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "MuJoCo headless physics runtime foundation",
+          "base": "main",
+          "headSha": "e7a78fc8016ff3cf3f6925bb03c9ed90f4abc444"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/e7a78fc8016f"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/adaptive-product-design-guidance",
+      "headSha": "d89a03de814534f72c9aa5a472776e04d8ff39c4",
+      "mergeBase": "a1613f6bd91c3923af5e6eaf7b3f71b53f719856",
+      "lastCommitAt": "2026-12-22 13:02:54 +0100",
+      "ahead": 4,
+      "behind": 259,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/web-production-guidance.mjs",
+        "src/runner/worker-api.mjs",
+        "test/adaptive-web-production-guidance.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 483,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Adaptive product design without mandatory visual presets",
+          "base": "main",
+          "headSha": "d89a03de814534f72c9aa5a472776e04d8ff39c4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/d89a03de8145"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/adaptive-strategy-semantic-history",
+      "headSha": "d41b580c4694bbae86a37bddec7305cdf6033690",
+      "mergeBase": "d41b580c4694bbae86a37bddec7305cdf6033690",
+      "lastCommitAt": "2026-12-24 12:46:53 +0100",
+      "ahead": 0,
+      "behind": 52,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 561,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve semantic uncertainty in adaptive strategy ranking",
+          "base": "main",
+          "headSha": "d41b580c4694bbae86a37bddec7305cdf6033690"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/adaptive-tool-selection",
+      "headSha": "db9319da40c2e3035b83fa1c36ba7607bd84acc3",
+      "mergeBase": "568b8b3f573d079061c253904db4d962440e94c2",
+      "lastCommitAt": "2026-12-23 15:58:12 +0100",
+      "ahead": 5,
+      "behind": 168,
+      "uniqueCommits": 5,
+      "cherryPlus": 5,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/adaptive-strategy.mjs",
+        "src/core/mission-tool-focus.mjs",
+        "test/mission-tool-focus.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 521,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve adaptive specialist discovery under budget pressure",
+          "base": "main",
+          "headSha": "db9319da40c2e3035b83fa1c36ba7607bd84acc3"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/db9319da40c2"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/asset-capability-aware-generation-20261222",
+      "headSha": "f3c32c3d49a75fdfc3ab6c7ee3e253273f05c6e2",
+      "mergeBase": "55e73c0073f06b960b233a380e7c955b5c722c52",
+      "lastCommitAt": "2026-12-22 16:45:59 +0100",
+      "ahead": 60,
+      "behind": 203,
+      "uniqueCommits": 60,
+      "cherryPlus": 60,
+      "cherryMinus": 0,
+      "fileCount": 14,
+      "files": [
+        "demo/studio/asset-chat.js",
+        "demo/studio/asset/asset-viewport.js",
+        "demo/studio/chat-stream.js",
+        "demo/studio/mobile-viewport.js",
+        "demo/studio/studio.js",
+        "demo/studio/visual-observation.js",
+        "src/core/chat-asset-doctor.mjs",
+        "src/core/chat-asset-produce.mjs",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/chat-experience.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-experience.test.mjs",
+        "test/studio-inline-script.test.mjs",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 492,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Integrate independent GLB candidates, inspection and model continuity",
+          "base": "main",
+          "headSha": "f3c32c3d49a75fdfc3ab6c7ee3e253273f05c6e2"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/f3c32c3d49a7"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/asset-delivery-scope",
+      "headSha": "767b367fa6cec77dc661796414af530b221d3bf2",
+      "mergeBase": "7e2013cec18e9265492f7ab53ce3f6f48b46a875",
+      "lastCommitAt": "2026-12-23 14:42:12 +0100",
+      "ahead": 13,
+      "behind": 173,
+      "uniqueCommits": 13,
+      "cherryPlus": 12,
+      "cherryMinus": 1,
+      "fileCount": 9,
+      "files": [
+        "demo/studio/studio.js",
+        "src/core/agent-loop.mjs",
+        "src/core/game-requirement-contract.mjs",
+        "src/runner/game-proof-integration.mjs",
+        "src/runner/worker-api.mjs",
+        "test/agent-loop.test.mjs",
+        "test/game-proof-integration.test.mjs",
+        "test/game-requirement-contract.test.mjs",
+        "test/genesis-world-state.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 516,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Scope reference image requests to asset delivery",
+          "base": "main",
+          "headSha": "767b367fa6cec77dc661796414af530b221d3bf2"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/767b367fa6ce"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/asset-graph-empty-workspace",
+      "headSha": "e1fc831c1020963da37ec50ede54a4aa863e51c4",
+      "mergeBase": "c2ce6ebe43595e743d613fa31ab406eeb057849b",
+      "lastCommitAt": "2026-12-23 16:46:32 +0100",
+      "ahead": 3,
+      "behind": 166,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/chat-asset-tools.mjs",
+        "test/asset-graph.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 524,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix original asset graph creation in empty workspaces",
+          "base": "main",
+          "headSha": "e1fc831c1020963da37ec50ede54a4aa863e51c4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/e1fc831c1020"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/asset-project-identity-20261222",
+      "headSha": "14a97c7aebf1113f5e77ccb2437e8b9618766b60",
+      "mergeBase": "55e73c0073f06b960b233a380e7c955b5c722c52",
+      "lastCommitAt": "2026-12-22 15:34:44 +0100",
+      "ahead": 1,
+      "behind": 203,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        "demo/studio/assets.js"
+      ],
+      "prs": [
+        {
+          "number": 491,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Bind asset edits to their originating project",
+          "base": "main",
+          "headSha": "14a97c7aebf1113f5e77ccb2437e8b9618766b60"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/14a97c7aebf1"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/attention-semantic-uncertainty",
+      "headSha": "69b3ad3934a2d18e27d50ec98de21330d27c18e5",
+      "mergeBase": "69b3ad3934a2d18e27d50ec98de21330d27c18e5",
+      "lastCommitAt": "2026-12-24 12:54:42 +0100",
+      "ahead": 0,
+      "behind": 49,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 564,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect cognitive attention to semantic outcome classification",
+          "base": "main",
+          "headSha": "69b3ad3934a2d18e27d50ec98de21330d27c18e5"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/browser-auth-attempt-scope",
+      "headSha": "1946dad081bba240749650511a93497d9e308a2c",
+      "mergeBase": "1946dad081bba240749650511a93497d9e308a2c",
+      "lastCommitAt": "2026-12-24 14:38:39 +0100",
+      "ahead": 0,
+      "behind": 35,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 566,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Scope browser authentication recovery to current domain",
+          "base": "main",
+          "headSha": "1946dad081bba240749650511a93497d9e308a2c"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/ci-container-registry-fallback",
+      "headSha": "2cfac92bd707d12c67bd28c1a0ba632760acee8e",
+      "mergeBase": "2cfac92bd707d12c67bd28c1a0ba632760acee8e",
+      "lastCommitAt": "2026-12-24 12:52:54 +0100",
+      "ahead": 0,
+      "behind": 49,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 565,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Recover CI container builds from registry throttling",
+          "base": "main",
+          "headSha": "2cfac92bd707d12c67bd28c1a0ba632760acee8e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/cognitive-specialist-isolation",
+      "headSha": "0427265a5515cf105e1a2773aac0aa3944a92d87",
+      "mergeBase": "a56fd14651518bd7c781ad12999078371c1f369e",
+      "lastCommitAt": "2026-12-23 00:24:21 +0100",
+      "ahead": 2,
+      "behind": 183,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/patterns/subninja-bridge.mjs",
+        "test/subninja-context-isolation.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 509,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Isolate parallel cognitive specialist evidence",
+          "base": "main",
+          "headSha": "0427265a5515cf105e1a2773aac0aa3944a92d87"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/0427265a5515"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/commander-preflight-latency",
+      "headSha": "27a44acae69e290ec8b219581483aedf97863b08",
+      "mergeBase": "27a44acae69e290ec8b219581483aedf97863b08",
+      "lastCommitAt": "2026-12-24 15:28:17 +0100",
+      "ahead": 0,
+      "behind": 33,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 569,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Expose Commander preflight latency",
+          "base": "main",
+          "headSha": "27a44acae69e290ec8b219581483aedf97863b08"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/compact-retired-image-markers",
+      "headSha": "fcd527d089d2aa722b6f5ebe8b6d341b6674a67a",
+      "mergeBase": "fcd527d089d2aa722b6f5ebe8b6d341b6674a67a",
+      "lastCommitAt": "2026-12-24 15:22:27 +0100",
+      "ahead": 0,
+      "behind": 36,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 567,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Compact redundant screenshot retirement markers",
+          "base": "main",
+          "headSha": "fcd527d089d2aa722b6f5ebe8b6d341b6674a67a"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/construction-catalog-routing",
+      "headSha": "b7ceb02420a4a2622539ab97ae0c38baef4ca2d7",
+      "mergeBase": "c1def8a013064a9985a2e721ef6400f536638c56",
+      "lastCommitAt": "2026-12-22 16:29:39 +0100",
+      "ahead": 1,
+      "behind": 199,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        "src/runner/chat-policy.mjs"
+      ],
+      "prs": [
+        {
+          "number": 493,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix construction requests losing execution tools",
+          "base": "main",
+          "headSha": "b7ceb02420a4a2622539ab97ae0c38baef4ca2d7"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/b7ceb02420a4"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/construction-evidence-tool-routing",
+      "headSha": "252a846b3d59a077b9ef5053e97e3159d0c7a942",
+      "mergeBase": "294a4291e6ee0f0c9417b352b292f91f42c886a1",
+      "lastCommitAt": "2026-12-23 17:25:17 +0100",
+      "ahead": 1,
+      "behind": 161,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        "src/core/agent-loop.mjs"
+      ],
+      "prs": [
+        {
+          "number": 530,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect construction feedback to adaptive tool selection",
+          "base": "main",
+          "headSha": "252a846b3d59a077b9ef5053e97e3159d0c7a942"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/252a846b3d59"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/construction-finish-evidence",
+      "headSha": "e0461988fcf6c9633d61b3f891570b5b132352d4",
+      "mergeBase": "dafcc2118227fd2ed42e9ad45f2cb83dbea737f8",
+      "lastCommitAt": "2026-12-22 20:59:06 +0100",
+      "ahead": 29,
+      "behind": 187,
+      "uniqueCommits": 29,
+      "cherryPlus": 29,
+      "cherryMinus": 0,
+      "fileCount": 5,
+      "files": [
+        "src/asset3d/asset-graph.ts",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/construction-finish-guard.mjs",
+        "src/runner/worker-api.mjs",
+        "test/construction-finish-guard.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 499,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Prevent promise-only completion of 3D model delivery",
+          "base": "main",
+          "headSha": "e0461988fcf6c9633d61b3f891570b5b132352d4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/e0461988fcf6"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/container-layer-reliability",
+      "headSha": "bb41c18f89f28f6a1c1a93fe6fa6d763e34d8082",
+      "mergeBase": "1079a3a64123cf4067a4a6d17b36a4f6efe25bd6",
+      "lastCommitAt": "2026-12-23 13:38:54 +0100",
+      "ahead": 2,
+      "behind": 177,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "container/Dockerfile",
+        "package.json"
+      ],
+      "prs": [
+        {
+          "number": 512,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Reduce container layer coupling and clean duplicate scripts",
+          "base": "main",
+          "headSha": "bb41c18f89f28f6a1c1a93fe6fa6d763e34d8082"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/bb41c18f89f2"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/continuity-check-order",
+      "headSha": "baed72c6eecb3258b3caea20c84a04cfe2b2fac8",
+      "mergeBase": "ada2a6008745c56d1f8fd34604bc28bd7a49f37d",
+      "lastCommitAt": "2026-12-23 19:54:23 +0100",
+      "ahead": 2,
+      "behind": 151,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/investigation-target.mjs",
+        "test/observation-working-set.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 539,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix cross-run verification ordering in observation working set",
+          "base": "main",
+          "headSha": "baed72c6eecb3258b3caea20c84a04cfe2b2fac8"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/baed72c6eecb"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/continuity-revision-evidence",
+      "headSha": "3e4a8ed897271776db5add74897d86d1de111f6f",
+      "mergeBase": "c2ce6ebe43595e743d613fa31ab406eeb057849b",
+      "lastCommitAt": "2026-12-23 16:39:36 +0100",
+      "ahead": 2,
+      "behind": 166,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/causal-hypothesis.mjs",
+        "test/causal-hypothesis.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 523,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Bind causal repair evidence to its observed revision",
+          "base": "main",
+          "headSha": "3e4a8ed897271776db5add74897d86d1de111f6f"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3e4a8ed89727"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/empty-model-completion",
+      "headSha": "1e8a7b834624023457e04e000f90abfda900e3df",
+      "mergeBase": "154a18ee64ee64e77686a6e32c3901f34b4162f3",
+      "lastCommitAt": "2026-12-23 14:09:51 +0100",
+      "ahead": 3,
+      "behind": 176,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/repair/xai-responses-model.mjs",
+        "test/xai-responses-model.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 515,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fail closed on empty xAI completion and preserve cost evidence",
+          "base": "main",
+          "headSha": "1e8a7b834624023457e04e000f90abfda900e3df"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/1e8a7b834624"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/evidence-driven-tool-focus",
+      "headSha": "237ef55f7cfc9ca2fd23008e1f364e006fe5ae24",
+      "mergeBase": "a9280583c398ab6e72d57e52974d0c7ad466a0bc",
+      "lastCommitAt": "2026-12-23 17:12:31 +0100",
+      "ahead": 4,
+      "behind": 163,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/core/mission-tool-focus.mjs",
+        "test/mission-tool-focus.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 527,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect project evidence to adaptive tool selection",
+          "base": "main",
+          "headSha": "237ef55f7cfc9ca2fd23008e1f364e006fe5ae24"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/237ef55f7cfc"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/experience-outcome-semantics",
+      "headSha": "974bead8a5ab8a5d040f0c6c6cbe66f463ce287a",
+      "mergeBase": "2feff5025b5dd0f19bd55c6934893dfd995cecf9",
+      "lastCommitAt": "2026-12-22 20:10:01 +0100",
+      "ahead": 2,
+      "behind": 189,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/reality/experience-consolidation.mjs",
+        "test/experience-outcome-semantics.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 498,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Correct experience outcome classification",
+          "base": "main",
+          "headSha": "974bead8a5ab8a5d040f0c6c6cbe66f463ce287a"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/974bead8a5ab"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/fluid-narration-dedup",
+      "headSha": "497106f155df933e114975cba1014d2b90cb1c33",
+      "mergeBase": "497106f155df933e114975cba1014d2b90cb1c33",
+      "lastCommitAt": "2026-12-24 10:01:55 +0100",
+      "ahead": 0,
+      "behind": 71,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 556,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Reduce repeated narration in Studio chat",
+          "base": "main",
+          "headSha": "497106f155df933e114975cba1014d2b90cb1c33"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/gateway-timeout-classification",
+      "headSha": "75cd10206dfe803152981412c9f06d48231895bf",
+      "mergeBase": "75cd10206dfe803152981412c9f06d48231895bf",
+      "lastCommitAt": "2026-12-24 15:48:04 +0100",
+      "ahead": 0,
+      "behind": 17,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 574,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve model timeout identity across gateway paths",
+          "base": "main",
+          "headSha": "75cd10206dfe803152981412c9f06d48231895bf"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/github-source-rate-limit",
+      "headSha": "542762e537abe49fdbf177c87aa76b3cd668462e",
+      "mergeBase": "d4512caff20443e681074ed1ddd5a2008c27e703",
+      "lastCommitAt": "2026-12-23 00:01:16 +0100",
+      "ahead": 3,
+      "behind": 186,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/runner/github-agent-tools.mjs",
+        "src/runner/github-repository-provider.mjs",
+        "test/github-source-rate-limit.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 505,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Stop wasted source reads on GitHub throttling",
+          "base": "main",
+          "headSha": "542762e537abe49fdbf177c87aa76b3cd668462e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/542762e537ab"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/handoff-recovery-current-main",
+      "headSha": "c0765d734bb52f7ba06426cd2d5c7c6f746e7116",
+      "mergeBase": "c0765d734bb52f7ba06426cd2d5c7c6f746e7116",
+      "lastCommitAt": "2026-12-22 12:02:55 +0100",
+      "ahead": 0,
+      "behind": 285,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 478,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Integrate #474 handoff recovery on current main",
+          "base": "main",
+          "headSha": "c0765d734bb52f7ba06426cd2d5c7c6f746e7116"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/historical-verification-regression",
+      "headSha": "8d09b0021f27302a1f832da6b368db57f206ea2b",
+      "mergeBase": "fc2d8f5df0fe4412d63da3b1124036c11f74d3b5",
+      "lastCommitAt": "2026-12-23 20:01:22 +0100",
+      "ahead": 1,
+      "behind": 150,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        "test/closed-loop-decision.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 541,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Correct historical verification regression assertion",
+          "base": "main",
+          "headSha": "8d09b0021f27302a1f832da6b368db57f206ea2b"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/8d09b0021f27"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/immutable-experiment-contract",
+      "headSha": "50bd9a8a9dce3e7689e0e9119498aaf11c75a466",
+      "mergeBase": "a56fd14651518bd7c781ad12999078371c1f369e",
+      "lastCommitAt": "2026-12-23 00:44:34 +0100",
+      "ahead": 12,
+      "behind": 183,
+      "uniqueCommits": 12,
+      "cherryPlus": 12,
+      "cherryMinus": 0,
+      "fileCount": 12,
+      "files": [
+        "src/core/adaptive-experiment-contract.mjs",
+        "src/core/cognitive-attention.mjs",
+        "src/core/experiment-comparison.mjs",
+        "src/core/mission-task-scheduler.mjs",
+        "src/reality/active-experiment-selection.mjs",
+        "src/runner/mission-task-runner-executor.mjs",
+        "test/active-experiment-selection.test.mjs",
+        "test/adaptive-experiment-contract.test.mjs",
+        "test/cognitive-attention.test.mjs",
+        "test/experiment-comparison.test.mjs",
+        "test/mission-task-runner-executor.test.mjs",
+        "test/mission-task-scheduler.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 510,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Protect validated experiment contracts across parallel execution",
+          "base": "main",
+          "headSha": "50bd9a8a9dce3e7689e0e9119498aaf11c75a466"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/50bd9a8a9dce"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/inertia-probe-feedback",
+      "headSha": "702e761d1c70bec0c21533436b645a70a99f61a2",
+      "mergeBase": "702e761d1c70bec0c21533436b645a70a99f61a2",
+      "lastCommitAt": "2026-12-24 12:49:51 +0100",
+      "ahead": 0,
+      "behind": 52,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 563,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Feed early inertia strategy signals into agent execution",
+          "base": "main",
+          "headSha": "702e761d1c70bec0c21533436b645a70a99f61a2"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/mission-digest-clean-integration",
+      "headSha": "a485ea110732568ee9d0b9a9b8a727b12d11ff4c",
+      "mergeBase": "a485ea110732568ee9d0b9a9b8a727b12d11ff4c",
+      "lastCommitAt": "2026-12-24 15:34:08 +0100",
+      "ahead": 0,
+      "behind": 27,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 570,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve semantic evidence in compacted mission memory",
+          "base": "main",
+          "headSha": "a485ea110732568ee9d0b9a9b8a727b12d11ff4c"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/mission-digest-semantic-evidence",
+      "headSha": "024a357531792f97cdf502a7cde14ec073ba8066",
+      "mergeBase": "3d945f58a7cf9feddc84274c5f958f2b5625285c",
+      "lastCommitAt": "2026-12-24 15:31:26 +0100",
+      "ahead": 4,
+      "behind": 34,
+      "uniqueCommits": 4,
+      "cherryPlus": 2,
+      "cherryMinus": 2,
+      "fileCount": 2,
+      "files": [
+        "src/core/mission-memory.mjs",
+        "test/mission-memory-retention.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 568,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Preserve semantic evidence in compacted mission memory",
+          "base": "main",
+          "headSha": "024a357531792f97cdf502a7cde14ec073ba8066"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Semantic digest and compacted image markers already exist on main via later PRs #570 and #567. Remaining test-file difference is order only."
+    },
+    {
+      "branch": "fix/mission-historical-observation-input",
+      "headSha": "6fcc589ec69c0dd7c687bb7b52a519fcd1818fdf",
+      "mergeBase": "45b5b1fe89a4976af6f7b523215a1fe1738304f1",
+      "lastCommitAt": "2026-12-23 19:40:18 +0100",
+      "ahead": 8,
+      "behind": 152,
+      "uniqueCommits": 8,
+      "cherryPlus": 8,
+      "cherryMinus": 0,
+      "fileCount": 7,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/mission-run-continuity.mjs",
+        "src/core/mission-tool-focus.mjs",
+        "src/runner/worker-api.mjs",
+        "test/closed-loop-decision.test.mjs",
+        "test/mission-run-continuity.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 538,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Mission continuity: separate historical observations from current verification",
+          "base": "main",
+          "headSha": "6fcc589ec69c0dd7c687bb7b52a519fcd1818fdf"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/6fcc589ec69c"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/mission-history-scope",
+      "headSha": "5a045b0597355ad9750d82eed0fa27643edc6ee4",
+      "mergeBase": "fc2d8f5df0fe4412d63da3b1124036c11f74d3b5",
+      "lastCommitAt": "2026-12-23 20:00:10 +0100",
+      "ahead": 2,
+      "behind": 150,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/mission-run-continuity.mjs",
+        "test/mission-run-continuity.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 540,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Bind historical mission evidence to its exact scope",
+          "base": "main",
+          "headSha": "5a045b0597355ad9750d82eed0fa27643edc6ee4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/5a045b059735"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/mission-project-identity-current-main",
+      "headSha": "6fe133b9e9c5ade0c7fc780bd5948a396c70d190",
+      "mergeBase": "6fe133b9e9c5ade0c7fc780bd5948a396c70d190",
+      "lastCommitAt": "2026-12-22 12:25:12 +0100",
+      "ahead": 0,
+      "behind": 269,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 482,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve project-bound mission identity on current Studio",
+          "base": "main",
+          "headSha": "6fe133b9e9c5ade0c7fc780bd5948a396c70d190"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/narrow-preview-chrome",
+      "headSha": "d644659217a42f8bf2338a49545b0c335a884e4e",
+      "mergeBase": "d644659217a42f8bf2338a49545b0c335a884e4e",
+      "lastCommitAt": "2026-12-24 15:52:43 +0100",
+      "ahead": 0,
+      "behind": 17,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 575,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Prevent narrow mobile preview chrome collisions",
+          "base": "main",
+          "headSha": "d644659217a42f8bf2338a49545b0c335a884e4e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/native-asset-delivery-efficiency",
+      "headSha": "8dadece3856e7a0593ae0019cb314751998d68f5",
+      "mergeBase": "d8ebb9da45df422851215d50c5710f03232a56ed",
+      "lastCommitAt": "2026-12-23 17:08:31 +0100",
+      "ahead": 5,
+      "behind": 164,
+      "uniqueCommits": 5,
+      "cherryPlus": 5,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/chat-asset-tools.mjs",
+        "src/core/construction-finish-guard.mjs",
+        "test/construction-finish-guard.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 526,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Avoid redundant asset viewers and unsupported visual claims",
+          "base": "main",
+          "headSha": "8dadece3856e7a0593ae0019cb314751998d68f5"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/8dadece3856e"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/observation-identity-and-retention",
+      "headSha": "2ac4f4a607cbce7f76d7001dd64f22f2409fcd48",
+      "mergeBase": "43ebac6fd6e78b3ae89f65ddaa5abeb9ed89ce5c",
+      "lastCommitAt": "2026-12-23 17:48:00 +0100",
+      "ahead": 2,
+      "behind": 159,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/investigation-target.mjs",
+        "test/investigation-target.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 531,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix paginated evidence identity and optimize observation retention",
+          "base": "main",
+          "headSha": "2ac4f4a607cbce7f76d7001dd64f22f2409fcd48"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/2ac4f4a607cb"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/outcome-evidence-classification",
+      "headSha": "16a4d4bc4d595e4742f726fa3aef7e60a0ab5584",
+      "mergeBase": "d4512caff20443e681074ed1ddd5a2008c27e703",
+      "lastCommitAt": "2026-12-22 23:56:03 +0100",
+      "ahead": 7,
+      "behind": 186,
+      "uniqueCommits": 7,
+      "cherryPlus": 7,
+      "cherryMinus": 0,
+      "fileCount": 6,
+      "files": [
+        "src/core/construction-finish-guard.mjs",
+        "src/core/mission-outcome-verification.mjs",
+        "src/core/tool-outcome-classification.mjs",
+        "src/reality/experience-consolidation.mjs",
+        "test/construction-semantic-evidence.test.mjs",
+        "test/mission-outcome-semantic-evidence.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 504,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix misleading mission tool outcome counts",
+          "base": "main",
+          "headSha": "16a4d4bc4d595e4742f726fa3aef7e60a0ab5584"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/16a4d4bc4d59"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/plan-semantic-evidence",
+      "headSha": "4e7af7882b3da2fb967c6eeafb45840bac83963e",
+      "mergeBase": "4e7af7882b3da2fb967c6eeafb45840bac83963e",
+      "lastCommitAt": "2026-12-24 12:48:12 +0100",
+      "ahead": 0,
+      "behind": 51,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 562,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect plan completion evidence to semantic tool outcomes",
+          "base": "main",
+          "headSha": "4e7af7882b3da2fb967c6eeafb45840bac83963e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/project-identity-current-main",
+      "headSha": "5e569d92eb0056abab576a7b399f5ac0cd0e1b84",
+      "mergeBase": "26b0568d73378f525bfd07861d49a2221c8fe93b",
+      "lastCommitAt": "2026-12-23 18:08:20 +0100",
+      "ahead": 4,
+      "behind": 155,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 4,
+      "files": [
+        "demo/studio/studio.js",
+        "demo/studio/workspace-sync.js",
+        "test/studio-inline-script.test.mjs",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 537,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Studio: integrate project identity fix onto current main",
+          "base": "main",
+          "headSha": "5e569d92eb0056abab576a7b399f5ac0cd0e1b84"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/5e569d92eb00"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/proof-partial-signing-config",
+      "headSha": "ba2ec9bced94be0ba440db858561fc512f246bd1",
+      "mergeBase": "c4b47046435d81e9216d152e3cc044440961c319",
+      "lastCommitAt": "2026-12-22 15:17:52 +0100",
+      "ahead": 1,
+      "behind": 204,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        ".github/workflows/self-repair-proof.yml"
+      ],
+      "prs": [
+        {
+          "number": 489,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fail closed on partial proof signing configuration",
+          "base": "main",
+          "headSha": "ba2ec9bced94be0ba440db858561fc512f246bd1"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/ba2ec9bced94"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/provider-retry-cooldown",
+      "headSha": "b84648ccd9e9be1d3463d2388644d943ffb45a7a",
+      "mergeBase": "55e73c0073f06b960b233a380e7c955b5c722c52",
+      "lastCommitAt": "2026-12-22 15:26:26 +0100",
+      "ahead": 2,
+      "behind": 203,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "test/agent-loop.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 490,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Respect provider retry cooldown and remaining run budget",
+          "base": "main",
+          "headSha": "b84648ccd9e9be1d3463d2388644d943ffb45a7a"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/b84648ccd9e9"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/raise-mission-construction-budget",
+      "headSha": "0b13d87b9143411537c55f6315c8c83af67cbb08",
+      "mergeBase": "0b13d87b9143411537c55f6315c8c83af67cbb08",
+      "lastCommitAt": "2026-12-24 15:39:42 +0100",
+      "ahead": 0,
+      "behind": 27,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 572,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Increase bounded mission model budget for substantial construction",
+          "base": "main",
+          "headSha": "0b13d87b9143411537c55f6315c8c83af67cbb08"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/reconcile-unknown-model-spend",
+      "headSha": "3eae0be83e2ab640f5078298ff08bc3fa6584ab4",
+      "mergeBase": "3eae0be83e2ab640f5078298ff08bc3fa6584ab4",
+      "lastCommitAt": "2026-12-24 12:28:59 +0100",
+      "ahead": 0,
+      "behind": 70,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 557,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Reconcile unknown model charges with late provider evidence",
+          "base": "main",
+          "headSha": "3eae0be83e2ab640f5078298ff08bc3fa6584ab4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/registry-ci-recovery",
+      "headSha": "73492dfc6e7eec9328dffb0cda50df71daf4e2f7",
+      "mergeBase": "677fc6885aa642fefba239d407592a8eac4ede06",
+      "lastCommitAt": "2026-12-23 15:29:02 +0100",
+      "ahead": 1,
+      "behind": 170,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        ".github/workflows/ci.yml"
+      ],
+      "prs": [
+        {
+          "number": 519,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Recover CI from transient container registry throttling",
+          "base": "main",
+          "headSha": "73492dfc6e7eec9328dffb0cda50df71daf4e2f7"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/73492dfc6e7e"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/rendered-frame-contrast-signal",
+      "headSha": "3bf3dfba32ef8dfba3e91041de82584933ab654e",
+      "mergeBase": "3bf3dfba32ef8dfba3e91041de82584933ab654e",
+      "lastCommitAt": "2026-12-24 15:59:34 +0100",
+      "ahead": 0,
+      "behind": 10,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 578,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Expose near-uniform rendered frame contrast evidence",
+          "base": "main",
+          "headSha": "3bf3dfba32ef8dfba3e91041de82584933ab654e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/repository-mission-preview-isolation",
+      "headSha": "abfe02bb61a10bd10916c21bc8bd93042571b7c7",
+      "mergeBase": "abfe02bb61a10bd10916c21bc8bd93042571b7c7",
+      "lastCommitAt": "2026-12-22 10:51:54 +0100",
+      "ahead": 0,
+      "behind": 288,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 477,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Isolate explicit repository missions from active game previews",
+          "base": "main",
+          "headSha": "abfe02bb61a10bd10916c21bc8bd93042571b7c7"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/repository-read-intent",
+      "headSha": "40b581ff6ebc66c61f65e28366ec7d44af8d6bc5",
+      "mergeBase": "40b581ff6ebc66c61f65e28366ec7d44af8d6bc5",
+      "lastCommitAt": "2026-12-22 12:06:09 +0100",
+      "ahead": 0,
+      "behind": 285,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 479,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Recognize repository read and identity requests in chat policy",
+          "base": "main",
+          "headSha": "40b581ff6ebc66c61f65e28366ec7d44af8d6bc5"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/require-bound-browser-evidence",
+      "headSha": "a863f5af721852bc2b05461875909ea6738b42d3",
+      "mergeBase": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+      "lastCommitAt": "2026-12-24 17:01:39 +0100",
+      "ahead": 9,
+      "behind": 0,
+      "uniqueCommits": 9,
+      "cherryPlus": 9,
+      "cherryMinus": 0,
+      "fileCount": 5,
+      "files": [
+        "src/runner/artifact-browser-contract.mjs",
+        "src/runner/project-outcome.mjs",
+        "test/artifact-browser-contract.test.mjs",
+        "test/project-outcome.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 581,
+          "state": "open",
+          "merged": false,
+          "draft": false,
+          "title": "Require digest-bound browser evidence before product delivery",
+          "base": "main",
+          "headSha": "a863f5af721852bc2b05461875909ea6738b42d3"
+        }
+      ],
+      "openPr": 581,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [],
+      "category": "DUPLICATE",
+      "risk": "high",
+      "recommendedAction": "close_after_582_lands",
+      "note": "Open PR #581. Digest-bound browser evidence is required, but the signed-token regex and fixture updates broke preview URL tests and Browser Game Proof. #582 recovers the fail-closed check without those regressions."
+    },
+    {
+      "branch": "fix/reuse-owner-workspace-session",
+      "headSha": "160f290a49f967536d2b9af9209ac26097d4511f",
+      "mergeBase": "db5e1d45c383811fa32fb4f1cf4c6303c7cef37c",
+      "lastCommitAt": "2026-12-23 17:54:48 +0100",
+      "ahead": 2,
+      "behind": 158,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/owner-workspace-http.mjs",
+        "test/owner-workspace.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 533,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Prevent duplicate sessions on account workspace reopen",
+          "base": "main",
+          "headSha": "160f290a49f967536d2b9af9209ac26097d4511f"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/160f290a49f9"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/runtime-probe-batch",
+      "headSha": "edc6eb911dbe0edb546daa6f492019483d1e5762",
+      "mergeBase": "f350dae4eefbc50f769f6d2536470c82726d6b6c",
+      "lastCommitAt": "2026-12-23 11:13:21 +0100",
+      "ahead": 2,
+      "behind": 178,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/core/chat-asset-tools.mjs",
+        "src/runner/worker-api.mjs"
+      ],
+      "prs": [
+        {
+          "number": 511,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Batch runtime engine discovery and reduce redundant probes",
+          "base": "main",
+          "headSha": "edc6eb911dbe0edb546daa6f492019483d1e5762"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/edc6eb911dbe"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/runtime-probe-guidance",
+      "headSha": "3cada1ceb9e4b7a33c0e8aca7358706643ad4a44",
+      "mergeBase": "154a18ee64ee64e77686a6e32c3901f34b4162f3",
+      "lastCommitAt": "2026-12-23 13:55:24 +0100",
+      "ahead": 1,
+      "behind": 176,
+      "uniqueCommits": 1,
+      "cherryPlus": 0,
+      "cherryMinus": 1,
+      "fileCount": 1,
+      "files": [
+        "src/core/chat-asset-tools.mjs"
+      ],
+      "prs": [
+        {
+          "number": 513,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Unify physics runtime discovery guidance",
+          "base": "main",
+          "headSha": "3cada1ceb9e4b7a33c0e8aca7358706643ad4a44"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3cada1ceb9e4"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/semantic-source-outcome",
+      "headSha": "df5c5df69fc1204a27ff1045ee4e7eeebdc099a7",
+      "mergeBase": "df5c5df69fc1204a27ff1045ee4e7eeebdc099a7",
+      "lastCommitAt": "2026-12-24 12:38:27 +0100",
+      "ahead": 0,
+      "behind": 58,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 559,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Unify semantic outcome and progress for incomplete source reads",
+          "base": "main",
+          "headSha": "df5c5df69fc1204a27ff1045ee4e7eeebdc099a7"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/source-evidence-progress-bridge",
+      "headSha": "17ee96d9f00aac0e6c60ab4fe118b38fe6a649e9",
+      "mergeBase": "17ee96d9f00aac0e6c60ab4fe118b38fe6a649e9",
+      "lastCommitAt": "2026-12-24 12:31:49 +0100",
+      "ahead": 0,
+      "behind": 70,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 558,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Align source evidence recovery with progress ledger",
+          "base": "main",
+          "headSha": "17ee96d9f00aac0e6c60ab4fe118b38fe6a649e9"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/source-readiness-evidence",
+      "headSha": "1670ca40396dd1ac27d396f8ce600d365bd9a593",
+      "mergeBase": "a56fd14651518bd7c781ad12999078371c1f369e",
+      "lastCommitAt": "2026-12-23 16:16:02 +0100",
+      "ahead": 4,
+      "behind": 183,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/github-agent-tools.mjs",
+        "test/github-agent-tools.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 506,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Make source readiness evidence explicit and isolate provider caches",
+          "base": "main",
+          "headSha": "1670ca40396dd1ac27d396f8ce600d365bd9a593"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/1670ca40396d"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/source-readiness-main-integration",
+      "headSha": "b4da5cb8c877d71d0b9731ec690536fa4ec359cb",
+      "mergeBase": "3edaca0f7d5aa10e4ecbe47d0be089b99cee5bfb",
+      "lastCommitAt": "2026-12-23 16:20:22 +0100",
+      "ahead": 2,
+      "behind": 167,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/github-agent-tools.mjs",
+        "test/github-agent-tools.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 522,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Integrate source readiness and revision-safe caching on current main",
+          "base": "main",
+          "headSha": "b4da5cb8c877d71d0b9731ec690536fa4ec359cb"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/b4da5cb8c877"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/spatial-gameplay-evidence",
+      "headSha": "dd66a8db04a7814a9b604a8b466bc1f147a9b0f3",
+      "mergeBase": "677fc6885aa642fefba239d407592a8eac4ede06",
+      "lastCommitAt": "2026-12-23 15:50:51 +0100",
+      "ahead": 19,
+      "behind": 170,
+      "uniqueCommits": 19,
+      "cherryPlus": 19,
+      "cherryMinus": 0,
+      "fileCount": 8,
+      "files": [
+        "container/cinematic-preview.py",
+        "src/adapters/game/artifact-gameplay-probe.mjs",
+        "src/asset3d/motion-inspector.mjs",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/gameplay-contract.mjs",
+        "src/runner/game-proof-integration.mjs",
+        "test/artifact-gameplay-probe.test.mjs",
+        "test/spatial-gameplay-evidence.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 520,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Recognize 3D depth in existing gameplay verification",
+          "base": "main",
+          "headSha": "dd66a8db04a7814a9b604a8b466bc1f147a9b0f3"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/dd66a8db04a7"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/spatial-motion-main-integration",
+      "headSha": "3b3a0ad9a1b58039808ad6dec577ca7943e9deb0",
+      "mergeBase": "a9280583c398ab6e72d57e52974d0c7ad466a0bc",
+      "lastCommitAt": "2026-12-23 17:16:25 +0100",
+      "ahead": 3,
+      "behind": 163,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/asset3d/motion-inspector.mjs",
+        "src/core/gameplay-contract.mjs",
+        "test/spatial-gameplay-evidence.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 528,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Integrate spatial movement and bounded motion refinement from #520",
+          "base": "main",
+          "headSha": "3b3a0ad9a1b58039808ad6dec577ca7943e9deb0"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/3b3a0ad9a1b5"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/studio-asset-progress",
+      "headSha": "15b3e1ad00338f8affeb65f00a77ef1610b6a0be",
+      "mergeBase": "154a18ee64ee64e77686a6e32c3901f34b4162f3",
+      "lastCommitAt": "2026-12-23 14:05:17 +0100",
+      "ahead": 2,
+      "behind": 176,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "demo/studio/studio.css",
+        "demo/studio/studio.js"
+      ],
+      "prs": [
+        {
+          "number": 514,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Fix mobile progress overlap and asset tool activity labels",
+          "base": "main",
+          "headSha": "15b3e1ad00338f8affeb65f00a77ef1610b6a0be"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/15b3e1ad0033"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/studio-compact-mission-plan",
+      "headSha": "8ba40265793f870c1d8b4863901747afcc4b271b",
+      "mergeBase": "8ba40265793f870c1d8b4863901747afcc4b271b",
+      "lastCommitAt": "2026-12-24 15:35:49 +0100",
+      "ahead": 0,
+      "behind": 28,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 571,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Focus Studio mission card on active work",
+          "base": "main",
+          "headSha": "8ba40265793f870c1d8b4863901747afcc4b271b"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/studio-css-cascade-cleanup",
+      "headSha": "d78d39d203abc0a991887ecafce0aab98eb3a04d",
+      "mergeBase": "a9280583c398ab6e72d57e52974d0c7ad466a0bc",
+      "lastCommitAt": "2026-12-23 17:39:29 +0100",
+      "ahead": 7,
+      "behind": 163,
+      "uniqueCommits": 7,
+      "cherryPlus": 7,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "demo/studio/studio.css",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 529,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Restore Studio CSS cascade ordering",
+          "base": "main",
+          "headSha": "d78d39d203abc0a991887ecafce0aab98eb3a04d"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/d78d39d203ab"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/studio-project-context-consistency",
+      "headSha": "3969b440e38cfe29ab73510f2cf2a7f9c4fe1674",
+      "mergeBase": "db5e1d45c383811fa32fb4f1cf4c6303c7cef37c",
+      "lastCommitAt": "2026-12-23 17:56:33 +0100",
+      "ahead": 4,
+      "behind": 158,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 4,
+      "files": [
+        "demo/studio/studio.js",
+        "demo/studio/workspace-sync.js",
+        "test/studio-inline-script.test.mjs",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 534,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Keep Studio project identity consistent with workspace selection",
+          "base": "main",
+          "headSha": "3969b440e38cfe29ab73510f2cf2a7f9c4fe1674"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3969b440e38c"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/studio-rail-refinement",
+      "headSha": "ffb6c061837dc249d414b1cf8e5a527aed9e8cee",
+      "mergeBase": "26b0568d73378f525bfd07861d49a2221c8fe93b",
+      "lastCommitAt": "2026-12-23 19:17:29 +0100",
+      "ahead": 8,
+      "behind": 155,
+      "uniqueCommits": 8,
+      "cherryPlus": 8,
+      "cherryMinus": 0,
+      "fileCount": 6,
+      "files": [
+        "demo/studio/index.html",
+        "demo/studio/studio.css",
+        "demo/studio/studio.js",
+        "scripts/run-studio-browser-smoke.mjs",
+        "scripts/run-studio-build-board-smoke.mjs",
+        "test/studio-layout.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 536,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Studio: quieter Cursor-inspired navigation surface",
+          "base": "main",
+          "headSha": "ffb6c061837dc249d414b1cf8e5a527aed9e8cee"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/ffb6c061837d"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "fix/studio-workspace-identity-fence",
+      "headSha": "8309efa827867b7b4ad61a73d7170fc534654a10",
+      "mergeBase": "98b6f04a9cbbaa8be21a378dd03cfdb5e3ac8a20",
+      "lastCommitAt": "2026-12-24 16:27:54 +0100",
+      "ahead": 8,
+      "behind": 7,
+      "uniqueCommits": 8,
+      "cherryPlus": 8,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "demo/studio/studio.js",
+        "test/nyaninja-execution-agent.test.mjs",
+        "test/studio-inline-script.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 579,
+          "state": "open",
+          "merged": false,
+          "draft": false,
+          "title": "Prevent stale workspace and unrelated game reuse for website creation",
+          "base": "main",
+          "headSha": "8309efa827867b7b4ad61a73d7170fc534654a10"
+        }
+      ],
+      "openPr": 579,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [],
+      "category": "DUPLICATE",
+      "risk": "high",
+      "recommendedAction": "close_after_582_lands",
+      "note": "Open PR #579. Unique Studio identity fence is real, but verify fails because test/studio-inline-script.test.mjs contains literal \\\\n tokens and does not parse. #582 recovers the same fence with a valid test."
+    },
+    {
+      "branch": "fix/terminal-process-cleanup",
+      "headSha": "b56bff057f063bd8eace92bd0751567904a3aa78",
+      "mergeBase": "a56fd14651518bd7c781ad12999078371c1f369e",
+      "lastCommitAt": "2026-12-23 00:22:15 +0100",
+      "ahead": 2,
+      "behind": 183,
+      "uniqueCommits": 2,
+      "cherryPlus": 2,
+      "cherryMinus": 0,
+      "fileCount": 2,
+      "files": [
+        "src/runner/terminal-batch-executor.mjs",
+        "test/terminal-batch-cleanup.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 508,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Harden terminal diagnostic process cleanup",
+          "base": "main",
+          "headSha": "b56bff057f063bd8eace92bd0751567904a3aa78"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [
+        "archive/2026-12-23/b56bff057f06"
+      ],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/tool-focus-semantic-failures",
+      "headSha": "e44219a84240e7cf4e1c62e45d5e3cf5fe488f29",
+      "mergeBase": "e44219a84240e7cf4e1c62e45d5e3cf5fe488f29",
+      "lastCommitAt": "2026-12-24 12:40:52 +0100",
+      "ahead": 0,
+      "behind": 56,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 560,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect semantic tool failures to adaptive tool ranking",
+          "base": "main",
+          "headSha": "e44219a84240e7cf4e1c62e45d5e3cf5fe488f29"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/uniform-game-frame-evidence",
+      "headSha": "33deb8b72856481c94241403b6102b3682cff96d",
+      "mergeBase": "33deb8b72856481c94241403b6102b3682cff96d",
+      "lastCommitAt": "2026-12-24 15:53:54 +0100",
+      "ahead": 0,
+      "behind": 16,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 576,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Do not certify uniform gameplay screenshots as checked",
+          "base": "main",
+          "headSha": "33deb8b72856481c94241403b6102b3682cff96d"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/visual-evidence-ledger-gap",
+      "headSha": "31118578c766412bff8df857a9d4a758a00c4c38",
+      "mergeBase": "31118578c766412bff8df857a9d4a758a00c4c38",
+      "lastCommitAt": "2026-12-24 15:58:05 +0100",
+      "ahead": 0,
+      "behind": 15,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 577,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect insufficient visual evidence to gameplay repair verdict",
+          "base": "main",
+          "headSha": "31118578c766412bff8df857a9d4a758a00c4c38"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/web-source-build-invalidation",
+      "headSha": "ba094ab344a148affbc9bede8afcbc85ccafe24f",
+      "mergeBase": "ba094ab344a148affbc9bede8afcbc85ccafe24f",
+      "lastCommitAt": "2026-12-24 16:22:41 +0100",
+      "ahead": 0,
+      "behind": 5,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 580,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Require project build verification after web source mutations",
+          "base": "main",
+          "headSha": "ba094ab344a148affbc9bede8afcbc85ccafe24f"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/work-budget-config-compatibility",
+      "headSha": "ad80db0f1842a90613df14f46fdcb76ea9050ea0",
+      "mergeBase": "ad80db0f1842a90613df14f46fdcb76ea9050ea0",
+      "lastCommitAt": "2026-12-24 15:40:24 +0100",
+      "ahead": 0,
+      "behind": 24,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 573,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Keep existing compute missions valid after budget configuration changes",
+          "base": "main",
+          "headSha": "ad80db0f1842a90613df14f46fdcb76ea9050ea0"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/workspace-no-autoplay",
+      "headSha": "4934b80fb274e2809e263992a0efbff3f38aea22",
+      "mergeBase": "4934b80fb274e2809e263992a0efbff3f38aea22",
+      "lastCommitAt": "2026-12-22 12:14:19 +0100",
+      "ahead": 0,
+      "behind": 279,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 480,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Stop workspace button launching saved games and separate mobile tabs",
+          "base": "main",
+          "headSha": "4934b80fb274e2809e263992a0efbff3f38aea22"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "fix/workspace-session-dialog",
+      "headSha": "94203b491fe7883bf29d2d3ad7e04c84692ec1a5",
+      "mergeBase": "43ebac6fd6e78b3ae89f65ddaa5abeb9ed89ce5c",
+      "lastCommitAt": "2026-12-23 18:03:38 +0100",
+      "ahead": 3,
+      "behind": 159,
+      "uniqueCommits": 3,
+      "cherryPlus": 3,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "demo/studio/studio.css",
+        "demo/studio/workspace-sync.js",
+        "scripts/run-studio-workspace-continuity-smoke.mjs"
+      ],
+      "prs": [
+        {
+          "number": 532,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Keep workspace session management compact and accurate",
+          "base": "main",
+          "headSha": "94203b491fe7883bf29d2d3ad7e04c84692ec1a5"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/94203b491fe7"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/chat-universal-construction",
+      "headSha": "75b15749f076939ba72bfafa161b6dabd1d6aa01",
+      "mergeBase": "4aedb4b9112441c3df525cfee49b6686b793f8ef",
+      "lastCommitAt": "2026-12-22 18:16:11 +0100",
+      "ahead": 22,
+      "behind": 191,
+      "uniqueCommits": 22,
+      "cherryPlus": 22,
+      "cherryMinus": 0,
+      "fileCount": 5,
+      "files": [
+        "container/Dockerfile",
+        "src/core/chat-asset-produce.mjs",
+        "src/core/chat-asset-tools.mjs",
+        "test/chat-asset-studio.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 494,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Connect universal 3D construction to chat asset delivery",
+          "base": "main",
+          "headSha": "75b15749f076939ba72bfafa161b6dabd1d6aa01"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/75b15749f076"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/creative-recovery-discovery",
+      "headSha": "06b4d90f1c8fdf28bb3c64722a57ae01eb042293",
+      "mergeBase": "5908144b530407532e8673ffd0be9e0cd65d5c79",
+      "lastCommitAt": "2026-12-22 19:30:09 +0100",
+      "ahead": 4,
+      "behind": 190,
+      "uniqueCommits": 4,
+      "cherryPlus": 4,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/chat-asset-tools.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-asset-studio.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 495,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Recover creative revision plans from durable workspace",
+          "base": "main",
+          "headSha": "06b4d90f1c8fdf28bb3c64722a57ae01eb042293"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/06b4d90f1c8f"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/engine-fabric-discovery",
+      "headSha": "f845b962fc8d2909dfb8c86c2e09b847d74a9878",
+      "mergeBase": "5908144b530407532e8673ffd0be9e0cd65d5c79",
+      "lastCommitAt": "2026-12-22 20:01:17 +0100",
+      "ahead": 13,
+      "behind": 190,
+      "uniqueCommits": 13,
+      "cherryPlus": 13,
+      "cherryMinus": 0,
+      "fileCount": 10,
+      "files": [
+        "container/Dockerfile",
+        "container/engine-export-glb.py",
+        "scripts/engine-export-glb.py",
+        "src/core/chat-asset-produce.mjs",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/engine-fabric.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-asset-studio.test.mjs",
+        "test/engine-fabric.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 496,
+          "state": "closed",
+          "merged": false,
+          "draft": true,
+          "title": "Engine Fabric: capability discovery foundation",
+          "base": "main",
+          "headSha": "f845b962fc8d2909dfb8c86c2e09b847d74a9878"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/f845b962fc8d"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/engine-fabric-reconciled",
+      "headSha": "1afc1e558a311df8e5418bad9cc06976f9a18a22",
+      "mergeBase": "2feff5025b5dd0f19bd55c6934893dfd995cecf9",
+      "lastCommitAt": "2026-12-22 20:15:14 +0100",
+      "ahead": 14,
+      "behind": 189,
+      "uniqueCommits": 14,
+      "cherryPlus": 14,
+      "cherryMinus": 0,
+      "fileCount": 10,
+      "files": [
+        "container/Dockerfile",
+        "container/engine-export-glb.py",
+        "scripts/engine-export-glb.py",
+        "src/core/chat-asset-produce.mjs",
+        "src/core/chat-asset-tools.mjs",
+        "src/core/engine-fabric.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-asset-studio.test.mjs",
+        "test/engine-fabric.test.mjs",
+        "test/worker-api.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 497,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Reconcile Engine Fabric and graph recovery on main",
+          "base": "main",
+          "headSha": "1afc1e558a311df8e5418bad9cc06976f9a18a22"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/1afc1e558a31"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/incremental-construction-main",
+      "headSha": "57059f266e9a23c002a55bd337d59299f4848b8e",
+      "mergeBase": "d4512caff20443e681074ed1ddd5a2008c27e703",
+      "lastCommitAt": "2026-12-23 02:32:54 +0100",
+      "ahead": 6,
+      "behind": 186,
+      "uniqueCommits": 6,
+      "cherryPlus": 6,
+      "cherryMinus": 0,
+      "fileCount": 3,
+      "files": [
+        "src/core/chat-asset-tools.mjs",
+        "src/runner/worker-api.mjs",
+        "test/chat-asset-studio.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 502,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Integrate incremental construction on current main",
+          "base": "main",
+          "headSha": "57059f266e9a23c002a55bd337d59299f4848b8e"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/57059f266e9a"
+      ],
+      "category": "ARCHIVE",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "integration/mission-continuity-current-main",
+      "headSha": "3f59aa10849daeab5f9ab8941646585e240b7e2c",
+      "mergeBase": "a1613f6bd91c3923af5e6eaf7b3f71b53f719856",
+      "lastCommitAt": "2026-12-23 02:35:25 +0100",
+      "ahead": 36,
+      "behind": 259,
+      "uniqueCommits": 36,
+      "cherryPlus": 36,
+      "cherryMinus": 0,
+      "fileCount": 30,
+      "files": [
+        "docs/architecture/closed-loop-intelligence-map.md",
+        "docs/architecture/closed-loop.md",
+        "docs/architecture/mission-task-execution.md",
+        "docs/architecture/runner-fabric.md",
+        "docs/strategy/engineering-core-focus-2026-12-21.md",
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/chat-live-run.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/durable-object-mission-run-lease-store.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-memory.mjs",
+        "src/core/mission-run-continuity.mjs",
+        "src/core/mission-supervisor.mjs",
+        "src/core/runtime.mjs",
+        "src/runner/chat-run-host.mjs",
+        "src/runner/mission-production-bindings.mjs",
+        "src/runner/repair-coordinator.mjs",
+        "src/runner/runtime-factory.mjs",
+        "src/runner/worker-api.mjs",
+        "src/runner/worker-environment.mjs",
+        "test/chat-live-run.test.mjs",
+        "test/durable-object-mission-run-lease-store.test.mjs",
+        "test/github-writeback.test.mjs",
+        "test/mission-production-bindings.test.mjs",
+        "test/mission-run-continuity.test.mjs",
+        "test/mission-supervisor.test.mjs",
+        "test/observation-working-set.test.mjs",
+        "test/worker-api.test.mjs",
+        "test/worker-environment.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 484,
+          "state": "closed",
+          "merged": false,
+          "draft": false,
+          "title": "Integrate mission continuity and production bindings on current main",
+          "base": "main",
+          "headSha": "3f59aa10849daeab5f9ab8941646585e240b7e2c"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/3f59aa10849d"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "PR #484 closed unmerged. Two-dot merge would weaken lease fencing. Archive tag exists."
+    },
+    {
+      "branch": "main",
+      "headSha": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+      "mergeBase": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+      "lastCommitAt": "2026-12-24 16:26:13 +0100",
+      "ahead": 0,
+      "behind": 0,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "ACTIVE",
+      "risk": "low",
+      "recommendedAction": "keep_permanent",
+      "note": "Authoritative production branch. Health tag matches this SHA."
+    },
+    {
+      "branch": "refactor/answer-evidence-policy",
+      "headSha": "147294b7cf85b4847f994e98f07215fbcf72e545",
+      "mergeBase": "147294b7cf85b4847f994e98f07215fbcf72e545",
+      "lastCommitAt": "2026-12-22 12:26:56 +0100",
+      "ahead": 0,
+      "behind": 273,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 481,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Extract answer evidence policy from Worker API",
+          "base": "main",
+          "headSha": "147294b7cf85b4847f994e98f07215fbcf72e545"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    },
+    {
+      "branch": "repair/pinned-source-identity",
+      "headSha": "a91816b2670b496d6ca9be4429f3e36dfd33b1f4",
+      "mergeBase": "55ebdd1469ac48d9a25582f1ac87328139818aca",
+      "lastCommitAt": "2026-12-22 15:06:04 +0100",
+      "ahead": 17,
+      "behind": 205,
+      "uniqueCommits": 17,
+      "cherryPlus": 17,
+      "cherryMinus": 0,
+      "fileCount": 8,
+      "files": [
+        "src/core/agent-loop.mjs",
+        "src/core/causal-hypothesis.mjs",
+        "src/core/closed-loop-decision.mjs",
+        "src/core/investigation-target.mjs",
+        "src/core/mission-dependency-impact.mjs",
+        "test/closed-loop-decision.test.mjs",
+        "test/mission-dependency-impact.test.mjs",
+        "test/surgical-observation-freshness.test.mjs"
+      ],
+      "prs": [
+        {
+          "number": 488,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Preserve pinned mission source identity",
+          "base": "main",
+          "headSha": "a91816b2670b496d6ca9be4429f3e36dfd33b1f4"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": false,
+      "changedBlobsEqualMain": false,
+      "archiveTags": [
+        "archive/2026-12-23/a91816b2670b"
+      ],
+      "category": "SUPERSEDED",
+      "risk": "medium",
+      "recommendedAction": "keep_archive_tag_then_delete_after_approval",
+      "note": "Unique commits remain, but current main already contains a later semantic implementation. Do not merge the old tree."
+    },
+    {
+      "branch": "repair/surgical-observation-freshness",
+      "headSha": "e92efa209b566568778d5485c571cd14be54fb29",
+      "mergeBase": "e92efa209b566568778d5485c571cd14be54fb29",
+      "lastCommitAt": "2026-12-22 14:36:05 +0100",
+      "ahead": 0,
+      "behind": 237,
+      "uniqueCommits": 0,
+      "cherryPlus": 0,
+      "cherryMinus": 0,
+      "fileCount": 0,
+      "files": [],
+      "prs": [
+        {
+          "number": 487,
+          "state": "closed",
+          "merged": true,
+          "draft": false,
+          "title": "Surgical repair: retain fresh post-patch evidence and require real checks",
+          "base": "main",
+          "headSha": "e92efa209b566568778d5485c571cd14be54fb29"
+        }
+      ],
+      "openPr": null,
+      "ancestorOfMain": true,
+      "changedBlobsEqualMain": true,
+      "archiveTags": [],
+      "category": "MERGED",
+      "risk": "low",
+      "recommendedAction": "delete_after_approval",
+      "note": "Head is contained in main history or remaining changed files already match main blobs."
+    }
+  ],
+  "deletionCandidates": [
+    {
+      "branch": "cursor/autonomous-loop-proof-5162",
+      "headSha": "3e3016469030b8209a9471356cdfee09a8680c0b",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3e3016469030"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/branch-governance-32a6",
+      "headSha": "ae75e0833e3263ee8414682b9f2fcd0910d3cdab",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/causal-hypothesis-closure-6907",
+      "headSha": "28c42f53f8169fa6b102783de6ea8cd312e619e8",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/coevolution-loop-db3e",
+      "headSha": "caa9f85e7e2f868fabd84d6ef4a2799fb2cacb1f",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/cognitive-consolidation-ii-db3e",
+      "headSha": "1f115b426f9fc5a8ce3f4d7eff86ff410bc6d805",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/cognitive-loop-closure-6907",
+      "headSha": "9f9300b408e37b68295a847161e659a045073bf1",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/computer-intelligence-core-fbf9",
+      "headSha": "92dea0f0ebe4a89ebdf54a47030621b97b6f862c",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/92dea0f0ebe4"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/computer-intelligence-proof-d3ee",
+      "headSha": "901c18814fecc01d2ed95043696e464255e792df",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/consolidate-main-32a6",
+      "headSha": "296aafb08642222d0a775042bb8df27098713e7a",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/engineering-core-focus-704b",
+      "headSha": "af3dbc050dc8358acb9701843b9849c162657872",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/game-project-identity-0c15",
+      "headSha": "c4aeac49b12636536ab98c1a1065d0adf4c31a29",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/integrate-mission-recovery-bbfa",
+      "headSha": "3edd3daef14d64020008f96abc0fc5417a85e421",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3edd3daef14d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/mission-continuity-recovery-6907",
+      "headSha": "848a9acded9b53a998d18b57e963c0c702271787",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/848a9acded9b"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/mission-url-isolation-0c15",
+      "headSha": "95ee990934c5fa8116b2dc07a0c3c73d631e57e4",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/95ee990934c5"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/observation-working-set-db3e",
+      "headSha": "29ddc0ff132f044bb7382b1e8cb44914ab0fbba9",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/operational-writeback-catalog-6907",
+      "headSha": "e4ea436aa7560bfc45b6d83f92906b8a8c6270a4",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/promote-main-32a6",
+      "headSha": "ead58af39f889a46332c25b704a275ef7666d1a9",
+      "category": "SUPERSEDED",
+      "archiveTags": [],
+      "requiresArchiveTag": true
+    },
+    {
+      "branch": "cursor/release-main-32a6",
+      "headSha": "7587e33ad218632057eda73715b383209c118252",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/repair-handoff-contracts-db3e",
+      "headSha": "70f3ae23b088bf815f5fd449ee6f19e54f820d57",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/restore-execution-agent-db3e",
+      "headSha": "166ee1977952f1e71b98176c411dd57adb366d36",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/restore-handoff-contracts-bbfa",
+      "headSha": "b8f5f2385b22935df79c11e4896895f6b71055d4",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/b8f5f2385b22"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/studio-saved-game-wait-db3e",
+      "headSha": "936034161b056bfc59e291142c72ffa29d7d7735",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/936034161b05"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "cursor/workspace-list-mission-d3ee",
+      "headSha": "3fe77e59a45dce14a43a6d62193ef2090cb6e12b",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feat/capability-prerequisite-analysis",
+      "headSha": "f977ae8aef77549068dd32582dcf08ea2a415890",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/f977ae8aef77"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feat/creative-visual-evidence-gate",
+      "headSha": "ee37910843db520dbbd4f16990ab56e55ef08cf9",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/ee37910843db"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feat/game-visual-reality-integration",
+      "headSha": "0c857edf66c43e8e08e17d94648410495061dbb4",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/0c857edf66c4"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feat/universal-asset-graph-foundation",
+      "headSha": "d7c528ad7264fabd4ae59b0238ed1c833fa42df2",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/d7c528ad7264"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/cinematic-render-bridge",
+      "headSha": "f260f7234c4c68b4267e911f00437d9930cdf7d7",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/f260f7234c4c"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/cinematic-video-assembly",
+      "headSha": "e058165ff4a04a48ac2228fd55002630267550a9",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/e058165ff4a0"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/engineering-experiment-core",
+      "headSha": "dac761b1f0d8c5ce14e9d8a6a95c92fd86a645da",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/dac761b1f0d8"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/genesis-world-state",
+      "headSha": "469938c3c98d1b5e396b4b786df8fcbaa8ec34a9",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/469938c3c98d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/incremental-construction",
+      "headSha": "f61d52425b468890f2223bce2861258f4691c7a5",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/f61d52425b46"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "feature/mujoco-runtime-foundation",
+      "headSha": "e7a78fc8016ff3cf3f6925bb03c9ed90f4abc444",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/e7a78fc8016f"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/adaptive-product-design-guidance",
+      "headSha": "d89a03de814534f72c9aa5a472776e04d8ff39c4",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/d89a03de8145"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/adaptive-strategy-semantic-history",
+      "headSha": "d41b580c4694bbae86a37bddec7305cdf6033690",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/adaptive-tool-selection",
+      "headSha": "db9319da40c2e3035b83fa1c36ba7607bd84acc3",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/db9319da40c2"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/asset-capability-aware-generation-20261222",
+      "headSha": "f3c32c3d49a75fdfc3ab6c7ee3e253273f05c6e2",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/f3c32c3d49a7"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/asset-delivery-scope",
+      "headSha": "767b367fa6cec77dc661796414af530b221d3bf2",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/767b367fa6ce"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/asset-graph-empty-workspace",
+      "headSha": "e1fc831c1020963da37ec50ede54a4aa863e51c4",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/e1fc831c1020"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/asset-project-identity-20261222",
+      "headSha": "14a97c7aebf1113f5e77ccb2437e8b9618766b60",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/14a97c7aebf1"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/attention-semantic-uncertainty",
+      "headSha": "69b3ad3934a2d18e27d50ec98de21330d27c18e5",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/browser-auth-attempt-scope",
+      "headSha": "1946dad081bba240749650511a93497d9e308a2c",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/ci-container-registry-fallback",
+      "headSha": "2cfac92bd707d12c67bd28c1a0ba632760acee8e",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/cognitive-specialist-isolation",
+      "headSha": "0427265a5515cf105e1a2773aac0aa3944a92d87",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/0427265a5515"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/commander-preflight-latency",
+      "headSha": "27a44acae69e290ec8b219581483aedf97863b08",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/compact-retired-image-markers",
+      "headSha": "fcd527d089d2aa722b6f5ebe8b6d341b6674a67a",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/construction-catalog-routing",
+      "headSha": "b7ceb02420a4a2622539ab97ae0c38baef4ca2d7",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/b7ceb02420a4"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/construction-evidence-tool-routing",
+      "headSha": "252a846b3d59a077b9ef5053e97e3159d0c7a942",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/252a846b3d59"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/construction-finish-evidence",
+      "headSha": "e0461988fcf6c9633d61b3f891570b5b132352d4",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/e0461988fcf6"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/container-layer-reliability",
+      "headSha": "bb41c18f89f28f6a1c1a93fe6fa6d763e34d8082",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/bb41c18f89f2"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/continuity-check-order",
+      "headSha": "baed72c6eecb3258b3caea20c84a04cfe2b2fac8",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/baed72c6eecb"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/continuity-revision-evidence",
+      "headSha": "3e4a8ed897271776db5add74897d86d1de111f6f",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3e4a8ed89727"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/empty-model-completion",
+      "headSha": "1e8a7b834624023457e04e000f90abfda900e3df",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/1e8a7b834624"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/evidence-driven-tool-focus",
+      "headSha": "237ef55f7cfc9ca2fd23008e1f364e006fe5ae24",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/237ef55f7cfc"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/experience-outcome-semantics",
+      "headSha": "974bead8a5ab8a5d040f0c6c6cbe66f463ce287a",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/974bead8a5ab"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/fluid-narration-dedup",
+      "headSha": "497106f155df933e114975cba1014d2b90cb1c33",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/gateway-timeout-classification",
+      "headSha": "75cd10206dfe803152981412c9f06d48231895bf",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/github-source-rate-limit",
+      "headSha": "542762e537abe49fdbf177c87aa76b3cd668462e",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/542762e537ab"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/handoff-recovery-current-main",
+      "headSha": "c0765d734bb52f7ba06426cd2d5c7c6f746e7116",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/historical-verification-regression",
+      "headSha": "8d09b0021f27302a1f832da6b368db57f206ea2b",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/8d09b0021f27"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/immutable-experiment-contract",
+      "headSha": "50bd9a8a9dce3e7689e0e9119498aaf11c75a466",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/50bd9a8a9dce"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/inertia-probe-feedback",
+      "headSha": "702e761d1c70bec0c21533436b645a70a99f61a2",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/mission-digest-clean-integration",
+      "headSha": "a485ea110732568ee9d0b9a9b8a727b12d11ff4c",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/mission-digest-semantic-evidence",
+      "headSha": "024a357531792f97cdf502a7cde14ec073ba8066",
+      "category": "SUPERSEDED",
+      "archiveTags": [],
+      "requiresArchiveTag": true
+    },
+    {
+      "branch": "fix/mission-historical-observation-input",
+      "headSha": "6fcc589ec69c0dd7c687bb7b52a519fcd1818fdf",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/6fcc589ec69c"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/mission-history-scope",
+      "headSha": "5a045b0597355ad9750d82eed0fa27643edc6ee4",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/5a045b059735"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/mission-project-identity-current-main",
+      "headSha": "6fe133b9e9c5ade0c7fc780bd5948a396c70d190",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/narrow-preview-chrome",
+      "headSha": "d644659217a42f8bf2338a49545b0c335a884e4e",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/native-asset-delivery-efficiency",
+      "headSha": "8dadece3856e7a0593ae0019cb314751998d68f5",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/8dadece3856e"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/observation-identity-and-retention",
+      "headSha": "2ac4f4a607cbce7f76d7001dd64f22f2409fcd48",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/2ac4f4a607cb"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/outcome-evidence-classification",
+      "headSha": "16a4d4bc4d595e4742f726fa3aef7e60a0ab5584",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/16a4d4bc4d59"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/plan-semantic-evidence",
+      "headSha": "4e7af7882b3da2fb967c6eeafb45840bac83963e",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/project-identity-current-main",
+      "headSha": "5e569d92eb0056abab576a7b399f5ac0cd0e1b84",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/5e569d92eb00"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/proof-partial-signing-config",
+      "headSha": "ba2ec9bced94be0ba440db858561fc512f246bd1",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/ba2ec9bced94"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/provider-retry-cooldown",
+      "headSha": "b84648ccd9e9be1d3463d2388644d943ffb45a7a",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/b84648ccd9e9"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/raise-mission-construction-budget",
+      "headSha": "0b13d87b9143411537c55f6315c8c83af67cbb08",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/reconcile-unknown-model-spend",
+      "headSha": "3eae0be83e2ab640f5078298ff08bc3fa6584ab4",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/registry-ci-recovery",
+      "headSha": "73492dfc6e7eec9328dffb0cda50df71daf4e2f7",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/73492dfc6e7e"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/rendered-frame-contrast-signal",
+      "headSha": "3bf3dfba32ef8dfba3e91041de82584933ab654e",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/repository-mission-preview-isolation",
+      "headSha": "abfe02bb61a10bd10916c21bc8bd93042571b7c7",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/repository-read-intent",
+      "headSha": "40b581ff6ebc66c61f65e28366ec7d44af8d6bc5",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/reuse-owner-workspace-session",
+      "headSha": "160f290a49f967536d2b9af9209ac26097d4511f",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/160f290a49f9"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/runtime-probe-batch",
+      "headSha": "edc6eb911dbe0edb546daa6f492019483d1e5762",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/edc6eb911dbe"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/runtime-probe-guidance",
+      "headSha": "3cada1ceb9e4b7a33c0e8aca7358706643ad4a44",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3cada1ceb9e4"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/semantic-source-outcome",
+      "headSha": "df5c5df69fc1204a27ff1045ee4e7eeebdc099a7",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/source-evidence-progress-bridge",
+      "headSha": "17ee96d9f00aac0e6c60ab4fe118b38fe6a649e9",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/source-readiness-evidence",
+      "headSha": "1670ca40396dd1ac27d396f8ce600d365bd9a593",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/1670ca40396d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/source-readiness-main-integration",
+      "headSha": "b4da5cb8c877d71d0b9731ec690536fa4ec359cb",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/b4da5cb8c877"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/spatial-gameplay-evidence",
+      "headSha": "dd66a8db04a7814a9b604a8b466bc1f147a9b0f3",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/dd66a8db04a7"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/spatial-motion-main-integration",
+      "headSha": "3b3a0ad9a1b58039808ad6dec577ca7943e9deb0",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/3b3a0ad9a1b5"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/studio-asset-progress",
+      "headSha": "15b3e1ad00338f8affeb65f00a77ef1610b6a0be",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/15b3e1ad0033"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/studio-compact-mission-plan",
+      "headSha": "8ba40265793f870c1d8b4863901747afcc4b271b",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/studio-css-cascade-cleanup",
+      "headSha": "d78d39d203abc0a991887ecafce0aab98eb3a04d",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/d78d39d203ab"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/studio-project-context-consistency",
+      "headSha": "3969b440e38cfe29ab73510f2cf2a7f9c4fe1674",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3969b440e38c"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/studio-rail-refinement",
+      "headSha": "ffb6c061837dc249d414b1cf8e5a527aed9e8cee",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/ffb6c061837d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/terminal-process-cleanup",
+      "headSha": "b56bff057f063bd8eace92bd0751567904a3aa78",
+      "category": "MERGED",
+      "archiveTags": [
+        "archive/2026-12-23/b56bff057f06"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/tool-focus-semantic-failures",
+      "headSha": "e44219a84240e7cf4e1c62e45d5e3cf5fe488f29",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/uniform-game-frame-evidence",
+      "headSha": "33deb8b72856481c94241403b6102b3682cff96d",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/visual-evidence-ledger-gap",
+      "headSha": "31118578c766412bff8df857a9d4a758a00c4c38",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/web-source-build-invalidation",
+      "headSha": "ba094ab344a148affbc9bede8afcbc85ccafe24f",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/work-budget-config-compatibility",
+      "headSha": "ad80db0f1842a90613df14f46fdcb76ea9050ea0",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/workspace-no-autoplay",
+      "headSha": "4934b80fb274e2809e263992a0efbff3f38aea22",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "fix/workspace-session-dialog",
+      "headSha": "94203b491fe7883bf29d2d3ad7e04c84692ec1a5",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/94203b491fe7"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/chat-universal-construction",
+      "headSha": "75b15749f076939ba72bfafa161b6dabd1d6aa01",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/75b15749f076"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/creative-recovery-discovery",
+      "headSha": "06b4d90f1c8fdf28bb3c64722a57ae01eb042293",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/06b4d90f1c8f"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/engine-fabric-discovery",
+      "headSha": "f845b962fc8d2909dfb8c86c2e09b847d74a9878",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/f845b962fc8d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/engine-fabric-reconciled",
+      "headSha": "1afc1e558a311df8e5418bad9cc06976f9a18a22",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/1afc1e558a31"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/incremental-construction-main",
+      "headSha": "57059f266e9a23c002a55bd337d59299f4848b8e",
+      "category": "ARCHIVE",
+      "archiveTags": [
+        "archive/2026-12-23/57059f266e9a"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "integration/mission-continuity-current-main",
+      "headSha": "3f59aa10849daeab5f9ab8941646585e240b7e2c",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/3f59aa10849d"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "refactor/answer-evidence-policy",
+      "headSha": "147294b7cf85b4847f994e98f07215fbcf72e545",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "repair/pinned-source-identity",
+      "headSha": "a91816b2670b496d6ca9be4429f3e36dfd33b1f4",
+      "category": "SUPERSEDED",
+      "archiveTags": [
+        "archive/2026-12-23/a91816b2670b"
+      ],
+      "requiresArchiveTag": false
+    },
+    {
+      "branch": "repair/surgical-observation-freshness",
+      "headSha": "e92efa209b566568778d5485c571cd14be54fb29",
+      "category": "MERGED",
+      "archiveTags": [],
+      "requiresArchiveTag": false
+    }
+  ]
+}
