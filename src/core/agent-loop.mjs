@@ -1063,6 +1063,8 @@ export async function runAgent({
        }
       }
       messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
+     } else if(decision.directive==='ALTERNATIVE_PROBE') {
+      messages.push({role:'system',content:'INERTIA PROBE: repeated or shifted failure for '+decision.tool+' requires a distinct observation or materially different arguments. Reuse existing evidence; do not repeat the identical failed action without a changed prerequisite. This is advisory and does not change permissions.'});
      } else if(decision.directive==='RESUME_STRATEGY') {
       messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
      }
