@@ -252,3 +252,14 @@ test('material observed priority changes shift focus while preserving the previo
     assert.equal(rankCognitiveAttention({signals:[current,alternative],currentFocusId:'current'}).focus.id,'current');
   }
 });
+
+ test('transport success with incomplete source evidence retains an attention knowledge gap', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'attention-source-uncertainty' });
+  const input = { path: 'src/index.mjs' };
+  await runtime.journal.append({ kind: 'tool', name: 'github_inspect_source', status: 'ok', input, output: { sourceRead: false } });
+  const uncertain = await runtime.evaluateJournalAttention();
+  assert.equal(uncertain.focus?.kind, 'knowledge_gap');
+  await runtime.journal.append({ kind: 'tool', name: 'github_inspect_source', status: 'ok', input, output: { sourceRead: true } });
+  const recovered = await runtime.evaluateJournalAttention();
+  assert.equal(recovered.focus, null);
+ });
