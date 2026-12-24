@@ -9,6 +9,12 @@ function solid(width, height, rgba) {
   return { width, height, data };
 }
 
+function cleanFrame() {
+  const image = solid(48,32,[18,36,28,255]);
+  image.data.set([80,90,100,255], 4);
+  return image;
+}
+
 test('magenta coverage ignores a clean playfield and flags a keyed field', () => {
   assert.equal(magentaCoverage(solid(32, 32, [20, 40, 30, 255])).ratio, 0);
   assert.ok(magentaCoverage(solid(32, 32, [255, 0, 255, 255])).ratio > 0.9);
@@ -16,7 +22,7 @@ test('magenta coverage ignores a clean playfield and flags a keyed field', () =>
 
 test('playtest frames with a visible magenta field fail closed', async () => {
   const png = await encodePng(solid(48, 32, [255, 0, 255, 255]));
-  const clean = await encodePng(solid(48, 32, [18, 36, 28, 255]));
+  const clean = await encodePng(cleanFrame());
   const failed = await inspectRenderedFrames([{ label: 'start', data: Buffer.from(png).toString('base64') }]);
   assert.equal(failed.status, 'failed');
   assert.deepEqual(failed.magentaFrames, ['start']);
@@ -36,9 +42,17 @@ test('missing or partially unreadable gameplay frames cannot be claimed checked'
   const absent = await inspectRenderedFrames([{ label: 'boot' }, null]);
   assert.equal(absent.status, 'not_run');
   assert.equal(absent.framesDecoded, 0);
-  const clean = await encodePng(solid(48, 32, [18, 36, 28, 255]));
+  const clean = await encodePng(cleanFrame());
   const partial = await inspectRenderedFrames([{ label: 'boot', data: Buffer.from(clean).toString('base64') }, { label: 'move', data: 'invalid' }]);
   assert.equal(partial.status, 'not_run');
   assert.equal(partial.framesDecoded, 1);
   assert.equal(partial.framesRequested, 2);
+});
+
+test('uniform non-magenta frame is insufficient visual evidence', async () => {
+ const png = await encodePng(solid(48,32,[0,0,0,255]));
+ const result = await inspectRenderedFrames([{label:'boot',data:Buffer.from(png).toString('base64')}]);
+ assert.equal(result.status,'not_run');
+ assert.equal(result.framesDecoded,1);
+ assert.equal(result.findings[0].issue,'FRAME_UNIFORM');
 });
