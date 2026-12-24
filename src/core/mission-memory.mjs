@@ -198,7 +198,7 @@ export function receiptDigest(receipts, limit = 60) {
       output.reason ?? output.error ?? null
     ].filter(Boolean).map(value => String(value).slice(0, 140)).join(' · ');
     return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status +
-      (receipt.historical === true ? ' · historical' : '') + (outcome === 'unknown' ? ' · semantic outcome unknown' : outcome === 'failure' ? ' · semantic outcome failed' : '') + (detail ? ' · ' + detail : '');
+      (receipt.historical === true ? ' · historical' : '') + (outcome === 'unknown' || outcome === 'partial' ? ' · semantic outcome unknown' : outcome === 'blocked' ? ' · semantic outcome blocked' : outcome === 'failure' ? ' · semantic outcome failed' : '') + (detail ? ' · ' + detail : '');
   }).join('\n');
 }
 

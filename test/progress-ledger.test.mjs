@@ -19,7 +19,7 @@ test('a test command that keeps failing the same way is stagnation even though t
  assert.equal(run({exitCode: 1, stdout: 'expected 2 got 3', durationMs: 9}).transitions[0].transition, 'STAGNATED');
  const shifted = run({exitCode: 1, stdout: 'TypeError at line 40'});
  assert.equal(shifted.transitions[0].transition, 'SHIFTED');
- assert.equal(shifted.progressed, true, 'a failure that changed character moved the diagnosis');
+ assert.equal(shifted.progressed, false, 'a changed failure is not verified progress');
  assert.equal(run({exitCode: 0, stdout: 'ok'}).transitions[0].transition, 'RESOLVED');
  assert.equal(run({exitCode: 2, stdout: 'boom'}).transitions[0].transition, 'REGRESSED');
 });
@@ -209,7 +209,7 @@ test('semantic outcome agrees with progress ledger on incomplete source reads', 
  for (const name of ['github_inspect_source','github_inspect_public_source']) {
   for (const output of [{sourceRead:false},{status:'incomplete'}]) {
    const receipt=tool(name,{},output);
-   assert.equal(classifyToolOutcome(receipt),'unknown');
+   assert.equal(classifyToolOutcome(receipt),'partial');
    assert.equal(createProgressLedger().observeStep([receipt]).progressed,false);
   }
   assert.equal(classifyToolOutcome(tool(name,{}, {sourceRead:true,content:'code'})),'success');

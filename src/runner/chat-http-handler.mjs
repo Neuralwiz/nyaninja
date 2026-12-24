@@ -1,7 +1,7 @@
 import { explorationStatusLabel } from '../adapters/game/artifact-exploration.mjs';
 import { toolOutcomeTone, toolOutputScreenshot } from '../adapters/browser/index.mjs';
 import { chatFailureMessage } from '../core/chat-experience.mjs';
-import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
+import { composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
 import { normalizeOwnerContinuation, publicOwnerDecision } from '../core/owner-decision.mjs';
 import { buildArtifactStreamEvents, buildPlayableArtifactEvent } from './artifact-browser-contract.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
@@ -618,7 +618,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         });
         const answer = typeof result.answer === 'string' && result.answer.trim()
           ? result.answer
-          : composeChatDeliveryAnswer(result, { requestUrl: request.url, projectId });
+          : composeChatDeliveryAnswer(result, { requestUrl: request.url, projectId: body.projectId ?? null });
         // Reconcile transient live discovery with authoritative completed tool receipts.
         const confirmedRead = sourcesReadFromReceipts(result.receipts);
         const confirmedUrls = new Set(confirmedRead.map(source => source.url));
@@ -628,7 +628,10 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         ].slice(0, 8);
         send('sources', { sources: finalSources });
         const outcome = composeMissionOutcomeVerification({
-          receipts: result.receipts, executionStatus: result.status, goal: body.message
+          receipts: result.receipts, executionStatus: result.status, goal: body.message,
+          projectId: body.projectId ?? null, missionId: result.missionId ?? body.missionId ?? null,
+          revision: result.workspaceRevision ?? null,
+          resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
         });
         const accruedCostUsd = accruedRunCostUsd(result);
         if (agentGrant && Number.isFinite(accruedCostUsd) && accruedCostUsd > 0) {

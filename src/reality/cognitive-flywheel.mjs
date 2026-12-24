@@ -7,7 +7,7 @@ import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, recordCausalExperiment
 } from './causal-learning.mjs';
 import {
-  createMissionEvolutionCycle, evaluateMissionEvolutionCycle
+  createMissionEvolutionCycle, evaluateMissionEvolutionCycle, evaluateDualEvolutionGate
 } from '../core/mission-evolution-cycle.mjs';
 import { rankResearchFrontier } from './research-frontier.mjs';
 
@@ -632,6 +632,25 @@ export async function evaluateFlywheelStrategies({
       }
     ]
   });
+  const dual = evaluateDualEvolutionGate({
+    cycle,
+    constructorResult: {
+      status: recoveredPassed ? 'completed' : 'failed',
+      candidateSha: sha64('candidate-recovery'),
+      baseSha
+    },
+    challengerFindings: [{
+      independent: true,
+      modifiedAcceptance: false,
+      status: degradedPassed ? 'counterexample' : 'covered'
+    }],
+    gateResult: {
+      status: recoveredPassed ? 'passed' : 'failed',
+      independent: true,
+      candidateSha: sha64('candidate-recovery'),
+      checks: [{ id: 'independent-verification', status: recoveredPassed ? 'passed' : 'failed' }]
+    }
+  });
   await journal.append({
     kind: 'cognition', name: 'cognition.strategy_compared',
     status: decision.selectedCandidateId === 'content-recovery' && causal.status === 'admitted' ? 'completed' : 'blocked',
@@ -640,10 +659,11 @@ export async function evaluateFlywheelStrategies({
       causalStatus: causal.status, causalReason: causal.reason ?? null,
       selectedCandidateId: decision.selectedCandidateId,
       degradedRejected: decision.selectedCandidateId !== 'literal-repeat',
-      frontierSelected: frontier.selected
+      frontierSelected: frontier.selected,
+      dualEvolutionAccepted: dual.accepted
     }
   });
-  return Object.freeze({ causal, frontier, cycle, decision });
+  return Object.freeze({ causal, frontier, cycle, decision, dual });
 }
 
 export { identifyInvestigationObject };

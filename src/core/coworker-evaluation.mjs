@@ -48,7 +48,8 @@ export function composeCoworkerEvaluation({
   costUsd = null,
   durationMs = null,
   humanInterventions = 0,
-  weighting = null
+  weighting = null,
+  resultDigest = null
 } = {}) {
   const toolReceipts = (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool' || typeof receipt?.name === 'string');
   const actions = toolReceipts.map(receipt => Object.freeze({
@@ -64,7 +65,8 @@ export function composeCoworkerEvaluation({
       status: 'observed'
     }));
   const outcome = composeMissionOutcomeVerification({
-    receipts, executionStatus, goal
+    receipts, executionStatus, goal, projectId,
+    resultDigest
   });
   const metrics = projectEngineeringMissionMetrics({
     receipts, events, status: executionStatus, costUsd

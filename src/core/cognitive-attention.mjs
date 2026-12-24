@@ -158,8 +158,10 @@ export function currentJournalActions(entries) {
     let status = entry.status;
     if (entry.kind === 'tool') {
       if (['in_progress', 'awaiting_approval', 'awaiting_input', 'cancelled'].includes(status)) status = 'unknown';
-      if (status === 'ok' && classifyToolOutcome(entry) === 'unknown') {
+      if (status === 'ok' && ['unknown', 'partial'].includes(classifyToolOutcome(entry))) {
         status = 'unknown';
+      } else if (status === 'ok' && classifyToolOutcome(entry) === 'blocked') {
+        status = 'blocked';
       } else if (status === 'ok' && (classifyToolOutcome(entry) === 'failure' || failureOf(entry))) {
         status = /^(unknown|not_run|needs_human|awaiting_approval|awaiting_input|output_redacted)$/i.test(entry.output?.status) ? 'unknown' : 'failed';
       }

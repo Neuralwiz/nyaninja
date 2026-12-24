@@ -158,7 +158,7 @@ import {
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
-import { composeMissionDeliveryStatus, composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -6166,7 +6166,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({
-    receipts: result.receipts, executionStatus: result.status, goal: body.message
+    receipts: result.receipts, executionStatus: result.status, goal: body.message,
+    projectId: typeof body.projectId === 'string' ? body.projectId : null,
+    missionId, revision: result.workspaceRevision ?? null,
+    resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
     isRepositoryEngineeringRequest(policyMessage) ||
@@ -6217,6 +6220,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(Array.isArray(result.events) ? result.events : [])
     ],
     executionStatus: result.status,
+    resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null),
     costUsd: accruedRunCostUsd(result),
     humanInterventions: result.status === 'awaiting_approval' || result.status === 'awaiting_input' ||
       result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0

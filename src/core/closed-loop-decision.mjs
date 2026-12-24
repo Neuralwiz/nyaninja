@@ -4,7 +4,7 @@ import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
-import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
+import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
@@ -281,7 +281,7 @@ export function composeMissionIntelligence({
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_contradicted') || observations.knowledgeGaps.includes('source_hash_conflict')) nextAction = 'diagnose';
-  else if (observationBatch && observationBatch.status !== 'complete') nextAction = 'observe';
+  else if (observationBatch && (observationBatch.status !== 'complete' || observationBatchRemainsIncomplete(observationBatch))) nextAction = 'observe';
   else if (observationFeedback.changeStrategy) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('terminal_command_failed')) nextAction = 'diagnose';

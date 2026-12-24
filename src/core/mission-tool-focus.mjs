@@ -167,7 +167,7 @@ export function focusMissionTools(tools, {
     if (outcome === 'success') {
       failures.delete(row.name);
       if (row.verifiedExperience === true) verifiedSuccess.add(row.name);
-    } else if (outcome === 'unknown' || outcome === 'failure') {
+    } else if (outcome !== 'success') {
       failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
       verifiedSuccess.delete(row.name);
     }

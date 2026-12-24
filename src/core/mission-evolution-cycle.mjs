@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
+
 export const MISSION_EVOLUTION_CYCLE_SCHEMA = 'nyaninja/mission-evolution-cycle/v1';
 export const MISSION_EVOLUTION_DECISION_SCHEMA = 'nyaninja/mission-evolution-decision/v1';
 
@@ -209,4 +210,124 @@ export function evaluateMissionEvolutionCycle({ cycle, results } = {}) {
     }))
   };
   return freeze({ ...body, decisionDigest: sha256(canonicalJson(body)) });
+}
+
+/**
+ * Identify complementary partial candidates. Complementary parent test coverage
+ * is a recombination hypothesis only. Combined candidates never inherit a pass
+ * from their parents and must be rebuilt on the immutable baseline and verified
+ * again in isolation.
+ */
+export function identifyComplementaryCandidates(evaluated = []) {
+  const eligible = (Array.isArray(evaluated) ? evaluated : []).filter(row =>
+    row && Array.isArray(row.passedChecks) && Array.isArray(row.failedChecks) &&
+    row.passedChecks.length > 0 && row.failedChecks.length > 0 &&
+    typeof row.candidateId === 'string' && typeof row.baseSha === 'string');
+  if (eligible.length < 2) return null;
+  let best = null;
+  for (let i = 0; i < eligible.length; i++) {
+    for (let j = i + 1; j < eligible.length; j++) {
+      const a = eligible[i];
+      const b = eligible[j];
+      if (a.baseSha !== b.baseSha) continue;
+      const aPass = new Set(a.passedChecks);
+      const bPass = new Set(b.passedChecks);
+      const aCoversB = b.failedChecks.some(id => aPass.has(id));
+      const bCoversA = a.failedChecks.some(id => bPass.has(id));
+      if (!aCoversB || !bCoversA) continue;
+      const overlappingWrites = Array.isArray(a.changedPaths) && Array.isArray(b.changedPaths) &&
+        a.changedPaths.some(path => b.changedPaths.includes(path));
+      const score = new Set([...aPass, ...bPass]).size;
+      if (!best || score > best.combinedPassedCount) {
+        best = {
+          parentA: a.candidateId,
+          parentB: b.candidateId,
+          baseSha: a.baseSha,
+          combinedPassedCount: score,
+          overlappingWrites,
+          compatible: overlappingWrites !== true,
+          inheritedPass: false,
+          requiresIsolatedRecombination: true,
+          requiresFreshFullVerification: true
+        };
+      }
+    }
+  }
+  return best;
+}
+
+export function planIsolatedRecombination({
+  cycle, complementary, generationCostUnits = 0
+} = {}) {
+  if (!verifyMissionEvolutionCycle(cycle)) fail('MISSION_EVOLUTION_CYCLE_NOT_VERIFIED');
+  if (!complementary || complementary.baseSha !== cycle.baseSha) {
+    return freeze({
+      status: 'not_run',
+      reason: 'COMPLEMENTARY_PAIR_UNBOUND',
+      inheritedPass: false,
+      requiresFreshFullVerification: true
+    });
+  }
+  if (complementary.compatible !== true) {
+    return freeze({
+      status: 'rejected',
+      reason: 'INCOMPATIBLE_OVERLAPPING_WRITES',
+      inheritedPass: false,
+      requiresFreshFullVerification: true
+    });
+  }
+  if (!Number.isSafeInteger(generationCostUnits) || generationCostUnits < 0 ||
+      generationCostUnits >= cycle.budget.maxCostUnits) {
+    return freeze({
+      status: 'blocked',
+      reason: 'GENERATION_BUDGET_EXHAUSTED',
+      inheritedPass: false,
+      requiresFreshFullVerification: true
+    });
+  }
+  return freeze({
+    status: 'planned',
+    baseSha: cycle.baseSha,
+    parentA: complementary.parentA,
+    parentB: complementary.parentB,
+    inheritedPass: false,
+    isolated: true,
+    requiresFreshFullVerification: true,
+    remainingCostUnits: cycle.budget.maxCostUnits - generationCostUnits
+  });
+}
+
+/**
+ * Dual-evolution roles share the existing Mission evolution cycle.
+ * Constructor and challenger stay isolated. The independent gate evaluates
+ * immutable candidates against frozen acceptance checks. Neither role may
+ * change acceptance criteria, security policy or promotion rules.
+ */
+export function evaluateDualEvolutionGate({
+  cycle, constructorResult = null, challengerFindings = [], gateResult = null
+} = {}) {
+  if (!verifyMissionEvolutionCycle(cycle)) fail('MISSION_EVOLUTION_CYCLE_NOT_VERIFIED');
+  const findings = Array.isArray(challengerFindings) ? challengerFindings : [];
+  const constructorPassed = constructorResult?.status === 'completed' &&
+    constructorResult?.candidateSha && constructorResult.baseSha === cycle.baseSha;
+  const challengerIndependent = findings.every(item =>
+    item?.independent === true && item?.modifiedAcceptance !== true);
+  const gatePassed = gateResult?.status === 'passed' &&
+    gateResult?.independent === true &&
+    gateResult?.candidateSha === constructorResult?.candidateSha &&
+    Array.isArray(gateResult?.checks) &&
+    cycle.acceptance.requiredChecks.every(id =>
+      gateResult.checks.some(check => check.id === id && check.status === 'passed'));
+  const accepted = Boolean(constructorPassed && challengerIndependent && gatePassed &&
+    findings.every(item => item?.status !== 'counterexample'));
+  return freeze({
+    schema: 'nyaninja/dual-evolution-gate/v1',
+    constructor: constructorPassed ? 'completed' : 'not_run',
+    challenger: findings.length ? (challengerIndependent ? 'completed' : 'rejected') : 'not_run',
+    independentGate: gatePassed ? 'passed' : 'not_run',
+    accepted,
+    acceptanceFrozen: true,
+    constructorMayModifyAcceptance: false,
+    challengerMayModifyAcceptance: false
+  });
 }
