@@ -205,9 +205,9 @@ Senare samma dygn, 2026-12-24 kväll (Europe/Stockholm):
 |---|---|
 | `origin/main` | `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1` |
 | `origin/development` | samma SHA som `main` efter fast-forward |
-| Live `/health` | `ok: true`, tag `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1` |
+| Live `/health` | `ok: true`, tag `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`, timestamp `2026-12-24T21:19:49.79787Z` |
 | Health mot `main` | Taggen matchar `main` |
 
 #592, #595, #597, #598, #599, #601 och #603 är mergade. De är inte längre öppna kandidater. Issues #59 och #134 är fortfarande öppna. Live non-game Mission delivery och live resume är fortfarande `not_run` i den här avstämningen.
 
-Öppna kandidater mot `development` vid avstämningen: #604, #608, #610, #611, #613, #614 och #615. #607 stängdes som ersatt av #610. En öppen PR är inte `main` och inte live.
+Öppna PR:er direkt mot `development` vid avstämningen: #604, #608 och #610. Öppna staplade kandidater: #611 mot #610, #613 mot #611, #614 mot #613 och #615 mot #614. #607 stängdes utan merge som ersatt av #610. En öppen PR är inte `main` och inte live.
