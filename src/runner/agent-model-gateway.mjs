@@ -25,10 +25,12 @@ export class AgentModelGateway extends WorkerEntrypoint {
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(90_000)
       });
-    } catch {
+    } catch (error) {
+      if (error?.name === "TimeoutError") throw new Error("MODEL_TIMEOUT");
       throw new Error("MODEL_UPSTREAM_UNAVAILABLE");
     }
     if (!response.ok) {
+      try { await response.body?.cancel(); } catch { /* release upstream resources */ }
       throw new Error(response.status === 401 ? "MODEL_AUTH_FAILED" :
         response.status === 429 ? "MODEL_RATE_LIMITED" : "MODEL_UPSTREAM_FAILED");
     }
