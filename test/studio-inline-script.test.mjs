@@ -509,8 +509,8 @@ test('all streamed Studio mutations are fenced to their originating project', as
  const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
  assert.match(handlers, /const streamProjectId=projectId,streamAccessKey=projectAccessKey/);
  assert.match(handlers, /const ownsStream=\(\)=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant\.isConnected/);
- for (const callback of ['onDelta','onStatus','onHeartbeat','onArtifact','onPlan','onApprovalRequired','onOwnerDecisionRequired','onReset','onHandoff','onScreenshot','onLedger','onAssetPack','onTerminalOutput','onDone']) {
-  const line = handlers.split('\\n').find(value => value.includes(callback+':')) || '';
-  assert.match(line, /ownsStream\\(\\)/, callback+' must reject stale project events');
+ for (const callback of ['onDelta','onStatus','onHeartbeat','onArtifact','onPlan','onApprovalRequired','onOwnerDecisionRequired','onReset','onHandoff','onScreenshot','onSources','onLedger','onAssetPack','onTerminalOutput','onDone']) {
+  const line = handlers.split('\n').find(value => value.includes(callback+':')) || '';
+  assert.match(line, /ownsStream\(\)/, callback+' must reject stale project events');
  }
 });
