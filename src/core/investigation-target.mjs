@@ -383,6 +383,8 @@ function githubObservation(entry) {
   const query = clip(output.query ?? entry.input?.query, 80);
   if (!repository || (!path && !query)) return null;
   const startLine = Number.isSafeInteger(output.startLine) ? output.startLine : (Number.isSafeInteger(entry.input?.startLine) ? entry.input.startLine : null);
+  const contentSha256 = typeof output.contentSha256 === 'string' && /^[a-f0-9]{64}$/.test(output.contentSha256)
+    ? output.contentSha256 : null;
   return {
     kind: 'github_source',
     tool: entry.name,
@@ -392,8 +394,10 @@ function githubObservation(entry) {
     repository,
     commitSha,
     startLine,
+    contentSha256,
     excerpt: observationExcerpt(output),
-    identity: 'gh:' + repository + ':' + (commitSha ?? 'unknown') + ':' + (path ?? query) + ':' + (startLine ?? 0)
+    identity: 'gh:' + repository + ':' + (commitSha ?? 'unknown') + ':' + (path ?? query) + ':' + (startLine ?? 0) +
+      (contentSha256 ? ':' + contentSha256 : '')
   };
 }
 
@@ -574,6 +578,7 @@ export function composeObservationWorkingSet({
   const currentRevision = Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null;
   const computer = composeComputerKnowledge({ receipts: rows });
   const latestShaByPath = new Map();
+  const latestGitHubHash = new Map();
   const mutated = new Map();
   const observeSourceIdentity = (repo, commit) => {
     if (pinnedRepository && repo && repo.toLowerCase() !== pinnedRepository.toLowerCase()) return;
@@ -591,6 +596,9 @@ export function composeObservationWorkingSet({
     }
     const github = githubObservation(entry);
     if (github?.commitSha) observeSourceIdentity(github.repository, github.commitSha);
+    if (github?.path && github.contentSha256) {
+      latestGitHubHash.set((github.repository ?? '') + '@' + (github.commitSha ?? '') + ':' + github.path, github.contentSha256);
+    }
     const workspace = workspaceObservation(entry);
     if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
     for (const path of mutatedPaths(entry)) mutated.set(path, index);
@@ -612,6 +620,10 @@ export function composeObservationWorkingSet({
     } else if (observation.kind === 'github_source') {
       if (lastCommit && observation.commitSha && observation.commitSha !== lastCommit) staleReason = 'commit_changed';
       else if (lastRepository && observation.repository && observation.repository.toLowerCase() !== lastRepository.toLowerCase()) staleReason = 'repository_changed';
+      else if (observation.path && observation.contentSha256) {
+        const latest = latestGitHubHash.get((observation.repository ?? '') + '@' + (observation.commitSha ?? '') + ':' + observation.path);
+        if (latest && latest !== observation.contentSha256) staleReason = 'file_hash_changed';
+      }
     } else if (observation.kind === 'workspace_search' && currentRevision !== null &&
         observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
       staleReason = 'workspace_revision_changed';
