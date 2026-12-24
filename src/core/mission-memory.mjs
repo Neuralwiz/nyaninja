@@ -1,6 +1,8 @@
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
+import { composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 
 /**
  * Working memory for long agent missions (80–100 steps).
@@ -225,6 +227,12 @@ export function missionBrief(memory, receipts, {
     'Receipts so far (newest last):\n' + (receiptDigest(evidence) || '(none)'),
     formatObservationWorkingSet(composeObservationWorkingSet({
       receipts: evidence, workspaceRevision, repository, sourceCommitSha
+    })),
+    formatObservationBatch(composeObservationBatch({
+      receipts: evidence, repository, commitSha: sourceCommitSha
+    })),
+    formatObservationFeedback(composeObservationFeedback({
+      receipts: evidence, repository, sourceCommitSha, workspaceRevision
     })),
     formatCausalHypothesisSet(composeCausalHypothesisSet({
       receipts: evidence, workspaceRevision, repository, sourceCommitSha

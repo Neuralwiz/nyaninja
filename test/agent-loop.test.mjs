@@ -245,6 +245,32 @@ test('mission intelligence reads same-run verification written directly to the j
   assert.equal(journal.entries.some(row => row.name === 'mission.task_completed'), true);
 });
 
+test('delivered receipts include same-run mission verification written to the journal', async () => {
+  const journal = new RunJournal({ runId: 'delivery-journal-verification', store: memoryJournalStore() });
+  const digest = 'd'.repeat(64);
+  let turns = 0;
+  const registry = new ToolRegistry().register({
+    name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+    execute: async () => {
+      await journal.append({
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        input: { taskId: 'repair', projectId: 'a'.repeat(32), missionId: 'mission-1', planDigest: 'e'.repeat(64) },
+        output: { verification: 'passed', resultDigest: digest }
+      });
+      return { recorded: true };
+    }
+  });
+  const result = await runAgent({
+    runId: 'delivery-journal-verification', goal: 'Use verified mission evidence', journal, registry,
+    authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ++turns === 1
+      ? { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] }
+      : { kind: 'final', text: 'The current revision has independent verification.' } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(result.receipts.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'passed'), true);
+});
+
 test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
   const registry = new ToolRegistry().register({
     name: 'write_record', description: 'Write a project record', risk: 'write',
@@ -1849,4 +1875,31 @@ test('plan evidence rejects uncertain and partial tool outcomes',()=>{
  for(const status of ['unknown','timed_out','partial','failed']) assert.equal(isSuccessfulPlanToolReceipt({...receipt,output:{status}}),false);
  assert.equal(isSuccessfulPlanToolReceipt({...receipt,name:'github_inspect_source',output:{sourceRead:false}}),false);
  assert.equal(isSuccessfulPlanToolReceipt({...receipt,output:{status:'ok'}}),true);
+});
+
+test('independent parallel reads overlap while a later write stays serial',async()=>{
+ let inFlight=0,maxInFlight=0,writeStartedWhileReading=false,turn=0;
+ const registry=new ToolRegistry()
+  .register({name:'read_a',description:'Read A',risk:'read',concurrency:'parallel',execute:async()=>{
+   inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);await new Promise(resolve=>setTimeout(resolve,30));inFlight--;return {value:'a'};
+  }})
+  .register({name:'read_b',description:'Read B',risk:'read',concurrency:'parallel',execute:async()=>{
+   inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);await new Promise(resolve=>setTimeout(resolve,30));inFlight--;return {value:'b'};
+  }})
+  .register({name:'write_c',description:'Write C',risk:'write',concurrency:'serial',execute:async()=>{
+   writeStartedWhileReading=inFlight>0;return {value:'c'};
+  }});
+ const result=await runAgent({
+  runId:'parallel-source-reads',goal:'Read two files then write',registry,authorizeTool:allow,answerPolicy,
+  model:{complete:async()=>++turn===1
+   ? {kind:'tool_calls',calls:[
+     {id:'read-a',name:'read_a',arguments:{}},
+     {id:'read-b',name:'read_b',arguments:{}},
+     {id:'write-c',name:'write_c',arguments:{}}
+   ]}
+   : {kind:'final',text:'The reads finished before the write.'}}
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(maxInFlight,2);
+ assert.equal(writeStartedWhileReading,false);
 });

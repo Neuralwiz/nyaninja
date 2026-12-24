@@ -8,6 +8,32 @@ const PROOF_KINDS = new Set(['test', 'build', 'runtime', 'browser', 'experiment'
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
 
+/** Workspace results bind the file sha256; other tasks may carry an explicit artifact digest. */
+export function boundTaskArtifactDigest(result) {
+  if (DIGEST.test(result?.artifactDigest ?? '')) return result.artifactDigest;
+  if (DIGEST.test(result?.sha256 ?? '')) return result.sha256;
+  return null;
+}
+
+/** A later workspace edit invalidates a previously verified file digest. */
+export async function workspaceTaskEvidenceCurrent(project, taskStates) {
+  if (typeof project?.readWorkspaceFile !== 'function' || !taskStates || typeof taskStates !== 'object') {
+    return true;
+  }
+  for (const state of Object.values(taskStates)) {
+    const path = typeof state?.result?.path === 'string' ? state.result.path : null;
+    const sha256 = state?.result?.sha256;
+    if (!path || !DIGEST.test(sha256 ?? '')) continue;
+    try {
+      const current = await project.readWorkspaceFile({ path });
+      if (current?.sha256 !== sha256) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Merge evidence from the Mission's per-run journals without allowing an evidenceId
  * collision to hide a conflicting receipt. Identical retries are safely deduplicated.
@@ -137,7 +163,7 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
             evidence.status !== 'passed' || !PROOF_KINDS.has(evidence.kind) ||
             evidence.subject?.type !== 'requirement' || evidence.subject?.id !== objective.id ||
             evidence.digests?.source !== contract.sourceDigest ||
-            evidence.digests?.artifact !== state.result?.artifactDigest ||
+            evidence.digests?.artifact !== boundTaskArtifactDigest(state.result) ||
             evidence.digests?.evaluator !== state.verification?.evaluatorDigest ||
             !DIGEST.test(evidence.digests?.artifact ?? '') ||
             !DIGEST.test(evidence.digests?.evaluator ?? '')) return false;

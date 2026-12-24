@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
-import { mutationsNeedProjectBuild, summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
+import { compactProjectOutcomeForChat, mutationsNeedProjectBuild, summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
 import { appendLedgerToAnswer, needsClosingRetest, withGameLedgerAnswerPolicy } from '../src/runner/game-proof-integration.mjs';
 
 const goal = 'Fortsätt utveckla och förbättra Askkvakt-spelet.';
@@ -140,4 +140,12 @@ test('a green browser status without digest-bound inspection evidence cannot cer
     assert.equal(outcome.reason, 'PROJECT_ARTIFACT_EVIDENCE_MISMATCH');
     assert.equal(outcome.artifactPreviewUrl, null);
   }
+});
+
+test('chat restore keeps only the compact project outcome fields', () => {
+  assert.deepEqual(compactProjectOutcomeForChat({
+    status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameRequired: true,
+    artifactPreviewUrl: '/v1/projects/p/artifacts/x', claimLedger: { verdict: 'unplayable' }
+  }), { status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameRequired: true });
+  assert.equal(compactProjectOutcomeForChat(null), null);
 });

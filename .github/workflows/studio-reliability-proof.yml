@@ -11,6 +11,7 @@ on:
       - 'src/core/chat-mission-recovery.mjs'
       - 'src/core/mission-replay-projection.mjs'
       - 'scripts/run-studio-*-smoke.mjs'
+      - 'scripts/run-studio-obsidian-visual-smoke.mjs'
       - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
   push:
@@ -24,6 +25,7 @@ on:
       - 'src/core/chat-mission-recovery.mjs'
       - 'src/core/mission-replay-projection.mjs'
       - 'scripts/run-studio-*-smoke.mjs'
+      - 'scripts/run-studio-obsidian-visual-smoke.mjs'
       - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
   workflow_dispatch:
@@ -67,6 +69,8 @@ jobs:
         run: echo "STUDIO_SMOKE_CHROME=$(node -e 'console.log(require("playwright").chromium.executablePath())')" >> "$GITHUB_ENV"
       - name: Verify responsive Studio layout and interactions
         run: node scripts/run-studio-browser-smoke.mjs
+      - name: Verify Obsidian Studio visual contract
+        run: node scripts/run-studio-obsidian-visual-smoke.mjs
       - name: Verify chat state, reconnect and approval lifecycle
         run: node scripts/run-studio-chat-state-smoke.mjs
       - name: Verify explicit-only execution and credit spending

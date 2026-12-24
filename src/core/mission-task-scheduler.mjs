@@ -339,7 +339,7 @@ export async function runMissionTaskGraph({
           state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now(),
           ...(missionFence ? { missionFence } : {})
         });
-        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
+        await emit({ type: 'mission.task_completed', taskId, claimId, verification: verification.status, resultDigest });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
       } catch (error) {
         // A definitive permit rejection happens before the bound tool is called:

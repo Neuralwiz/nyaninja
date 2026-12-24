@@ -5,7 +5,7 @@ import { validateGameRequirementContract } from '../src/core/game-requirement-co
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createEvidenceLedger } from '../src/core/evidence-ledger.mjs';
-import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../src/core/requirement-coverage.mjs';
+import { boundTaskArtifactDigest, collectMissionEvidenceEntries, projectRequirementCoverage, workspaceTaskEvidenceCurrent } from '../src/core/requirement-coverage.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const profiles = [{ id: 'builder', version: '1', permissions: ['project.read'], maxRisk: 'read' }];
@@ -174,6 +174,39 @@ test('fails closed when the same evidence ID names conflicting proof across runs
     /REQUIREMENT_EVIDENCE_ID_COLLISION/);
 });
 
+
+test('workspace sha256 binds as the artifact digest when no explicit artifactDigest exists', async () => {
+  const fileDigest = sha('workspace-file');
+  assert.equal(boundTaskArtifactDigest({ path: 'src/a.mjs', sha256: fileDigest }), fileDigest);
+  assert.equal(boundTaskArtifactDigest({ artifactDigest: sha('explicit'), sha256: fileDigest }), sha('explicit'));
+  const compiledPlan = plan();
+  const journal = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  const workspaceStates = {
+    'inspect-door': { status: 'completed', result: { path: 'src/a.mjs', sha256: fileDigest }, resultDigest: sha('inspect'), verification: { status: 'passed', evaluatorDigest: sha('evaluator-inspect-door') } },
+    'test-door': { status: 'completed', result: { path: 'src/b.mjs', sha256: sha('workspace-b') }, resultDigest: sha('test'), verification: { status: 'passed', evaluatorDigest: sha('evaluator-test-door') } }
+  };
+  const ledger = createEvidenceLedger({ journal });
+  for (const taskId of ['inspect-door', 'test-door']) {
+    await ledger.append({
+      runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+      kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+      sourceDigest: contract.sourceDigest, artifactDigest: boundTaskArtifactDigest(workspaceStates[taskId].result),
+      evaluatorDigest: workspaceStates[taskId].verification.evaluatorDigest,
+      references: [
+        { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
+        { kind: 'mission_task', id: taskId, digest: workspaceStates[taskId].resultDigest }
+      ]
+    });
+  }
+  const result = await projectRequirementCoverage({ contract, compiledPlan, taskStates: workspaceStates, journal });
+  assert.equal(result.requirements.find(row => row.id === 'working-door').status, 'verified');
+  assert.equal(await workspaceTaskEvidenceCurrent({
+    readWorkspaceFile: async ({ path }) => ({ sha256: path === 'src/a.mjs' ? fileDigest : sha('workspace-b') })
+  }, workspaceStates), true);
+  assert.equal(await workspaceTaskEvidenceCurrent({
+    readWorkspaceFile: async () => ({ sha256: sha('changed') })
+  }, workspaceStates), false);
+});
 
 test('fails closed when a Mission evidence receipt has no stable evidence ID', () => {
   const malformed = {

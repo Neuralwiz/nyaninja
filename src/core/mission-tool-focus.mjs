@@ -97,7 +97,8 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 export function focusMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
-  requiredCapabilities = [], evidenceToolHints = [], priorReceipts = []
+  requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
+  previousFailureClass = null
 } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
@@ -110,12 +111,18 @@ export function focusMissionTools(tools, {
   const lastTool = [...recent].reverse().find(row => row.kind === 'tool') ?? null;
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
   const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts);
-  const nextAction = intelligence.execute.nextAction;
+  const observedAction = intelligence.execute.nextAction;
+  // A previous turn that repeated identical failed actions must change ranking,
+  // not only the prompt. Reconciliation still wins over a strategy change.
+  const nextAction = previousFailureClass === 'strategy_stagnation' &&
+    !['reconcile', 'report_known_blocker'].includes(observedAction)
+    ? 'change_strategy' : observedAction;
   const evidenceBound = receipts.some(row => row?.kind === 'tool') ||
     (Array.isArray(priorReceipts) && priorReceipts.some(row => row?.kind === 'tool')) ||
     intelligence.plan.openCount > 0 ||
     intelligence.observations.knowledgeGaps.length > 0 ||
-    intelligence.understand?.unknownWrite === true;
+    intelligence.understand?.unknownWrite === true ||
+    previousFailureClass === 'strategy_stagnation';
   const actionable = nextAction === 'diagnose' || nextAction === 'reuse_observations' ||
     nextAction === 'change_strategy' || nextAction === 'reconcile' ||
     intelligence.observations.knowledgeGaps.length > 0 ||
@@ -141,8 +148,8 @@ export function focusMissionTools(tools, {
       intelligence.hypotheses?.nextProbe === 'workspace_write_file') {
     boosted.add('workspace_apply_edits');
   }
-  const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
+  const verifiedSuccess = new Set();
   const revisionOf = row => Number.isSafeInteger(row?.workspaceRevision) ? row.workspaceRevision
     : Number.isSafeInteger(row?.output?.workspaceRevision) ? row.output.workspaceRevision : null;
   const currentFailures = [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
@@ -153,10 +160,15 @@ export function focusMissionTools(tools, {
   for (const row of currentFailures) {
     if (row.kind !== 'tool') continue;
     const outcome = classifyToolOutcome(row);
-    if (outcome === 'success') failures.delete(row.name);
-    else if (outcome === 'unknown' || outcome === 'failure')
+    if (outcome === 'success') {
+      failures.delete(row.name);
+      if (row.verifiedExperience === true) verifiedSuccess.add(row.name);
+    } else if (outcome === 'unknown' || outcome === 'failure') {
       failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
+      verifiedSuccess.delete(row.name);
+    }
   }
+  const repeatedFailure = [...failures.values()].some(count => count >= 2);
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
   // capability that can produce the missing observation.
@@ -200,7 +212,9 @@ export function focusMissionTools(tools, {
       + (boosted.has(tool.name) ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
       + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
-      + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
+      + (verifiedSuccess.has(tool.name) ? 1.5 : 0)
+      + (repeatedFailure && ACTION_BOOST.change_strategy.has(tool.name) && tool.name !== lastTool?.name ? 2 : 0)
+      - ((failures.get(tool.name) ?? 0) >= 2 ? 1.5 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
       - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
   }
