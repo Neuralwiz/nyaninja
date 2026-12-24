@@ -38,3 +38,10 @@ test('compacted findings distinguish receipt references from verified support',(
  assert.match(rendered,/support not established: r1/);
  assert.match(rendered,/unverified: no known receipt/);
 });
+
+test('compacted receipt digest preserves semantic uncertainty despite transport success',()=>{
+ const receipt={kind:'tool',id:'r1',name:'github_inspect_source',status:'ok',output:{sourceRead:false}};
+ assert.match(receiptDigest([receipt]),/semantic outcome unknown/);
+ assert.match(receiptDigest([{...receipt,output:{status:'failed'}}]),/semantic outcome failed/);
+ assert.doesNotMatch(receiptDigest([{...receipt,output:{sourceRead:true}}]),/semantic outcome/);
+});
