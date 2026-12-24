@@ -2,8 +2,11 @@ import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
 export function isModelDeliveryRequest(goal = '') {
   const value = String(goal ?? '');
+  // Owner delivery requests include animation and stored assets, not only GLB nouns.
+  // A how-to question is not a request to produce the artifact in this turn.
+  if (/\b(?:hur skapar|how (?:do|does|can|to)|what is|vad är)\b/i.test(value)) return false;
   return /\b(?:skapa|bygg|konstruera|modellera|generate|create|construct|build|make)\b/i.test(value) &&
-    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh)\b/i.test(value);
+    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh|animation(?:en|er)?|animering(?:en|ar)?|sprite(?:n|s)?|asset(?:s|et)?)\b/i.test(value);
 }
 // Explicit visual ambitions require actual pixels, not just structural validity.
 export function requiresVisualReview(goal = '') {
@@ -45,7 +48,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     return null;
   }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
-    ? 'The owner requested an actual 3D model, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a model exists without a receipt.'
+    ? 'The owner requested an actual stored model, animation or asset, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a deliverable exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
 }
 
