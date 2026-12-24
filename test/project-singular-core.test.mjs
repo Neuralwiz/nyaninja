@@ -29,7 +29,7 @@ test('singular benchmark freezes 30 tasks and hides holdout rubrics from the age
   assert.equal(baseline.taskCount, 30);
   assert.equal(baseline.holdoutCount, 6);
   assert.equal(baseline.visibleCount, 24);
-  assert.equal(baseline.revision, '633f03963ba9c0155296a93029cee52990ce1109');
+  assert.equal(baseline.revision, 'f901ecb6ef30d03765cb510be5984bcc85e982c4');
   assert.equal(baseline.model, 'deterministic-local-v1');
   assert.equal(listSingularBenchmarkTasks().length, 24);
   assert.equal(listSingularBenchmarkTasks({ includeHoldout: true }).length, 30);

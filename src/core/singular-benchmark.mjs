@@ -3,7 +3,7 @@
  * Holdout rubrics stay evaluator-side. The catalog does not execute models.
  */
 export const SINGULAR_BENCHMARK_SCHEMA = 'nyaninja/singular-benchmark/v1';
-export const SINGULAR_BASELINE_REVISION = '633f03963ba9c0155296a93029cee52990ce1109';
+export const SINGULAR_BASELINE_REVISION = 'f901ecb6ef30d03765cb510be5984bcc85e982c4';
 export const SINGULAR_FROZEN_MODEL = 'deterministic-local-v1';
 export const SINGULAR_BUDGET = Object.freeze({
   maxModelCalls: 0,

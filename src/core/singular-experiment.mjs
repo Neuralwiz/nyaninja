@@ -237,17 +237,19 @@ function evaluateTask(task, context) {
       const identity = createActionIdentity({
         kind: 'install', command: 'npm install',
         inputsDigest: sha('inputs'), environmentDigest: sha('env'),
-        toolchainDigest: sha('tool'), policyDigest: sha('policy')
+        toolchainDigest: sha('tool'), policyDigest: sha('policy'),
+        projectId: 'singular'
       });
-      const record = createActionMemoryRecord(identity, { outputDigest: sha('out'), logsDigest: sha('logs') });
+      const artifacts = [{ path: 'package-lock.json', content: '{"lockfileVersion":3}\n' }];
+      const record = createActionMemoryRecord(identity, { logsDigest: sha('logs'), artifacts });
       if (task.id === 'O01') {
-        const reused = inspectActionReuse(record, identity);
+        const reused = inspectActionReuse(record, identity, { artifacts, expectedProjectId: 'singular' });
         return metricRow(task.id, started, reused.reuse === true, { cacheHit: reused.reuse === true });
       }
       if (task.id === 'O02') {
         return metricRow(task.id, started, identity.kind === 'install');
       }
-      const corrupted = inspectActionReuse({ ...record, outputDigest: 'corrupt' }, identity);
+      const corrupted = inspectActionReuse({ ...record, outputDigest: 'corrupt' }, identity, { artifacts, expectedProjectId: 'singular' });
       return metricRow(task.id, started, corrupted.reuse !== true);
     }
     case 'O04': {
@@ -335,15 +337,17 @@ function evaluateTask(task, context) {
       const identity = createActionIdentity({
         kind: 'install', command: 'npm install',
         inputsDigest: sha('holdout-inputs'), environmentDigest: sha('env-a'),
-        toolchainDigest: sha('tool'), policyDigest: sha('policy')
+        toolchainDigest: sha('tool'), policyDigest: sha('policy'),
+        projectId: 'singular'
       });
-      const record = createActionMemoryRecord(identity, { outputDigest: sha('out'), logsDigest: sha('logs') });
+      const artifacts = [{ path: 'package-lock.json', content: '{"lockfileVersion":3}\n' }];
+      const record = createActionMemoryRecord(identity, { logsDigest: sha('logs'), artifacts });
       if (context.accumulated === true) {
         const compatible = inspectContinuityReuse({
-          record, identity, expected: { environmentDigest: sha('env-a'), projectId: 'singular' }
+          record, identity, expected: { environmentDigest: sha('env-a'), projectId: 'singular', artifacts }
         });
         const incompatible = inspectContinuityReuse({
-          record, identity, expected: { environmentDigest: sha('env-b'), projectId: 'singular' }
+          record, identity, expected: { environmentDigest: sha('env-b'), projectId: 'singular', artifacts }
         });
         return metricRow(task.id, started, compatible.reuse === true && incompatible.reuse !== true, {
           cacheHit: compatible.reuse === true

@@ -2,7 +2,7 @@
 
 Status: implemented on the candidate branch; live model, Cloudflare restore and production deploy `not_run`  
 Inspected production: `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`  
-Frozen local baseline: `633f03963ba9c0155296a93029cee52990ce1109`  
+Frozen local baseline: `f901ecb6ef30d03765cb510be5984bcc85e982c4`  
 Date: 2026-12-24 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing Linux laboratory and the separate repair computer. This slice closes isolated candidate-world reliability, freezes a 30-task engineering benchmark, runs one HEPHAESTUS comparison, acquires one independently verified tool, and compares computational reuse on unseen holdouts. It does not add a second intelligence system.
@@ -35,7 +35,7 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing Li
 
 ## Frozen baseline
 
-- Revision: `633f03963ba9c0155296a93029cee52990ce1109`
+- Revision: `f901ecb6ef30d03765cb510be5984bcc85e982c4`
 - Model: `deterministic-local-v1`
 - Budget: 0 model calls, 1 human intervention, 30s timeout, $0
 - Holdouts: `H01`–`H06`, hidden from agent-visible briefs
@@ -47,6 +47,7 @@ Local measurement on this candidate:
 - Model calls: 0
 - Computational cost: $0
 - Recovery events: 1 (`I05` world identity after snapshot expiration)
+- Measured local catalog latency on this candidate: 224 ms
 
 ## HEPHAESTUS
 
