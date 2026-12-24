@@ -13,16 +13,25 @@ export function projectPreviewUrl(requestUrl, projectId) {
 export function buildArtifactPreviewUrl(requestUrl, {
   projectId, manifest, capability
 } = {}) {
-  const entry = manifest?.files?.find(file =>
-    file.path === 'dist/index.html' || file.path === 'build/index.html'
-  );
-  if (!entry || !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
-      typeof capability?.token !== 'string' || !Number.isSafeInteger(capability.expiresAt)) {
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
+  const candidates = files.filter(file => {
+    const path = file?.path;
+    return typeof path === 'string' && !path.startsWith('/') && !path.includes('\\\\') &&
+      !path.split('/').some(part => !part || part === '.' || part === '..') &&
+      /(?:^|\\/)(?:dist|build)\\/index\\.html$/i.test(path);
+  });
+  // Never guess between multiple built applications: that can reopen an unrelated product.
+  const entry = candidates.length === 1 ? candidates[0] : null;
+  if (!entry || typeof projectId !== 'string' || !projectId ||
+      !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
+      typeof capability?.token !== 'string' || !/^[A-Za-z0-9_-]{16,512}$/.test(capability.token) ||
+      !Number.isSafeInteger(capability.expiresAt) || capability.expiresAt <= Date.now()) {
     return null;
   }
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + capability.token + '/' + entry.path;
+    manifest.artifactDigest + '/' + capability.token + '/' +
+    entry.path.split('/').map(encodeURIComponent).join('/');
   url.search = '';
   url.hash = '';
   return { url: url.toString(), entrypoint: entry.path, expiresAt: capability.expiresAt };
