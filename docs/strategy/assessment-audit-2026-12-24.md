@@ -194,3 +194,20 @@ Bevisa en verklig Mission-kedja på den befintliga Operatorn: ägarens mål → 
 - Push av `docs/**`, `**/*.md` och `README.md` är path-ignorerad i [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). En pull request kan fortfarande starta `verify`, eftersom `pull_request` saknar path-filter.
 - Efter skrivning finns commit-SHA i PR:n. Checks run: källinspektion, radräkning, `/health`, PR-/issue-lista. Checks not run: tester, browser, live Mission, deploy.
 - CI-, runtime-, browser- och deployment-evidens för nya produktpåståenden saknas utöver den observerade health-taggen.
+
+## 8. Senare avstämning samma dygn
+
+Den ursprungliga inspektionen ovan är historisk. Den gäller SHA:erna i avsnitt 1.
+
+Senare samma dygn, 2026-12-24 kväll (Europe/Stockholm):
+
+| Yta | Observerat |
+|---|---|
+| `origin/main` | `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1` |
+| `origin/development` | samma SHA som `main` efter fast-forward |
+| Live `/health` | `ok: true`, tag `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1` |
+| Health mot `main` | Taggen matchar `main` |
+
+#592, #595, #597, #598, #599, #601 och #603 är mergade. De är inte längre öppna kandidater. Issues #59 och #134 är fortfarande öppna. Live non-game Mission delivery och live resume är fortfarande `not_run` i den här avstämningen.
+
+Öppna kandidater mot `development` vid avstämningen: #604, #607, #608, #610, #611, #613, #614 och #615. En öppen PR är inte `main` och inte live.
