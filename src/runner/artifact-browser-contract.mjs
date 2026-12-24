@@ -16,7 +16,7 @@ export function buildArtifactPreviewUrl(requestUrl, {
   const files = Array.isArray(manifest?.files) ? manifest.files : [];
   const candidates = files.filter(file => {
     const path = file?.path;
-    return typeof path === 'string' && !path.startsWith('/') && !path.includes('\\\\') &&
+    return typeof path === 'string' && !path.startsWith('/') && !path.includes('\\') &&
       !path.split('/').some(part => !part || part === '.' || part === '..') &&
       /(?:^|\\/)(?:dist|build)\\/index\\.html$/i.test(path);
   });
