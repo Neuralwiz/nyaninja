@@ -137,6 +137,16 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
         agentGrant = access.grant;
         executionKey = null;
+      } else if (hostedRun === true && missionContinuation != null &&
+          missionContinuation.projectId === body.projectId &&
+          missionContinuation.missionId === body.missionId) {
+        // The host already consumed the one-time continuation grant. Reconnect to
+        // the stored execution namespace without retaining or replaying the owner key.
+        providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({
+          projectId: body.projectId
+        });
+        if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+        executionKey = null;
       } else {
         if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
         const access = await coordinator(env, body.projectId).authorizeProjectAccess({ projectId: body.projectId, projectKey: executionKey });

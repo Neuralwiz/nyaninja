@@ -739,9 +739,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let runId = 'chat-' + randomUUID();
   let attemptId = randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady && requestedProjectId && (typeof executionKey === 'string' || agentGrant)
+  const continuationOwned = Boolean(hostedRun === true && missionContinuation &&
+    missionContinuation.projectId === requestedProjectId &&
+    missionContinuation.missionId === body.missionId);
+  const projectCoordinator = durableJournalReady && requestedProjectId &&
+    (typeof executionKey === 'string' || agentGrant || continuationOwned)
     ? coordinator(env, projectId) : null;
-  const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant));
+  const projectOwned = Boolean(requestedProjectId && (typeof executionKey === 'string' || agentGrant || continuationOwned));
   const ownerDirectAccess = Boolean(requestedProjectId && typeof executionKey === 'string' && !agentGrant);
   const grantScopes = new Set(Array.isArray(agentGrant?.scopes) ? agentGrant.scopes : []);
   const opsReadPermitted = ownerDirectAccess || grantScopes.has('ops.read');
