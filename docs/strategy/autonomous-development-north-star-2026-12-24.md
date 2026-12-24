@@ -183,3 +183,9 @@ Later implementation of Living Worlds, Genesis Forge, Prometheus, or general lab
 - Each step reuses the current Operator, Mission identity, project workspace, journal, policy, and evidence path.
 - New tools remain permission-bounded, independently tested, and revocable.
 - Missing evidence stays `not_run`.
+
+## Later same-day reconciliation
+
+The inspection above remains the historical snapshot.
+
+Later on 2026-12-24 evening (Europe/Stockholm), `origin/main` and `origin/development` are both `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`. Live `/health` reports the same tag. #603 is merged, so Genesis Forge documentation is on `main` as a designed future track. #607 remains an undeployed candidate and is contained by the later laboratory stack starting at #610. `computer_observe` is still absent from current `main`. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`.
