@@ -40,6 +40,13 @@ export async function inspectRenderedFrames(frames = []) {
       const coverage = magentaCoverage(image);
       if (!coverage.samples) throw new Error('FRAME_UNREADABLE');
       decoded++;
+      // A completely uniform decoded frame is not evidence of visible gameplay.
+      const pixels = image.data;
+      let uniform = true;
+      for (let i = 4; i < pixels.length; i += 4) {
+        if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) { uniform = false; break; }
+      }
+      if (uniform) findings.push({ label: typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame', issue: 'FRAME_UNIFORM' });
       if (coverage.ratio >= 0.08) {
         findings.push({
           label: typeof frame.label === 'string' ? frame.label.slice(0, 32) : 'frame',
@@ -56,6 +63,6 @@ export async function inspectRenderedFrames(frames = []) {
   }
   const magenta = findings.filter(row => row.issue === 'MAGENTA_KEY_VISIBLE');
   const status = magenta.length ? 'failed'
-    : decoded > 0 && decoded === selected.length ? 'checked' : 'not_run';
+    : decoded > 0 && decoded === selected.length && !findings.some(row => row.issue === 'FRAME_UNIFORM') ? 'checked' : 'not_run';
   return { status, framesRequested: selected.length, framesDecoded: decoded, findings: findings.slice(0, 8), magentaFrames: magenta.map(row => row.label) };
 }
