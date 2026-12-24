@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { focusMissionTools } from './mission-tool-focus.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {redactSensitiveText} from './secret-redaction.mjs';
@@ -1095,7 +1096,7 @@ export async function runAgent({
     const applied=applyPlanUpdate(mission,call.arguments,{
      lockGoal:true,
      knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id)),
-     successfulToolReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&!failureOf(receipt)&&
+     successfulToolReceiptIds:new Set(allReceipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok'&&classifyToolOutcome(receipt)==='success'&&!failureOf(receipt)&&
       !['failed','blocked','not_run','partial','error'].includes(receipt.output?.status)).map(receipt=>receipt.id))
     });
     mission=applied.memory;
