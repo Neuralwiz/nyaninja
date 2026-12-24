@@ -49,3 +49,10 @@ test('retired screenshot markers collapse without losing live or owner images',(
  assert.deepEqual(messages[1].content,[{type:'input_text',text:RETIRED_IMAGE_TEXT},{type:'input_text',text:'evidence'},image]);
  assert.equal(retireOldToolImages(messages,1),0);
 });
+
+test('compacted receipt digest preserves semantic uncertainty despite transport success',()=>{
+ const receipt={kind:'tool',id:'r1',name:'github_inspect_source',status:'ok',output:{sourceRead:false}};
+ assert.match(receiptDigest([receipt]),/semantic outcome unknown/);
+ assert.match(receiptDigest([{...receipt,output:{status:'failed'}}]),/semantic outcome failed/);
+ assert.doesNotMatch(receiptDigest([{...receipt,output:{sourceRead:true}}]),/semantic outcome/);
+});

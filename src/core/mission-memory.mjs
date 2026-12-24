@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 
@@ -184,6 +185,7 @@ export function planText(memory) {
 export function receiptDigest(receipts, limit = 60) {
   return (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool').slice(-limit).map(receipt => {
     const output = receipt.output ?? {}, input = receipt.input ?? {};
+    const outcome = classifyToolOutcome(receipt);
     const detail = [
       input.url ?? output.url, input.query, input.repository ?? output.repository, input.path ?? output.path,
       output.commitSha ? 'commit '+output.commitSha : null,
@@ -194,7 +196,7 @@ export function receiptDigest(receipts, limit = 60) {
       output.reason ?? output.error ?? null
     ].filter(Boolean).map(value => String(value).slice(0, 140)).join(' · ');
     return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status +
-      (receipt.historical === true ? ' · historical' : '') + (detail ? ' · ' + detail : '');
+      (receipt.historical === true ? ' · historical' : '') + (outcome === 'unknown' ? ' · semantic outcome unknown' : outcome === 'failure' ? ' · semantic outcome failed' : '') + (detail ? ' · ' + detail : '');
   }).join('\n');
 }
 
