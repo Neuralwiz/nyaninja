@@ -14,6 +14,7 @@ Give the existing chat Operator a job model, three operating modes and an evalua
 - If the current assignment is still underspecified, chat asks one clarification question and does not open a model call.
 - Substantial turns inject that projection into the Operator system context. Simple conversation stays on the cheap path.
 - After a run, chat returns `nyaninja/coworker-evaluation/v1`. Independent verification remains `not_run` unless a bound verifier receipt exists. Compact verification fields, the turn reason, and a compact `projectOutcome` are stored on `mission.assistant_response` so Studio restore stays honest.
+- Failed, cancelled and blocked turns persist the same owner-facing delivery text that the live SSE `done` event sends, including cost-ceiling and runtime-budget pauses.
 - Studio reports a tool-using `completed` turn as unverified unless `outcomeVerification` is `passed`. Restore uses the same verdict fields as the live SSE `done` event, including build/playtest outcome.
 - Chat history activity is bound to the interrupted run when recovery is pending, otherwise to the last answered run.
 - If the previous turn repeated identical failed actions, the next substantial turn receives that observation and tool ranking treats the next action as `change_strategy` unless reconciliation is required.

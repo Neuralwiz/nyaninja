@@ -3,7 +3,7 @@ import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
-import { CHAT_BODY_LIMIT, chatModelConfigured, createChatHttpHandler, handleXaiChat as boundHandleXaiChat } from './chat-http-handler.mjs';
+import { CHAT_BODY_LIMIT, chatModelConfigured, composeChatDeliveryAnswer, createChatHttpHandler, handleXaiChat as boundHandleXaiChat } from './chat-http-handler.mjs';
 import {
   assertRoleCredentialSeparation,
   coordinator,
@@ -5540,6 +5540,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     result = { ...result, answer: 'Jag behöver ditt val innan jag fortsätter' +
       (prompt ? ': ' + prompt : '') + '. Välj i kortet, så tar jag vid i samma uppdrag.' };
   }
+  if (typeof result.answer !== 'string' || !result.answer.trim() ||
+      result.integrationBlocker?.provider === 'github' || result.connectionHandoff?.provider === 'github' ||
+      ['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET', 'MODEL_TIMEOUT'].includes(result.reason) ||
+      ['failed', 'cancelled', 'blocked'].includes(result.status)) {
+    result = { ...result, answer: composeChatDeliveryAnswer(result, { requestUrl, projectId }) };
+  }
   if (projectCoordinator && missionId && missionRunStarted &&
       (missionArtifactEvidence.length > 0 || missionArtifactEvidenceUnavailable > 0 || missionArtifactEvidenceDropped > 0) &&
       !activityPersistError) {
@@ -5642,7 +5648,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const compactEvaluation = compactCoworkerEvaluation(coworkerEvaluation);
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
-      ['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked'].includes(result.status)) {
+      ['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked', 'failed', 'cancelled'].includes(result.status)) {
     try {
       await projectCoordinator.appendMissionEvent({
         projectId,

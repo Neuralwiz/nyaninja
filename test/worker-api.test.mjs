@@ -1925,6 +1925,120 @@ test('underspecified chat asks one clarification question without a model call',
   }
 });
 
+test('a cost-ceiling pause persists the same owner-facing answer that the live stream sends', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async reserveMissionModelCost() {
+      return { reserved: false, duplicate: false, reason: 'MISSION_COST_CEILING_EXCEEDED', budget: { remainingMicroUsd: 0, requestedMicroUsd: 250_000 } };
+    },
+    async appendMissionEvent(command) {
+      appended.push(command);
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    throw new Error('MODEL_MUST_NOT_RUN');
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.114',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-0004',
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: previewProjectId,
+        missionId: 'mission-cost-pause',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 0);
+    assert.equal(done.status, 'blocked');
+    assert.equal(done.reason, 'COST_CEILING_EXCEEDED');
+    assert.match(done.answer, /återstående budgeten/);
+    const saved = appended.find(item => item.type === 'mission.assistant_response');
+    assert.equal(saved.payload.status, 'blocked');
+    assert.equal(saved.payload.reason, 'COST_CEILING_EXCEEDED');
+    assert.equal(saved.payload.message, done.answer);
+    assert.equal(saved.payload.outcomeVerification, 'not_run');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a failed model turn persists the same owner-facing answer that the live stream sends', async () => {
+  const originalFetch = globalThis.fetch;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async appendMissionEvent(command) {
+      appended.push(command);
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'rejected' } }), {
+    status: 400, headers: { 'content-type': 'application/json' }
+  });
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.115',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-0005',
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: previewProjectId,
+        missionId: 'mission-model-failed',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(response.status, 200);
+    assert.equal(done.status, 'failed');
+    assert.match(done.answer, /stoppades säkert/);
+    const saved = appended.find(item => item.type === 'mission.assistant_response');
+    assert.equal(saved.payload.status, 'failed');
+    assert.equal(saved.payload.message, done.answer);
+    assert.equal(saved.payload.outcomeVerification, 'not_run');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('chat refuses to remint a new mission identity when the requested mission is terminal', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;

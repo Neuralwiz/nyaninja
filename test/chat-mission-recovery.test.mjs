@@ -44,6 +44,22 @@ test('a failed attempt resumes under the same run ID so completed tool calls are
   event('mission.agent_run_completed','run-stable',{status:'failed',attemptId:'attempt-1'})
  ],'Build a site'),{status:'resume',runId:'run-stable'});
 });
+test('a failed attempt with a persisted owner-facing answer still resumes the same run',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'failed',attemptId:'attempt-1'}),
+  event('mission.assistant_response','run-stable',{message:'Agentkörningen stoppades säkert (XAI_REQUEST_REJECTED).',status:'failed'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
+});
+test('a cancelled attempt with a persisted owner-facing answer still resumes the same run',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'cancelled',attemptId:'attempt-1'}),
+  event('mission.assistant_response','run-stable',{message:'Agentkörningen stoppades säkert (OWNER_CANCELLED).',status:'cancelled'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
+});
 test('a successful run does not resume for the same message',()=>{
  assert.deepEqual(resolveChatMissionRecovery([
   event('mission.accepted',null,{goal:'Build a site'}),

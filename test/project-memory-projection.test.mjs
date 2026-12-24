@@ -56,6 +56,20 @@ test('project chat projection keeps owner decisions and hides control answers', 
   assert.equal(resumed[2].runId, 'run-1');
 });
 
+test('chat projection restores a failed turn with the same owner-facing delivery text', () => {
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Inspect the source' } },
+    { eventId: 'a1', type: 'mission.assistant_response', payload: {
+      runId: 'run-failed', message: 'Agentkörningen stoppades säkert (XAI_REQUEST_REJECTED). Inga obekräftade åtgärder rapporteras som utförda.',
+      status: 'failed', reason: 'XAI_REQUEST_REJECTED', outcomeVerification: 'not_run', receiptCount: 1
+    } }
+  ]);
+  assert.equal(messages[1].status, 'failed');
+  assert.equal(messages[1].reason, 'XAI_REQUEST_REJECTED');
+  assert.match(messages[1].content, /stoppades säkert/);
+  assert.equal(messages[1].outcomeVerification, 'not_run');
+});
+
 test('chat projection keeps compact project outcome and turn reason for restore', () => {
   const messages = projectChatMessagesFromEvents([
     { eventId: 'u1', type: 'mission.accepted', payload: { goal: 'Build the app' } },
