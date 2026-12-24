@@ -1,5 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fallbackQueryFromPath, resolveSourceInspectionRequest } from '../core/investigation-target.mjs';
+import {
+  createSourceReadBudget,
+  rememberSourceCache,
+  sourceCacheScope,
+  withCacheFlight
+} from '../core/source-read-budget.mjs';
 import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider } from './github-repository-provider.mjs';
 import {
   consumeGitHubWorkspaceMaterializePermit,
@@ -46,6 +52,55 @@ const SOURCE_QUERY = /^[^\u0000-\u001f\u007f]{3,80}$/;
 const SOURCE_SEARCH_FILE_LIMIT = 24;
 const SOURCE_SEARCH_MATCH_LIMIT = 12;
 const SOURCE_SEARCH_FILE_BYTES = 120_000;
+const COMMIT_SHA = /^[a-f0-9]{40}$/i;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+function cachedFileContent(cache, key) {
+  const cached = cache?.get(key);
+  if (typeof cached === 'string') return { content: cached, contentSha256: sha256(cached) };
+  if (cached && typeof cached.content === 'string' && cached.contentSha256 === sha256(cached.content)) {
+    return cached;
+  }
+  if (cached) cache.delete(key);
+  return null;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw new Error('AGENT_ABORTED');
+}
+
+async function authorizePublicSource(provider, publicProvider, repository) {
+  if (typeof provider?.confirmPublicRepository === 'function') {
+    await provider.confirmPublicRepository({ repository });
+    return;
+  }
+  if (typeof publicProvider?.probePublicRepository === 'function') {
+    await publicProvider.probePublicRepository({ repository });
+    return;
+  }
+  if (typeof provider?.probePublicRepository === 'function') {
+    await provider.probePublicRepository({ repository });
+    return;
+  }
+  throw new Error('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+}
+
+async function authorizePrivateSource(provider, repository) {
+  if (typeof provider?.listAccessibleRepositories !== 'function') {
+    throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
+  }
+  const repositories = await provider.listAccessibleRepositories();
+  if (!Array.isArray(repositories)) throw new Error('GITHUB_REPOSITORY_LIST_INVALID');
+  const granted = repositories.some(item => String(item?.fullName ?? '').toLowerCase() === String(repository ?? '').toLowerCase());
+  if (!granted) throw new Error('GITHUB_REPOSITORY_NOT_GRANTED');
+}
+
+function assertPinnedCommit(requestedRef, resolvedCommitSha) {
+  if (!COMMIT_SHA.test(resolvedCommitSha ?? '')) throw new Error('GITHUB_REPOSITORY_COMMIT_INVALID');
+  if (COMMIT_SHA.test(requestedRef ?? '') && resolvedCommitSha.toLowerCase() !== String(requestedRef).toLowerCase()) {
+    throw new Error('GITHUB_REPOSITORY_COMMIT_MISMATCH');
+  }
+}
 
 function searchCandidateScore(file, needle) {
   const path = String(file?.path ?? '').toLowerCase();
@@ -56,24 +111,45 @@ function searchCandidateScore(file, needle) {
   return score;
 }
 
-async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null) {
+async function inspectSnapshotSource(provider, { repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, cache = null, {
+  signal = null,
+  authorize = null,
+  cacheScope = ''
+} = {}) {
+  throwIfAborted(signal);
+  if (typeof authorize === 'function') await authorize({ repository, ref });
+  throwIfAborted(signal);
   const createIndex = typeof provider.createInspectIndex === 'function' ? provider.createInspectIndex.bind(provider) : provider.createSnapshot?.bind(provider);
   if (typeof createIndex !== 'function' || typeof provider.readSnapshotFile !== 'function') {
     throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
   }
-  const cacheKey = String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
+  const scoped = cacheScope ? cacheScope + ':' : '';
+  const cacheKey = scoped + String(repository ?? '').toLowerCase() + '@' + String(ref ?? '');
   // Mutable refs must be resolved again; only exact commits can reuse an index.
-  const immutableRef = typeof ref === 'string' && /^[a-f0-9]{40}$/i.test(ref);
+  const immutableRef = typeof ref === 'string' && COMMIT_SHA.test(ref);
   let snapshot = immutableRef ? (cache?.get(cacheKey) ?? null) : null;
+  let snapshotCoalesced = false;
   if (!snapshot) {
-    snapshot = await createIndex({ repository, ref });
-    if (immutableRef) cache?.set(cacheKey, snapshot);
-    if (snapshot?.manifest?.resolvedCommitSha) {
-      cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);
-    }
+    // Mutable refs are resolved again after the flight, but concurrent reads of
+    // the same requested ref must share one verified snapshot.
+    const flight = await withCacheFlight(cache, 'snapshot:' + cacheKey, async () => {
+      const cached = immutableRef ? (cache?.get(cacheKey) ?? null) : null;
+      if (cached) return cached;
+      const created = await createIndex({ repository, ref });
+      assertPinnedCommit(ref, created?.manifest?.resolvedCommitSha);
+      if (immutableRef) rememberSourceCache(cache, cacheKey, created);
+      if (created?.manifest?.resolvedCommitSha) {
+        rememberSourceCache(cache, scoped + String(repository ?? '').toLowerCase() + '@' + created.manifest.resolvedCommitSha, created);
+      }
+      return created;
+    });
+    snapshot = flight.value;
+    snapshotCoalesced = flight.coalesced === true;
   }
+  throwIfAborted(signal);
   const manifest = snapshot.manifest;
-  const revisionCacheKey = String(manifest.repository ?? repository).toLowerCase() + '@' + manifest.resolvedCommitSha + ':' + snapshot.manifestSha256;
+  assertPinnedCommit(ref, manifest?.resolvedCommitSha);
+  const revisionCacheKey = scoped + String(manifest.repository ?? repository).toLowerCase() + '@' + manifest.resolvedCommitSha + ':' + snapshot.manifestSha256;
   const resolved = resolveSourceInspectionRequest({ path, query, prefix });
   const searchContents = async (needleQuery, extra = {}) => {
     if (typeof needleQuery !== 'string' || !SOURCE_QUERY.test(needleQuery)) throw new Error('GITHUB_SOURCE_QUERY_INVALID');
@@ -88,13 +164,20 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
     for (const file of candidates) {
       let content = '';
       try {
+        throwIfAborted(signal);
         const fileCacheKey = revisionCacheKey + ':file:' + file.path;
-        const cached = cache?.get(fileCacheKey);
-        if (typeof cached === 'string') content = cached;
+        const cached = cachedFileContent(cache, fileCacheKey);
+        if (cached) content = cached.content;
         else {
-          const read = await provider.readSnapshotFile({ snapshot, path: file.path });
-          content = typeof read?.content === 'string' ? read.content : '';
-          cache?.set(fileCacheKey, content);
+          const flight = await withCacheFlight(cache, fileCacheKey, async () => {
+            const again = cachedFileContent(cache, fileCacheKey);
+            if (again) return again.content;
+            const read = await provider.readSnapshotFile({ snapshot, path: file.path });
+            const next = typeof read?.content === 'string' ? read.content : '';
+            rememberSourceCache(cache, fileCacheKey, { content: next, contentSha256: sha256(next) });
+            return next;
+          });
+          content = flight.value;
         }
       } catch (error) {
         if (error?.message === 'GITHUB_RATE_LIMITED') throw error;
@@ -132,11 +215,32 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
   if (resolved.path) {
     const fileCacheKey = revisionCacheKey + ':file:' + resolved.path;
     try {
-      const cached = cache?.get(fileCacheKey);
-      const file = typeof cached === 'string'
-        ? { content: cached, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path }
-        : await provider.readSnapshotFile({ snapshot, path: resolved.path });
-      if (typeof file?.content === 'string') cache?.set(fileCacheKey, file.content);
+      const cached = cachedFileContent(cache, fileCacheKey);
+      let fileCoalesced = false;
+      let file;
+      if (cached) {
+        file = { content: cached.content, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path };
+      } else {
+        const flight = await withCacheFlight(cache, fileCacheKey, async () => {
+          const again = cachedFileContent(cache, fileCacheKey);
+          if (again) return { content: again.content, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path };
+          const read = await provider.readSnapshotFile({ snapshot, path: resolved.path });
+          if (typeof read?.content === 'string') {
+            rememberSourceCache(cache, fileCacheKey, { content: read.content, contentSha256: sha256(read.content) });
+          }
+          return read;
+        });
+        file = flight.value;
+        fileCoalesced = flight.coalesced === true;
+      }
+      throwIfAborted(signal);
+      if (file?.commitSha && COMMIT_SHA.test(file.commitSha) && file.commitSha.toLowerCase() !== manifest.resolvedCommitSha.toLowerCase()) {
+        throw new Error('GITHUB_REPOSITORY_COMMIT_MISMATCH');
+      }
+      const contentSha256 = typeof file?.content === 'string' ? sha256(file.content) : null;
+      if (typeof file?.content === 'string') {
+        rememberSourceCache(cache, fileCacheKey, { content: file.content, contentSha256 });
+      }
       if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
         throw new Error('GITHUB_SOURCE_RANGE_INVALID');
       }
@@ -160,7 +264,13 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
         characterTruncated: selected.length < Math.min(lineCount, lines.length - startLine + 1),
         hasMore: endLine < lines.length, nextStartLine: endLine < lines.length ? endLine + 1 : null,
         sourceRead: true, knowledgeState: 'source_read', targetKind: 'file_path',
-        rewritten: resolved.rewritten, originalTarget: resolved.original, requestedPathRead: true
+        rewritten: resolved.rewritten, originalTarget: resolved.original, requestedPathRead: true,
+        contentSha256, cacheHit: Boolean(cached), coalesced: fileCoalesced || snapshotCoalesced,
+        observation: {
+          repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
+          path: resolved.path, startLine, endLine, contentSha256,
+          cacheHit: Boolean(cached), coalesced: fileCoalesced || snapshotCoalesced
+        }
       };
     } catch (error) {
       if (String(error?.message ?? '') !== 'GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT') throw error;
@@ -270,11 +380,15 @@ export function createGitHubSourceDiagnoseTool({
 /** Read-only public GitHub source inspection. Uses a project installation identity when one is available. */
 export function createGitHubPublicInspectTool({
   providerFactory = createGitHubPublicRepositoryProvider,
-  resolveProvider = null
+  resolveProvider = null,
+  readBudget = null,
+  projectId = null,
+  accountId = null
 } = {}) {
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   const providerCaches = new WeakMap();
+  const budget = readBudget ?? createSourceReadBudget();
   const cacheFor = provider => {
     if (!providerCaches.has(provider)) providerCaches.set(provider, new Map());
     return providerCaches.get(provider);
@@ -288,11 +402,12 @@ export function createGitHubPublicInspectTool({
       return publicProvider;
     }
   };
+  const cacheScope = sourceCacheScope({ projectId, accountId, visibility: 'public' });
   return Object.freeze({
     name: 'github_inspect_public_source',
     description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query instead of being opened as a file. A missing file is retried once as a content query. A failed or empty read is incomplete and is not a successful source read. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
-    concurrency: 'serial',
+    concurrency: 'parallel',
     inputSchema: {
       type: 'object',
       properties: {
@@ -307,22 +422,27 @@ export function createGitHubPublicInspectTool({
       required: ['repository'],
       additionalProperties: false
     },
-    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) => {
+    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}, context = {}) => budget.run(async () => {
+      throwIfAborted(context.signal);
       const provider = await currentProvider();
+      const request = { repository, ref, path, prefix, query, startLine, lineCount };
       if (provider !== publicProvider) {
-        if (typeof provider.confirmPublicRepository === 'function') {
-          await provider.confirmPublicRepository({ repository });
-        } else if (typeof publicProvider.probePublicRepository === 'function') {
-          await publicProvider.probePublicRepository({ repository, ref });
-        }
         try {
-          return await inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheFor(provider));
+          return await inspectSnapshotSource(provider, request, cacheFor(provider), {
+            signal: context.signal,
+            cacheScope,
+            authorize: () => authorizePublicSource(provider, publicProvider, repository)
+          });
         } catch (error) {
           if (!['GITHUB_REPOSITORY_NOT_GRANTED', 'GITHUB_PERMISSION_DENIED'].includes(String(error?.message ?? ''))) throw error;
         }
       }
-      return inspectSnapshotSource(publicProvider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheFor(publicProvider));
-    }
+      return inspectSnapshotSource(publicProvider, request, cacheFor(publicProvider), {
+        signal: context.signal,
+        cacheScope,
+        authorize: () => authorizePublicSource(publicProvider, publicProvider, repository)
+      });
+    })
   });
 }
 
@@ -338,9 +458,18 @@ export function createGitHubAgentTools({
   missionId = null,
   loadConnection,
   providerFactory = createGitHubRepositoryProvider,
-  readPatch = null
+  readPatch = null,
+  readBudget = null
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
+  const sourceCaches = new Map();
+  const budget = readBudget ?? createSourceReadBudget();
+  let connectionFingerprint = null;
+  const cacheForAccount = accountId => {
+    const key = projectId + ':' + accountId;
+    if (!sourceCaches.has(key)) sourceCaches.set(key, new Map());
+    return sourceCaches.get(key);
+  };
 
   const listStoredConnections = async () => {
     if (!(await coordinator.projectConnectionVaultAvailable())) {
@@ -348,6 +477,9 @@ export function createGitHubAgentTools({
     }
     const stored = (await coordinator.listProjectConnections({ projectId }))
       .filter(item => item?.provider === 'github' && ACCOUNT_ID.test(item.accountId ?? ''));
+    const fingerprint = stored.map(item => item.accountId).sort().join(',');
+    if (connectionFingerprint !== null && connectionFingerprint !== fingerprint) sourceCaches.clear();
+    connectionFingerprint = fingerprint;
     if (!stored.length) throw new Error('GITHUB_CONNECTION_NOT_FOUND');
     return stored;
   };
@@ -455,12 +587,17 @@ export function createGitHubAgentTools({
       name: 'github_inspect_source',
       description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query. A missing file is retried once as a content query. A failed or empty read is incomplete. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
-      concurrency: 'serial',
+      concurrency: 'parallel',
       inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},query:{type:'string',minLength:3,maxLength:80},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
-      execute: async ({accountId,repository,ref,path,prefix='',query=null,startLine=1,lineCount=200}={})=>{
-        const {provider}=await resolveConnection(accountId);
-        return inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount });
-      }
+      execute: async ({accountId,repository,ref,path,prefix='',query=null,startLine=1,lineCount=200}={}, context = {})=>budget.run(async()=>{
+        throwIfAborted(context.signal);
+        const {provider,accountId:resolvedAccountId}=await resolveConnection(accountId);
+        return inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheForAccount(resolvedAccountId), {
+          signal: context.signal,
+          cacheScope: sourceCacheScope({ projectId, accountId: resolvedAccountId, visibility: 'private' }),
+          authorize: () => authorizePrivateSource(provider, repository)
+        });
+      })
     })
   ];
 

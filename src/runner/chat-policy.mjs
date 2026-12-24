@@ -1,6 +1,12 @@
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import {
+  isEngineeringRepairRequest,
+  isReadOnlySourceDiagnosis,
+  isSourceInspectionRequest,
+  isWorkspaceMissionWorkRequest
+} from '../core/source-inspection-intent.mjs';
+import {
   isGameContinuationRequest,
   isNewGameCreationRequest,
   resolveCreativeGameGoal,
@@ -119,15 +125,18 @@ export function isRepositoryEngineeringRequest(message = '') {
   const explicitRepositoryRead = /\b(?:github|repo(?:sitory|t)?)\b/i.test(value) &&
     /\b(?:kontrollera\w*|hämta\w*|lista\w*|check|fetch|list|get)\b/i.test(value) &&
     /\b(?:commit\w*|pull requests?|branch\w*|gren\w*|identitet|identity|anslutning\w*|connection|ci|main)\b/i.test(value);
-  return namedRepoWork || explicitRepositoryRead || isEngineeringDefectReport(value);
+  return namedRepoWork || explicitRepositoryRead || isEngineeringDefectReport(value) ||
+    (isSourceInspectionRequest(value) && /\b(?:nyaninja\w*|repo(?:sitory|t)?|github|codebase|kodbas\w*)\b/i.test(value));
 }
 
 /** Own-product source work targets Neuralwiz/nyaninja, not the current Studio workspace. */
 export function isOwnProductSourceRequest(message = '') {
   const value = String(message ?? '');
-  return isRepositoryEngineeringRequest(value) &&
-    /\b(?:nyaninja|egen(?:\s+kodbas\w*)?|own codebase|your own|din egen)\b/i.test(value);
+  return (isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value)) &&
+    /\b(?:nyaninja\w*|egen(?:\s+kodbas\w*)?|own codebase|your own|din egen)\b/i.test(value);
 }
+
+export { isEngineeringRepairRequest, isSourceInspectionRequest, isWorkspaceMissionWorkRequest };
 
 // Construction and executable experiments must not be reduced to public research.
 export function isConstructionExecutionRequest(message = '') {
@@ -140,13 +149,13 @@ function isStandalonePublicResearch(message = '') {
   const value = String(message ?? '');
   return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
     !/\b(?:logga\s+in|sign\s+in|log\s+in|klicka|click|spela|play|interagera|interact|fyll\s+i|fill\s+out|köp|buy|boka|book|ladda\s+(?:upp|ned)|upload|download|mina|mitt|min|my|our)\b/i.test(value) &&
-    !isRepositoryEngineeringRequest(value) && !isGameTaskRequest(value);
+    !isRepositoryEngineeringRequest(value) && !isSourceInspectionRequest(value) && !isGameTaskRequest(value);
 }
 
 function missionKeepsEngineeringCatalog(ownerGoal = '') {
   const goal = String(ownerGoal ?? '').trim();
   if (!goal) return false;
-  if (isConstructionExecutionRequest(goal) || isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal)) return true;
+  if (isConstructionExecutionRequest(goal) || isGameTaskRequest(goal) || isRepositoryEngineeringRequest(goal) || isBrowserExecutionRequest(goal) || isWorkspaceMissionWorkRequest(goal)) return true;
   return /\b(?:audit|refactor|debug|debugging|implement|implementation|codebase|repository|workspace|website|web\s*app|webapp|hemsida|projekt|project files?)\b/i.test(goal);
 }
 
@@ -228,7 +237,7 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
-  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
@@ -246,7 +255,7 @@ export function isSimpleConversation(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 160) return false;
   if (isDirectKnowledgeQuestion(value)) return true;
-  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion|inspect|investigate|debug)\b/i.test(value)) return false;
   return /^(?:hi|hello|hey|hej|hallå|thanks|thank you|tack|ok|okej)\b/i.test(value) ||
@@ -254,23 +263,21 @@ export function isSimpleConversation(message = '') {
 }
 
 function isReadOnlyDiagnosisRequest(message = '') {
-  const value = String(message ?? '');
-  if (/\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit|reparera\w*|implementera\w*|ändra)\b/i.test(value)) {
-    return false;
-  }
-  return /\b(?:do not modify|don't modify|stop before write(?:back)?|propose (?:a |an )?(?:minimal )?(?:patch|fix)|föreslå(?:\s+\w+){0,4}\s+(?:patch|fix)|diagnos(?:e|is|era)?)\b/i.test(value);
+  return isReadOnlySourceDiagnosis(message);
 }
 
 /** Read-only repository inspection can stay on the source tools without the full production catalog. */
 export function isBoundedSourceInspectRequest(message = '') {
   const value = String(message ?? '');
+  if (isEngineeringRepairRequest(value)) return false;
   const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source)\b/.test(value);
   const diagnosis = sourceTool ||
     /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value);
   const mutating = isReadOnlyDiagnosisRequest(value)
     ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
     : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
-  return (isRepositoryEngineeringRequest(value) || sourceTool) && diagnosis && !mutating;
+  if ((isRepositoryEngineeringRequest(value) || sourceTool) && diagnosis && !mutating) return true;
+  return isSourceInspectionRequest(value) && !mutating;
 }
 
 export function chatModelForMessage({ message = '' } = {}) {
@@ -308,8 +315,9 @@ export function composeAdaptiveResourcePlan({
   const simple = webSearch !== true &&
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
-  const inspect = !simple && isBoundedSourceInspectRequest(policyMessage);
-  const research = !simple && isPublicResearchRequest(policyMessage, { ownerGoal });
+  const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage) &&
+    !isWorkspaceMissionWorkRequest(policyMessage);
+  const research = !simple && !inspect && isPublicResearchRequest(policyMessage, { ownerGoal });
   // An open engineering Mission keeps the full catalog for short defect follow-ups.
   const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&
     !isDirectKnowledgeQuestion(message) && !isSimpleConversation(message);
