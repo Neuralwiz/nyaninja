@@ -24,7 +24,7 @@ export function buildArtifactPreviewUrl(requestUrl, {
   const entry = candidates.length === 1 ? candidates[0] : null;
   if (!entry || typeof projectId !== 'string' || !projectId ||
       !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
-      typeof capability?.token !== 'string' || !/^[A-Za-z0-9_-]{16,512}$/.test(capability.token) ||
+      typeof capability?.token !== 'string' || !/^(?:[A-Za-z0-9_-]{16,512}|[A-Za-z0-9_-]{16,512}\\.[A-Za-z0-9_-]{16,512})$/.test(capability.token) ||
       !Number.isSafeInteger(capability.expiresAt) || capability.expiresAt <= Date.now()) {
     return null;
   }
