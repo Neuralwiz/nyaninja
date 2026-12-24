@@ -123,3 +123,9 @@ test('the reserved closing test can refute an earlier answer', () => {
   assert.doesNotMatch(answer, /Alla attacker fungerar/);
   assert.match(answer, /Slutkontrollen kunde inte/);
 });
+
+test('web source changes and mixed unknown mutations require build verification', () => {
+ assert.equal(mutationsNeedProjectBuild([tool('workspace_write_file',{path:'xai-site/src/App.tsx'})]),true);
+ assert.equal(mutationsNeedProjectBuild([tool('workspace_write_file',{path:'math.js'}),tool('workspace_write_file',{})]),true);
+ assert.equal(mutationsNeedProjectBuild([build(),tool('workspace_write_file',{path:'src/main.js'})]),true);
+});
