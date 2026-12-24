@@ -131,8 +131,8 @@ export function buildProductFlowProbeCode(artifactUrl) {
       persistence: { reloadObserved: true, status: afterReload?.storedHasProbe ? 'proven' : 'failed' },
       flows,
       viewports: [
-        { width: 390, overflow: phone?.overflow === true, flowsProven: phone?.overflow !== true },
-        { width: 1280, overflow: desktop?.overflow === true, flowsProven: desktop?.created === true }
+        { width: 390, overflow: typeof phone?.overflow === 'boolean' ? phone.overflow : null, flowsProven: false },
+        { width: 1280, overflow: typeof desktop?.overflow === 'boolean' ? desktop.overflow : null, flowsProven: flows.every(flow => flow.status === 'proven') }
       ],
       identity: {
         heading: desktop?.heading || '',
