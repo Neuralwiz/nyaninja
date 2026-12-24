@@ -4,6 +4,7 @@ import {
   browserObservationStaleReason,
   composeComputerKnowledge
 } from './computer-working-set.mjs';
+import { composeObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i;
 const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/;
@@ -186,14 +187,25 @@ export function composeSourceKnowledgeState(receipts = []) {
   const failed = attempts.filter(entry => ['failed', 'blocked', 'unknown'].includes(entry.status) ||
     entry.output?.sourceRead === false || entry.output?.status === 'incomplete');
   const fingerprints = new Map();
+  const hashes = new Map();
   let contradicted = false;
   for (const entry of reads) {
     const key = String(entry.output?.path ?? entry.input?.path ?? entry.output?.query ?? entry.input?.query ?? entry.name);
     const fingerprint = contentFingerprint(entry.output);
-    if (!fingerprint) continue;
-    const prior = fingerprints.get(key);
-    if (prior && prior !== fingerprint) contradicted = true;
-    fingerprints.set(key, fingerprint);
+    if (fingerprint) {
+      const prior = fingerprints.get(key);
+      if (prior && prior !== fingerprint) contradicted = true;
+      fingerprints.set(key, fingerprint);
+    }
+    const hash = typeof entry.output?.contentSha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.output.contentSha256)
+      ? entry.output.contentSha256 : null;
+    const commitSha = typeof entry.output?.commitSha === 'string' ? entry.output.commitSha : '';
+    if (hash) {
+      const hashKey = commitSha + ':' + key;
+      const priorHash = hashes.get(hashKey);
+      if (priorHash && priorHash !== hash) contradicted = true;
+      hashes.set(hashKey, hash);
+    }
   }
   const lastAttempt = attempts.at(-1) ?? null;
   const lastFailure = failed.at(-1) ?? null;
@@ -255,6 +267,19 @@ export function sourceInspectionRemainsIncomplete(receipts = [], { sourceInspect
 
 export function sourceInvestigationFinishGuard(receipts = []) {
   const state = composeSourceKnowledgeState(receipts);
+  const batch = composeObservationBatch({ receipts });
+  if (batch?.status === 'conflict') {
+    return {
+      reason: 'SOURCE_HASH_CONFLICT',
+      message: 'Conflicting content hashes were observed for the same revision and path. Fail closed, re-read the exact commit, and do not treat either observation as established.'
+    };
+  }
+  if (state.sourceRead && batch && observationBatchRemainsIncomplete(batch)) {
+    return {
+      reason: 'SOURCE_INCOMPLETE',
+      message: 'The observation batch is incomplete. Missing files and unread source stay incomplete. Do not invent a root cause or patch.'
+    };
+  }
   if (!state.applies || state.sourceRead) return null;
   if (state.alternativeAvailable && !state.alternativeTried) {
     return {
@@ -579,6 +604,7 @@ export function composeObservationWorkingSet({
   const computer = composeComputerKnowledge({ receipts: rows });
   const latestShaByPath = new Map();
   const latestGitHubHash = new Map();
+  const githubHashSets = new Map();
   const mutated = new Map();
   const observeSourceIdentity = (repo, commit) => {
     if (pinnedRepository && repo && repo.toLowerCase() !== pinnedRepository.toLowerCase()) return;
@@ -597,7 +623,10 @@ export function composeObservationWorkingSet({
     const github = githubObservation(entry);
     if (github?.commitSha) observeSourceIdentity(github.repository, github.commitSha);
     if (github?.path && github.contentSha256) {
-      latestGitHubHash.set((github.repository ?? '') + '@' + (github.commitSha ?? '') + ':' + github.path, github.contentSha256);
+      const hashKey = (github.repository ?? '') + '@' + (github.commitSha ?? '') + ':' + github.path;
+      latestGitHubHash.set(hashKey, github.contentSha256);
+      if (!githubHashSets.has(hashKey)) githubHashSets.set(hashKey, new Set());
+      githubHashSets.get(hashKey).add(github.contentSha256);
     }
     const workspace = workspaceObservation(entry);
     if (workspace?.path && workspace.sha256) latestShaByPath.set(workspace.path, workspace.sha256);
@@ -621,8 +650,13 @@ export function composeObservationWorkingSet({
       if (lastCommit && observation.commitSha && observation.commitSha !== lastCommit) staleReason = 'commit_changed';
       else if (lastRepository && observation.repository && observation.repository.toLowerCase() !== lastRepository.toLowerCase()) staleReason = 'repository_changed';
       else if (observation.path && observation.contentSha256) {
-        const latest = latestGitHubHash.get((observation.repository ?? '') + '@' + (observation.commitSha ?? '') + ':' + observation.path);
-        if (latest && latest !== observation.contentSha256) staleReason = 'file_hash_changed';
+        const hashKey = (observation.repository ?? '') + '@' + (observation.commitSha ?? '') + ':' + observation.path;
+        const hashes = githubHashSets.get(hashKey);
+        if (hashes && hashes.size > 1) staleReason = 'source_hash_conflict';
+        else {
+          const latest = latestGitHubHash.get(hashKey);
+          if (latest && latest !== observation.contentSha256) staleReason = 'file_hash_changed';
+        }
       }
     } else if (observation.kind === 'workspace_search' && currentRevision !== null &&
         observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
@@ -653,6 +687,7 @@ export function composeObservationWorkingSet({
   const knowledgeGaps = [];
   if (source.applies && !source.sourceRead) knowledgeGaps.push('source_not_read');
   if (source.contradicted) knowledgeGaps.push('source_contradicted');
+  if ([...githubHashSets.values()].some(hashes => hashes.size > 1)) knowledgeGaps.push('source_hash_conflict');
   const lastWrite = [...rows].reverse().find(entry => entry?.kind === 'tool' && entry.status === 'ok' &&
     (WORKSPACE_MUTATION_TOOLS.has(entry.name) || terminalSyncedPaths(entry).length > 0));
   if (lastWrite) {

@@ -162,6 +162,7 @@ test('public source inspection needs no account and never returns credentials', 
   const calls = [];
   const tool = createGitHubPublicInspectTool({
     providerFactory: () => ({
+      probePublicRepository: async ({ repository }) => ({ repository, private: false, commitSha: 'a'.repeat(40) }),
       createSnapshot: async input => {
         calls.push(input);
         return {
@@ -193,6 +194,7 @@ test('public source query searches verified file contents instead of filenames',
   const reads = [];
   const tool = createGitHubPublicInspectTool({
     providerFactory: () => ({
+      probePublicRepository: async ({ repository }) => ({ repository, private: false, commitSha: 'a'.repeat(40) }),
       createSnapshot: async () => ({
         manifest: {
           repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: 2,
@@ -313,6 +315,7 @@ test('source diagnosis reports a public rate limit without recommending an immed
 
 function inspectProvider({ files, delayMs = 0, reads, indexes }) {
   return {
+    probePublicRepository: async ({ repository }) => ({ repository, private: false, commitSha: 'a'.repeat(40) }),
     createSnapshot: async ({ repository, ref }) => {
       indexes.push({ repository, ref: ref ?? null });
       return {
@@ -396,7 +399,7 @@ test('private source inspection reuses a pinned file and does not replay the blo
     coordinator, projectId, loadConnection: async () => ({ credentials: { accessToken: 'never-return-this-token' } }),
     providerFactory: () => ({
       verifyConnection: async () => identity,
-      listAccessibleRepositories: async () => [],
+      listAccessibleRepositories: async () => [{ fullName: 'Neuralwiz/nyaninja', private: true }],
       ...inspectProvider({
         files: [{ path: 'src/main.mjs', content: 'first\nsecond\nthird' }],
         reads, indexes
@@ -418,6 +421,7 @@ test('a different pinned commit does not reuse another commit file cache', async
   const reads = [];
   const tool = createGitHubPublicInspectTool({
     providerFactory: () => ({
+      probePublicRepository: async ({ repository }) => ({ repository, private: false }),
       createSnapshot: async ({ ref }) => ({
         manifest: {
           repository: 'Neuralwiz/nyaninja',

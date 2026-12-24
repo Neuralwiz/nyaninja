@@ -157,9 +157,9 @@ test('github observations become stale when the same commit path later reports a
     output: { ...first.output, content: 'changed', contentSha256: 'b'.repeat(64) }
   };
   const working = composeObservationWorkingSet({ receipts: [first, later] });
-  assert.equal(working.retained.length, 1);
-  assert.equal(working.retained[0].receiptId, 'g2');
-  assert.equal(working.invalidated[0].staleReason, 'file_hash_changed');
+  assert.equal(working.retained.length, 0);
+  assert.equal(working.invalidated.every(item => item.staleReason === 'source_hash_conflict'), true);
+  assert.ok(working.knowledgeGaps.includes('source_hash_conflict'));
 });
 
 test('checkout receipts bind repository identity and Beacon gaps without inventing proof', () => {

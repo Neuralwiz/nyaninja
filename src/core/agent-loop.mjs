@@ -166,7 +166,7 @@ export async function runAgent({
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanNoProgressContinuations=0,lastPlanProgressSignature=null,lastProgressReceipt=null,finishGuardContinuations=0,handoffContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false,runCostUsd=0;
- let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null;
+ let progressLedger=createProgressLedger(),inertiaController=createMissionInertiaController(),lastNoProgress=null,lastIntelligenceDigest=null,lastObservationBatchDigest=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null,remapWorkspace=false;
@@ -725,7 +725,8 @@ export async function runAgent({
       receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,
       workspaceRevision,engineering:feedback&&typeof feedback==='object'?feedback:null,
       remainingUsd:remainingNow,
-      capability,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
+      capability,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
+      goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
      });
      if(intelligence.decisionDigest!==lastIntelligenceDigest){
       lastIntelligenceDigest=intelligence.decisionDigest;
@@ -913,7 +914,8 @@ export async function runAgent({
       ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
       :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      const intelligence=composeMissionIntelligence({
-      receipts:currentReceipts(),openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
+      receipts:currentReceipts(),openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
+      goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
      });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
       '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
@@ -1089,6 +1091,14 @@ export async function runAgent({
    }
    if(mission&&call?.name==='update_plan') {
     {const early=await drain();if(early)return early;}
+    if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    let planDecision; try{planDecision=await authorizeTool({runId,step,tool:{name:planTool.name,version:planTool.version,risk:'read',capabilities:planTool.capabilities,effects:planTool.effects,approvalPolicy:planTool.approvalPolicy,idempotency:planTool.idempotency,timeoutMs:planTool.timeoutMs},arguments:call.arguments});}
+    catch{planDecision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
+    if(!planDecision?.allowed){
+     const receipt=await record({kind:'mission',name:'update_plan',status:'blocked',input:{step},output:{reason:planDecision?.reason||'TOOL_POLICY_DENIED'}});
+     messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'blocked',error:planDecision?.reason||'TOOL_POLICY_DENIED',receipt:receipt.id})});
+     continue;
+    }
     const validation=isPlainObject(call.arguments)?validateToolArguments(UPDATE_PLAN_TOOL.inputSchema,call.arguments):{ok:false,reason:'ARGUMENTS_MUST_BE_OBJECT'};
     if(!validation.ok) {
      const receipt=await record({kind:'mission',name:'update_plan',status:'blocked',input:{step},output:{reason:'PLAN_ARGUMENTS_INVALID',violation:validation}});
@@ -1529,6 +1539,20 @@ export async function runAgent({
   }
   {const early=await drain();if(early)return early;}
   {
+   const sourceBatch=currentReceipts().some(entry=>entry?.kind==='tool'&&['github_inspect_public_source','github_inspect_source'].includes(entry.name));
+   if(sourceBatch){
+    const intelligence=composeMissionIntelligence({
+     receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
+     goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
+    });
+    if(intelligence.observationBatch&&intelligence.observationBatch.batchDigest!==lastObservationBatchDigest){
+     lastObservationBatchDigest=intelligence.observationBatch.batchDigest;
+     await record({kind:'strategy',name:'observation.batch',status:intelligence.observationBatch.status==='complete'?'ok':'incomplete',
+      input:{step,batchId:intelligence.observationBatch.batchId,batchDigest:intelligence.observationBatch.batchDigest},
+      output:intelligence.observationBatch});
+     messages.push({role:'system',content:formatMissionIntelligence(intelligence)});
+    }
+   }
    await observeSettled();
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
    if(!progressed)lastNoProgress=describeNoProgress(transitions);
@@ -1537,7 +1561,8 @@ export async function runAgent({
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
     await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
     const intelligence=composeMissionIntelligence({
-     receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts
+     receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
+     goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
     });
     messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
      formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});
