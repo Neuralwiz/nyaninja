@@ -153,3 +153,19 @@ test('product reality feedback asks to re-verify after a workspace change', () =
   assert.equal(productRealityFeedback(rows, 3).next, 'diagnose');
   assert.equal(productRealityFeedback(rows, 4).next, 'verify_changed_source');
 });
+
+
+test('product feedback connects exact rendered design findings without claiming aesthetic quality', () => {
+  const digest = 'a'.repeat(64);
+  const output = {workspaceRevision:3,artifactManifest:{artifactDigest:digest},
+    productReality:{schema:PRODUCT_REALITY_SCHEMA,status:'passed'},
+    browserEvidence:{artifactDigest:digest,status:'inspected',screenshotCaptured:true,
+      designAudit:{status:'issues_found',issues:[{code:'DESIGN_HORIZONTAL_OVERFLOW',viewport:'mobile'}],fixes:[]}}};
+  const rows = [{kind:'tool',name:'project_build',output}];
+  const feedback = productRealityFeedback(rows,3);
+  assert.equal(feedback.next,'diagnose');
+  assert.equal(feedback.visualReview.aestheticQuality,'not_assessed');
+  assert.equal(productRealityFeedback(rows,4).next,'verify_changed_source');
+  output.browserEvidence.artifactDigest = 'b'.repeat(64);
+  assert.equal(productRealityFeedback(rows,3).next,'review');
+});

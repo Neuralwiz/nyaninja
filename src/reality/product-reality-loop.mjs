@@ -418,7 +418,24 @@ export function productRealityFeedback(rows, revision) {
         row.output.workspaceRevision !== revision) {
       return { revision, next: 'verify_changed_source', productReality: { status: 'not_run', reason: 'STALE_WORKSPACE_REVISION' } };
     }
-    if (reality.status === 'passed') return { revision, next: 'review', productReality: reality };
+    if (reality.status === 'passed') {
+      const browser = row.output?.browserEvidence;
+      const digest = row.output?.artifactManifest?.artifactDigest;
+      const audit = browser?.designAudit;
+      // Design evidence is advisory and must refer to the exact built artifact.
+      if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) &&
+          browser?.artifactDigest === digest && browser.status === 'inspected' &&
+          browser.screenshotCaptured === true && audit?.status === 'issues_found' &&
+          Array.isArray(audit.issues) && audit.issues.length) {
+        return { revision, next: 'diagnose', productReality: reality, visualReview: {
+          status: 'issues_found', artifactDigest: digest,
+          issues: audit.issues.slice(0, 12), fixes: Array.isArray(audit.fixes) ? audit.fixes.slice(0, 10) : [],
+          aestheticQuality: 'not_assessed',
+          instruction: 'Review the observed issues against the product intent, locate their source, preserve proven flows and rebuild before claiming improvement.'
+        } };
+      }
+      return { revision, next: 'review', productReality: reality };
+    }
     if (reality.status === 'failed' || reality.status === 'partial') {
       return { revision, next: 'diagnose', productReality: reality };
     }
