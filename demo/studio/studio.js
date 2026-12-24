@@ -615,10 +615,12 @@ function appendDraft(body,value){
  };
  const schedule=()=>{
   if(body._frame||body._renderTimer||!body.classList.contains("is-draft"))return;
+  // Show the first available text immediately; coalesce later bursts.
+  if(body._shown===0){body._frame=requestAnimationFrame(tick);return;}
   body._renderTimer=setTimeout(()=>{
    body._renderTimer=0;
    body._frame=requestAnimationFrame(tick);
-  },48);
+  },64);
  };
  schedule();
 }
