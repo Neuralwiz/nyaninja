@@ -166,10 +166,14 @@ export function createBrowserTools({
       tabScope = await getTabScope?.() ?? null;
       tabScopeLoaded = true;
       worldState.invalidate('active');
+      lastObservation = null;
+      stagnationGuard.reset();
     } else if (raw?.status === 'error' && ['BROWSER_TAB_SCOPE_LOST', 'BROWSER_TAB_SCOPE_UNAVAILABLE', 'BROWSER_SESSION_RECOVERED', 'BROWSER_SESSION_UNAVAILABLE'].includes(raw.error)) {
       tabScope = null;
       tabScopeLoaded = false;
       worldState.invalidate('active');
+      lastObservation = null;
+      stagnationGuard.reset();
     }
     return raw;
   };
@@ -354,6 +358,7 @@ export function createBrowserTools({
         return output;
       }
       worldState.invalidate('active');
+      lastObservation = null;
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
         classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless, chrome: RISK_LABELS.chrome
       }));
@@ -399,7 +404,11 @@ export function createBrowserTools({
       const request = validateBrowserTabs(input, navigationUrlNormalizer);
       emit({ type: 'execution.browser_started', tool: 'browser_tabs', action: request.op });
       await loadTabScope();
-      if (request.op !== 'list') worldState.invalidate('active');
+      if (request.op !== 'list') {
+        worldState.invalidate('active');
+        lastObservation = null;
+        stagnationGuard.reset();
+      }
       const raw = await runScopedBrowser(buildTabsProgram({ ...request, scope: tabScope }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
