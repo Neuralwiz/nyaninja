@@ -639,6 +639,12 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
       frames: []
     });
   }
+  if (run?.status === 'completed' && run?.renderedVisuals?.status === 'not_run' &&
+      run.renderedVisuals.findings?.some(row => row.issue === 'FRAME_UNIFORM')) {
+    rows.push({ id: 'rendered_visuals', label: 'Synlig spelbild verifierad', status: 'not_run',
+      scenario: 'global', reason: 'RENDERED_FRAME_UNIFORM',
+      observed: { findings: run.renderedVisuals.findings.slice(0, 6) }, frames: [] });
+  }
   const count = status => rows.filter(row => row.status === status).length;
   const summary = { total: rows.length, proven: count('proven'), failed: count('failed'), notImplemented: count('not_implemented'), notRun: count('not_run') };
   let verdict = !rows.length ? 'not_applicable'
@@ -728,6 +734,7 @@ export function ledgerRepairBrief(ledger) {
   if (ledger.renderedVisuals?.status === 'failed') {
     lines.push('Rendered frames still show a magenta key background: ' + (ledger.renderedVisuals.magentaFrames ?? []).join(', ') + '. Repair the bound sprite cutout or the draw path, rebuild, and compare a new playtest frame.');
   }
+  if (open.some(row => row.reason === 'RENDERED_FRAME_UNIFORM')) lines.push('Uniform rendered frame is insufficient visual evidence. Capture gameplay after loading, inspect camera and visible scene objects, then reobserve the rebuilt artifact.');
   const visual = ledger.visualEvidence;
   if (visual?.artifactDigest === ledger.artifactDigest && Array.isArray(visual.scenarios)) {
     const relevant = new Set(open.map(row => row.scenario));
