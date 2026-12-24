@@ -29,8 +29,9 @@ export function mutationsNeedProjectBuild(receipts) {
   const mutations = (Array.isArray(receipts) ? receipts : []).filter(projectMutation);
   if (!mutations.length) return false;
   const paths = mutations.flatMap(mutationPaths);
-  if (!paths.length) return true;
-  return paths.some(path => BUILD_TARGET_PATH.test(path));
+  if (mutations.some(row => mutationPaths(row).length === 0)) return true;
+  if (latestProjectBuild(Array.isArray(receipts) ? receipts : []) >= 0) return true;
+  return paths.some(path => BUILD_TARGET_PATH.test(path) || /\.(?:tsx|jsx|css|scss|vue|svelte|html)$/i.test(path));
 }
 
 export function projectMutation(receipt) {
