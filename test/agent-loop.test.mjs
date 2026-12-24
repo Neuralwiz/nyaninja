@@ -1839,3 +1839,11 @@ test('explicitly enabled timeout recovery retains the goal and attempts a bounde
  const result=await runAgent({runId:'timeout-recovery-increment',goal:'Construct an original model',registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,model:{complete:async({messages})=>{calls++;if(calls===1)throw new Error('MODEL_TIMEOUT');assert.ok(messages.some(m=>String(m.content).includes('CONTINUATION RECOVERY')));return {kind:'final',text:'Next increment prepared.'};}},policy:runPolicy({maxModelTimeoutRetries:1,maxModelRetries:1,retryBaseDelayMs:0}),onEvent:e=>events.push(e)});
  assert.equal(calls,2);assert.equal(result.status,'completed');assert.ok(events.some(e=>e.type==='agent.model_retry'&&e.reason==='MODEL_TIMEOUT'));
 });
+
+import { isSuccessfulPlanToolReceipt } from '../src/core/agent-loop.mjs';
+test('plan evidence rejects uncertain and partial tool outcomes',()=>{
+ const receipt={kind:'tool',name:'read_probe',status:'ok'};
+ for(const status of ['unknown','timed_out','partial','failed']) assert.equal(isSuccessfulPlanToolReceipt({...receipt,output:{status}}),false);
+ assert.equal(isSuccessfulPlanToolReceipt({...receipt,name:'github_inspect_source',output:{sourceRead:false}}),false);
+ assert.equal(isSuccessfulPlanToolReceipt({...receipt,output:{status:'ok'}}),true);
+});
