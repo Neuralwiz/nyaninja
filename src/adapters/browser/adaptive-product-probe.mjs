@@ -100,7 +100,7 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       const afterInvalid = await evalJson(\`JSON.stringify((() => { \${helpers}
         return { stillAuth: !!passwordField(), text: bodyText().slice(0, 200) };
       })())\`);
-      auth.rejectInvalid = afterInvalid?.stillAuth ? 'proven' : 'failed';
+      auth.rejectInvalid = !afterInvalid ? 'not_run' : afterInvalid.stillAuth ? 'proven' : 'failed';
       await evalJson(\`(async () => { \${helpers}
         setValue(identityField(), ${JSON.stringify(userA)}); setValue(passwordField(), ${JSON.stringify(password)});
         clickNamed(['log in','login','sign in','logga in']) || submitNear(passwordField());
@@ -111,7 +111,7 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       const afterLogin = await evalJson(\`JSON.stringify((() => { \${helpers}
         return { passwordGone: !passwordField(), text: bodyText().slice(0, 240) };
       })())\`);
-      auth.login = afterLogin?.passwordGone || /log out|logout|logga ut/i.test(afterLogin?.text || '') ? 'proven' : 'failed';
+      auth.login = !afterLogin ? 'not_run' : afterLogin.passwordGone || /log out|logout|logga ut/i.test(afterLogin.text || '') ? 'proven' : 'failed';
       auth.sessionObserved = auth.login === 'proven';
     }
     const created = await evalJson(\`(async () => { \${helpers}
@@ -128,7 +128,7 @@ export function buildAdaptiveProductProbeCode(artifactUrl, options = {}) {
       const session = await evalJson(\`JSON.stringify((() => { \${helpers}
         return { stillAuthed: !passwordField() || /log out|logout|logga ut/i.test(bodyText()), visible: bodyText().includes(${JSON.stringify(recordTitle)}) };
       })())\`);
-      auth.sessionPersist = session?.stillAuthed ? 'proven' : 'failed';
+      auth.sessionPersist = !session ? 'not_run' : session.stillAuthed ? 'proven' : 'failed';
       if (!session?.visible && session?.stillAuthed !== true) {
         await evalJson(\`(async () => { \${helpers}
           setValue(identityField(), ${JSON.stringify(userA)}); setValue(passwordField(), ${JSON.stringify(password)});
