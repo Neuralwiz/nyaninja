@@ -37,7 +37,8 @@ export function createCandidateVerificationContract({
   artifactDigest,
   constructorId = 'NyaNinjaExecutionAgent',
   evaluatorId = 'NyaNinjaRepairSandbox',
-  offlineDependencies = true
+  offlineDependencies = true,
+  missionId = null
 } = {}) {
   if (typeof candidateId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(candidateId)) {
     fail('LABORATORY_CANDIDATE_ID_INVALID');
@@ -49,6 +50,9 @@ export function createCandidateVerificationContract({
     fail('LABORATORY_VERIFICATION_DIGEST_INVALID');
   }
   if (offlineDependencies !== true) fail('LABORATORY_OFFLINE_DEPENDENCIES_REQUIRED');
+  if (missionId != null && (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128)) {
+    fail('LABORATORY_MISSION_ID_INVALID');
+  }
   const candidate = hashLaboratoryFiles(candidateFiles);
   const baseline = hashLaboratoryFiles(baselineFiles);
   const tests = hashLaboratoryFiles(acceptanceTests);
@@ -66,6 +70,7 @@ export function createCandidateVerificationContract({
     artifactDigest,
     constructorId,
     evaluatorId,
+    missionId: missionId ? missionId.trim() : null,
     offlineDependencies: true,
     constructorMayModifyAcceptanceTests: false
   };
@@ -101,6 +106,9 @@ export function bindCandidateVerificationEvidence(contract, evidence) {
   if (evidence.evaluatorId !== 'NyaNinjaRepairSandbox') {
     return Object.freeze({ status: 'rejected', reason: 'LABORATORY_EVALUATOR_MISMATCH' });
   }
+  if ((contract.missionId ?? null) !== (evidence.missionId ?? null)) {
+    return Object.freeze({ status: 'rejected', reason: 'LABORATORY_MISSION_MISMATCH' });
+  }
   if (evidence.contractDigest !== contract.digest ||
       evidence.candidateDigest !== contract.candidateDigest ||
       evidence.acceptanceTestDigest !== contract.acceptanceTestDigest ||
@@ -123,6 +131,7 @@ export function bindCandidateVerificationEvidence(contract, evidence) {
     environmentDigest: contract.environmentDigest,
     artifactDigest: contract.artifactDigest,
     evaluatorId: 'NyaNinjaRepairSandbox',
+    missionId: contract.missionId ?? null,
     status: 'passed',
     testPassed: true,
     logsDigest: evidence.logsDigest

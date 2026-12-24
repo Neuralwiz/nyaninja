@@ -23,17 +23,19 @@ test('continuity reuse rejects incompatible environments and corrupted records',
     inputsDigest: sha('inputs'),
     environmentDigest: sha('env'),
     toolchainDigest: sha('toolchain'),
-    policyDigest: sha('policy')
+    policyDigest: sha('policy'),
+    projectId: 'proj-lab'
   });
-  const record = createActionMemoryRecord(identity, { outputDigest: sha('out'), logsDigest: sha('logs') });
+  const artifacts = [{ path: 'package-lock.json', content: '{"lockfileVersion":3}\n' }];
+  const record = createActionMemoryRecord(identity, { logsDigest: sha('logs'), artifacts });
   assert.equal(inspectContinuityReuse({
-    record, identity, expected: { environmentDigest: sha('env') }
+    record, identity, expected: { environmentDigest: sha('env'), projectId: 'proj-lab', artifacts }
   }).reuse, true);
   assert.equal(inspectContinuityReuse({
-    record, identity, expected: { environmentDigest: sha('other-env') }
+    record, identity, expected: { environmentDigest: sha('other-env'), projectId: 'proj-lab', artifacts }
   }).reason, 'INCOMPATIBLE_ENVIRONMENT');
   assert.equal(inspectContinuityReuse({
-    record: { ...record, outputDigest: 'corrupt' }, identity, expected: { environmentDigest: sha('env') }
+    record: { ...record, outputDigest: 'corrupt' }, identity, expected: { environmentDigest: sha('env'), projectId: 'proj-lab', artifacts }
   }).reason, 'ACTION_CACHE_CORRUPTED');
   const continuity = createContinuityIdentity({
     projectId: 'proj-lab', sourceRevision: sha('rev'),

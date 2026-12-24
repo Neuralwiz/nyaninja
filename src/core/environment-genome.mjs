@@ -1,6 +1,7 @@
 /**
  * Verified environment identity composed from existing computer observations,
- * lockfiles and restoration references. This is not a second memory store.
+ * lockfiles and restoration references. Observed live state is stored separately
+ * from compatibility identity. This is not a second memory store.
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
@@ -22,6 +23,10 @@ function toolchainMap(observation) {
     };
   }
   return tools;
+}
+
+function requiredToolReady(tool, versionPattern) {
+  return tool?.status === 'available' && typeof tool.version === 'string' && versionPattern.test(tool.version);
 }
 
 export function runtimeProfileFromComputerObservation(observation) {
@@ -59,49 +64,126 @@ export function runtimeProfileFromComputerObservation(observation) {
   return { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
 }
 
+export function environmentReuseEligible(genome) {
+  if (!isRecord(genome) || genome.schema !== ENVIRONMENT_GENOME_SCHEMA) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_GENOME_INVALID' });
+  }
+  if (!SHA256.test(genome.imageIdentity ?? '')) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_IMAGE_IDENTITY_UNKNOWN' });
+  }
+  if (typeof genome.os !== 'string' || !genome.os) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_OS_UNKNOWN' });
+  }
+  if (typeof genome.arch !== 'string' || !genome.arch) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_ARCH_UNKNOWN' });
+  }
+  if (typeof genome.nativeAbi !== 'string' || !genome.nativeAbi) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_NATIVE_ABI_UNKNOWN' });
+  }
+  if (!requiredToolReady(genome.toolchain?.node, /^(v)?\d+\.\d+\.\d+$/) ||
+      !requiredToolReady(genome.toolchain?.npm, /^\d+\.\d+\.\d+$/)) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_TOOLCHAIN_INCOMPLETE' });
+  }
+  if (!['execution_internet', 'repair_egress_denied'].includes(genome.securityProfile)) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_SECURITY_PROFILE_UNKNOWN' });
+  }
+  if (!SHA256.test(genome.lockfileDigest ?? '') && !SHA256.test(genome.workspaceDigest ?? '')) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_DEPENDENCY_LOCK_UNKNOWN' });
+  }
+  if (genome.buildConfigurationDigest != null && !SHA256.test(genome.buildConfigurationDigest)) {
+    return Object.freeze({ eligible: false, reason: 'ENVIRONMENT_BUILD_CONFIGURATION_UNKNOWN' });
+  }
+  return Object.freeze({ eligible: true, reason: null, compatibilityDigest: genome.compatibilityDigest });
+}
+
+export function inspectEnvironmentReuse(left, right) {
+  const leftEligible = environmentReuseEligible(left);
+  const rightEligible = environmentReuseEligible(right);
+  if (leftEligible.eligible !== true) return Object.freeze({ reuse: false, reason: leftEligible.reason });
+  if (rightEligible.eligible !== true) return Object.freeze({ reuse: false, reason: rightEligible.reason });
+  if (left.compatibilityDigest !== right.compatibilityDigest) {
+    return Object.freeze({ reuse: false, reason: 'ENVIRONMENT_INCOMPATIBLE' });
+  }
+  return Object.freeze({ reuse: true, reason: null, compatibilityDigest: left.compatibilityDigest });
+}
+
 export function composeEnvironmentGenome({
   observation,
   lockfileDigest = null,
   workspaceDigest = null,
   snapshotId = null,
-  securityProfile = 'execution_internet'
+  securityProfile = 'execution_internet',
+  buildConfigurationDigest = null
 } = {}) {
   if (!isRecord(observation) || observation.schema !== 'nyaninja/linux-computer-observation/v1') {
     throw new Error('ENVIRONMENT_OBSERVATION_INVALID');
   }
   if (lockfileDigest != null && !SHA256.test(lockfileDigest)) throw new Error('ENVIRONMENT_LOCKFILE_DIGEST_INVALID');
   if (workspaceDigest != null && !SHA256.test(workspaceDigest)) throw new Error('ENVIRONMENT_WORKSPACE_DIGEST_INVALID');
+  if (buildConfigurationDigest != null && !SHA256.test(buildConfigurationDigest)) {
+    throw new Error('ENVIRONMENT_BUILD_CONFIGURATION_INVALID');
+  }
   if (!['execution_internet', 'repair_egress_denied'].includes(securityProfile)) {
     throw new Error('ENVIRONMENT_SECURITY_PROFILE_INVALID');
   }
+  const imageIdentity = SHA256.test(observation.containerImageIdentity ?? '')
+    ? observation.containerImageIdentity
+    : (SHA256.test(observation.imageIdentity ?? '') ? observation.imageIdentity : null);
+  const os = clip(observation.os, 80);
+  const arch = clip(observation.arch, 40);
+  const nativeAbi = clip(observation.nativeAbi, 40) ?? arch;
   const body = {
     schema: ENVIRONMENT_GENOME_SCHEMA,
-    imageIdentity: SHA256.test(observation.imageIdentity ?? '') ? observation.imageIdentity : null,
-    os: clip(observation.os, 80),
-    arch: clip(observation.arch, 40),
+    imageIdentity,
+    os,
+    arch,
+    nativeAbi,
     toolchain: toolchainMap(observation),
     lockfileDigest,
     workspaceDigest,
+    buildConfigurationDigest,
     securityProfile,
-    cpuSlots: Number.isInteger(observation.cpuSlots) ? observation.cpuSlots : null,
-    availableMemoryBytes: Number.isSafeInteger(observation.availableMemoryBytes) ? observation.availableMemoryBytes : null,
-    diskFreeBytes: Number.isSafeInteger(observation.diskFreeBytes) ? observation.diskFreeBytes : null,
     snapshotId: typeof snapshotId === 'string' && snapshotId ? snapshotId.slice(0, 120) : null,
-    restoredFromSnapshot: observation.restoredFromSnapshot === true,
-    processesPreserved: observation.processesPreserved === true
+    observed: Object.freeze({
+      cpuSlots: Number.isInteger(observation.cpuSlots) ? observation.cpuSlots : null,
+      availableMemoryBytes: Number.isSafeInteger(observation.availableMemoryBytes) ? observation.availableMemoryBytes : null,
+      diskFreeBytes: Number.isSafeInteger(observation.diskFreeBytes) ? observation.diskFreeBytes : null,
+      restoredFromSnapshot: observation.restoredFromSnapshot === true,
+      processesPreserved: false
+    })
   };
-  // Live memory, disk and restore flags change between observations. Compatible
-  // reuse keys only the verified image, OS, architecture, toolchain, lockfile and security profile.
+  // Compatibility keys verified image, OS, architecture, native ABI, toolchain,
+  // dependency lock, workspace identity, build configuration and security profile.
+  // Live memory, disk and restore flags stay in observed state only.
   const compatibility = {
     schema: 'nyaninja/environment-compatibility/v1',
     imageIdentity: body.imageIdentity,
     os: body.os,
     arch: body.arch,
+    nativeAbi: body.nativeAbi,
     toolchain: body.toolchain,
     lockfileDigest: body.lockfileDigest,
+    workspaceDigest: body.workspaceDigest,
+    buildConfigurationDigest: body.buildConfigurationDigest,
     securityProfile: body.securityProfile
   };
-  return Object.freeze({ ...body, digest: digest(body), compatibilityDigest: digest(compatibility) });
+  const genome = {
+    ...body,
+    cpuSlots: body.observed.cpuSlots,
+    availableMemoryBytes: body.observed.availableMemoryBytes,
+    diskFreeBytes: body.observed.diskFreeBytes,
+    restoredFromSnapshot: body.observed.restoredFromSnapshot,
+    processesPreserved: false,
+    digest: digest(body),
+    compatibilityDigest: digest(compatibility)
+  };
+  const eligibility = environmentReuseEligible(genome);
+  return Object.freeze({
+    ...genome,
+    compatibilityComplete: eligibility.eligible === true,
+    reuseEligible: eligibility.eligible === true,
+    reuseBlockedReason: eligibility.reason
+  });
 }
 
 export function dependencyPreparationIdentity({

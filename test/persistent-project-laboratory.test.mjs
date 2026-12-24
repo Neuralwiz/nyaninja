@@ -270,12 +270,13 @@ test('complete laboratory mission restores the world, reuses actions and rejects
         const identity = createActionIdentity({
           kind: 'install', command: 'npm install --no-save --package-lock=false --no-audit --no-fund',
           inputsDigest: plan.workspaceDigest, environmentDigest: genome.compatibilityDigest,
-          toolchainDigest: runtimeProfile.digest, policyDigest
+          toolchainDigest: runtimeProfile.digest, policyDigest, projectId: missionFence.projectId
         });
         installCount += 1;
         return { status: 'ok', installationMs: Date.now() - started, identity: identity.identity };
       },
       async executeCandidateImprovement() {
+        const started = Date.now();
         writeFileSync(path.join(workspace, 'src', 'add.mjs'), candidateSource);
         snapshot = { ...snapshot, revision: 2, files: snapshotFiles() };
         snapshot.totalBytes = snapshot.files.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0);
@@ -285,20 +286,26 @@ test('complete laboratory mission restores the world, reuses actions and rejects
           reuseAction: async ({ kind, command, workspaceDigest, runtimeProfileDigest }) => {
             const identity = createActionIdentity({
               kind, command, inputsDigest: workspaceDigest, environmentDigest: genome.compatibilityDigest,
-              toolchainDigest: runtimeProfileDigest, policyDigest
+              toolchainDigest: runtimeProfileDigest, policyDigest, projectId: missionFence.projectId
             });
             return agent.inspectActionMemory({ identity, workspaceSnapshot: snapshot, missionFence });
           },
           recordAction: async ({ kind, command, workspaceDigest, runtimeProfileDigest, stdout, stderr }) => {
             const identity = createActionIdentity({
               kind, command, inputsDigest: workspaceDigest, environmentDigest: genome.compatibilityDigest,
-              toolchainDigest: runtimeProfileDigest, policyDigest
+              toolchainDigest: runtimeProfileDigest, policyDigest, projectId: missionFence.projectId
             });
             const logsDigest = sha(String(stdout ?? '') + '\n' + String(stderr ?? ''));
-            await agent.recordActionMemory({ identity, outputDigest: sha(kind + logsDigest), logsDigest });
+            await agent.recordActionMemory({
+              identity, logsDigest, artifacts: snapshot.files, missionId: missionFence.missionId
+            });
           }
         });
-        return { status: built.status === 'commands_passed' ? 'ok' : 'failed', reason: built.status, built };
+        return {
+          status: built.status === 'commands_passed' ? 'ok' : 'failed', reason: built.status, built,
+          operation: 'candidate_build_test',
+          benchmark: { operation: 'candidate_build_test', durationMs: Date.now() - started }
+        };
       },
       async independentlyEvaluate({ forceFailure } = {}) {
         if (forceFailure) return { status: 'failed', reason: 'LABORATORY_VERIFICATION_FAILED' };
@@ -315,7 +322,13 @@ test('complete laboratory mission restores the world, reuses actions and rejects
           return { status: 'failed', reason: 'REPAIR_SANDBOX_LOCAL_UNAVAILABLE' };
         }
         const evaluated = await repair.sandbox.evaluateLaboratoryCandidate({ contract, timeoutMs: 20_000 });
-        return { status: evaluated.verification?.status === 'accepted' ? 'ok' : 'failed', correctness: evaluated.testPassed ? 'passed' : 'failed', evaluated };
+        return {
+          status: evaluated.verification?.status === 'accepted' ? 'ok' : 'failed',
+          correctness: evaluated.testPassed ? 'passed' : 'failed',
+          independent: evaluated.verification?.status === 'accepted',
+          evidenceDigest: evaluated.verification?.evidence?.digest ?? sha('missing-eval'),
+          evaluated
+        };
       },
       async publishVerifiedArtifacts() {
         published = { digest: sha(readFileSync(path.join(workspace, 'dist', 'add.mjs'), 'utf8')) };
@@ -326,7 +339,7 @@ test('complete laboratory mission restores the world, reuses actions and rejects
           artifacts: [{ kind: 'build', digest: published.digest }],
           verificationEvidenceDigest: sha('verified')
         }, missionFence);
-        return { status: 'ok', artifact: published };
+        return { status: 'ok', artifact: published, artifactDigest: published.digest };
       },
       async shutdownExecutionContainer() {
         return agent.stopLaboratoryContainer();
@@ -334,7 +347,10 @@ test('complete laboratory mission restores the world, reuses actions and rejects
       async restoreProjectWorld({ snapshotExpired } = {}) {
         if (snapshotExpired) {
           const expired = await agent.expireProjectWorldSnapshot({ name: 'baseline' });
-          return { status: 'ok', worldIdentityPreserved: expired.worldIdentityPreserved, processesPreserved: false };
+          return {
+            status: 'ok', worldIdentityPreserved: expired.worldIdentityPreserved,
+            processesPreserved: false, filesystemRestored: true
+          };
         }
         return agent.restoreProjectWorld({
           name: 'baseline', workspaceSnapshot: snapshot, laboratoryFiles: null, missionFence
@@ -342,19 +358,23 @@ test('complete laboratory mission restores the world, reuses actions and rejects
       },
       async restartRequiredServices() {
         const observation = await agent.observeComputer(missionFence);
-        return { status: 'ok', processesPreserved: observation.processesPreserved === true ? false : false, observation };
+        return { status: 'ok', authorizedRestart: true, processesPreserved: false, observation };
       },
       async reuseEligibleComputations({ corruptedCache } = {}) {
         const candidatePlan = createNinjaBuildPlan({ files: snapshot.files, runtimeProfile });
         const identity = createActionIdentity({
-          kind: 'test', command: 'npm test', inputsDigest: candidatePlan.workspaceDigest,
-          environmentDigest: genome.compatibilityDigest, toolchainDigest: runtimeProfile.digest, policyDigest
+          kind: 'typecheck', command: 'npm run typecheck', inputsDigest: candidatePlan.workspaceDigest,
+          environmentDigest: genome.compatibilityDigest, toolchainDigest: runtimeProfile.digest, policyDigest,
+          projectId: missionFence.projectId
         });
         const inspected = await agent.inspectActionMemory({
           identity, workspaceSnapshot: snapshot, missionFence, corruptedCache: corruptedCache === true
         });
-        if (corruptedCache) return { status: 'ok', reused: inspected.reused === true, cacheHits: 0 };
-        return { status: 'ok', reused: inspected.reused === true, cacheHits: inspected.reused === true ? 1 : 0 };
+        if (corruptedCache) return { status: 'ok', reused: inspected.reused === true, rejected: inspected.reused !== true, cacheHits: 0 };
+        return {
+          status: 'ok', reused: inspected.reused === true, cacheHits: inspected.reused === true ? 1 : 0,
+          operation: 'candidate_build_test'
+        };
       },
       async continueSameMission({ concurrent, staleLease } = {}) {
         if (staleLease) {
@@ -364,23 +384,30 @@ test('complete laboratory mission restores the world, reuses actions and rejects
             return { status: 'failed', accepted: true };
           } catch {
             agent.env.REPAIR_COORDINATOR = { getByName: () => ({ assertMissionRunFence: async () => true }) };
-            return { status: 'ok', accepted: false, duplicatedSideEffects: false };
+            return { status: 'ok', accepted: false, duplicatedSideEffects: false, sameMission: true };
           }
         }
         if (concurrent) {
           const candidatePlan = createNinjaBuildPlan({ files: snapshot.files, runtimeProfile });
           const identity = createActionIdentity({
             kind: 'build', command: 'npm run build', inputsDigest: candidatePlan.workspaceDigest,
-            environmentDigest: genome.compatibilityDigest, toolchainDigest: runtimeProfile.digest, policyDigest
+            environmentDigest: genome.compatibilityDigest, toolchainDigest: runtimeProfile.digest, policyDigest,
+            projectId: missionFence.projectId
           });
           const [first, second] = await Promise.all([
             agent.runActionSingleFlight(identity.identity, async () => ({ sideEffect: ++installCount })),
             agent.runActionSingleFlight(identity.identity, async () => ({ sideEffect: ++installCount }))
           ]);
-          return { status: 'ok', duplicatedSideEffects: first.sideEffect !== second.sideEffect, installCount };
+          return {
+            status: 'ok', duplicatedSideEffects: first.sideEffect !== second.sideEffect,
+            deduplicated: first.sideEffect === second.sideEffect, installCount
+          };
         }
         const continued = await agent.inspectProjectWorld({ name: 'delivery' });
-        return { status: continued.status === 'ok' ? 'ok' : 'failed', duplicatedSideEffects: false, world: continued.world };
+        return {
+          status: continued.status === 'ok' ? 'ok' : 'failed', duplicatedSideEffects: false,
+          sameMission: true, world: continued.world
+        };
       }
     };
 

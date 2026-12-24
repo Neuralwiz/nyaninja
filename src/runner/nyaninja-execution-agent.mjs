@@ -19,8 +19,8 @@ import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
 import { createProjectWorld, markProjectWorldSnapshot, verifyProjectWorld } from "../core/project-world.mjs";
 import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } from "../core/wake-recipe.mjs";
-import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory } from "../core/action-memory.mjs";
-import { createRepositoryLaboratory, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace } from "../core/repository-laboratory.mjs";
+import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory, hashActionArtifacts } from "../core/action-memory.mjs";
+import { createRepositoryLaboratory, hashLaboratoryManifest, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace, assertLaboratoryPath } from "../core/repository-laboratory.mjs";
 import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
@@ -60,15 +60,16 @@ const PREVIEW_PORT_KEY = "nyaninja:terminal:preview-port:v1";
 const PROJECT_WORLDS_KEY = "nyaninja:project-worlds:v1";
 const WAKE_RECIPE_KEY = "nyaninja:wake-recipe:v1";
 const ACTION_MEMORY_KEY = "nyaninja:terminal:action-memory:v1";
+const ACTION_FLIGHT_KEY = "nyaninja:terminal:action-flight:v1";
 const LABORATORY_REPO_KEY = "nyaninja:repository-laboratory:v1";
 const LABORATORY_MATERIALIZE_SCRIPT = [
-  "import hashlib, json, os, pathlib, sys",
+  "import hashlib, json, os, pathlib, shutil, sys",
   "payload = json.load(sys.stdin)",
   "root = pathlib.Path('/opt/nyaninja-lab')",
-  "if str(root) != '/opt/nyaninja-lab': raise SystemExit('LABORATORY_ROOT_DENIED')",
-  "if root.exists():",
-  "  import shutil; shutil.rmtree(root)",
-  "root.mkdir(mode=0o755, parents=True)",
+  "staging = pathlib.Path('/opt/nyaninja-lab.next')",
+  "if str(root) != '/opt/nyaninja-lab' or str(staging) != '/opt/nyaninja-lab.next': raise SystemExit('LABORATORY_ROOT_DENIED')",
+  "if staging.exists(): shutil.rmtree(staging)",
+  "staging.mkdir(mode=0o755, parents=True)",
   "written = 0; total = 0; largest = 0; rows = []",
   "for item in payload['files']:",
   "  rel = item['path']",
@@ -77,14 +78,24 @@ const LABORATORY_MATERIALIZE_SCRIPT = [
   "  raw = item['content'].encode()",
   "  digest = hashlib.sha256(raw).hexdigest()",
   "  if digest != item['sha256']: raise SystemExit('LABORATORY_HASH_MISMATCH')",
-  "  target = root.joinpath(*parts)",
+  "  target = staging.joinpath(*parts)",
   "  target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)",
+  "  if target.exists() or target.is_symlink(): raise SystemExit('LABORATORY_PATH_DENIED')",
   "  target.write_bytes(raw)",
+  "  if target.is_symlink() or not target.is_file(): raise SystemExit('LABORATORY_SYMLINK_DENIED')",
   "  written += 1; total += len(raw); largest = max(largest, len(raw))",
   "  rows.append({'path': rel, 'sha256': digest})",
+  "for dirpath, dirnames, filenames in os.walk(staging):",
+  "  for name in dirnames + filenames:",
+  "    path = pathlib.Path(dirpath) / name",
+  "    if path.is_symlink(): raise SystemExit('LABORATORY_SYMLINK_DENIED')",
+  "backup = pathlib.Path('/opt/nyaninja-lab.prev')",
+  "if backup.exists(): shutil.rmtree(backup)",
+  "if root.exists(): root.rename(backup)",
+  "staging.rename(root)",
+  "if backup.exists(): shutil.rmtree(backup)",
   "rows.sort(key=lambda row: row['path'])",
-  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
-  "print(json.dumps({'written': written, 'fileCount': written, 'totalBytes': total, 'largestFileBytes': largest, 'treeDigest': tree}, separators=(',', ':')))"
+  "print(json.dumps({'written': written, 'fileCount': written, 'totalBytes': total, 'largestFileBytes': largest, 'files': rows}, separators=(',', ':')))"
 ].join("\n");
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -1689,7 +1700,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (container?.running && typeof container.stop === "function") await container.stop();
     else if (container) container.running = false;
     this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: false, snapshotId: null, reported: true };
-    return { status: "ok", running: false, processesPreserved: false };
+    return { status: "ok", running: false, containerStopped: true, processesPreserved: false };
   }
 
   async restoreProjectWorld({ name, workspaceSnapshot = null, binaryAssets = [], laboratoryFiles = null, missionFence = null } = {}) {
@@ -1716,6 +1727,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       worldIdentityPreserved: true,
       snapshotExpired,
       restoredFromSnapshot: observation.restoredFromSnapshot === true,
+      filesystemRestored: true,
       processesPreserved: false,
       observation
     };
@@ -1813,14 +1825,27 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (this.actionFlights.has(identity.identity)) return this.actionFlights.get(identity.identity);
     const flight = (async () => {
       const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+      const flightKey = ACTION_FLIGHT_KEY + ":" + identity.identity;
+      let acquiredFlight = false;
       try {
+        const active = await this.ctx.storage.get(flightKey);
+        if (active?.identity === identity.identity && Number.isSafeInteger(active.startedAt) && Date.now() - active.startedAt < 120_000) {
+          return { reused: false, identity: identity.identity, reason: "ACTION_SINGLE_FLIGHT_IN_PROGRESS", deduplicated: true };
+        }
+        await this.ctx.storage.put(flightKey, { identity: identity.identity, startedAt: Date.now() });
+        acquiredFlight = true;
         const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
         const record = corruptedCache ? { ...(store[identity.identity] ?? {}), outputDigest: "corrupt" } : store[identity.identity];
-        const inspected = inspectActionReuse(record, identity);
-        if (inspected.reuse !== true) return { reused: false, identity: identity.identity, reason: inspected.reason };
         const container = await this.ensureContainer();
         await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
         const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+        const artifacts = (collected.files ?? []).map(file => ({ path: file.path, sha256: file.sha256, content: file.content }));
+        const inspected = inspectActionReuse(record, identity, {
+          artifacts,
+          expectedProjectId: identity.projectId,
+          expectedTenantId: identity.tenantId
+        });
+        if (inspected.reuse !== true) return { reused: false, identity: identity.identity, reason: inspected.reason };
         if (guard) await guard.assertCurrent();
         return {
           reused: true,
@@ -1833,9 +1858,14 @@ export class NyaNinjaExecutionAgent extends Agent {
           workspaceFiles: collected.files,
           workspaceExportComplete: collected.complete === true,
           cacheHit: true,
-          outputDigest: record.outputDigest
+          outputDigest: record.outputDigest,
+          independentVerification: inspected.independentVerification === true
         };
       } finally {
+        if (acquiredFlight) {
+          if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(flightKey);
+          else await this.ctx.storage.put(flightKey, null);
+        }
         guard?.close();
       }
     })();
@@ -1851,41 +1881,74 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
-  async recordActionMemorySerial({ identity, outputDigest, logsDigest } = {}) {
-    const record = createActionMemoryRecord(identity, { outputDigest, logsDigest });
+  async recordActionMemorySerial({
+    identity, outputDigest = null, logsDigest, artifacts = [], producerId = "NyaNinjaExecutionAgent",
+    missionId = null, verificationDigest = null, independentVerification = false
+  } = {}) {
+    const hashed = hashActionArtifacts(artifacts);
+    const record = createActionMemoryRecord(identity, {
+      outputDigest: outputDigest ?? hashed.artifactDigest,
+      logsDigest,
+      producerId,
+      missionId,
+      verificationDigest,
+      independentVerification,
+      artifacts: hashed.artifacts
+    });
     const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
     store[identity.identity] = record;
     await this.ctx.storage.put(ACTION_MEMORY_KEY, store);
-    return { recorded: true, identity: identity.identity, kind: identity.kind };
+    return { recorded: true, identity: identity.identity, kind: identity.kind, reusable: record.reusable === true };
   }
 
-  async invalidateActionMemory({ kind, inputsDigest } = {}) {
+  async invalidateActionMemory({ kind, inputsDigest, projectId = null, tenantId = null, changedPaths = [] } = {}) {
     const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
-    const next = invalidateActionMemory(store, { kind, inputsDigest });
+    const next = invalidateActionMemory(store, { kind, inputsDigest, projectId, tenantId, changedPaths });
     await this.ctx.storage.put(ACTION_MEMORY_KEY, next);
     return { invalidated: true, remaining: Object.keys(next).length };
   }
 
-  async materializeLaboratoryRepository({ projectId, sourceRevision, files, owner = "laboratory", missionFence = null } = {}) {
+  async materializeLaboratoryRepository({
+    projectId, sourceRevision, files, owner = "laboratory", missionFence = null, expectedSourceRevision = null
+  } = {}) {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       if (!Array.isArray(files) || files.length < 1 || files.length > 20_000) throw new Error("LABORATORY_FILES_INVALID");
+      const current = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+      if (expectedSourceRevision && current?.sourceRevision && current.sourceRevision !== expectedSourceRevision) {
+        throw new Error("LABORATORY_STALE_REVISION");
+      }
       const normalized = files.map(file => {
         if (typeof file?.path !== "string" || typeof file.content !== "string") throw new Error("LABORATORY_FILE_INVALID");
+        assertLaboratoryPath(file.path);
+        if (file.symlink === true) throw new Error("LABORATORY_SYMLINK_DENIED");
         const sha256 = createHash("sha256").update(file.content).digest("hex");
         if (file.sha256 && file.sha256 !== sha256) throw new Error("LABORATORY_HASH_MISMATCH");
         return { path: file.path, content: file.content, sha256 };
       });
+      const manifest = hashLaboratoryManifest(normalized);
+      await this.ctx.storage.put(LABORATORY_REPO_KEY, createRepositoryLaboratory({
+        projectId,
+        sourceRevision,
+        owner,
+        files: normalized,
+        totalBytes: normalized.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0) || 1,
+        largestFileBytes: Math.max(0, ...normalized.map(file => Buffer.byteLength(file.content))),
+        publication: "staging"
+      }));
       const container = await this.ensureContainer();
       const receipt = JSON.parse(await runPython(container, LABORATORY_MATERIALIZE_SCRIPT, { files: normalized }));
+      if (receipt.fileCount !== manifest.fileCount) throw new Error("LABORATORY_PUBLICATION_INTERRUPTED");
       const laboratory = createRepositoryLaboratory({
         projectId,
         sourceRevision,
         owner,
+        files: normalized,
         fileCount: receipt.fileCount,
         totalBytes: receipt.totalBytes,
         largestFileBytes: receipt.largestFileBytes,
-        treeDigest: receipt.treeDigest
+        treeDigest: manifest.treeDigest,
+        publication: "published"
       });
       await this.ctx.storage.put(LABORATORY_REPO_KEY, laboratory);
       if (guard) await guard.assertCurrent();
@@ -1896,6 +1959,12 @@ export class NyaNinjaExecutionAgent extends Agent {
         written: receipt.written,
         exceedsStudioLimits: laboratory.exceedsStudioLimits
       };
+    } catch (error) {
+      const current = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+      if (current?.publication === "staging") {
+        await this.ctx.storage.put(LABORATORY_REPO_KEY, { ...current, publication: "interrupted" });
+      }
+      throw error;
     } finally {
       guard?.close();
     }
@@ -1919,11 +1988,21 @@ export class NyaNinjaExecutionAgent extends Agent {
     };
   }
 
-  async inspectLaboratoryRepository({ workspaceDigest = null, workspaceFileCount = 0 } = {}) {
+  async inspectLaboratoryRepository({
+    workspaceDigest = null, workspaceFileCount = 0, workspaceFiles = null, expectedSourceRevision = null
+  } = {}) {
     const laboratory = await this.ctx.storage.get(LABORATORY_REPO_KEY);
     if (!laboratory) return { status: "missing" };
     const reconciliation = workspaceDigest
-      ? reconcileLaboratoryWithWorkspace({ laboratory, workspaceDigest, workspaceFileCount })
+      ? reconcileLaboratoryWithWorkspace({
+        laboratory,
+        workspaceDigest,
+        workspaceFileCount,
+        workspaceFiles,
+        laboratoryFiles: laboratory.manifest,
+        expectedSourceRevision,
+        publicationInterrupted: laboratory.publication !== "published"
+      })
       : null;
     return { status: "ok", laboratory, reconciliation, root: LABORATORY_ROOT };
   }

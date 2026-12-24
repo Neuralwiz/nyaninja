@@ -40,7 +40,11 @@ export function createContinuityIdentity({
 }
 
 export function inspectContinuityReuse({ record, identity, expected } = {}) {
-  const inspected = inspectActionReuse(record, identity);
+  const inspected = inspectActionReuse(record, identity, {
+    artifacts: expected?.artifacts ?? null,
+    expectedProjectId: expected?.projectId ?? identity?.projectId ?? null,
+    expectedTenantId: expected?.tenantId ?? identity?.tenantId ?? null
+  });
   if (inspected.reuse !== true) return inspected;
   if (!isRecord(expected)) return Object.freeze({ reuse: false, reason: 'CONTINUITY_EXPECTATION_MISSING' });
   if (expected.environmentDigest && record.environmentDigest !== expected.environmentDigest) {

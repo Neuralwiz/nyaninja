@@ -218,7 +218,7 @@ test('second compatible mission reuses verified work after container restore', {
         reuseAction: async ({ kind, command, workspaceDigest, runtimeProfileDigest }) => {
           const identity = createActionIdentity({
             kind, command, inputsDigest: workspaceDigest, environmentDigest: genome.compatibilityDigest,
-            toolchainDigest: runtimeProfileDigest, policyDigest
+            toolchainDigest: runtimeProfileDigest, policyDigest, projectId: fence.projectId
           });
           return agent.inspectActionMemory({
             identity, workspaceSnapshot: snapshot, missionFence: fence, corruptedCache
@@ -227,10 +227,10 @@ test('second compatible mission reuses verified work after container restore', {
         recordAction: async ({ kind, command, workspaceDigest, runtimeProfileDigest, stdout, stderr }) => {
           const identity = createActionIdentity({
             kind, command, inputsDigest: workspaceDigest, environmentDigest: genome.compatibilityDigest,
-            toolchainDigest: runtimeProfileDigest, policyDigest
+            toolchainDigest: runtimeProfileDigest, policyDigest, projectId: fence.projectId
           });
           const logsDigest = sha(String(stdout ?? '') + '\n' + String(stderr ?? ''));
-          await agent.recordActionMemory({ identity, outputDigest: sha(kind + logsDigest), logsDigest });
+          await agent.recordActionMemory({ identity, logsDigest, artifacts: snapshot.files, missionId: fence.missionId });
         }
       });
       return {
@@ -324,10 +324,10 @@ test('second compatible mission reuses verified work after container restore', {
           const identity = createActionIdentity({
             kind: 'install', command: 'npm install --no-save --package-lock=false --no-audit --no-fund',
             inputsDigest: plan.workspaceDigest, environmentDigest: genome.compatibilityDigest,
-            toolchainDigest: runtimeProfile.digest, policyDigest
+            toolchainDigest: runtimeProfile.digest, policyDigest, projectId: missionTwo.projectId
           });
           await agent.recordActionMemory({
-            identity, outputDigest: sha('install-out'), logsDigest: sha('install-logs')
+            identity, logsDigest: sha('install-logs'), artifacts: snapshot.files, missionId: missionTwo.missionId
           });
           const inspected = await agent.inspectActionMemory({
             identity, workspaceSnapshot: snapshot, missionFence: missionTwo, corruptedCache: true
@@ -338,7 +338,7 @@ test('second compatible mission reuses verified work after container restore', {
           const identity = createActionIdentity({
             kind: 'install', command: 'npm install --no-save --package-lock=false --no-audit --no-fund',
             inputsDigest: plan.workspaceDigest, environmentDigest: genome.compatibilityDigest,
-            toolchainDigest: runtimeProfile.digest, policyDigest
+            toolchainDigest: runtimeProfile.digest, policyDigest, projectId: missionTwo.projectId
           });
           let sideEffects = 0;
           const [first, second] = await Promise.all([
