@@ -1,4 +1,4 @@
-import { loadPriorMissionReceipts } from '../core/mission-run-continuity.mjs';
+import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -5232,6 +5232,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   let result;
   const clarificationAnswer = ownerClarificationAnswer(missionContext?.workUnderstanding);
+  const priorVerifiedLessons = (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
+    record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
+    record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
+  ).slice(0, 3);
+  const priorMissionReceipts = mergeHistoricalReceipts(
+    missionId && projectCoordinator
+      ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId })
+      : [],
+    projectCoordinator
+      ? await loadVerifiedExperienceReceipts({
+        coordinator: projectCoordinator, projectId, currentRunId: runId, lessons: priorVerifiedLessons
+      })
+      : []
+  );
   const askClarification = Boolean(clarificationAnswer) &&
     missionContext?.resumed !== true &&
     missionContinuation == null &&
@@ -5288,11 +5302,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })).digest('hex');
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
-    priorMissionReceipts: missionId && projectCoordinator ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId }) : [],
-    priorVerifiedLessons: (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
-      record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
-      record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
-    ).slice(0, 3),
+    priorMissionReceipts,
+    priorVerifiedLessons,
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,

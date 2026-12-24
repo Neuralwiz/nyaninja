@@ -141,8 +141,8 @@ export function focusMissionTools(tools, {
       intelligence.hypotheses?.nextProbe === 'workspace_write_file') {
     boosted.add('workspace_apply_edits');
   }
-  const reuseLesson = intelligence.learn.status === 'prior_verified_lesson_available';
   const failures = new Map();
+  const verifiedSuccess = new Set();
   const revisionOf = row => Number.isSafeInteger(row?.workspaceRevision) ? row.workspaceRevision
     : Number.isSafeInteger(row?.output?.workspaceRevision) ? row.output.workspaceRevision : null;
   const currentFailures = [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
@@ -153,10 +153,15 @@ export function focusMissionTools(tools, {
   for (const row of currentFailures) {
     if (row.kind !== 'tool') continue;
     const outcome = classifyToolOutcome(row);
-    if (outcome === 'success') failures.delete(row.name);
-    else if (outcome === 'unknown' || outcome === 'failure')
+    if (outcome === 'success') {
+      failures.delete(row.name);
+      if (row.verifiedExperience === true) verifiedSuccess.add(row.name);
+    } else if (outcome === 'unknown' || outcome === 'failure') {
       failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
+      verifiedSuccess.delete(row.name);
+    }
   }
+  const repeatedFailure = [...failures.values()].some(count => count >= 2);
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
   // capability that can produce the missing observation.
@@ -200,7 +205,9 @@ export function focusMissionTools(tools, {
       + (boosted.has(tool.name) ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
       + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
-      + (reuseLesson && tool.name === 'update_plan' ? 1 : 0)
+      + (verifiedSuccess.has(tool.name) ? 1.5 : 0)
+      + (repeatedFailure && ACTION_BOOST.change_strategy.has(tool.name) && tool.name !== lastTool?.name ? 2 : 0)
+      - ((failures.get(tool.name) ?? 0) >= 2 ? 1.5 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
       - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
   }
