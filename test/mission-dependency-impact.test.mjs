@@ -46,3 +46,27 @@ test('deleting a dependency retains its former callers and affected tests', () =
   assert.ok(impact.affectedTests.includes('test/entry.test.mjs'));
   assert.ok(impact.unresolvedImports.some(item=>item.from==='lib/core.mjs'));
 });
+
+test('unknown dynamic dependencies and alias configuration stay conservative', () => {
+  const dynamic = analyzeMissionDependencyImpact({
+    files: [
+      { path: 'src/a.mjs', content: 'export const a = 1;' },
+      { path: 'src/b.mjs', content: 'const name = "./a.mjs"; await import(name);' }
+    ],
+    edits: [{ path: 'src/a.mjs', op: 'replace', content: 'export const a = 2;' }]
+  });
+  assert.equal(dynamic.impactComplete, false);
+  assert.ok(dynamic.unresolvedImports.some(item => item.reason === 'dynamic_import'));
+
+  const aliased = analyzeMissionDependencyImpact({
+    files: [
+      { path: 'package.json', content: JSON.stringify({ imports: { '#runtime': './lib/runtime.mjs' } }) },
+      { path: 'lib/runtime.mjs', content: 'export const run = () => true;' },
+      { path: 'src/entry.mjs', content: "import { run } from '#runtime';" }
+    ],
+    edits: [{ path: 'package.json', op: 'replace', content: JSON.stringify({ imports: { '#runtime': './lib/other.mjs' } }) }]
+  });
+  assert.equal(aliased.configurationChanged, true);
+  assert.ok(aliased.transitiveDependents.includes('src/entry.mjs'));
+  assert.ok(aliased.transitiveDependents.includes('lib/runtime.mjs'));
+});

@@ -307,17 +307,22 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */
-  async getMissionConcurrencyTelemetry() {
+  async getMissionConcurrencyTelemetry(context = {}) {
     const container = await this.ensureContainer();
     const telemetry = JSON.parse(await runPython(container, EXECUTION_CAPACITY_SCRIPT, {}));
     if (!Number.isInteger(telemetry.cpuSlots) || telemetry.cpuSlots < 1 ||
         !Number.isSafeInteger(telemetry.availableMemoryBytes) || telemetry.availableMemoryBytes < 1 ||
         !Number.isSafeInteger(telemetry.memoryPerTaskBytes) || telemetry.memoryPerTaskBytes < 1 ||
         !Number.isInteger(telemetry.runnerSlots) || telemetry.runnerSlots < 0 ||
-        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0) {
+        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0 ||
+        typeof telemetry.runtimeId !== "string" || !telemetry.runtimeId ||
+        !Number.isSafeInteger(telemetry.observedAtMs) ||
+        Date.now() - telemetry.observedAtMs > 15_000) {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
-    return telemetry;
+    const runtimeId = typeof context?.projectId === "string" && context.projectId
+      ? context.projectId : telemetry.runtimeId;
+    return { ...telemetry, runtimeId };
   }
 
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {

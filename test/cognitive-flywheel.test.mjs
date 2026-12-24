@@ -17,6 +17,7 @@ import {
   createIndependentPatternVerifier,
   createIndependentSkillVerifier,
   evaluateFlywheelStrategies,
+  calibratedFlywheelOutcomes,
   recordFlywheelPrediction
 } from '../src/reality/cognitive-flywheel.mjs';
 import {
@@ -739,6 +740,14 @@ test('a later run with the same investigation goal records a new forecast', asyn
   });
   assert.equal(second.status, 'recorded');
   assert.notEqual(first.predictionId, second.predictionId);
+  const uncertain = calibratedFlywheelOutcomes(journal, 'project-flywheel');
+  assert.equal(uncertain.source, 'explicit_uncertainty');
+  assert.deepEqual(uncertain.outcomes, [
+    { id: 'recovered', probability: 0.5 },
+    { id: 'unresolved', probability: 0.5 }
+  ]);
+  const recorded = journal.entries.find(entry => entry.name === 'reality.prediction_recorded');
+  assert.equal(recorded.output.outcomes[0].probability, 0.5);
 });
 
 test('retrieved skill context is not treated as applied improvement', async () => {

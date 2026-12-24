@@ -1310,7 +1310,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200),
       missionWorkerMessageToolFactory,
-      ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
+      ...(executionAgent ? { getMissionConcurrencyTelemetry: context => executionAgent.getMissionConcurrencyTelemetry(context) } : {})
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
