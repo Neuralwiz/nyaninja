@@ -18,7 +18,7 @@ export function buildArtifactPreviewUrl(requestUrl, {
     const path = file?.path;
     return typeof path === 'string' && !path.startsWith('/') && !path.includes('\\') &&
       !path.split('/').some(part => !part || part === '.' || part === '..') &&
-      /(?:^|\\/)(?:dist|build)\\/index\\.html$/i.test(path);
+      /(?:^|\/)(?:dist|build)\/index\.html$/i.test(path);
   });
   // Never guess between multiple built applications: that can reopen an unrelated product.
   const entry = candidates.length === 1 ? candidates[0] : null;
