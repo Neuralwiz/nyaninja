@@ -352,7 +352,9 @@ export function selectBuildRoot(files, { productTask = false, taskText = '' } = 
 
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
-  files, buildRoot = '', includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null
+  files, buildRoot = '', includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null,
+  reuseDependencyInstall = null, recordDependencyInstall = null, reuseVerifiedBuild = null,
+  reuseAction = null, recordAction = null
 } = {}) {
   const plan = createNinjaBuildPlan({ files: filesForBuildRoot(files, buildRoot), includeTests, runtimeProfile });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
@@ -408,11 +410,81 @@ export async function runNinjaBuildPlan({
 
   for (const command of plan.commands) {
     notify({ type: 'build.command_started', command: command.id, revision: workspaceRevision });
-    const result = await executeCommand({
-      command: ninjaBuildCommand(command.argv),
-      commandId: command.id,
-      argv: [...command.argv]
-    });
+    let result;
+    let reused = false;
+    if (command.id === 'install' && typeof reuseDependencyInstall === 'function') {
+      const reusedInstall = await reuseDependencyInstall({
+        lockfileDigest: plan.lockfileDigest,
+        runtimeProfileDigest: plan.runtimeProfileDigest,
+        workspaceDigest: plan.workspaceDigest
+      });
+      if (reusedInstall?.reused === true) {
+        reused = true;
+        result = reusedInstall;
+        notify({ type: 'build.dependency_install_reused', revision: workspaceRevision,
+          identity: reusedInstall.identity ?? null });
+      }
+    }
+    // Skip a rebuild only when a later independent test still runs. Cached
+    // command success is not treated as proof, and a missing test keeps the rebuild.
+    if (!reused && command.id === 'build' && typeof reuseVerifiedBuild === 'function' &&
+        plan.commands.some(item => item.id === 'test')) {
+      const reusedBuild = await reuseVerifiedBuild({
+        planDigest: plan.digest,
+        workspaceDigest: plan.workspaceDigest,
+        runtimeProfileDigest: plan.runtimeProfileDigest
+      });
+      if (reusedBuild?.reused === true && reusedBuild?.independentVerificationRequired === true) {
+        reused = true;
+        result = reusedBuild;
+        notify({ type: 'build.verified_build_reused', revision: workspaceRevision,
+          identity: reusedBuild.identity ?? null });
+      }
+    }
+    // Typecheck may reuse a matching action identity. Tests always re-run:
+    // cached command success is not independent verification.
+    if (!reused && command.id === 'typecheck' && typeof reuseAction === 'function') {
+      const reusedAction = await reuseAction({
+        kind: command.id,
+        command: ninjaBuildCommand(command.argv),
+        planDigest: plan.digest,
+        workspaceDigest: plan.workspaceDigest,
+        runtimeProfileDigest: plan.runtimeProfileDigest
+      });
+      if (reusedAction?.reused === true) {
+        reused = true;
+        result = reusedAction;
+        notify({ type: 'build.action_reused', command: command.id, revision: workspaceRevision,
+          identity: reusedAction.identity ?? null });
+      }
+    }
+    if (!reused) {
+      result = await executeCommand({
+        command: ninjaBuildCommand(command.argv),
+        commandId: command.id,
+        argv: [...command.argv]
+      });
+      if (command.id === 'install' && result?.success === true && result?.exitCode === 0 &&
+          typeof recordDependencyInstall === 'function') {
+        await recordDependencyInstall({
+          lockfileDigest: plan.lockfileDigest,
+          runtimeProfileDigest: plan.runtimeProfileDigest,
+          workspaceDigest: plan.workspaceDigest
+        });
+      }
+      if (result?.success === true && result?.exitCode === 0 && typeof recordAction === 'function' &&
+          ['install', 'build', 'typecheck', 'test'].includes(command.id)) {
+        await recordAction({
+          kind: command.id,
+          command: ninjaBuildCommand(command.argv),
+          planDigest: plan.digest,
+          workspaceDigest: plan.workspaceDigest,
+          runtimeProfileDigest: plan.runtimeProfileDigest,
+          stdout: result.stdout ?? '',
+          stderr: result.stderr ?? ''
+        });
+      }
+    }
     const exported = new Map((Array.isArray(result?.workspaceFiles) ? result.workspaceFiles : [])
       .map(file => [file.path, file.sha256]));
     const sourceMutations = [...new Set([
@@ -442,7 +514,8 @@ export async function runNinjaBuildPlan({
       stderr,
       outputTruncated: result?.outputTruncated === true,
       workspaceExportComplete,
-      sourceMutations
+      sourceMutations,
+      reused
     };
     stages.push(stage);
     notify({

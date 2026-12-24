@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from '../src/core/observation-batch.mjs';
+import { composeObservationBatch, formatObservationBatch, observationBatchEligibleForReuse, observationBatchRemainsIncomplete } from '../src/core/observation-batch.mjs';
 import { composeObservationWorkingSet } from '../src/core/investigation-target.mjs';
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 
@@ -74,6 +74,23 @@ test('a mixed revision cannot enter one pinned batch', () => {
   assert.equal(mixed.status, 'revision_mismatch');
   assert.equal(mixed.commitSha, null);
   assert.equal(observationBatchRemainsIncomplete(mixed), true);
+  assert.equal(observationBatchEligibleForReuse(mixed).eligible, false);
+  assert.equal(observationBatchEligibleForReuse(mixed).reason, 'OBSERVATION_MIXED_OR_STALE_REVISION');
+});
+
+test('only complete revision-pinned observation batches are eligible for computational reuse', () => {
+  const batch = composeObservationBatch({
+    receipts: [
+      sourceReceipt({ id: 'r1', path: 'src/core/agent-loop.mjs', content: 'export async function runAgent', hash: '1'.repeat(64) })
+    ],
+    projectId: 'a'.repeat(32),
+    missionId: 'mission-1'
+  });
+  assert.equal(observationBatchEligibleForReuse(batch).eligible, true);
+  const incomplete = composeObservationBatch({
+    receipts: [sourceReceipt({ id: 'r2', path: 'src/missing.mjs', status: 'ok' })]
+  });
+  assert.equal(observationBatchEligibleForReuse(incomplete).eligible, false);
 });
 
 test('missing files stay incomplete and conflicting hashes fail closed', () => {

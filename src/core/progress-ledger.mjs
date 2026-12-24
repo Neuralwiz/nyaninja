@@ -8,18 +8,21 @@
  * each step against everything the run has already observed, using Omega's failure transitions:
  *
  *   RESOLVED    an action that failed before now succeeds
- *   SHIFTED     the same action fails in a different way (needs a new diagnosis, but it moved)
+ *   SHIFTED     the same action fails in a different way; this is a changed failure, not verified progress
  *   PROGRESSED  new evidence: a successful outcome this run has not seen before
  *   STAGNATED   the same action failed the same way again, or nothing new was observed
  *   REGRESSED   an action that succeeded before now fails
+ *   INSUFFICIENT_EVIDENCE  the receipt is unknown, partial or unbound
  *
- * A step counts as progress only if it RESOLVED, SHIFTED or PROGRESSED something. The state is
+ * A step counts as verified progress only if it RESOLVED or PROGRESSED something.
+ * A changed fingerprint or a changed failure is not proof of progress. The state is
  * plain data so the agent checkpoint can carry it across a resume. Deterministic, no model calls.
  */
 import {createHash} from 'node:crypto';
+import {classifyToolOutcome} from './tool-outcome-classification.mjs';
 
-export const PROGRESS_TRANSITIONS = Object.freeze(['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED']);
-const PROGRESSING = new Set(['RESOLVED', 'SHIFTED', 'PROGRESSED']);
+export const PROGRESS_TRANSITIONS = Object.freeze(['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'INSUFFICIENT_EVIDENCE']);
+const PROGRESSING = new Set(['RESOLVED', 'PROGRESSED']);
 const VOLATILE_KEYS = new Set([
  'receipt', 'receiptId', 'executionId', 'idempotencyKey', 'requestId', 'runId', 'callId', 'toolCallId',
  'at', 'ts', 'time', 'timestamp', 'startedAt', 'finishedAt', 'completedAt', 'createdAt', 'updatedAt', 'fetchedAt', 'capturedAt',
@@ -119,7 +122,7 @@ export function failureOf(receipt) {
  }
  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
  if (typeof output.status === 'string' && /^(blocked|unknown|not_run|awaiting_approval|awaiting_input|needs_human|cancelled|output_redacted)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint(output);
- if (['browser_act','browser_act_sequence','browser_snapshot','browser_tabs'].includes(receipt.name) && typeof output.status === 'string' && /^(no_effect|stale_ref|unexpected|incomplete|needs_approval)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint({reason:output.reason??null});
+ if (['browser_act','browser_act_sequence','browser_snapshot','browser_tabs','browser_upload'].includes(receipt.name) && typeof output.status === 'string' && /^(no_effect|stale_ref|unexpected|incomplete|needs_approval)$/i.test(output.status)) return output.status.toUpperCase() + ':' + fingerprint({reason:output.reason??null});
  if (receipt.name === 'terminal_exec' && (output.success === false || output.workspaceSync?.complete === false))
   return 'TERMINAL_INCOMPLETE:' + fingerprint({ exit: output.exitCode, rejected: output.workspaceSync?.rejected });
  if (output.ok === false) return 'NOT_OK:' + fingerprint(output);
@@ -154,7 +157,8 @@ export function createProgressLedger(state = null) {
     const name = String(receipt.name || 'unknown');
     // The call is what the agent chose to do: every argument matters. Only the result has noise.
     const actionKey = name + ':' + fingerprint(receipt.input, false);
-    const failure = failureOf(receipt);
+    const classified = classifyToolOutcome(receipt);
+    const failure = failureOf(receipt) ?? (classified === 'failure' || classified === 'blocked' || classified === 'partial' ? classified.toUpperCase() : null);
     const outcome = sha(actionKey + '|' + (failure ?? 'ok:' + fingerprint(receipt.output)));
     const before = actions.get(actionKey);
     // Only deduplicate observations with explicit source identity. Identical generic
@@ -163,11 +167,12 @@ export function createProgressLedger(state = null) {
     const evidenceKey=!failure&&(name==='github_inspect_source'||name==='github_inspect_public_source')&&source&&typeof source==='object'&&typeof source.commitSha==='string'&&typeof (source.path??receipt.input?.path)==='string'&&typeof (source.repository??receipt.input?.repository)==='string'&&typeof source.content==='string'
       ? sha(canonicalEvidence({repository:source.repository??receipt.input?.repository,path:source.path??receipt.input?.path,commitSha:source.commitSha,startLine:source.startLine??null,endLine:source.endLine??null,content:source.content})) : null;
     let transition;
-    if (before?.failure && !failure) transition = 'RESOLVED';
+    if (classified === 'unknown' && !failure) transition = 'INSUFFICIENT_EVIDENCE';
+    else if (before?.failure && !failure && classified === 'success') transition = 'RESOLVED';
     else if (before && !before.failure && failure) transition = 'REGRESSED';
     else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
-    else transition = failure || outcomes.has(outcome) || (evidenceKey&&evidence.has(evidenceKey)) ? 'STAGNATED' : 'PROGRESSED';
+    else transition = failure || classified !== 'success' || outcomes.has(outcome) || (evidenceKey&&evidence.has(evidenceKey)) ? 'STAGNATED' : 'PROGRESSED';
     if(evidenceKey){evidence.delete(evidenceKey);evidence.add(evidenceKey);}
     transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, receiptId: typeof receipt.id === 'string' ? receipt.id : null, actionFingerprint: sha(actionKey), fingerprint: sha(actionKey + '|' + (failure ?? 'no-new-evidence')), repeated: before !== undefined});
     outcomes.add(outcome);

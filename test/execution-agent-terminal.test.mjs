@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
@@ -12,19 +13,24 @@ import net from 'node:net';
 await import('./support/cloudflare-stubs.mjs');
 const { NyaNinjaExecutionAgent } = await import('../src/runner/nyaninja-execution-agent.mjs');
 const usable = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0 && spawnSync('timeout', ['--version']).status === 0;
+const npmUsable = usable && spawnSync('npm', ['--version']).status === 0;
 
 function localComputer() {
   const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-computer-'));
   const workspace = path.join(root, 'workspace');
   mkdirSync(workspace, { recursive: true });
   const env = { ...process.env, NYANINJA_STATE: path.join(root, 'state'), NYANINJA_WORKSPACE: workspace };
+  delete env.npm_config_prefix;
+  delete env.NPM_CONFIG_PREFIX;
   const container = {
     running: true,
     async setInactivityTimeout() {},
     async snapshotContainer() { throw new Error('no snapshots locally'); },
     getTcpPort: port => ({ fetch: (input, init) => fetch(new Request(String(input instanceof Request ? input.url : input).replace('//localhost:', '//127.0.0.1:'), input instanceof Request ? input : init)) }),
     async exec(argv, { cwd, stdin } = {}) {
-      const child = spawn(argv[0], argv.slice(1), { cwd: cwd === '/workspace' || !cwd ? workspace : cwd, env });
+      const mappedArgv = argv.map(arg => typeof arg === 'string' ? arg.replaceAll('/workspace', workspace) : arg);
+      const mappedCwd = !cwd || cwd === '/workspace' ? workspace : cwd.startsWith('/workspace/') ? workspace + cwd.slice('/workspace'.length) : cwd;
+      const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
       if (stdin) Readable.fromWeb(stdin).pipe(child.stdin); else child.stdin.end();
       const exitCode = new Promise(resolve => child.on('close', code => resolve(code ?? 1)));
       const collect = stream => new Promise(resolve => { const parts = []; stream.on('data', part => parts.push(part)); stream.on('end', () => resolve(new Uint8Array(Buffer.concat(parts)))); });
@@ -39,7 +45,11 @@ function localComputer() {
   };
   const rows = new Map();
   const agent = Object.create(NyaNinjaExecutionAgent.prototype);
-  agent.ctx = { container, storage: { get: async key => rows.get(key), put: async (key, value) => { rows.set(key, value); } } };
+  agent.ctx = { container, storage: {
+    get: async key => rows.get(key),
+    put: async (key, value) => { rows.set(key, value); },
+    delete: async key => { rows.delete(key); }
+  } };
   agent.env = { REPAIR_COORDINATOR: { getByName: () => ({ assertMissionRunFence: async () => true }) } };
   agent.terminalQueue = Promise.resolve();
   return { agent, root, workspace, rows, cleanup: () => { spawnSync('bash', ['-c', 'pkill -f "nyaninja-test-server" || true']); rmSync(root, { recursive: true, force: true }); } };
@@ -56,6 +66,147 @@ test('Mission capacity telemetry is read from the live project container, not mo
     assert.equal(telemetry.memoryPerTaskBytes, 536870912);
     assert.equal(telemetry.runnerSlots, 6);
     assert.equal(telemetry.activeRunnerJobs, 0);
+    assert.ok(Number.isSafeInteger(telemetry.diskFreeBytes) && telemetry.diskFreeBytes >= 0);
+    assert.equal(telemetry.diskPerTaskBytes, 268435456);
+  } finally { cleanup(); }
+});
+
+test('computer observe returns a digest-bound Linux receipt from the live project container', { skip: !usable }, async () => {
+  const { agent, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'observe-test-mission', runId: 'observe-test-run', attemptId: 'observe-test-attempt', generation: 1 };
+  try {
+    const observation = await agent.observeComputer(missionFence);
+    assert.equal(observation.schema, 'nyaninja/linux-computer-observation/v1');
+    assert.match(observation.digest, /^[a-f0-9]{64}$/);
+    assert.ok(observation.cpuSlots >= 1);
+    assert.ok(observation.diskTotalBytes >= 1);
+    assert.ok(Array.isArray(observation.toolchain));
+    assert.equal(observation.toolchain.some(tool => Object.hasOwn(tool, 'command')), false);
+    assert.match(observation.imageIdentity, /^[a-f0-9]{64}$/);
+    assert.equal(typeof observation.os, 'string');
+    assert.equal(typeof observation.arch, 'string');
+    assert.equal(observation.toolchainReused, false);
+    const reused = await agent.observeComputer(missionFence);
+    assert.equal(reused.toolchainReused, true);
+    assert.equal(reused.imageIdentity, observation.imageIdentity);
+    assert.deepEqual(reused.toolchain, observation.toolchain);
+  } finally { cleanup(); }
+});
+
+test('snapshot restore reports that running processes were not preserved', { skip: !usable }, async () => {
+  const { agent, root, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'restore-test-mission', runId: 'restore-test-run', attemptId: 'restore-test-attempt', generation: 1 };
+  try {
+    agent.ctx.container.running = false;
+    agent.ctx.container.start = async () => { agent.ctx.container.running = true; };
+    await agent.ctx.storage.put('nyaninja:terminal:snapshot:v1', { schema: 'nyaninja/linux-container-snapshot/v1', id: 'snap-restore-1', imageIdentity: null });
+    const observation = await agent.observeComputer(missionFence);
+    assert.equal(observation.restoredFromSnapshot, true);
+    assert.equal(observation.processesPreserved, false);
+    assert.equal(observation.toolchainReused, false);
+    const later = await agent.observeComputer(missionFence);
+    assert.equal(later.restoredFromSnapshot, false);
+    assert.equal(later.toolchainReused, true);
+  } finally { cleanup(); }
+});
+
+test('cold install, restore and warm reuse keep the same environment identity', { skip: !npmUsable }, async t => {
+  const { agent, workspace, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'reuse-test-mission', runId: 'reuse-test-run', attemptId: 'reuse-test-attempt', generation: 1 };
+  const { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation } = await import('../src/core/environment-genome.mjs');
+  const { createNinjaBuildPlan, runNinjaBuildPlan } = await import('../src/build/ninja-build-plan.mjs');
+  try {
+    mkdirSync(path.join(workspace, 'vendor', 'reuse-dep'), { recursive: true });
+    writeFileSync(path.join(workspace, 'vendor', 'reuse-dep', 'package.json'), JSON.stringify({ name: 'reuse-dep', version: '1.0.0', main: 'index.js' }));
+    writeFileSync(path.join(workspace, 'vendor', 'reuse-dep', 'index.js'), 'exports.value = "warm";\n');
+    const npmVersion = spawnSync('npm', ['--version'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(path.join(workspace, 'package.json'), JSON.stringify({
+      name: 'reuse-fixture', version: '1.0.0', packageManager: 'npm@' + npmVersion,
+      dependencies: { 'reuse-dep': 'file:vendor/reuse-dep' },
+      scripts: { build: 'node -e "const fs=require(\'fs\'); fs.mkdirSync(\'dist\',{recursive:true}); fs.writeFileSync(\'dist/out.txt\', require(\'reuse-dep\').value)"', test: 'node -e "if(require(\'reuse-dep\').value!==\'warm\') process.exit(1)"' }
+    }));
+    const snapshotFiles = ['package.json', 'vendor/reuse-dep/package.json', 'vendor/reuse-dep/index.js'].map(file => {
+      const content = readFileSync(path.join(workspace, file), 'utf8');
+      return { path: file, content, sha256: createHash('sha256').update(content).digest('hex') };
+    });
+    const snapshot = {
+      schema: 'nyaninja/project-execution-snapshot/v1',
+      revision: 1,
+      files: snapshotFiles,
+      totalBytes: snapshotFiles.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0)
+    };
+    const observe = await agent.observeComputer(missionFence);
+    const runtimeProfile = runtimeProfileFromComputerObservation(observe);
+    const plan = createNinjaBuildPlan({ files: snapshotFiles, runtimeProfile });
+    const genome = composeEnvironmentGenome({
+      observation: observe,
+      lockfileDigest: plan.lockfileDigest,
+      workspaceDigest: plan.workspaceDigest,
+      securityProfile: 'execution_internet'
+    });
+    const identity = dependencyPreparationIdentity({
+      environmentDigest: genome.compatibilityDigest,
+      lockfileDigest: plan.lockfileDigest ?? plan.workspaceDigest,
+      runtimeProfileDigest: runtimeProfile.digest
+    });
+    const run = () => runNinjaBuildPlan({
+      files: snapshotFiles,
+      runtimeProfile,
+      workspaceRevision: 1,
+      executeCommand: input => agent.executeTerminalSerial({ command: input.command, cwd: '/workspace', timeoutSeconds: 120 }, snapshot, [], missionFence),
+      reuseDependencyInstall: () => agent.inspectDependencyReuse({ identity, workspaceSnapshot: snapshot, binaryAssets: [], missionFence }),
+      recordDependencyInstall: () => agent.recordDependencyInstall({ identity })
+    });
+    const coldStarted = Date.now();
+    const cold = await run();
+    const coldMs = Date.now() - coldStarted;
+    assert.equal(cold.status, 'commands_passed', JSON.stringify(cold.stages?.map(stage => ({
+      id: stage.id, status: stage.status, exitCode: stage.exitCode, stderr: stage.stderr, stdout: stage.stdout, sourceMutations: stage.sourceMutations
+    }))));
+    assert.equal(cold.stages[0].reused, false);
+    assert.equal(readFileSync(path.join(workspace, 'dist', 'out.txt'), 'utf8'), 'warm');
+    const warmStarted = Date.now();
+    const warm = await run();
+    const warmMs = Date.now() - warmStarted;
+    assert.equal(warm.status, 'commands_passed');
+    assert.equal(warm.stages[0].reused, true);
+    agent.ctx.container.running = false;
+    agent.ctx.container.start = async () => { agent.ctx.container.running = true; };
+    await agent.ctx.storage.put('nyaninja:terminal:snapshot:v1', { schema: 'nyaninja/linux-container-snapshot/v1', id: 'snap-reuse-1', imageIdentity: observe.imageIdentity });
+    const restored = await agent.observeComputer(missionFence);
+    assert.equal(restored.restoredFromSnapshot, true);
+    assert.equal(restored.processesPreserved, false);
+    assert.equal(restored.snapshotId, 'snap-reuse-1');
+    const restoredGenome = composeEnvironmentGenome({
+      observation: restored,
+      lockfileDigest: plan.lockfileDigest,
+      workspaceDigest: plan.workspaceDigest,
+      snapshotId: restored.snapshotId,
+      securityProfile: 'execution_internet'
+    });
+    assert.equal(restoredGenome.compatibilityDigest, genome.compatibilityDigest);
+    const restoreStarted = Date.now();
+    const afterRestore = await run();
+    const restoreMs = Date.now() - restoreStarted;
+    assert.equal(afterRestore.status, 'commands_passed');
+    assert.equal(afterRestore.stages[0].reused, true);
+    assert.equal(afterRestore.stages.find(stage => stage.id === 'test').status, 'passed');
+    const poisoned = await agent.inspectDependencyReuse({
+      identity: '0'.repeat(64), workspaceSnapshot: snapshot, binaryAssets: [], missionFence
+    });
+    assert.equal(poisoned.reused, false);
+    const changedLockfile = await agent.inspectDependencyReuse({
+      identity: dependencyPreparationIdentity({
+        environmentDigest: genome.compatibilityDigest,
+        lockfileDigest: 'a'.repeat(64),
+        runtimeProfileDigest: runtimeProfile.digest
+      }),
+      workspaceSnapshot: snapshot, binaryAssets: [], missionFence
+    });
+    assert.equal(changedLockfile.reused, false);
+    assert.ok(coldMs >= 0 && warmMs >= 0 && restoreMs >= 0);
+    assert.equal(warm.stages[0].reused, true);
+    t.diagnostic(JSON.stringify({ coldMs, warmMs, restoreMs, coldCacheHit: cold.stages[0].reused, warmCacheHit: warm.stages[0].reused, restoreCacheHit: afterRestore.stages[0].reused }));
   } finally { cleanup(); }
 });
 

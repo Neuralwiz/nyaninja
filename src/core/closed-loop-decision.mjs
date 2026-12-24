@@ -4,8 +4,10 @@ import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
-import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
+import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
+import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
+import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -281,7 +283,7 @@ export function composeMissionIntelligence({
   else if (capability?.nextAction === 'diagnose' && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_not_read') && !lastTool) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('source_contradicted') || observations.knowledgeGaps.includes('source_hash_conflict')) nextAction = 'diagnose';
-  else if (observationBatch && observationBatch.status !== 'complete') nextAction = 'observe';
+  else if (observationBatch && (observationBatch.status !== 'complete' || observationBatchRemainsIncomplete(observationBatch))) nextAction = 'observe';
   else if (observationFeedback.changeStrategy) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('terminal_command_failed')) nextAction = 'diagnose';
@@ -296,6 +298,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('ops_mutation_unverified')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
+  else if (observations.knowledgeGaps.includes('linux_observation_stale') || observations.knowledgeGaps.includes('linux_job_lost')) nextAction = 'observe';
   else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
   else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||
@@ -306,6 +309,18 @@ export function composeMissionIntelligence({
   else if (open.length) nextAction = 'advance_plan';
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
+
+  const negativeKnowledge = projectNegativeKnowledge({
+    receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
+  });
+  const trajectory = analyzeMissionTrajectory({
+    receipts: evidence, verificationStatus: verification.status, claimedComplete: false
+  });
+  if (!unknownWrite && nextAction !== 'reconcile' &&
+      (trajectory.nextAction === 'change_strategy' || trajectory.nextAction === 'reuse_observations' || trajectory.nextAction === 'diagnose') &&
+      ['observe', 'advance_plan', 'review'].includes(nextAction)) {
+    nextAction = trajectory.nextAction;
+  }
 
   const body = {
     schema: MISSION_INTELLIGENCE_SCHEMA,
@@ -333,6 +348,8 @@ export function composeMissionIntelligence({
     observationFeedback,
     observationEfficiency,
     hypotheses,
+    negativeKnowledge,
+    trajectory,
     understand: {
       unknownWrite: Boolean(unknownWrite),
       unknownReceiptId: unknownWrite?.id ?? null,
@@ -413,6 +430,8 @@ export function formatMissionIntelligence(snapshot) {
     formatObservationBatch(snapshot.observationBatch),
     formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
+    formatNegativeKnowledge(snapshot.negativeKnowledge),
+    formatMissionTrajectory(snapshot.trajectory),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',
     snapshot.learn.priorVerifiedLessonCount

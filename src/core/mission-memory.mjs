@@ -2,6 +2,8 @@ import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
+import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
+import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 
 /**
@@ -198,7 +200,7 @@ export function receiptDigest(receipts, limit = 60) {
       output.reason ?? output.error ?? null
     ].filter(Boolean).map(value => String(value).slice(0, 140)).join(' · ');
     return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status +
-      (receipt.historical === true ? ' · historical' : '') + (outcome === 'unknown' ? ' · semantic outcome unknown' : outcome === 'failure' ? ' · semantic outcome failed' : '') + (detail ? ' · ' + detail : '');
+      (receipt.historical === true ? ' · historical' : '') + (outcome === 'unknown' || outcome === 'partial' ? ' · semantic outcome unknown' : outcome === 'blocked' ? ' · semantic outcome blocked' : outcome === 'failure' ? ' · semantic outcome failed' : '') + (detail ? ' · ' + detail : '');
   }).join('\n');
 }
 
@@ -236,7 +238,11 @@ export function missionBrief(memory, receipts, {
     })),
     formatCausalHypothesisSet(composeCausalHypothesisSet({
       receipts: evidence, workspaceRevision, repository, sourceCommitSha
-    }))
+    })),
+    formatNegativeKnowledge(projectNegativeKnowledge({
+      receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
+    })),
+    formatMissionTrajectory(analyzeMissionTrajectory({ receipts: evidence }))
   ].filter(Boolean).join('\n\n');
 }
 

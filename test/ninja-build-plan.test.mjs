@@ -230,6 +230,109 @@ test('build execution installs dependencies before build and stops when install 
   assert.equal(result.stages[0].failure.category, 'dependency_missing');
 });
 
+test('a matching dependency stamp skips npm ci and still runs the build', async () => {
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { dependencies: { vite: '^6.0.0' } } } });
+  const project = files({
+    dependencies: { vite: '^6.0.0' },
+    scripts: { build: 'vite build' }
+  }, [{ path: 'package-lock.json', content: lock }]);
+  const snapshotFiles = project.map(file => ({
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    runtimeProfile: runtimeProfile(),
+    reuseDependencyInstall: async () => ({
+      reused: true,
+      identity: 'a'.repeat(64),
+      success: true,
+      exitCode: 0,
+      stdout: 'reused',
+      stderr: '',
+      workspaceExportComplete: true,
+      workspaceFiles: snapshotFiles
+    }),
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build']);
+  assert.equal(result.stages[0].id, 'install');
+  assert.equal(result.stages[0].reused, true);
+  assert.equal(result.status, 'commands_passed');
+});
+
+test('matching typecheck actions are reused while tests always re-run', async () => {
+  const project = files({
+    scripts: { build: 'vite build', test: 'node --test', typecheck: 'tsc --noEmit' }
+  });
+  const snapshotFiles = project.map(file => ({
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
+  }));
+  const executed = [];
+  const recorded = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    runtimeProfile: runtimeProfile(),
+    reuseAction: async ({ kind }) => kind === 'test' || kind === 'typecheck' ? {
+      reused: true, identity: 'c'.repeat(64), success: true, exitCode: 0, stdout: 'reused-' + kind, stderr: '',
+      workspaceExportComplete: true, workspaceFiles: snapshotFiles
+    } : { reused: false },
+    recordAction: async input => { recorded.push(input.kind); },
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true, workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build', 'npm test']);
+  assert.equal(result.stages.find(stage => stage.id === 'test')?.reused, false);
+  assert.equal(result.stages.find(stage => stage.id === 'typecheck')?.reused, true);
+  assert.deepEqual(recorded, ['build', 'test']);
+  assert.equal(result.status, 'commands_passed');
+});
+
+test('a matching verified build is not reused when the plan has no independent test', async () => {
+  const project = files({
+    dependencies: { vite: '^6.0.0' },
+    scripts: { build: 'vite build' }
+  });
+  const snapshotFiles = project.map(file => ({
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    runtimeProfile: runtimeProfile(),
+    reuseDependencyInstall: async () => ({
+      reused: true, identity: 'a'.repeat(64), success: true, exitCode: 0, stdout: 'reused', stderr: '',
+      workspaceExportComplete: true, workspaceFiles: snapshotFiles
+    }),
+    reuseVerifiedBuild: async () => ({
+      reused: true, independentVerificationRequired: true, identity: 'b'.repeat(64),
+      success: true, exitCode: 0, stdout: 'reused-build', stderr: '',
+      workspaceExportComplete: true, workspaceFiles: snapshotFiles
+    }),
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true, workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build']);
+  assert.equal(result.stages.find(stage => stage.id === 'build')?.reused, false);
+});
+
 test('build execution continues to build only after dependency installation succeeds', async () => {
   const project = files({
     dependencies: { vite: '^6.0.0' },
