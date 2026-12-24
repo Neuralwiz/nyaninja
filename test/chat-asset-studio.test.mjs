@@ -13,7 +13,7 @@ import {
   openProjectIdentity,
   workspaceLooksLikeGame
 } from '../src/core/chat-asset-bind.mjs';
-import { createChatAssetTools, chatAssetFromToolReceipts } from '../src/core/chat-asset-tools.mjs';
+import { createChatAssetTools, chatAssetFromToolReceipts, applyGraphReplacements } from '../src/core/chat-asset-tools.mjs';
 import { buildAsset, exportGlb } from '../src/assets/factory/asset-factory-core.js';
 import { projectChatMessagesFromEvents } from '../src/runner/project-memory-projection.mjs';
 
@@ -520,4 +520,26 @@ test('incremental construction receipts retain the new candidate as chat focus',
   ];
   assert.deepEqual(chatAssetFromToolReceipts(receipts), revised);
   assert.deepEqual(chatAssetFromToolReceipts([...receipts, {kind:'tool',status:'failed',name:'chat_asset_revise_graph',output:{chatAsset:previous}}]), revised);
+});
+
+
+test('draft animation repair preserves unrelated construction and original input', () => {
+  const graph = {name:'original',materials:[{name:'metal'}],joints:[{name:'root'}],primitives:[{kind:'box'}],clips:[{tracks:[{euler:[[0,0,0]]}]}]};
+  const before = structuredClone(graph);
+  const path = ['clips','0','tracks','0','euler'];
+  const value = [[0,0,0],[0,1,0]];
+  const repaired = applyGraphReplacements(graph,[{path,value}]);
+  assert.deepEqual(graph,before);
+  assert.deepEqual(repaired,{...before,clips:[{tracks:[{euler:value}]}]});
+  assert.equal(applyGraphReplacements(repaired,[{path,value}]),null);
+  assert.throws(()=>applyGraphReplacements(graph,[{path:['clips','__proto__'],value:{}}]),/GRAPH_REVISION_PATH_INVALID/);
+  assert.throws(()=>applyGraphReplacements(graph,[{path:['clips','99'],value:{}}]),/GRAPH_REVISION_PATH_MISSING/);
+  assert.throws(()=>applyGraphReplacements(graph,[null]),/GRAPH_REVISION_PATH_INVALID/);
+});
+
+test('repaired draft is delivered only when a stored asset receipt exists', () => {
+  const rejected = {kind:'tool',status:'ok',name:'chat_asset_repair_draft',output:{chatAsset:null,draft:{sha256:'a'.repeat(64)}}};
+  const asset = {assetId:'repaired',sha256:'b'.repeat(64)};
+  assert.equal(chatAssetFromToolReceipts([rejected]),null);
+  assert.deepEqual(chatAssetFromToolReceipts([rejected,{kind:'tool',status:'ok',name:'chat_asset_repair_draft',output:{chatAsset:asset}}]),asset);
 });

@@ -20,10 +20,30 @@ function fail(code) {
   throw new Error(code);
 }
 
+export function applyGraphReplacements(sourceGraph,changes) {
+        if(!Array.isArray(changes)||!changes.length||changes.length>32||JSON.stringify(changes).length>64000)fail('GRAPH_REVISION_CHANGE_LIMIT');
+        const graph=JSON.parse(JSON.stringify(sourceGraph));
+        for(const change of changes){
+          if(!change||typeof change!=='object'||Array.isArray(change))fail('GRAPH_REVISION_PATH_INVALID');
+          const p=change.path;
+          if(!Array.isArray(p)||!p.length||p.length>8||!['name','cell','materials','joints','primitives','clips'].includes(p[0])||p.some(k=>typeof k!=='string'||['__proto__','prototype','constructor','length'].includes(k)))fail('GRAPH_REVISION_PATH_INVALID');
+          let target=graph;
+          for(const k of p.slice(0,-1)){
+            if(!target||typeof target!=='object'||!Object.hasOwn(target,k))fail('GRAPH_REVISION_PATH_MISSING');
+            target=target[k];
+          }
+          const key=p.at(-1);
+          if(!target||typeof target!=='object'||!Object.hasOwn(target,key)||!Object.hasOwn(change,'value'))fail('GRAPH_REVISION_PATH_MISSING');
+          target[key]=JSON.parse(JSON.stringify(change.value));
+        }
+        if(JSON.stringify(graph)===JSON.stringify(sourceGraph))return null;
+  return graph;
+}
+
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph'].includes(receipt.name)) &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;
@@ -226,22 +246,34 @@ export function createChatAssetTools({
         const tools=createChatAssetTools({projectCoordinator,projectId,ownerGoal,bucket,emit,getMissionRunFence});
         const source=await tools.find(t=>t.name==='chat_asset_read_graph').execute({assetId:baselineId});
         if(source.status!=='passed'||source.sha256!==baselineSha256||source.graphSha256!==graphSha256)fail('GRAPH_REVISION_BASELINE_MISMATCH');
-        if(!Array.isArray(changes)||!changes.length||changes.length>32||JSON.stringify(changes).length>64000)fail('GRAPH_REVISION_CHANGE_LIMIT');
-        const graph=JSON.parse(JSON.stringify(source.graph));
-        for(const change of changes){
-          const p=change.path;
-          if(!Array.isArray(p)||!p.length||p.length>8||!['name','cell','materials','joints','primitives','clips'].includes(p[0])||p.some(k=>typeof k!=='string'||['__proto__','prototype','constructor','length'].includes(k)))fail('GRAPH_REVISION_PATH_INVALID');
-          let target=graph;
-          for(const k of p.slice(0,-1)){
-            if(!target||typeof target!=='object'||!Object.hasOwn(target,k))fail('GRAPH_REVISION_PATH_MISSING');
-            target=target[k];
-          }
-          const key=p.at(-1);
-          if(!target||typeof target!=='object'||!Object.hasOwn(target,key)||!Object.hasOwn(change,'value'))fail('GRAPH_REVISION_PATH_MISSING');
-          target[key]=JSON.parse(JSON.stringify(change.value));
-        }
-        if(JSON.stringify(graph)===JSON.stringify(source.graph))return {status:'not_run',reason:'GRAPH_REVISION_UNCHANGED',continueMission:true};
+        const graph=applyGraphReplacements(source.graph,changes);
+        if(!graph)return {status:'not_run',reason:'GRAPH_REVISION_UNCHANGED',continueMission:true};
         return tools.find(t=>t.name==='chat_asset_compile_graph').execute({graph,baselineId});
+      }
+    },
+    {
+      name:'chat_asset_repair_draft',
+      description:'Repair a rejected graph by exact draft hash and bounded replacements, then recompile.',
+      risk:'write',version:'1.0.0',capabilities:['workspace.read','workspace.write'],effects:['workspace.write'],
+      inputSchema:{type:'object',properties:{
+        draftSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
+        changes:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{path:{type:'array',minItems:1,maxItems:8,items:{type:'string',maxLength:80}},value:{}},required:['path','value'],additionalProperties:false}}
+      },required:['draftSha256','changes'],additionalProperties:false},
+      execute:async({draftSha256,changes})=>{
+        if(!/^[a-f0-9]{64}$/.test(draftSha256))fail('GRAPH_DRAFT_HASH_INVALID');
+        const path='assets/construction/drafts/'+draftSha256+'.json';
+        let json='';
+        while(json.length<=128000){
+          const part=await projectCoordinator.readWorkspaceFile({path,offset:json.length,maxChars:24000});
+          if(part?.sha256!==draftSha256||typeof part.content!=='string')fail('CHAT_ASSET_DRAFT_HASH_MISMATCH');
+          json+=part.content;
+          if(part.content.length<24000)break;
+        }
+        if(Buffer.byteLength(json,'utf8')>128000||createHash('sha256').update(json).digest('hex')!==draftSha256)fail('CHAT_ASSET_DRAFT_HASH_MISMATCH');
+        const graph=applyGraphReplacements(JSON.parse(json),changes);
+        if(!graph)return {status:'not_run',reason:'GRAPH_REVISION_UNCHANGED',continueMission:true};
+        const tools=createChatAssetTools({projectCoordinator,projectId,ownerGoal,bucket,emit,getMissionRunFence});
+        return tools.find(t=>t.name==='chat_asset_compile_graph').execute({graph});
       }
     },
     {
@@ -283,7 +315,25 @@ export function createChatAssetTools({
         try { candidate = await buildAssetRevision({ projectId, assetId: 'graph-candidate', graph }); }
         catch (error) {
           if (!String(error?.message).startsWith('ASSET_GRAPH_INVALID:')) throw error;
-          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, next: 'No asset was stored. Correct the submitted graph against the indexed diagnostic and tool schema; do not read or revise a nonexistent asset. Select another verified construction capability if needed.' };
+          const draftJson = JSON.stringify(graph);
+          let draft = null;
+          // Rejected input is editable workspace data, never a published asset.
+          if (Buffer.byteLength(draftJson, 'utf8') <= 128000 &&
+              typeof projectCoordinator.writeWorkspaceFile === 'function' &&
+              typeof projectCoordinator.readWorkspaceFile === 'function') {
+            const sha256 = createHash('sha256').update(draftJson).digest('hex');
+            const path = 'assets/construction/drafts/' + sha256 + '.json';
+            try {
+              await projectCoordinator.writeWorkspaceFile({ path, content: draftJson, mode: 'create', expectedSha256: null,
+                ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {}) });
+            } catch (writeError) {
+              if (!['PROJECT_WORKSPACE_FILE_ALREADY_EXISTS', 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION'].includes(writeError?.message)) throw writeError;
+            }
+            const stored = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 1 });
+            if (stored?.sha256 !== sha256) fail('CHAT_ASSET_DRAFT_HASH_MISMATCH');
+            draft = { path, sha256 };
+          }
+          return { status: 'not_run', reason: 'ASSET_GRAPH_INVALID', diagnostic: String(error.message), continueMission: true, chatAsset: null, draft, next: 'No asset was stored. If draft is present, recover the submitted graph from its workspace path and verify its hash. Correct the indexed diagnostic and resubmit; do not read or revise a nonexistent asset.' };
         }
         const { inspectMotion } = await import('../asset3d/motion-inspector.mjs');
         let motion;

@@ -17,3 +17,12 @@ test('visual improvement requires rendered evidence and preserves functionality'
   assert.match(guidance, /productReality/);
   assert.match(guidance, /designAudit/);
 });
+
+
+test('premium design is the default and includes real product states', () => {
+  const guidance = webProductionGuidance();
+  assert.match(guidance, /Premium design is the default even for a short owner brief/);
+  assert.match(guidance, /empty, loading, error, success and populated states/);
+  assert.match(guidance, /matching viewport and state/);
+  assert.match(guidance, /rather than claiming premium quality/);
+});
