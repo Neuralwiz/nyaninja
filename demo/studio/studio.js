@@ -1921,23 +1921,23 @@ function turnStreamHandlers(assistant,body,onDone){
  const streamProjectId=projectId,streamAccessKey=projectAccessKey;
  const ownsStream=()=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant.isConnected;
  return {
-  onDelta:text=>appendDraft(body,text),
-  onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
-  onHeartbeat:()=>noteTurnSignal(assistant),
+  onDelta:text=>{if(ownsStream())appendDraft(body,text);},
+  onStatus:(label,state={})=>{if(!ownsStream())return;turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
+  onHeartbeat:()=>{if(ownsStream())noteTurnSignal(assistant);},
   onArtifact:payload=>{if(!ownsStream())return;const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>{if(ownsStream())showProjectPreview(null,url);};if(!studioDismissed)showProjectPreview(null,url);},
-  onPlan:payload=>renderMissionPlan(assistant,payload),
-  onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
-  onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
-  onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
-  onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
-  onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+  onPlan:payload=>{if(ownsStream())renderMissionPlan(assistant,payload);},
+  onApprovalRequired:payload=>{if(!ownsStream())return;renderOwnerApproval(assistant,payload);followChat();},
+  onOwnerDecisionRequired:payload=>{if(!ownsStream())return;renderOwnerDecision(assistant,payload);followChat();},
+  onReset:(payload)=>{if(!ownsStream())return;setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
+  onHandoff:payload=>{if(!ownsStream())return;renderBrowserHandoff(assistant,payload);followChat();},
+  onScreenshot:payload=>{if(ownsStream())renderAgentScreenshot(assistant,payload);},
   onSources:payload=>{
    const next=Array.isArray(payload?.sources)?payload.sources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12):[];
    if(next.length){progress.sources=next;renderProgressPanel();}
   },
-  onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
-  onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
-  onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
+  onLedger:payload=>{if(!ownsStream())return;renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
+  onAssetPack:payload=>{if(!ownsStream())return;renderAssetPack(assistant,payload);followChat();},
+  onTerminalOutput:payload=>{if(ownsStream())renderTerminalOutput(assistant,payload);},
   onDone:meta=>{
    if(!ownsStream())return;
    // Streaming artifacts are previews. Only the final outcome can select a playable version.
