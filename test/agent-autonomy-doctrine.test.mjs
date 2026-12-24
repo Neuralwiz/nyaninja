@@ -4,20 +4,22 @@ import { readFile } from 'node:fs/promises';
 import { chatAgentPolicy } from '../src/runner/worker-api.mjs';
 
 const workerSource = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+const promptSource = await readFile(new URL('../src/runner/chat-system-prompt.mjs', import.meta.url), 'utf8');
 const projectWorkflowSource = await readFile(new URL('../src/core/project-workflow-guidance.mjs', import.meta.url), 'utf8');
-const operatingSource = workerSource + '\n' + projectWorkflowSource;
+const operatingSource = workerSource + '\n' + promptSource + '\n' + projectWorkflowSource;
 
 test('chat agent is outcome-driven and adapts when evidence changes the best route', () => {
-  assert.match(workerSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
-  assert.match(workerSource, /observe → decide → act → inspect → adapt/);
-  assert.match(workerSource, /choose a materially different safe recovery path/);
-  assert.match(workerSource, /never claim an operation without its actual result/);
+  assert.match(operatingSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
+  assert.match(operatingSource, /observe → decide → act → inspect → adapt/);
+  assert.match(operatingSource, /choose a materially different safe recovery path/);
+  assert.match(operatingSource, /never claim an operation without its actual result/);
+  assert.match(workerSource, /composeChatOperatorSystemPrompt\(/);
 });
 
 test('chat agent has broad bounded project autonomy with explicit approval boundaries', () => {
-  assert.match(workerSource, /Do not ask for approval for every routine local action/);
-  assert.match(workerSource, /external, irreversible, financial, account-security or production-publication boundaries/);
-  assert.match(workerSource, /Continue independently through ordinary reversible project-local steps within the available authorization/);
+  assert.match(operatingSource, /Do not ask for approval for every routine local action/);
+  assert.match(operatingSource, /external, irreversible, financial, account-security or production-publication boundaries/);
+  assert.match(operatingSource, /Continue independently through ordinary reversible project-local steps within the available authorization/);
 });
 
 test('chat agent uses the real Linux, build, browser and web capabilities when they materially help', () => {
