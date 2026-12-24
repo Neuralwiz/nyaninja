@@ -56,3 +56,12 @@ test('uniform non-magenta frame is insufficient visual evidence', async () => {
  assert.equal(result.framesDecoded,1);
  assert.equal(result.findings[0].issue,'FRAME_UNIFORM');
 });
+
+test('near-uniform frame emits advisory contrast evidence without declaring failure', async () => {
+ const image = solid(48,32,[20,20,20,255]); image.data.set([24,22,20,255],4);
+ const png = await encodePng(image);
+ const result = await inspectRenderedFrames([{label:'scene',data:Buffer.from(png).toString('base64')}]);
+ assert.equal(result.status,'checked');
+ assert.equal(result.findings[0].issue,'FRAME_LOW_CONTRAST');
+ assert.equal(result.findings[0].channelRange,4);
+});

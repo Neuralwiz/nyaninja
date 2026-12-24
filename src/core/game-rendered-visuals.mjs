@@ -43,9 +43,17 @@ export async function inspectRenderedFrames(frames = []) {
       // A completely uniform decoded frame is not evidence of visible gameplay.
       const pixels = image.data;
       let uniform = true;
-      for (let i = 4; i < pixels.length; i += 4) {
-        if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) { uniform = false; break; }
+      const low = [255,255,255], high = [0,0,0];
+      // One pass; preserve exact RGBA uniformity and RGB contrast independently.
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) uniform = false;
+        for (let c = 0; c < 3; c++) {
+          low[c] = Math.min(low[c], pixels[i+c]);
+          high[c] = Math.max(high[c], pixels[i+c]);
+        }
       }
+      const channelRange = Math.max(...high.map((value,c) => value-low[c]));
+      if (!uniform && channelRange <= 8) findings.push({ label: typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame', issue: 'FRAME_LOW_CONTRAST', channelRange });
       if (uniform) findings.push({ label: typeof frame.label === 'string' ? frame.label.slice(0,32) : 'frame', issue: 'FRAME_UNIFORM' });
       if (coverage.ratio >= 0.08) {
         findings.push({
