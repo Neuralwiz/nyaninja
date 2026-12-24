@@ -1,5 +1,5 @@
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canonicalJson } from "../core/journal.mjs";
 import { Buffer } from "node:buffer";
 import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
@@ -17,6 +17,10 @@ import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../b
 import { resolveBuildHtmlEntrypoint } from "./artifact-browser-contract.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
+import { createProjectWorld, markProjectWorldSnapshot, verifyProjectWorld } from "../core/project-world.mjs";
+import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } from "../core/wake-recipe.mjs";
+import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory } from "../core/action-memory.mjs";
+import { createRepositoryLaboratory, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace } from "../core/repository-laboratory.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
@@ -52,6 +56,35 @@ const MAX_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_BINARY_ASSET_IMPORT_FILES = 100;
 const BINARY_ASSET_SYNC_PATHS_KEY = "nyaninja:terminal:binary-asset-paths:v1";
 const PREVIEW_PORT_KEY = "nyaninja:terminal:preview-port:v1";
+const PROJECT_WORLDS_KEY = "nyaninja:project-worlds:v1";
+const WAKE_RECIPE_KEY = "nyaninja:wake-recipe:v1";
+const ACTION_MEMORY_KEY = "nyaninja:terminal:action-memory:v1";
+const LABORATORY_REPO_KEY = "nyaninja:repository-laboratory:v1";
+const LABORATORY_MATERIALIZE_SCRIPT = [
+  "import hashlib, json, os, pathlib, sys",
+  "payload = json.load(sys.stdin)",
+  "root = pathlib.Path('/opt/nyaninja-lab')",
+  "if str(root) != '/opt/nyaninja-lab': raise SystemExit('LABORATORY_ROOT_DENIED')",
+  "if root.exists():",
+  "  import shutil; shutil.rmtree(root)",
+  "root.mkdir(mode=0o755, parents=True)",
+  "written = 0; total = 0; largest = 0; rows = []",
+  "for item in payload['files']:",
+  "  rel = item['path']",
+  "  parts = rel.split('/')",
+  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') for p in parts): raise SystemExit('LABORATORY_PATH_DENIED')",
+  "  raw = item['content'].encode()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  if digest != item['sha256']: raise SystemExit('LABORATORY_HASH_MISMATCH')",
+  "  target = root.joinpath(*parts)",
+  "  target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)",
+  "  target.write_bytes(raw)",
+  "  written += 1; total += len(raw); largest = max(largest, len(raw))",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "rows.sort(key=lambda row: row['path'])",
+  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
+  "print(json.dumps({'written': written, 'fileCount': written, 'totalBytes': total, 'largestFileBytes': largest, 'treeDigest': tree}, separators=(',', ':')))"
+].join("\n");
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -643,6 +676,11 @@ export class NyaNinjaExecutionAgent extends Agent {
           if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
           else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
           await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
+          await this.markStoredWorldSnapshots({
+            id: snapshot.id,
+            status: "expired",
+            imageIdentity: snapshot.imageIdentity ?? null
+          });
           await container.start({
             ...common,
             image: container.images?.base ?? "cloudflare/debian-trixie"
@@ -1552,6 +1590,310 @@ export class NyaNinjaExecutionAgent extends Agent {
         return { targets: [], expiresInMs: null };
       } finally { guard?.close(); }
     });
+  }
+
+  async readWorldStore() {
+    const stored = await this.ctx.storage.get(PROJECT_WORLDS_KEY);
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : { schema: "nyaninja/project-world-store/v1", worlds: {} };
+  }
+
+  async markStoredWorldSnapshots(snapshotRef) {
+    const store = await this.readWorldStore();
+    const worlds = {};
+    for (const [name, world] of Object.entries(store.worlds ?? {})) {
+      worlds[name] = verifyProjectWorld(world) ? markProjectWorldSnapshot(world, snapshotRef) : world;
+    }
+    await this.ctx.storage.put(PROJECT_WORLDS_KEY, { schema: "nyaninja/project-world-store/v1", worlds });
+  }
+
+  async establishProjectWorld(input = {}, missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const world = createProjectWorld({
+        ...input,
+        snapshotRef: input.snapshotRef ?? (snapshot?.id
+          ? { id: snapshot.id, status: "present", imageIdentity: snapshot.imageIdentity ?? null }
+          : { id: null, status: "absent" })
+      });
+      const store = await this.readWorldStore();
+      store.worlds = { ...(store.worlds ?? {}), [world.name]: world };
+      if (Array.isArray(input.acceptanceTests) && input.acceptanceTests.length) {
+        store.frozenAcceptance = input.acceptanceTests.map(file => ({
+          path: file.path, content: file.content, sha256: file.sha256
+        }));
+      }
+      await this.ctx.storage.put(PROJECT_WORLDS_KEY, store);
+      if (input.wakeRecipe) {
+        const recipe = createWakeRecipe(input.wakeRecipe);
+        await this.ctx.storage.put(WAKE_RECIPE_KEY, recipe);
+      }
+      if (guard) await guard.assertCurrent();
+      return { status: "ok", world, filesystemOnly: true, processesPreserved: false };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectProjectWorld({ name } = {}) {
+    const store = await this.readWorldStore();
+    const world = name ? store.worlds?.[name] ?? null : null;
+    return {
+      status: world && verifyProjectWorld(world) ? "ok" : "missing",
+      world,
+      worlds: Object.values(store.worlds ?? {}).filter(verifyProjectWorld),
+      frozenAcceptance: Array.isArray(store.frozenAcceptance) ? store.frozenAcceptance : [],
+      filesystemOnly: true,
+      processesPreserved: false
+    };
+  }
+
+  async expireProjectWorldSnapshot({ name } = {}) {
+    const inspected = await this.inspectProjectWorld({ name });
+    if (inspected.status !== "ok") return inspected;
+    const expired = markProjectWorldSnapshot(inspected.world, {
+      id: inspected.world.snapshotRef?.id ?? null,
+      status: "expired",
+      imageIdentity: inspected.world.snapshotRef?.imageIdentity ?? null
+    });
+    const store = await this.readWorldStore();
+    store.worlds[expired.name] = expired;
+    await this.ctx.storage.put(PROJECT_WORLDS_KEY, store);
+    if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
+    else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
+    return {
+      status: "ok",
+      world: expired,
+      worldIdentityPreserved: expired.worldId === inspected.world.worldId,
+      snapshotStatus: "expired",
+      processesPreserved: false
+    };
+  }
+
+  async stopLaboratoryContainer() {
+    const container = this.ctx.container;
+    if (container?.running && typeof container.stop === "function") await container.stop();
+    else if (container) container.running = false;
+    this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: false, snapshotId: null, reported: true };
+    return { status: "ok", running: false, processesPreserved: false };
+  }
+
+  async restoreProjectWorld({ name, workspaceSnapshot = null, binaryAssets = [], laboratoryFiles = null, missionFence = null } = {}) {
+    const inspected = await this.inspectProjectWorld({ name });
+    if (inspected.status !== "ok") return { status: "failed", reason: "PROJECT_WORLD_MISSING", worldIdentityPreserved: false };
+    const world = inspected.world;
+    const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+    const snapshotExpired = !snapshot?.id || world.snapshotRef?.status === "expired";
+    if (this.ctx.container) this.ctx.container.running = false;
+    const container = await this.ensureContainer();
+    if (workspaceSnapshot) await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+    if (Array.isArray(laboratoryFiles) && laboratoryFiles.length) {
+      await this.materializeLaboratoryRepository({
+        projectId: world.projectId,
+        sourceRevision: world.sourceRevision,
+        files: laboratoryFiles,
+        missionFence
+      });
+    }
+    const observation = await this.observeComputer(missionFence);
+    return {
+      status: "ok",
+      world,
+      worldIdentityPreserved: true,
+      snapshotExpired,
+      restoredFromSnapshot: observation.restoredFromSnapshot === true,
+      processesPreserved: false,
+      observation
+    };
+  }
+
+  async wakeAndReconcile({
+    name, sourceRevision, environmentGenomeDigest, permissionScope, services, missionFence = null,
+    interrupted = false, filesystemRematerialized = false
+  } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const inspected = await this.inspectProjectWorld({ name });
+      if (inspected.status !== "ok") return { status: "failed", reason: "PROJECT_WORLD_MISSING", processesPreserved: false };
+      const storedRecipe = await this.ctx.storage.get(WAKE_RECIPE_KEY);
+      const recipe = verifyWakeRecipe(storedRecipe) ? storedRecipe : createWakeRecipe({
+        permissionScope, services, sourceRevision, environmentGenomeDigest
+      });
+      const observation = await this.observeComputer(missionFence);
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const snapshotExpired = inspected.world.snapshotRef?.status === "expired" || !snapshot?.id;
+      const snapshotStatus = snapshotExpired && filesystemRematerialized !== true ? "expired" : "present";
+      const plan = reconcileWake({
+        recipe,
+        observation,
+        sourceRevision,
+        environmentGenomeDigest,
+        snapshotStatus,
+        imageCompatible: !snapshot?.imageIdentity || snapshot.imageIdentity === observation.imageIdentity,
+        interrupted
+      });
+      if (plan.status === "blocked" && plan.reason === "SNAPSHOT_EXPIRED") {
+        return { ...plan, world: inspected.world, worldIdentityPreserved: true, observation };
+      }
+      if (plan.status !== "restart_required" && plan.status !== "reconciled") {
+        return { ...plan, world: inspected.world, observation };
+      }
+      const restarts = [];
+      for (const service of plan.restarts) {
+        const started = await this.manageJob({
+          op: "start",
+          id: "j" + randomBytes(4).toString("hex"),
+          command: service.command,
+          port: service.port,
+          name: service.id,
+          cwd: "/workspace"
+        }, null, [], missionFence);
+        if (started?.status !== "ok" || started?.preview?.listening !== true) {
+          return { ...wakeStartupFailed("WAKE_STARTUP_FAILED"), world: inspected.world, observation, started };
+        }
+        restarts.push({ service: service.id, port: service.port, preview: started.preview ?? null, job: started.job ?? null });
+      }
+      const after = await this.observeComputer(missionFence);
+      const previewPort = restarts[0]?.port ?? recipe.services.find(service => service.kind === "preview_http")?.port ?? null;
+      const preview = previewPort ? await this.probePreview(previewPort, 2000) : { reachable: false };
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        reason: null,
+        world: inspected.world,
+        processesPreserved: false,
+        lostJobs: plan.lostJobs,
+        restarts,
+        previewAvailable: preview.reachable === true,
+        observation: after,
+        checks: {
+          ...plan.checks,
+          preview: preview.reachable === true ? "available" : "unavailable",
+          processOwnership: "restarted_authorized_services"
+        }
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  runActionSingleFlight(identity, execute) {
+    if (typeof identity !== "string" || typeof execute !== "function") throw new Error("ACTION_SINGLE_FLIGHT_INVALID");
+    this.actionFlights ??= new Map();
+    if (this.actionFlights.has(identity)) return this.actionFlights.get(identity);
+    const flight = Promise.resolve().then(execute).finally(() => this.actionFlights.delete(identity));
+    this.actionFlights.set(identity, flight);
+    return flight;
+  }
+
+  inspectActionMemory(input = {}) {
+    this.actionQueue ??= Promise.resolve();
+    const execution = this.actionQueue.then(() => this.inspectActionMemorySerial(input));
+    this.actionQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectActionMemorySerial({ identity, workspaceSnapshot = null, binaryAssets = [], missionFence = null, corruptedCache = false } = {}) {
+    if (!identity || typeof identity.identity !== "string") throw new Error("ACTION_IDENTITY_INVALID");
+    this.actionFlights ??= new Map();
+    if (this.actionFlights.has(identity.identity)) return this.actionFlights.get(identity.identity);
+    const flight = (async () => {
+      const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+      try {
+        const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+        const record = corruptedCache ? { ...(store[identity.identity] ?? {}), outputDigest: "corrupt" } : store[identity.identity];
+        const inspected = inspectActionReuse(record, identity);
+        if (inspected.reuse !== true) return { reused: false, identity: identity.identity, reason: inspected.reason };
+        const container = await this.ensureContainer();
+        await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+        const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+        if (guard) await guard.assertCurrent();
+        return {
+          reused: true,
+          identity: identity.identity,
+          success: true,
+          exitCode: 0,
+          stdout: "Reused a previously verified " + identity.kind + " action for the same inputs, command, environment, toolchain and policy.",
+          stderr: "",
+          outputTruncated: false,
+          workspaceFiles: collected.files,
+          workspaceExportComplete: collected.complete === true,
+          cacheHit: true,
+          outputDigest: record.outputDigest
+        };
+      } finally {
+        guard?.close();
+      }
+    })();
+    this.actionFlights.set(identity.identity, flight);
+    try { return await flight; }
+    finally { this.actionFlights.delete(identity.identity); }
+  }
+
+  recordActionMemory(input = {}) {
+    this.actionQueue ??= Promise.resolve();
+    const execution = this.actionQueue.then(() => this.recordActionMemorySerial(input));
+    this.actionQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async recordActionMemorySerial({ identity, outputDigest, logsDigest } = {}) {
+    const record = createActionMemoryRecord(identity, { outputDigest, logsDigest });
+    const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    store[identity.identity] = record;
+    await this.ctx.storage.put(ACTION_MEMORY_KEY, store);
+    return { recorded: true, identity: identity.identity, kind: identity.kind };
+  }
+
+  async invalidateActionMemory({ kind, inputsDigest } = {}) {
+    const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    const next = invalidateActionMemory(store, { kind, inputsDigest });
+    await this.ctx.storage.put(ACTION_MEMORY_KEY, next);
+    return { invalidated: true, remaining: Object.keys(next).length };
+  }
+
+  async materializeLaboratoryRepository({ projectId, sourceRevision, files, owner = "laboratory", missionFence = null } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      if (!Array.isArray(files) || files.length < 1 || files.length > 20_000) throw new Error("LABORATORY_FILES_INVALID");
+      const normalized = files.map(file => {
+        if (typeof file?.path !== "string" || typeof file.content !== "string") throw new Error("LABORATORY_FILE_INVALID");
+        const sha256 = createHash("sha256").update(file.content).digest("hex");
+        if (file.sha256 && file.sha256 !== sha256) throw new Error("LABORATORY_HASH_MISMATCH");
+        return { path: file.path, content: file.content, sha256 };
+      });
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, LABORATORY_MATERIALIZE_SCRIPT, { files: normalized }));
+      const laboratory = createRepositoryLaboratory({
+        projectId,
+        sourceRevision,
+        owner,
+        fileCount: receipt.fileCount,
+        totalBytes: receipt.totalBytes,
+        largestFileBytes: receipt.largestFileBytes,
+        treeDigest: receipt.treeDigest
+      });
+      await this.ctx.storage.put(LABORATORY_REPO_KEY, laboratory);
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        laboratory,
+        root: LABORATORY_ROOT,
+        written: receipt.written,
+        exceedsStudioLimits: laboratory.exceedsStudioLimits
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectLaboratoryRepository({ workspaceDigest = null, workspaceFileCount = 0 } = {}) {
+    const laboratory = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+    if (!laboratory) return { status: "missing" };
+    const reconciliation = workspaceDigest
+      ? reconcileLaboratoryWithWorkspace({ laboratory, workspaceDigest, workspaceFileCount })
+      : null;
+    return { status: "ok", laboratory, reconciliation, root: LABORATORY_ROOT };
   }
 }
 

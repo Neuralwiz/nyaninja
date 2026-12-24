@@ -27,6 +27,7 @@ const REPAIR_KEEP = new Set([
   'workspace_list_files', 'workspace_read_file', 'workspace_search', 'workspace_analyze_project',
   'workspace_analyze_product_experience', 'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
   'terminal_exec', 'terminal_job', 'terminal_batch', 'computer_observe',
+  'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository',
   'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_find', 'browser_tabs'
 ]);
 const isRepairGoal = goal =>
@@ -49,7 +50,7 @@ const ACTION_BOOST = Object.freeze({
   observe: new Set([
     'workspace_read_file', 'workspace_search', 'workspace_list_files',
     'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout',
-    'computer_observe'
+    'computer_observe', 'laboratory_world', 'laboratory_wake'
   ]),
   reuse_observations: new Set(['update_plan', 'workspace_search', 'github_inspect_public_source']),
   change_strategy: new Set(['workspace_search', 'github_inspect_public_source', 'update_plan', 'product_source_checkout']),
@@ -80,7 +81,7 @@ const GAP_BOOST = Object.freeze({
   browser_action_failed: new Set(['browser_snapshot', 'browser_find']),
   browser_action_loop: new Set(['browser_snapshot', 'update_plan']),
   linux_observation_stale: new Set(['computer_observe']),
-  linux_job_lost: new Set(['computer_observe', 'terminal_job'])
+  linux_job_lost: new Set(['computer_observe', 'terminal_job', 'laboratory_wake'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {

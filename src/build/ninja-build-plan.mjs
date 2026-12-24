@@ -353,7 +353,8 @@ export function selectBuildRoot(files, { productTask = false, taskText = '' } = 
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
   files, buildRoot = '', includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null,
-  reuseDependencyInstall = null, recordDependencyInstall = null, reuseVerifiedBuild = null
+  reuseDependencyInstall = null, recordDependencyInstall = null, reuseVerifiedBuild = null,
+  reuseAction = null, recordAction = null
 } = {}) {
   const plan = createNinjaBuildPlan({ files: filesForBuildRoot(files, buildRoot), includeTests, runtimeProfile });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
@@ -440,6 +441,21 @@ export async function runNinjaBuildPlan({
           identity: reusedBuild.identity ?? null });
       }
     }
+    if (!reused && (command.id === 'typecheck' || command.id === 'test') && typeof reuseAction === 'function') {
+      const reusedAction = await reuseAction({
+        kind: command.id,
+        command: ninjaBuildCommand(command.argv),
+        planDigest: plan.digest,
+        workspaceDigest: plan.workspaceDigest,
+        runtimeProfileDigest: plan.runtimeProfileDigest
+      });
+      if (reusedAction?.reused === true) {
+        reused = true;
+        result = reusedAction;
+        notify({ type: 'build.action_reused', command: command.id, revision: workspaceRevision,
+          identity: reusedAction.identity ?? null });
+      }
+    }
     if (!reused) {
       result = await executeCommand({
         command: ninjaBuildCommand(command.argv),
@@ -452,6 +468,18 @@ export async function runNinjaBuildPlan({
           lockfileDigest: plan.lockfileDigest,
           runtimeProfileDigest: plan.runtimeProfileDigest,
           workspaceDigest: plan.workspaceDigest
+        });
+      }
+      if (result?.success === true && result?.exitCode === 0 && typeof recordAction === 'function' &&
+          ['install', 'build', 'typecheck', 'test'].includes(command.id)) {
+        await recordAction({
+          kind: command.id,
+          command: ninjaBuildCommand(command.argv),
+          planDigest: plan.digest,
+          workspaceDigest: plan.workspaceDigest,
+          runtimeProfileDigest: plan.runtimeProfileDigest,
+          stdout: result.stdout ?? '',
+          stderr: result.stderr ?? ''
         });
       }
     }

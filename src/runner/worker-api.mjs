@@ -109,6 +109,8 @@ import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
 import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
+import { createActionIdentity } from '../core/action-memory.mjs';
+import { createCandidateVerificationContract, bindCandidateVerificationEvidence } from '../core/candidate-verification-contract.mjs';
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
@@ -1869,6 +1871,197 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   if (executionAgent && projectCoordinator) {
+    const laboratorySourceRevision = snapshot => createHash('sha256').update(canonicalJson(
+      (snapshot?.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 }))
+    )).digest('hex');
+    registry.register({
+      name: 'laboratory_world',
+      description: 'Establish or inspect a named project world on the existing Linux execution computer. Worlds are filesystem identities bound to source revision, environment genome, parent revision, snapshot reference, artifacts, wake recipe and verification evidence. Snapshot expiration does not erase world identity. Filesystem snapshots are never process or memory checkpoints.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read'],
+      effects: ['process'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['establish', 'inspect', 'expire_snapshot'] },
+          name: { type: 'string', minLength: 1, maxLength: 64 },
+          kind: { type: 'string', enum: ['baseline', 'experimental_candidate', 'verified_delivery'] },
+          parentWorldId: { type: 'string' },
+          verificationEvidenceDigest: { type: 'string' }
+        },
+        required: ['action'],
+        additionalProperties: false
+      },
+      execute: async ({ action, name = 'baseline', kind = 'baseline', parentWorldId = null, verificationEvidenceDigest = null } = {}) => {
+        await assertCurrentMissionRunFence();
+        if (action === 'inspect') return executionAgent.inspectProjectWorld({ name });
+        if (action === 'expire_snapshot') return executionAgent.expireProjectWorldSnapshot({ name });
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        const observation = await executionAgent.observeComputer(currentMissionRunFence());
+        const genome = composeEnvironmentGenome({
+          observation,
+          workspaceDigest: laboratorySourceRevision(snapshot),
+          snapshotId: observation.snapshotId,
+          securityProfile: 'execution_internet'
+        });
+        const acceptanceTests = (snapshot.files ?? []).filter(file =>
+          /(^|\/)(?:tests?|__tests__)\/.+\.(?:mjs|js)$/i.test(file.path) || /\.test\.(?:mjs|js)$/i.test(file.path)
+        ).map(file => ({ path: file.path, content: file.content, sha256: file.sha256 }));
+        return executionAgent.establishProjectWorld({
+          projectId: requestedProjectId,
+          name,
+          kind,
+          sourceRevision: laboratorySourceRevision(snapshot),
+          environmentGenomeDigest: genome.compatibilityDigest,
+          parentWorldId,
+          verificationEvidenceDigest,
+          acceptanceTests: kind === 'baseline' ? acceptanceTests : undefined,
+          wakeRecipe: {
+            permissionScope: ['laboratory.wake.observe', 'laboratory.wake.preview'],
+            services: [],
+            sourceRevision: laboratorySourceRevision(snapshot),
+            environmentGenomeDigest: genome.compatibilityDigest
+          }
+        }, currentMissionRunFence());
+      }
+    });
+    registry.register({
+      name: 'laboratory_wake',
+      description: 'Wake a named project world after restore. Reconciles lost processes and restarts only authorized required services from a declarative wake recipe. Verifies environment identity, process ownership, ports, source revision and preview availability. Handles interruption, expired snapshots, incompatible images and failed startup. Does not restore memory or processes from a filesystem snapshot.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read'],
+      effects: ['process'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 64 },
+          previewPort: { type: 'integer', minimum: 1, maximum: 65535 },
+          filesystemRematerialized: { type: 'boolean' }
+        },
+        additionalProperties: false
+      },
+      execute: async ({ name = 'baseline', previewPort = null, filesystemRematerialized = false } = {}) => {
+        await assertCurrentMissionRunFence();
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        const observation = await executionAgent.observeComputer(currentMissionRunFence());
+        const sourceRevision = laboratorySourceRevision(snapshot);
+        const genome = composeEnvironmentGenome({
+          observation,
+          workspaceDigest: sourceRevision,
+          snapshotId: observation.snapshotId,
+          securityProfile: 'execution_internet'
+        });
+        const services = Number.isInteger(previewPort) ? [{
+          id: 'preview',
+          kind: 'preview_http',
+          required: true,
+          port: previewPort,
+          command: 'python3 -m http.server ' + previewPort + ' --bind 0.0.0.0'
+        }] : [];
+        return executionAgent.wakeAndReconcile({
+          name,
+          sourceRevision,
+          environmentGenomeDigest: genome.compatibilityDigest,
+          permissionScope: previewPort ? ['laboratory.wake.observe', 'laboratory.wake.preview'] : ['laboratory.wake.observe'],
+          services,
+          filesystemRematerialized,
+          missionFence: currentMissionRunFence()
+        });
+      }
+    });
+    registry.register({
+      name: 'laboratory_verify',
+      description: 'Independently evaluate the current candidate on the repair computer. The execution computer constructs; the repair sandbox evaluates frozen acceptance tests offline. Stale, mismatched or incomplete evidence is rejected. The constructor cannot modify independent acceptance tests.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read'],
+      effects: ['process'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          candidateId: { type: 'string', minLength: 1, maxLength: 64 },
+          artifactDigest: { type: 'string' }
+        },
+        required: ['candidateId', 'artifactDigest'],
+        additionalProperties: false
+      },
+      execute: async ({ candidateId, artifactDigest } = {}) => {
+        await assertCurrentMissionRunFence();
+        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName(requestedProjectId);
+        if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+          return { status: 'failed', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
+        }
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        const inspected = await executionAgent.inspectProjectWorld({ name: 'baseline' });
+        const frozen = inspected.frozenAcceptance ?? [];
+        if (!frozen.length) return { status: 'failed', reason: 'LABORATORY_ACCEPTANCE_TESTS_MISSING' };
+        const observation = await executionAgent.observeComputer(currentMissionRunFence());
+        const genome = composeEnvironmentGenome({
+          observation,
+          workspaceDigest: laboratorySourceRevision(snapshot),
+          snapshotId: observation.snapshotId,
+          securityProfile: 'repair_egress_denied'
+        });
+        const candidateFiles = snapshot.files.filter(file => !frozen.some(testFile => testFile.path === file.path));
+        const baseline = inspected.worlds.find(world => world.kind === 'baseline');
+        const contract = createCandidateVerificationContract({
+          candidateId,
+          candidateFiles,
+          baselineFiles: candidateFiles,
+          acceptanceTests: frozen,
+          environmentDigest: genome.digest,
+          artifactDigest
+        });
+        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract });
+        const bound = bindCandidateVerificationEvidence(contract, {
+          evaluatorId: evaluated.evaluatorId,
+          contractDigest: evaluated.contractDigest,
+          candidateDigest: evaluated.candidateDigest,
+          acceptanceTestDigest: evaluated.acceptanceTestDigest,
+          environmentDigest: evaluated.environmentDigest,
+          artifactDigest: evaluated.artifactDigest,
+          status: evaluated.testPassed === true ? 'passed' : 'failed',
+          testPassed: evaluated.testPassed === true,
+          logsDigest: evaluated.logsDigest,
+          stale: false
+        });
+        return { status: bound.status === 'accepted' ? 'ok' : 'failed', contractDigest: contract.digest, evaluation: evaluated, verification: bound, baselineWorldId: baseline?.worldId ?? null };
+      }
+    });
+    registry.register({
+      name: 'laboratory_repository',
+      description: 'Keep a large repository on the project-bound Linux filesystem at /opt/nyaninja-lab without Studio workspace file limits. Records source ownership, revision identity and reconciliation with the durable workspace. Does not overwrite Studio workspace files or create a competing source of truth.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read'],
+      effects: ['process'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['materialize', 'inspect'] },
+          files: { type: 'array', maxItems: 2000 }
+        },
+        required: ['action'],
+        additionalProperties: false
+      },
+      execute: async ({ action, files = [] } = {}) => {
+        await assertCurrentMissionRunFence();
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        if (action === 'inspect') {
+          return executionAgent.inspectLaboratoryRepository({
+            workspaceDigest: laboratorySourceRevision(snapshot),
+            workspaceFileCount: snapshot.files.length
+          });
+        }
+        return executionAgent.materializeLaboratoryRepository({
+          projectId: requestedProjectId,
+          sourceRevision: laboratorySourceRevision(snapshot),
+          files,
+          missionFence: currentMissionRunFence()
+        });
+      }
+    });
+  }
+
+  if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'engine_runtime_probe',
       description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=inventory to check Blender, Python and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
@@ -2375,6 +2568,32 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               return executionAgent.inspectVerifiedBuildReuse({
                 key, buildRoot, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
               });
+            } : null,
+            reuseAction: environmentGenome && runtimeProfile ? async ({ kind, command, workspaceDigest, runtimeProfileDigest }) => {
+              const identity = createActionIdentity({
+                kind,
+                command,
+                inputsDigest: workspaceDigest,
+                environmentDigest: environmentGenome.compatibilityDigest,
+                toolchainDigest: runtimeProfileDigest,
+                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex')
+              });
+              return executionAgent.inspectActionMemory({
+                identity, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
+              });
+            } : null,
+            recordAction: environmentGenome && runtimeProfile ? async ({ kind, command, workspaceDigest, runtimeProfileDigest, stdout, stderr }) => {
+              const identity = createActionIdentity({
+                kind,
+                command,
+                inputsDigest: workspaceDigest,
+                environmentDigest: environmentGenome.compatibilityDigest,
+                toolchainDigest: runtimeProfileDigest,
+                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex')
+              });
+              const logsDigest = createHash('sha256').update(String(stdout ?? '') + '\n' + String(stderr ?? '')).digest('hex');
+              const outputDigest = createHash('sha256').update(canonicalJson({ kind, command, logsDigest, workspaceDigest })).digest('hex');
+              await executionAgent.recordActionMemory({ identity, outputDigest, logsDigest });
             } : null
           });
           result = { ...result, buildRoot: buildRoot || null, environmentGenome, cacheHit: result.stages?.some(stage => stage.reused === true) === true };

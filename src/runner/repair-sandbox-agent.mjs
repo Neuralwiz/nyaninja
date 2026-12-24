@@ -1,6 +1,7 @@
 import { Agent } from "agents";
 import { createHash, randomUUID } from "node:crypto";
 import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-scope.mjs";
+import { bindCandidateVerificationEvidence, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
 
 const NETWORK_POLICY_KEY = "nyaninja:repair-sandbox:network-policy:v1";
 const NETWORK_POLICY = "deny-public-egress-v1";
@@ -372,6 +373,112 @@ export class NyaNinjaRepairSandbox extends Agent {
         artifactDigest: sha256(JSON.stringify(candidateFiles.map(({ path, content, sha256: digest }) => ({ path, content, sha256: digest })))),
         logsDigest: sha256(runner.stdout + "\n" + runner.stderr + "\n" + testOutput),
         sandbox: { networkPolicy: NETWORK_POLICY, boundaryProbe, candidateTimedOut: false, testSuite }
+      };
+    } finally {
+      await runBounded(container, ["python3", "-c",
+        "import pathlib, shutil, sys; p=pathlib.Path(sys.argv[1]); shutil.rmtree(p, ignore_errors=True) if str(p).startswith('/tmp/nyaninja-repair-') else None",
+        workspaceRoot
+      ], null, 5).catch(() => undefined);
+      await runBounded(container, ["python3", "-c",
+        "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").unlink(missing_ok=True)"
+      ], null, 5).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Independently evaluate a laboratory candidate against frozen acceptance
+   * tests. The constructor cannot supply or modify those tests.
+   */
+  async evaluateLaboratoryCandidate({ contract, timeoutMs = 30_000 } = {}) {
+    if (!verifyCandidateVerificationContract(contract)) {
+      throw new Error("LABORATORY_CONTRACT_INVALID");
+    }
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
+      throw new Error("REPAIR_SANDBOX_CANDIDATE_INPUT_INVALID");
+    }
+    const candidatePaths = new Set(contract.candidateFiles.map(file => file.path));
+    for (const testFile of contract.acceptanceTests) {
+      if (candidatePaths.has(testFile.path)) throw new Error("LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS");
+    }
+    const staged = [...contract.candidateFiles, ...contract.acceptanceTests].map(file => {
+      const bytes = new TextEncoder().encode(file.content);
+      return {
+        path: file.path,
+        sha256: file.sha256,
+        size: bytes.byteLength,
+        contentBase64: toBase64(bytes)
+      };
+    });
+    if (staged.length > MAX_CANDIDATE_FILES) throw new Error("REPAIR_SANDBOX_WORKSPACE_TOO_LARGE");
+    const container = await this.ensureIsolatedContainer();
+    const workspaceRoot = "/tmp/nyaninja-repair-" + randomUUID();
+    const hostSentinel = "/tmp/nyaninja-repair-host-" + randomUUID();
+    try {
+      const stage = await runBounded(container, ["python3", "-c", STAGE_CANDIDATE_SCRIPT], {
+        root: workspaceRoot,
+        files: staged
+      }, 10);
+      if (stage.exitCode !== 0 || stage.outputTruncated) {
+        return { status: "unknown", exitCode: null, errorCode: "REPAIR_SANDBOX_STAGE_FAILED" };
+      }
+      const hostSetup = await runBounded(container, ["python3", "-c",
+        "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").write_text('host-only')"
+      ], null, 5);
+      if (hostSetup.exitCode !== 0) throw new Error("REPAIR_SANDBOX_HOST_SENTINEL_SETUP_FAILED");
+      const probeSource = BOUNDARY_PROBE_SOURCE.replace("__HOST_SENTINEL__", JSON.stringify(hostSentinel));
+      const probe = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/python3", "-c", probeSource
+      ]), null, 5);
+      let boundaryProbe = null;
+      try { boundaryProbe = JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+      const boundaryPassed = probe.exitCode === 0 && !probe.timedOut && !probe.outputTruncated &&
+        boundaryProbe?.hostHidden === true && boundaryProbe?.workspaceReadOnly === true &&
+        boundaryProbe?.networkBlocked === true;
+      if (!boundaryPassed) {
+        return { status: "failed", exitCode: null, errorCode: "REPAIR_SANDBOX_BOUNDARY_NOT_PROVEN",
+          sandbox: { boundaryProbe, networkPolicy: NETWORK_POLICY } };
+      }
+      const testRun = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
+        "/usr/local/bin/node", "--frozen-intrinsics", "--test",
+        ...contract.acceptanceTests.map(file => "/workspace/" + file.path)
+      ]), null, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
+      const logsDigest = sha256(testRun.stdout + "\n" + testRun.stderr);
+      const evidence = {
+        evaluatorId: "NyaNinjaRepairSandbox",
+        contractDigest: contract.digest,
+        candidateDigest: contract.candidateDigest,
+        acceptanceTestDigest: contract.acceptanceTestDigest,
+        environmentDigest: contract.environmentDigest,
+        artifactDigest: contract.artifactDigest,
+        status: testRun.exitCode === 0 && !testRun.timedOut && !testRun.outputTruncated ? "passed" : "failed",
+        testPassed: testRun.exitCode === 0 && !testRun.timedOut && !testRun.outputTruncated,
+        logsDigest,
+        stale: false
+      };
+      const bound = bindCandidateVerificationEvidence(contract, evidence);
+      return {
+        status: bound.status === "accepted" ? "completed" : "failed",
+        evaluatorId: "NyaNinjaRepairSandbox",
+        contractDigest: contract.digest,
+        candidateDigest: contract.candidateDigest,
+        acceptanceTestDigest: contract.acceptanceTestDigest,
+        environmentDigest: contract.environmentDigest,
+        artifactDigest: contract.artifactDigest,
+        logsDigest,
+        testPassed: evidence.testPassed,
+        verification: bound,
+        sandbox: {
+          networkPolicy: NETWORK_POLICY,
+          boundaryProbe,
+          testSuite: {
+            passed: evidence.testPassed,
+            exitCode: testRun.exitCode,
+            files: contract.acceptanceTests.map(file => file.path),
+            stdout: testRun.stdout.slice(-4000),
+            stderr: testRun.stderr.slice(-4000)
+          }
+        }
       };
     } finally {
       await runBounded(container, ["python3", "-c",

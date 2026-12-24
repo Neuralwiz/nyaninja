@@ -268,6 +268,38 @@ test('a matching dependency stamp skips npm ci and still runs the build', async 
   assert.equal(result.status, 'commands_passed');
 });
 
+test('matching typecheck and test actions are reused without repeating those commands', async () => {
+  const project = files({
+    scripts: { build: 'vite build', test: 'node --test', typecheck: 'tsc --noEmit' }
+  });
+  const snapshotFiles = project.map(file => ({
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
+  }));
+  const executed = [];
+  const recorded = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    runtimeProfile: runtimeProfile(),
+    reuseAction: async ({ kind }) => kind === 'test' || kind === 'typecheck' ? {
+      reused: true, identity: 'c'.repeat(64), success: true, exitCode: 0, stdout: 'reused-' + kind, stderr: '',
+      workspaceExportComplete: true, workspaceFiles: snapshotFiles
+    } : { reused: false },
+    recordAction: async input => { recorded.push(input.kind); },
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true, workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build']);
+  assert.equal(result.stages.find(stage => stage.id === 'test')?.reused, true);
+  assert.equal(result.stages.find(stage => stage.id === 'typecheck')?.reused, true);
+  assert.deepEqual(recorded, ['build']);
+  assert.equal(result.status, 'commands_passed');
+});
+
 test('a matching verified build is not reused when the plan has no independent test', async () => {
   const project = files({
     dependencies: { vite: '^6.0.0' },

@@ -8,7 +8,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const BROWSER_OBSERVE_TOOLS = new Set(['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_read']);
 const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', 'browser_upload']);
 const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
-const LINUX_MUTATION_TOOLS = new Set(['terminal_exec', 'terminal_job', 'project_build']);
+const LINUX_MUTATION_TOOLS = new Set(['terminal_exec', 'terminal_job', 'project_build', 'laboratory_wake', 'laboratory_repository']);
 
 function digestOf(output) {
   const digest = output?.observation?.digest ?? output?.worldState?.digest ?? output?.observationDigest ?? null;
