@@ -81,6 +81,13 @@ test('mission lifecycle advances only through valid states', () => {
   assert.equal(m.state, 'completed');
   assert.equal(isMissionTerminal(m.state), true);
   assert.throws(() => apply(m, 'mission.message_received', { message: 'hello' }), /MISSION_TERMINAL/);
+  m = apply(m, 'mission.assistant_response', {
+    message: 'The verified Mission answer is stored after completion.',
+    runId: 'chat-run-complete',
+    status: 'completed'
+  });
+  assert.equal(m.state, 'completed');
+  assert.equal(m.responseCount, 1);
 });
 
 test('chat messages append without interrupting an executing mission', () => {
@@ -118,6 +125,18 @@ test('assistant response event rejects missing run identity or unsupported statu
     runId: 'chat-run-2',
     status: 'verified'
   }), /MISSION_RESPONSE_STATUS_INVALID/);
+  const failed = apply(m, 'mission.assistant_response', {
+    message: 'Agentkörningen stoppades säkert.',
+    runId: 'chat-run-failed',
+    status: 'failed'
+  });
+  assert.equal(failed.responseCount, 1);
+  const cancelled = apply(failed, 'mission.assistant_response', {
+    message: 'Körningen avbröts.',
+    runId: 'chat-run-cancelled',
+    status: 'cancelled'
+  });
+  assert.equal(cancelled.responseCount, 2);
 });
 
 test('pause and resume preserve the prior mission state', () => {

@@ -4,6 +4,7 @@ import { canonicalJson } from './journal.mjs';
 
 import { validateToolArguments } from './tool-registry.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
+import { boundTaskArtifactDigest } from './requirement-coverage.mjs';
 import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
 import { inspectProjectIntelligence } from './project-intelligence.mjs';
 import { inspectProductExperience } from './product-experience-intelligence.mjs';
@@ -645,11 +646,18 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       const forwardTaskEvent = async event => {
         const activity = taskActivityTypes.get(event?.type);
         if (activity) {
+          let claimId = typeof event.claimId === 'string' && event.claimId.trim() ? event.claimId : null;
+          if (!claimId && activity === 'task_completed' && typeof coordinator.getMissionTaskStates === 'function') {
+            const states = await coordinator.getMissionTaskStates({
+              projectId, missionId, planDigest: compiledPlan.planDigest
+            });
+            claimId = typeof states?.[event.taskId]?.claimId === 'string' ? states[event.taskId].claimId : null;
+          }
           const payload = {
             taskId: event.taskId,
             activity,
             planDigest: compiledPlan.planDigest,
-            ...(event.claimId ? { claimId: event.claimId } : {}),
+            ...(claimId ? { claimId } : {}),
             ...(event.runnerJobId ? { runnerJobId: event.runnerJobId } : {}),
             ...(event.resultDigest ? { resultDigest: event.resultDigest } : {}),
             ...(event.verification ? { verificationStatus: event.verification } : {}),
@@ -735,7 +743,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             const requirementIds = task.requirementIds ?? [];
             if (requirementIds.length === 0) continue;
             const state = result.taskStates?.[task.id];
-            const artifactDigest = state?.result?.artifactDigest;
+            const artifactDigest = boundTaskArtifactDigest(state?.result);
             const evaluatorDigest = state?.verification?.evaluatorDigest;
             if (state?.status !== 'completed' || state.verification?.status !== 'passed' ||
                 !/^[a-f0-9]{64}$/.test(state.resultDigest ?? '') ||
@@ -838,4 +846,66 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}) };
     }
   });
+}
+
+/**
+ * Re-run the independent verifier against stored task results. A later workspace
+ * change invalidates a previous pass without replaying the original side effect.
+ */
+export async function revalidateCommittedMissionEvidence({
+  coordinator, verifyTask, journal, projectId, missionId, signal = null
+} = {}) {
+  if (typeof coordinator?.getMission !== 'function' ||
+      typeof coordinator?.getMissionTaskStates !== 'function') {
+    fail('COMMANDER_COORDINATOR_REQUIRED');
+  }
+  if (typeof verifyTask !== 'function') fail('COMMANDER_TASK_ADAPTERS_REQUIRED');
+  if (typeof journal?.append !== 'function') fail('COMMANDER_JOURNAL_REQUIRED');
+  if (typeof projectId !== 'string' || !projectId.trim() ||
+      typeof missionId !== 'string' || !missionId.trim()) fail('COMMANDER_MISSION_IDENTITY_REQUIRED');
+
+  const mission = await coordinator.getMission({ projectId, missionId });
+  const compiledPlan = mission?.compiledPlan;
+  if (!isRecord(mission) || !verifyCompiledMissionPlan(compiledPlan, { projectId, missionId }) ||
+      mission.planDigest !== compiledPlan.planDigest) {
+    return [];
+  }
+  const states = await coordinator.getMissionTaskStates({
+    projectId, missionId, planDigest: compiledPlan.planDigest
+  });
+  if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+
+  const receipts = [];
+  for (const task of compiledPlan.tasks) {
+    const state = states[task.id];
+    if (state?.status !== 'completed' || !isRecord(state.result) ||
+        typeof state.resultDigest !== 'string' || !/^[a-f0-9]{64}$/.test(state.resultDigest)) {
+      continue;
+    }
+    const verification = await verifyTask({
+      task: structuredClone(task),
+      result: structuredClone(state.result),
+      resultDigest: state.resultDigest,
+      missionId, projectId, planDigest: compiledPlan.planDigest, signal
+    });
+    const nextStatus = ['passed', 'failed', 'not_run'].includes(verification?.status)
+      ? verification.status : 'not_run';
+    if (state.verification?.status === nextStatus && nextStatus === 'passed') continue;
+    if (state.verification?.status === nextStatus && nextStatus !== 'passed' &&
+        state.verification?.resultDigest === state.resultDigest) continue;
+    receipts.push(await journal.append({
+      kind: 'mission',
+      name: 'mission.task_reverified',
+      status: nextStatus === 'failed' ? 'failed' : nextStatus === 'passed' ? 'completed' : 'not_run',
+      input: {
+        taskId: task.id, planDigest: compiledPlan.planDigest, projectId, missionId
+      },
+      output: {
+        verification: nextStatus,
+        resultDigest: state.resultDigest,
+        reason: typeof verification?.reason === 'string' ? verification.reason.slice(0, 120) : 'WORKSPACE_EVIDENCE_REVALIDATED'
+      }
+    }));
+  }
+  return receipts;
 }

@@ -102,17 +102,30 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.deepEqual(turnVerdict({ status: 'awaiting_input' }), { state: 'waiting', text: 'Väntar på ditt val' });
   assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Körningen stoppades' });
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
-  assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'success', text: 'Klart' });
-  assert.deepEqual(turnVerdict({ status: 'completed' }, { recovered: true }), { state: 'success', text: 'Klart · hämtat efter avbrott' });
+  assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'warning', text: 'Klart men inte oberoende verifierat' });
+  assert.deepEqual(turnVerdict({ status: 'completed' }, { recovered: true }), { state: 'warning', text: 'Klart men inte oberoende verifierat · hämtat efter avbrott' });
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'passed', deliveryStatus: 'verified', receiptCount: 2 }).text, 'Verifierat klart');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'passed', deliveryStatus: 'verified', receiptCount: 0 }).state, 'warning');
   assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run', receipts: [{ kind: 'tool', name: 'observe_worker_health' }] }).state, 'warning');
   assert.match(turnVerdict({ status: 'completed', outcomeVerification: 'not_run', receiptCount: 1 }).text, /inte oberoende verifierat/);
   assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'failed', receipts: [{ kind: 'verification' }] }).state, 'error');
-  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run' }).state, 'success');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run' }).state, 'warning');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run', receiptCount: 0 }).state, 'warning');
+  assert.equal(turnVerdict({ status: 'cancelled' }).text, 'Avbrutet');
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'not_run' } }).state, 'warning');
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'failed' } }).state, 'error');
   assert.equal(turnVerdict({ status: 'failed' }).state, 'error');
-  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }, { game: true }).text, 'Spelet är byggt och speltestat');
-  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }).text, 'Byggt och testat');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'passed', receiptCount: 2, projectOutcome: { status: 'passed' } }, { game: true }).text, 'Spelet är byggt och speltestat');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'passed', receiptCount: 2, projectOutcome: { status: 'passed' } }).text, 'Byggt och testat');
+  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }).state, 'warning');
+});
+
+test('Studio restore uses the same saved verdict fields as the live done event', () => {
+  assert.match(source, /lastAssistant\._savedDeliveryStatus=typeof message\.deliveryStatus==="string"\?message\.deliveryStatus:null/);
+  assert.match(source, /lastAssistant\._savedProjectOutcome=message\.projectOutcome&&typeof message\.projectOutcome==="object"\?message\.projectOutcome:null/);
+  assert.match(source, /projectOutcome:lastAssistant\._savedProjectOutcome/);
+  assert.match(source, /reason:lastAssistant\._savedReason/);
+  assert.match(source, /if\(activity\.length\|\|lastAssistant\._savedStatus\)/);
 });
 
 test('Studio consumes server heartbeats and says so on the turn line when the server goes quiet', () => {

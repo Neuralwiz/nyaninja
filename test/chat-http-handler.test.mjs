@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import {
   CHAT_BODY_LIMIT,
   chatModelConfigured,
+  composeChatDeliveryAnswer,
   createChatHttpHandler,
   handleXaiChat
 } from '../src/runner/chat-http-handler.mjs';
@@ -63,4 +64,29 @@ test('chat admission still requires an owner mission message before the runner s
   assert.equal(response.status, 400);
   assert.equal((await response.json()).error, 'MODEL_CALL_REQUIRES_USER_MISSION');
   assert.equal(runs, 0);
+});
+
+test('chat delivery text stays the same for live SSE and a later Studio restore', () => {
+  assert.match(composeChatDeliveryAnswer({
+    status: 'blocked', reason: 'COST_CEILING_EXCEEDED',
+    budgetDetails: { remainingMicroUsd: 120_000, requestedMicroUsd: 250_000 }
+  }), /Återstående budget: 0\.1200 USD\. Nästa reservation: 0\.2500 USD/);
+  assert.match(composeChatDeliveryAnswer({
+    status: 'blocked', reason: 'MODEL_TIMEOUT', checkpointSaved: true
+  }), /Skriv fortsätt i samma uppdrag/);
+  assert.match(composeChatDeliveryAnswer({
+    status: 'failed', reason: 'XAI_REQUEST_REJECTED'
+  }), /Agentkörningen stoppades säkert \(XAI_REQUEST_REJECTED\)/);
+  assert.equal(composeChatDeliveryAnswer({
+    status: 'completed', answer: 'The slice is saved.'
+  }), 'The slice is saved.');
+  const github = composeChatDeliveryAnswer({
+    status: 'blocked',
+    connectionHandoff: { provider: 'github', action: 'connect' }
+  }, { requestUrl: 'https://repair.example/api/chat', projectId: 'c'.repeat(32) });
+  assert.match(github, /https:\/\/repair\.example\/connections\.html\?projectId=/);
+  assert.match(composeChatDeliveryAnswer({
+    status: 'blocked', reason: 'RUN_TIME_BUDGET',
+    receipts: [{ kind: 'tool', name: 'web_read', status: 'ok', output: { status: 'ok', url: 'https://example.com/docs', title: 'Docs' } }]
+  }), /Jag hann läsa 1 webbkällor[\s\S]*https:\/\/example\.com\/docs/);
 });

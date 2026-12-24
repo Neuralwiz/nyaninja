@@ -103,3 +103,25 @@ export function composeMissionOutcomeVerification({
     })).digest('hex')
   });
 }
+
+/**
+ * Owner-facing delivery status. Mission reducer states stay unchanged.
+ * Substantial engineering without passed independent verification is
+ * completed_unverified, never a verified success.
+ */
+export function composeMissionDeliveryStatus({
+  executionStatus = null,
+  outcomeVerification = null,
+  substantialEngineering = false
+} = {}) {
+  if (executionStatus === 'cancelled') return 'cancelled';
+  if (executionStatus === 'failed') return 'failed';
+  if (['awaiting_approval', 'awaiting_input', 'blocked'].includes(executionStatus)) return executionStatus;
+  if (!EXECUTION_DONE.has(executionStatus)) {
+    return typeof executionStatus === 'string' ? executionStatus : null;
+  }
+  if (outcomeVerification === 'passed') return 'verified';
+  if (outcomeVerification === 'failed') return 'verification_failed';
+  if (substantialEngineering) return 'completed_unverified';
+  return executionStatus;
+}
