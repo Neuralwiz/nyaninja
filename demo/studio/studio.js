@@ -883,10 +883,12 @@ function createTurn(item,{live=true}={}){
  const planCount=document.createElement("span");planCount.className="mission-plan-count";planCount.textContent="0 av 0 klara";
  const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("role","progressbar");planTrack.setAttribute("aria-label","Slutförda uppgifter");planTrack.setAttribute("aria-valuemin","0");planTrack.setAttribute("aria-valuemax","0");planTrack.setAttribute("aria-valuenow","0");
  const planFill=document.createElement("span");planFill.className="mission-plan-fill";planTrack.append(planFill);
- planHead.append(planEyebrow,planCount);planCard.append(planHead,planTrack);
+ const planToggle=document.createElement("button");planToggle.type="button";planToggle.className="mission-plan-count";planToggle.textContent="Visa alla";planToggle.setAttribute("aria-expanded","false");
+ planToggle.addEventListener("click",()=>{turn.planExpanded=!turn.planExpanded;planToggle.setAttribute("aria-expanded",String(turn.planExpanded));planToggle.textContent=turn.planExpanded?"Visa färre":"Visa alla";for(const li of turn.plan.children)li.hidden=!turn.planExpanded&&!["in_progress","blocked"].includes(li.dataset.status);});
+ planHead.append(planEyebrow,planCount,planToggle);planCard.append(planHead,planTrack);
  const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
  const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;planCard.append(next);
- Object.assign(turn,{plan,planCard,planCount,planFill,planTrack,next});
+ Object.assign(turn,{plan,planCard,planCount,planFill,planTrack,next,planToggle,planExpanded:false});
  item._turn=turn;
  newTurnGroup(turn);
  if(live){
@@ -1317,6 +1319,7 @@ function renderMissionPlan(assistant,payload){
  });
  const planKey=JSON.stringify(steps.map(item=>[item.title,item.status,item.note]));
  if(turn.planKey!==planKey){turn.plan.replaceChildren(...rows());turn.planKey=planKey;}
+ for(const li of turn.plan.children)li.hidden=!turn.planExpanded&&!["in_progress","blocked"].includes(li.dataset.status);
  turn.plan.hidden=!steps.length;turn.planCard.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
  const skipped=steps.filter(item=>item.status==="skipped").length;
  const blocked=steps.filter(item=>item.status==="blocked").length;
