@@ -503,3 +503,14 @@ test('Studio distinguishes cost and time exhaustion in live and replayed activit
   assert.equal(verdict({status:'failed',reason:'MODEL_TIMEOUT'}).state,'error');
   assert.equal(verdict({status:'completed',projectOutcome:{status:'failed'}}).state,'error');
 });
+
+test('all streamed Studio mutations are fenced to their originating project', async () => {
+ const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+ const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
+ assert.match(handlers, /const streamProjectId=projectId,streamAccessKey=projectAccessKey/);
+ assert.match(handlers, /const ownsStream=\(\)=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant\.isConnected/);
+ for (const callback of ['onDelta','onStatus','onHeartbeat','onArtifact','onPlan','onApprovalRequired','onOwnerDecisionRequired','onReset','onHandoff','onScreenshot','onLedger','onAssetPack','onTerminalOutput','onDone']) {
+  const line = handlers.split('\\n').find(value => value.includes(callback+':')) || '';
+  assert.match(line, /ownsStream\\(\\)/, callback+' must reject stale project events');
+ }
+});
