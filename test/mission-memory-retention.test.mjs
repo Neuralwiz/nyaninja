@@ -38,3 +38,14 @@ test('compacted findings distinguish receipt references from verified support',(
  assert.match(rendered,/support not established: r1/);
  assert.match(rendered,/unverified: no known receipt/);
 });
+
+import { retireOldToolImages, RETIRED_IMAGE_TEXT } from '../src/core/mission-memory.mjs';
+test('retired screenshot markers collapse without losing live or owner images',()=>{
+ const image={type:'input_image',image_url:'data:image/png;base64,AA=='};
+ const owner={role:'user',content:[image]};
+ const messages=[owner,{role:'tool',content:[image,image,image,{type:'input_text',text:'evidence'},image]}];
+ assert.equal(retireOldToolImages(messages,1),3);
+ assert.equal(messages[0],owner);
+ assert.deepEqual(messages[1].content,[{type:'input_text',text:RETIRED_IMAGE_TEXT},{type:'input_text',text:'evidence'},image]);
+ assert.equal(retireOldToolImages(messages,1),0);
+});
