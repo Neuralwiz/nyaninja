@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fallbackQueryFromPath, resolveSourceInspectionRequest } from '../core/investigation-target.mjs';
 import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider } from './github-repository-provider.mjs';
 import {
@@ -46,6 +46,56 @@ const SOURCE_QUERY = /^[^\u0000-\u001f\u007f]{3,80}$/;
 const SOURCE_SEARCH_FILE_LIMIT = 24;
 const SOURCE_SEARCH_MATCH_LIMIT = 12;
 const SOURCE_SEARCH_FILE_BYTES = 120_000;
+const MAX_PARALLEL_SOURCE_READS = 4;
+const MAX_SOURCE_CACHE_ENTRIES = 64;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+function rememberSourceCache(cache, key, value) {
+  if (!cache) return;
+  if (cache.size >= MAX_SOURCE_CACHE_ENTRIES && !cache.has(key)) {
+    cache.delete(cache.keys().next().value);
+  }
+  cache.set(key, value);
+}
+
+function cachedFileContent(cache, key) {
+  const cached = cache?.get(key);
+  if (typeof cached === 'string') return { content: cached, contentSha256: sha256(cached) };
+  if (cached && typeof cached.content === 'string' && cached.contentSha256 === sha256(cached.content)) {
+    return cached;
+  }
+  if (cached) cache.delete(key);
+  return null;
+}
+
+const sourceCacheFlights = new WeakMap();
+
+function withCacheFlight(cache, key, load) {
+  if (!cache) return load();
+  let flights = sourceCacheFlights.get(cache);
+  if (!flights) {
+    flights = new Map();
+    sourceCacheFlights.set(cache, flights);
+  }
+  if (flights.has(key)) return flights.get(key);
+  const pending = Promise.resolve().then(load).finally(() => flights.delete(key));
+  flights.set(key, pending);
+  return pending;
+}
+
+function createSourceReadGate(limit = MAX_PARALLEL_SOURCE_READS) {
+  let active = 0;
+  const waiting = [];
+  return async function run(task) {
+    while (active >= limit) await new Promise(resolve => waiting.push(resolve));
+    active += 1;
+    try { return await task(); }
+    finally {
+      active -= 1;
+      waiting.shift()?.();
+    }
+  };
+}
 
 function searchCandidateScore(file, needle) {
   const path = String(file?.path ?? '').toLowerCase();
@@ -66,11 +116,16 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
   const immutableRef = typeof ref === 'string' && /^[a-f0-9]{40}$/i.test(ref);
   let snapshot = immutableRef ? (cache?.get(cacheKey) ?? null) : null;
   if (!snapshot) {
-    snapshot = await createIndex({ repository, ref });
-    if (immutableRef) cache?.set(cacheKey, snapshot);
-    if (snapshot?.manifest?.resolvedCommitSha) {
-      cache?.set(String(repository ?? '').toLowerCase() + '@' + snapshot.manifest.resolvedCommitSha, snapshot);
-    }
+    snapshot = await withCacheFlight(immutableRef ? cache : null, 'snapshot:' + cacheKey, async () => {
+      const cached = immutableRef ? (cache?.get(cacheKey) ?? null) : null;
+      if (cached) return cached;
+      const created = await createIndex({ repository, ref });
+      if (immutableRef) rememberSourceCache(cache, cacheKey, created);
+      if (created?.manifest?.resolvedCommitSha) {
+        rememberSourceCache(cache, String(repository ?? '').toLowerCase() + '@' + created.manifest.resolvedCommitSha, created);
+      }
+      return created;
+    });
   }
   const manifest = snapshot.manifest;
   const revisionCacheKey = String(manifest.repository ?? repository).toLowerCase() + '@' + manifest.resolvedCommitSha + ':' + snapshot.manifestSha256;
@@ -89,12 +144,17 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
       let content = '';
       try {
         const fileCacheKey = revisionCacheKey + ':file:' + file.path;
-        const cached = cache?.get(fileCacheKey);
-        if (typeof cached === 'string') content = cached;
+        const cached = cachedFileContent(cache, fileCacheKey);
+        if (cached) content = cached.content;
         else {
-          const read = await provider.readSnapshotFile({ snapshot, path: file.path });
-          content = typeof read?.content === 'string' ? read.content : '';
-          cache?.set(fileCacheKey, content);
+          content = await withCacheFlight(cache, fileCacheKey, async () => {
+            const again = cachedFileContent(cache, fileCacheKey);
+            if (again) return again.content;
+            const read = await provider.readSnapshotFile({ snapshot, path: file.path });
+            const next = typeof read?.content === 'string' ? read.content : '';
+            rememberSourceCache(cache, fileCacheKey, { content: next, contentSha256: sha256(next) });
+            return next;
+          });
         }
       } catch (error) {
         if (error?.message === 'GITHUB_RATE_LIMITED') throw error;
@@ -132,11 +192,22 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
   if (resolved.path) {
     const fileCacheKey = revisionCacheKey + ':file:' + resolved.path;
     try {
-      const cached = cache?.get(fileCacheKey);
-      const file = typeof cached === 'string'
-        ? { content: cached, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path }
-        : await provider.readSnapshotFile({ snapshot, path: resolved.path });
-      if (typeof file?.content === 'string') cache?.set(fileCacheKey, file.content);
+      const cached = cachedFileContent(cache, fileCacheKey);
+      const file = cached
+        ? { content: cached.content, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path }
+        : await withCacheFlight(cache, fileCacheKey, async () => {
+          const again = cachedFileContent(cache, fileCacheKey);
+          if (again) return { content: again.content, verified: true, commitSha: manifest.resolvedCommitSha, path: resolved.path };
+          const read = await provider.readSnapshotFile({ snapshot, path: resolved.path });
+          if (typeof read?.content === 'string') {
+            rememberSourceCache(cache, fileCacheKey, { content: read.content, contentSha256: sha256(read.content) });
+          }
+          return read;
+        });
+      const contentSha256 = typeof file?.content === 'string' ? sha256(file.content) : null;
+      if (typeof file?.content === 'string') {
+        rememberSourceCache(cache, fileCacheKey, { content: file.content, contentSha256 });
+      }
       if (!Number.isSafeInteger(startLine) || startLine < 1 || !Number.isSafeInteger(lineCount) || lineCount < 1 || lineCount > 400) {
         throw new Error('GITHUB_SOURCE_RANGE_INVALID');
       }
@@ -160,7 +231,12 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
         characterTruncated: selected.length < Math.min(lineCount, lines.length - startLine + 1),
         hasMore: endLine < lines.length, nextStartLine: endLine < lines.length ? endLine + 1 : null,
         sourceRead: true, knowledgeState: 'source_read', targetKind: 'file_path',
-        rewritten: resolved.rewritten, originalTarget: resolved.original, requestedPathRead: true
+        rewritten: resolved.rewritten, originalTarget: resolved.original, requestedPathRead: true,
+        contentSha256, cacheHit: Boolean(cached),
+        observation: {
+          repository: manifest.repository, commitSha: manifest.resolvedCommitSha,
+          path: resolved.path, startLine, endLine, contentSha256, cacheHit: Boolean(cached)
+        }
       };
     } catch (error) {
       if (String(error?.message ?? '') !== 'GITHUB_REPOSITORY_FILE_NOT_IN_SNAPSHOT') throw error;
@@ -275,6 +351,7 @@ export function createGitHubPublicInspectTool({
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   const providerCaches = new WeakMap();
+  const readGate = createSourceReadGate();
   const cacheFor = provider => {
     if (!providerCaches.has(provider)) providerCaches.set(provider, new Map());
     return providerCaches.get(provider);
@@ -292,7 +369,7 @@ export function createGitHubPublicInspectTool({
     name: 'github_inspect_public_source',
     description: 'Read confirmed-public GitHub source at an exact commit. Use Neuralwiz/nyaninja for NyaNinja’s own codebase. When the project has an authorized GitHub installation, that identity is used for the public read so unauthenticated rate limits are avoided. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query instead of being opened as a file. A missing file is retried once as a content query. A failed or empty read is incomplete and is not a successful source read. Private, missing or unconfirmed repositories fail closed. Does not modify GitHub or the workspace, and does not import files.',
     risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
-    concurrency: 'serial',
+    concurrency: 'parallel',
     inputSchema: {
       type: 'object',
       properties: {
@@ -307,7 +384,7 @@ export function createGitHubPublicInspectTool({
       required: ['repository'],
       additionalProperties: false
     },
-    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) => {
+    execute: async ({ repository, ref, path, prefix = '', query = null, startLine = 1, lineCount = 200 } = {}) => readGate(async () => {
       const provider = await currentProvider();
       if (provider !== publicProvider) {
         if (typeof provider.confirmPublicRepository === 'function') {
@@ -322,7 +399,7 @@ export function createGitHubPublicInspectTool({
         }
       }
       return inspectSnapshotSource(publicProvider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheFor(publicProvider));
-    }
+    })
   });
 }
 
@@ -341,6 +418,12 @@ export function createGitHubAgentTools({
   readPatch = null
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
+  const sourceCaches = new Map();
+  const readGate = createSourceReadGate();
+  const cacheForAccount = accountId => {
+    if (!sourceCaches.has(accountId)) sourceCaches.set(accountId, new Map());
+    return sourceCaches.get(accountId);
+  };
 
   const listStoredConnections = async () => {
     if (!(await coordinator.projectConnectionVaultAvailable())) {
@@ -455,12 +538,12 @@ export function createGitHubAgentTools({
       name: 'github_inspect_source',
       description: 'Read authorized repository source at an exact commit. Omit path to list the first 100 manifest paths matching prefix; provide path only for a repository file. A URL, HTTP route, symbol or function is searched with query. A missing file is retried once as a content query. A failed or empty read is incomplete. Use the returned commit SHA for subsequent reads. Does not modify GitHub or the workspace.',
       risk: 'read', version: '1.0.0', capabilities: ['github.repositories.read'], effects: ['network.read'],
-      concurrency: 'serial',
+      concurrency: 'parallel',
       inputSchema: {type:'object',properties:{accountId:{type:'string',pattern:'^\\d{1,20}$'},repository:{type:'string',maxLength:201},ref:{type:'string',maxLength:255},path:{type:'string',maxLength:512},prefix:{type:'string',maxLength:512},query:{type:'string',minLength:3,maxLength:80},startLine:{type:'integer',minimum:1},lineCount:{type:'integer',minimum:1,maximum:400}},required:['accountId','repository'],additionalProperties:false},
-      execute: async ({accountId,repository,ref,path,prefix='',query=null,startLine=1,lineCount=200}={})=>{
-        const {provider}=await resolveConnection(accountId);
-        return inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount });
-      }
+      execute: async ({accountId,repository,ref,path,prefix='',query=null,startLine=1,lineCount=200}={})=>readGate(async()=>{
+        const {provider,accountId:resolvedAccountId}=await resolveConnection(accountId);
+        return inspectSnapshotSource(provider, { repository, ref, path, prefix, query, startLine, lineCount }, cacheForAccount(resolvedAccountId));
+      })
     })
   ];
 

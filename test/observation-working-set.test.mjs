@@ -143,6 +143,25 @@ test('github observations bind to repository identity and become stale after a c
   assert.equal(working.invalidated[0].staleReason, 'commit_changed');
 });
 
+test('github observations become stale when the same commit path later reports a different content hash', () => {
+  const first = {
+    id: 'g1', seq: 1, kind: 'tool', name: 'github_inspect_public_source', status: 'ok',
+    input: { repository: 'Neuralwiz/nyaninja', path: 'src/core/agent-loop.mjs' },
+    output: {
+      repository: 'Neuralwiz/nyaninja', commitSha: 'c'.repeat(40), path: 'src/core/agent-loop.mjs',
+      content: 'export async function runAgent', sourceRead: true, startLine: 1, contentSha256: 'a'.repeat(64)
+    }
+  };
+  const later = {
+    ...first, id: 'g2', seq: 2,
+    output: { ...first.output, content: 'changed', contentSha256: 'b'.repeat(64) }
+  };
+  const working = composeObservationWorkingSet({ receipts: [first, later] });
+  assert.equal(working.retained.length, 1);
+  assert.equal(working.retained[0].receiptId, 'g2');
+  assert.equal(working.invalidated[0].staleReason, 'file_hash_changed');
+});
+
 test('checkout receipts bind repository identity and Beacon gaps without inventing proof', () => {
   const working = composeObservationWorkingSet({
     receipts: [
