@@ -264,11 +264,9 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
     requiresTakeover: latestBrowser.requiresTakeover,
     url: latestBrowser.url
   } : null;
-  const priorAuthAttempts = rows.filter(entry =>
-    entry?.kind === 'tool' && ['browser_act', 'browser_handoff'].includes(entry.name) &&
-    (entry.output?.authState?.requiresTakeover === true || entry.output?.status === 'still_waiting' ||
-      entry.output?.verification?.status === 'handoff_still_blocked')
-  ).length;
+  const priorAuthAttempts = latestAuth ? [...authAttemptCounts.entries()]
+    .filter(([key]) => key.startsWith((latestAuth.domain ?? 'active') + ':'))
+    .reduce((sum, [, count]) => sum + count, 0) : 0;
   const escalation = latestAuth ? evaluateReceiptEscalation({
     authState: latestAuth,
     vaultSecrets: vaultSecretsFromReceipts(rows),
