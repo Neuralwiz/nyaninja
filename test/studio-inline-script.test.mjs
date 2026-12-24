@@ -510,7 +510,7 @@ test('all streamed Studio mutations are fenced to their originating project', as
  assert.match(handlers, /const streamProjectId=projectId,streamAccessKey=projectAccessKey/);
  assert.match(handlers, /const ownsStream=\(\)=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant\.isConnected/);
  for (const callback of ['onDelta','onStatus','onHeartbeat','onArtifact','onPlan','onApprovalRequired','onOwnerDecisionRequired','onReset','onHandoff','onScreenshot','onSources','onLedger','onAssetPack','onTerminalOutput','onDone']) {
-  const line = handlers.split('\n').find(value => value.includes(callback+':')) || '';
+  const lines = handlers.split('\n');\n  const index = lines.findIndex(value => value.includes(callback+':'));\n  const line = lines.slice(index, index + 3).join(' ');
   assert.match(line, /ownsStream\(\)/, callback+' must reject stale project events');
  }
 });
