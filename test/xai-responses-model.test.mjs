@@ -581,3 +581,13 @@ test('opt-in economy fallback preserves input and reserves before the only provi
   const model = createXaiResponsesModel({apiKey:'xai-test-secret',fetchImpl:async()=>sse({type:'response.completed',response:{output:[],usage:{input_tokens:1000,output_tokens:200}}})});
   await assert.rejects(model.complete({messages:[{role:'user',content:'Continue'}]}), error=>error.code==='XAI_RESPONSE_EMPTY' && error.retryable===false && error.usage.input_tokens===1000 && !!error.telemetry);
  });
+
+ test('budget fit is read-only and uses the same conservative reservation floor', async () => {
+  let reservations=0;
+  const model=createXaiResponsesModel({apiKey:'test',costReservationMicroUsd:10000,costBudget:{remaining:async()=>5000,reserve:async()=>{reservations++;throw new Error('unexpected reservation');},settle:async()=>{throw new Error('unexpected settlement');}},fetchImpl:async()=>{throw new Error('unexpected fetch');}});
+  const fit=await model.budgetFit({messages:[{role:'user',content:'hello'}]});
+  assert.equal(fit.remainingMicroUsd,5000);
+  assert.ok(fit.minimumMicroUsd>=10000);
+  assert.ok(fit.fullMicroUsd>=fit.minimumMicroUsd);
+  assert.equal(reservations,0);
+});

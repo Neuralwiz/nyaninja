@@ -1390,6 +1390,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           return projectCoordinator.reserveMissionModelCost({ missionId, reservationId, amountMicroUsd });
         },
+        remaining: async () => {
+          if (typeof projectCoordinator.getMissionModelCostBudget !== 'function') return null;
+          const budget = await projectCoordinator.getMissionModelCostBudget({ missionId });
+          const remaining = budget?.remainingMicroUsd;
+          if (!Number.isSafeInteger(remaining) || remaining < 0) return null;
+          return missionContinuationAuthorization
+            ? Math.min(remaining, Math.max(0, missionContinuationAuthorization.maxModelCostMicroUsd - continuationReservedMicroUsd))
+            : remaining;
+        },
         extendForOwnerRun: missionContinuationAuthorization ||
           typeof projectCoordinator.continueMissionModelCostBudget !== 'function'
           ? undefined

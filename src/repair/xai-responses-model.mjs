@@ -198,16 +198,20 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   if (costBudget !== null && (typeof costBudget.reserve !== 'function' || typeof costBudget.settle !== 'function')) throw new Error('XAI_COST_BUDGET_ADAPTER_INVALID');
   if (requireCostBudget === true && costBudget === null) throw new Error('XAI_COST_BUDGET_REQUIRED');
   if (!Number.isSafeInteger(costReservationMicroUsd) || costReservationMicroUsd < 1 || costReservationMicroUsd > 1_000_000_000) throw new Error('XAI_COST_RESERVATION_INVALID');
-  const reserveCall = async ({ messages, tools, requestModel }) => {
-    if (!costBudget) return null;
-    // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
-    // and maximum output before contacting the provider, so large contexts cannot silently
-    // overrun the Mission ceiling.
+  const reservationEstimate = (messages, tools, requestModel) => {
     const inputBytes = requestInputUpperBound(messages, tools);
     const price = XAI_TEXT_PRICES[requestModel] ?? { input: 2, output: 6, longAt: 200_000, longMultiplier: 2 };
     const multiplier = inputBytes >= price.longAt ? price.longMultiplier : 1;
     const estimate = outputTokens => Math.max(costReservationMicroUsd,
       Math.ceil((inputBytes * price.input + outputTokens * price.output) * multiplier * 1.25));
+    return { inputBytes, price, multiplier, estimate };
+  };
+  const reserveCall = async ({ messages, tools, requestModel }) => {
+    if (!costBudget) return null;
+    // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
+    // and maximum output before contacting the provider, so large contexts cannot silently
+    // overrun the Mission ceiling.
+    const { inputBytes, price, multiplier, estimate } = reservationEstimate(messages, tools, requestModel);
     const tryReserve = async () => {
       let outputTokens = maxOutputTokens;
       let amountMicroUsd = estimate(outputTokens);
@@ -272,6 +276,13 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
   let effort = reasoningEffort;
   return Object.freeze({
     provider: 'xai-responses', model, inputUpperBound: requestInputUpperBound,
+    async budgetFit({ messages, tools = [] } = {}) {
+      if (typeof costBudget?.remaining !== 'function') return null;
+      const remainingMicroUsd = await costBudget.remaining();
+      if (!Number.isSafeInteger(remainingMicroUsd) || remainingMicroUsd < 0) return null;
+      const { estimate } = reservationEstimate(messages, tools, model);
+      return { remainingMicroUsd, minimumMicroUsd: estimate(64), fullMicroUsd: estimate(maxOutputTokens) };
+    },
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
       let requestModel = model;
