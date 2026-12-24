@@ -113,6 +113,7 @@ Keep the documentation set small and authoritative:
 - [Production Worker operations](docs/operations/production-worker.md) — canonical Cloudflare resources, bindings and production checks.
 - [Development and verification](docs/architecture/development-fast-lane.md) — CI, test tiers and release gates.
 - [Mission task execution](docs/architecture/mission-task-execution.md) — the detailed contract for the Mission scheduler and verified task lifecycle.
+- [Assessment audit 2026-12-24](docs/strategy/assessment-audit-2026-12-24.md) — dated evidence-bound review of the 2026-12-24 assessment against inspected SHAs; not live status.
 
 Other files under `docs/` are focused technical references, dated audits or design proposals—not additional top-level sources of truth. Their stated audit date and source commit matter; older snapshots must not be used as live status. Keep a reference only while it explains a distinct implementation or acceptance contract, and update it in place rather than creating another document.
 
