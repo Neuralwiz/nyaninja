@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { failureOf } from './progress-ledger.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
@@ -12,7 +13,7 @@ const safeList = value => Array.isArray(value) ? [...new Set(value.filter(item =
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: ADAPTIVE_STRATEGY_SCHEMA,
-  version: 8,
+  version: 9,
   ranking: 'capability-required-effect-overlap-plus-bounded-tool-history-plus-exact-scope-admitted-causal-lessons',
   evidence: 'tool-operation-receipts-are-not-goal-proof'
 });
@@ -111,7 +112,13 @@ function receiptHistory(receipts, toolName) {
   const relevant = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.name === toolName &&
     ['ok', 'failed', 'unknown', 'blocked', 'duplicate'].includes(receipt.status)).slice(-12)
-    .map(item => item.status === 'ok' && failureOf(item) ? { ...item, status: 'failed' } : item);
+    .map(item => {
+      if (item.status !== 'ok') return item;
+      const outcome = classifyToolOutcome(item);
+      if (outcome === 'unknown') return { ...item, status: 'unknown' };
+      if (outcome === 'failure' || failureOf(item)) return { ...item, status: 'failed' };
+      return item;
+    });
   return {
     count: relevant.length,
     lastStatus: relevant.at(-1)?.status ?? null,
