@@ -159,7 +159,10 @@ export function createNyaNinjaRuntime({
       const delegatedBudget = !telemetry && typeof input.getConcurrencyBudget === 'function'
         ? await input.getConcurrencyBudget(context) : null;
       const resourceBudget = telemetry
-        ? deriveMissionConcurrencyBudget({ telemetry, planMaxParallelism: context.planMaxParallelism })
+        ? deriveMissionConcurrencyBudget({
+          telemetry, planMaxParallelism: context.planMaxParallelism,
+          expectedRuntimeId: typeof context.projectId === 'string' ? context.projectId : null
+        })
         : delegatedBudget !== null
           ? delegatedBudget
           : { maxParallelism: context.planMaxParallelism, source: 'plan-ceiling' };

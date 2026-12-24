@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { canonicalJson } from './journal.mjs';
+import { scanSourceDependencies } from './source-dependency-scan.mjs';
 
 export const MISSION_DEPENDENCY_IMPACT_SCHEMA = 'nyaninja/mission-dependency-impact/v1';
 const CODE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'];
@@ -24,48 +25,6 @@ function resolveRelative(from, specifier, files) {
   const candidates = [base, ...CODE_EXTENSIONS.map(ext => base + ext),
     ...CODE_EXTENSIONS.map(ext => posix.join(base, 'index' + ext))];
   return candidates.find(candidate => files.has(candidate)) ?? null;
-}
-
-function stripJsNoise(content) {
-  let output = '';
-  let index = 0;
-  while (index < content.length) {
-    const current = content[index];
-    const next = content[index + 1];
-    if (current === '/' && next === '/') {
-      while (index < content.length && content[index] !== '\n') index += 1;
-      continue;
-    }
-    if (current === '/' && next === '*') {
-      index += 2;
-      while (index < content.length && !(content[index] === '*' && content[index + 1] === '/')) index += 1;
-      index += 2;
-      output += ' ';
-      continue;
-    }
-    if (current === '"' || current === "'" || current === '`') {
-      const quote = current;
-      output += quote;
-      index += 1;
-      while (index < content.length) {
-        if (content[index] === '\\') {
-          output += content[index] + (content[index + 1] ?? '');
-          index += 2;
-          continue;
-        }
-        output += content[index];
-        if (content[index] === quote) {
-          index += 1;
-          break;
-        }
-        index += 1;
-      }
-      continue;
-    }
-    output += current;
-    index += 1;
-  }
-  return output;
 }
 
 function packageImports(files) {
@@ -98,14 +57,18 @@ function graphFor(files) {
     if (!CODE_EXTENSIONS.includes(posix.extname(file).toLowerCase())) continue;
     imports.set(file, new Set());
     importedBy.set(file, importedBy.get(file) ?? new Set());
-    const source = stripJsNoise(content);
-    const pattern = /(?:\bimport\s+(?:[\s\S]*?\s+from\s*)?|\bexport\s+[\s\S]*?\s+from\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["']([^"']+)["']/g;
-    let match;
-    while ((match = pattern.exec(source)) !== null) {
-      const specifier = match[1];
+    const scanned = scanSourceDependencies(content);
+    for (const item of scanned.unresolved) {
+      unresolvedImports.push({ from: file, specifier: item.specifier, reason: item.reason });
+    }
+    for (const specifier of scanned.specifiers) {
+      if (!specifier.startsWith('.') && !specifier.startsWith('#')) {
+        unresolvedImports.push({ from: file, specifier, reason: 'unresolved_bare' });
+        continue;
+      }
       const target = resolveSpecifier(file, specifier, files, aliases);
       if (!target) {
-        unresolvedImports.push({ from: file, specifier });
+        unresolvedImports.push({ from: file, specifier, reason: specifier.startsWith('#') ? 'unresolved_alias' : 'unresolved_static' });
         continue;
       }
       imports.get(file).add(target);
@@ -130,7 +93,7 @@ export function buildMissionDependencyGraph(files = []) {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     files: [...map.keys()].sort(),
     imports: [...graph.imports.entries()].map(([from, targets]) => [from, [...targets].sort()]).sort(([a], [b]) => a.localeCompare(b)),
-    unresolvedImports: graph.unresolvedImports.sort((a, b) => (a.from + a.specifier).localeCompare(b.from + b.specifier))
+    unresolvedImports: graph.unresolvedImports.sort((a, b) => (a.from + a.specifier + (a.reason ?? '')).localeCompare(b.from + b.specifier + (b.reason ?? '')))
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
@@ -160,6 +123,10 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   if (new Set(changedPaths).size !== changedPaths.length) throw new Error('MISSION_IMPACT_DUPLICATE_EDIT');
   const graph = graphFor(base), direct = new Set(), transitive = new Set();
   const dependentsOf = target => new Set([...(beforeGraph.importedBy.get(target) ?? []), ...(graph.importedBy.get(target) ?? [])]);
+  const configurationChanged = changedPaths.some(path => path === 'package.json' || path.endsWith('/package.json') || path.endsWith('.json'));
+  if (configurationChanged) {
+    for (const path of base.keys()) if (!changedPaths.includes(path)) { direct.add(path); transitive.add(path); }
+  }
   for (const target of changedPaths) for (const dependent of dependentsOf(target)) {
     direct.add(dependent); transitive.add(dependent);
   }
@@ -176,7 +143,8 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   const affectedTests = [...new Set([...changedPaths, ...affected])]
     .filter(path => /(?:^|\/)(?:test|tests)\/|\.test\.[cm]?[jt]sx?$/i.test(path)).sort();
   const unresolvedImports = graph.unresolvedImports.filter(item =>
-    changedPaths.includes(item.from) || transitive.has(item.from));
+    configurationChanged || changedPaths.includes(item.from) || transitive.has(item.from) || String(item.reason ?? '').startsWith('dynamic'));
+  const impactComplete = unresolvedImports.every(item => !['dynamic_import', 'dynamic_require', 'dynamic_from', 'unresolved_alias'].includes(item.reason));
   const body = {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     changedPaths: [...changedPaths].sort(),
@@ -184,6 +152,8 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
     transitiveDependents: affected,
     affectedTests,
     unresolvedImports,
+    impactComplete,
+    configurationChanged,
     blastRadius: affected.length
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });

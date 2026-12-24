@@ -63,6 +63,7 @@ test('recovery integrity preserves ownership, mission, budget and evidence witho
 test('adaptive shell budget fails closed and never raises the existing ceiling', () => {
   const budget = deriveAdaptiveShellBudget({
     telemetry: {
+      runtimeId: 'project-runtime', observedAtMs: Date.now(),
       cpuSlots: 2, activeCpuProcesses: 0, availableMemoryBytes: 2_000_000_000,
       memoryPerTaskBytes: 512_000_000, runnerSlots: 6, activeRunnerJobs: 0,
       diskFreeBytes: 8_000_000_000, diskPerTaskBytes: 256_000_000
@@ -72,8 +73,8 @@ test('adaptive shell budget fails closed and never raises the existing ceiling',
   assert.equal(budget.maxParallelism <= 4, true);
   assert.equal(budget.maxRunningJobs <= 6, true);
   const fallback = deriveAdaptiveShellBudget({ telemetry: null, planMaxParallelism: 4 });
-  assert.equal(fallback.maxParallelism, 1);
-  assert.equal(fallback.source, 'conservative-fallback');
+  assert.equal(fallback.maxParallelism, 0);
+  assert.equal(fallback.source, 'telemetry-unavailable');
 });
 
 test('laboratory reuse is recorded only after measured benefit and independent verification', async () => {

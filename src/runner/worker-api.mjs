@@ -1286,7 +1286,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       missionRunnerCapabilityBindings: missionRunnerBinding.capabilityBindings,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200),
       missionWorkerMessageToolFactory,
-      ...(executionAgent ? { getMissionConcurrencyTelemetry: () => executionAgent.getMissionConcurrencyTelemetry() } : {})
+      ...(executionAgent ? { getMissionConcurrencyTelemetry: context => executionAgent.getMissionConcurrencyTelemetry(context) } : {})
     })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
@@ -4748,18 +4748,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const snapshot = typeof projectCoordinator.getWorkspaceExecutionSnapshot === 'function'
             ? await projectCoordinator.getWorkspaceExecutionSnapshot().catch(() => null) : null;
           let changedPaths = [path];
-          try {
-            if (snapshot?.files) {
+          if (snapshot?.files) {
+            try {
               const impact = analyzeMissionDependencyImpact({
                 files: snapshot.files,
                 edits: [{ path, op: mode === 'create' ? 'create' : 'replace', content }]
               });
               changedPaths = [...new Set([path, ...impact.changedPaths, ...impact.transitiveDependents])];
+              if (impact.impactComplete === false) {
+                changedPaths = [...new Set([...changedPaths, ...snapshot.files.map(file => file.path)])];
+              }
+            } catch {
+              changedPaths = [...new Set([path, ...snapshot.files.map(file => file.path)])];
             }
-          } catch {}
+          }
           await executionAgent.invalidateActionMemory({
             kind: 'install', projectId: requestedProjectId, changedPaths
-          }).catch(() => undefined);
+          });
         }
         return result;
       },
@@ -4801,7 +4806,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
             kind: 'install', projectId: requestedProjectId, changedPaths: [path]
-          }).catch(() => undefined);
+          });
         }
         return result;
       }
@@ -4829,7 +4834,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
             kind: 'install', projectId: requestedProjectId, changedPaths: [path]
-          }).catch(() => undefined);
+          });
         }
         return result;
       }
@@ -4854,7 +4859,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
             kind: 'install', projectId: requestedProjectId, changedPaths: [path]
-          }).catch(() => undefined);
+          });
         }
         return result;
       }

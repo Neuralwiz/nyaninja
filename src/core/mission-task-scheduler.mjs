@@ -195,8 +195,8 @@ export async function runMissionTaskGraph({
         budgetSource = isRecord(observed) && typeof observed.source === 'string'
           ? observed.source.slice(0, 64) : 'runtime-budget';
       } catch {
-        effectiveParallelism = 1;
-        budgetSource = 'conservative-fallback';
+        effectiveParallelism = 0;
+        budgetSource = 'telemetry-unavailable';
         await emit({ type: 'mission.concurrency_budget_unavailable', planMaxParallelism: compiledPlan.maxParallelism, effectiveParallelism });
       }
     }

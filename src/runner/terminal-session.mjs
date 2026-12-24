@@ -197,7 +197,7 @@ print(json.dumps(result))
 
 /** Read real Linux cgroup/process capacity from the isolated project computer. */
 export const EXECUTION_CAPACITY_SCRIPT = String.raw`
-import json, os, re, shutil
+import json, os, re, shutil, time
 def read(path):
     try:
         with open(path) as f: return f.read().strip()
@@ -251,6 +251,8 @@ try:
             if state and state[0] in ('R', 'D'): active += 1
 except Exception: pass
 result = {
+    'runtimeId': os.environ.get('NYANINJA_RUNTIME_ID') or (os.uname().nodename if hasattr(os, 'uname') else 'linux'),
+    'observedAtMs': int(time.time() * 1000),
     'cpuSlots': cpu_count,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,

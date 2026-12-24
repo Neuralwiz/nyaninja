@@ -103,9 +103,9 @@ export function deriveAdaptiveShellBudget({ telemetry, planMaxParallelism = 4 } 
     });
   } catch {
     return Object.freeze({
-      maxParallelism: 1,
+      maxParallelism: 0,
       maxRunningJobs: 1,
-      source: 'conservative-fallback',
+      source: 'telemetry-unavailable',
       processesPreserved: false
     });
   }
