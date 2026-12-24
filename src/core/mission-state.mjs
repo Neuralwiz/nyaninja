@@ -8,6 +8,7 @@ const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 've
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
 const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.experiment_proposed']);
+const TERMINAL_DELIVERY_EVENTS = new Set(['mission.agent_activity', 'mission.agent_run_completed', 'mission.assistant_response']);
 const REPAIR_VERIFICATION_CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
 export const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxAttempts', 'maxRetries', 'nextAttempt', 'index', 'total', 'hypothesisCount',
@@ -144,7 +145,11 @@ export function reduceMission(current, event) {
   if (current.missionId !== event.missionId || current.projectId !== event.projectId) fail('MISSION_IDENTITY_MISMATCH');
   if (event.expectedVersion !== current.version) fail('MISSION_VERSION_CONFLICT');
   if (event.seq !== current.lastSeq + 1) fail('MISSION_SEQUENCE_CONFLICT');
-  if (TERMINAL.has(current.state) && !EVIDENCE_ONLY_MISSION_EVENTS.has(event.type)) fail('MISSION_TERMINAL');
+  if (TERMINAL.has(current.state) &&
+      !EVIDENCE_ONLY_MISSION_EVENTS.has(event.type) &&
+      !(current.state === 'completed' && TERMINAL_DELIVERY_EVENTS.has(event.type))) {
+    fail('MISSION_TERMINAL');
+  }
 
   let state = current.state;
   let resumeState = current.resumeState;
@@ -376,7 +381,7 @@ export function reduceMission(current, event) {
       break;
     }
     case 'mission.assistant_response':
-      if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
+      if (state === 'cancelled' || state === 'failed') fail('MISSION_TERMINAL');
       requirePayloadString(payload, 'message', 12000);
       requirePayloadString(payload, 'runId', 160);
       if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked', 'failed', 'cancelled'].includes(payload.status)) {

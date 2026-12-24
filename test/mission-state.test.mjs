@@ -81,6 +81,13 @@ test('mission lifecycle advances only through valid states', () => {
   assert.equal(m.state, 'completed');
   assert.equal(isMissionTerminal(m.state), true);
   assert.throws(() => apply(m, 'mission.message_received', { message: 'hello' }), /MISSION_TERMINAL/);
+  m = apply(m, 'mission.assistant_response', {
+    message: 'The verified Mission answer is stored after completion.',
+    runId: 'chat-run-complete',
+    status: 'completed'
+  });
+  assert.equal(m.state, 'completed');
+  assert.equal(m.responseCount, 1);
 });
 
 test('chat messages append without interrupting an executing mission', () => {
