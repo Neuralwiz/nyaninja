@@ -1,3 +1,4 @@
+import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeMissionIntelligence } from './closed-loop-decision.mjs';
 
 const STOPWORDS = new Set([
@@ -151,8 +152,9 @@ export function focusMissionTools(tools, {
     });
   for (const row of currentFailures) {
     if (row.kind !== 'tool') continue;
-    if (row.status === 'ok') failures.delete(row.name);
-    else if (['unknown', 'failed', 'blocked'].includes(row.status))
+    const outcome = classifyToolOutcome(row);
+    if (outcome === 'success') failures.delete(row.name);
+    else if (outcome === 'unknown' || outcome === 'failure')
       failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
   }
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
