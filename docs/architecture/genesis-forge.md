@@ -2,7 +2,7 @@
 
 Status: designed future track. Not implemented, not connected, not tested as a production graph, and not live.  
 Inspected: 2026-12-24 (Europe/Stockholm)  
-Source of truth: GitHub `development` `4fa19696275b5f98a620786f1224c66d79b7ae52` and GitHub `main` `edb1dbc1c2f575776ed03007fee29f3f33d9ad47`. Both trees were `09d2a450debfd51a4832f522841feb7a5cd11eb8` at inspection.
+Source of truth: GitHub `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f` (tree `b43ac6800b8cfe339ae17d8c3c1605c8c1883824`) and GitHub `main` `edb1dbc1c2f575776ed03007fee29f3f33d9ad47` (tree `09d2a450debfd51a4832f522841feb7a5cd11eb8`). The trees differ after later engineering-core integrations. Cited 3D, Godot, container and Mission-binding sources were re-read on `c09895a1`.
 
 This document is an architecture and reuse contract. It does not lift the engineering-core pause in [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md) or AGENTS.md rule 13. It does not claim a new runtime, deployment, or playable world.
 
@@ -28,7 +28,7 @@ The current workshop can compile a bounded morphology graph, store a GLB candida
 
 ## Current workshop
 
-Inspected on `development` `4fa19696275b5f98a620786f1224c66d79b7ae52`.
+Inspected on `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f`.
 
 | Capability | Source | State |
 |---|---|---|
