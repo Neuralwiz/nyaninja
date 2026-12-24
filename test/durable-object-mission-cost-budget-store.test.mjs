@@ -14,9 +14,9 @@ function storage() {
 }
 const id = value => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 
-test('new mission model budgets default to two US dollars', () => {
+test('new mission model budgets default to ten US dollars', () => {
   const store = createDurableObjectMissionCostBudgetStore({ storage: storage() });
-  assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 2_000_000);
+  assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 10_000_000);
 });
 
 test('deployment budget defaults apply to new Missions without rewriting persisted ceilings', () => {
@@ -167,4 +167,16 @@ test('explicit unknown settlement reconciles later provider evidence exactly onc
     assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'provider' }).duplicate, true);
     assert.equal(store.get(input).spentMicroUsd, actualMicroUsd);
   }
+});
+
+test('owner continuation migrates a persisted two-dollar mission to the new default without resetting spend',()=>{
+ const db=storage();
+ const old=createDurableObjectMissionCostBudgetStore({storage:db,budgetMicroUsd:2_000_000});
+ const input={missionId:'mission-upgrade',reservationId:id(501)};
+ old.reserve(input);old.settle({...input,actualMicroUsd:100_000,costSource:'provider'});
+ const current=createDurableObjectMissionCostBudgetStore({storage:db});
+ assert.equal(current.get(input).budgetMicroUsd,2_000_000);
+ const grant=current.continueOwnerRun({missionId:input.missionId,grantKey:'owner-run-upgrade'});
+ assert.equal(grant.raised,true);assert.equal(grant.budget.budgetMicroUsd,10_000_000);assert.equal(grant.budget.spentMicroUsd,100_000);
+ assert.equal(current.continueOwnerRun({missionId:input.missionId,grantKey:'owner-run-second'}).raised,false);
 });
