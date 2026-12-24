@@ -155,6 +155,8 @@ test("Studio has one token-driven design system and responsive layout contract",
     assert.ok(cssMedia.has(query), "missing media query " + query);
   }
   assert.ok(cssDeclarations.some(rule => !rule.media && /:focus-visible/.test(rule.selector) && /button/.test(rule.selector) && /input/.test(rule.selector) && rule.props.has("outline")));
+  const mediaQueries = [...cssSource.matchAll(/@media[^{]+/g)].map(match => match[0]);
+  assert.match(mediaQueries.at(-1), /prefers-reduced-motion:\s*reduce/, "reduced motion stays last in the cascade");
 });
 
 test("Studio components are defined once, never layered with overriding passes", () => {
@@ -544,6 +546,8 @@ test("Desktop chat clears the slim header; phone chat is full-bleed with floatin
   assert.equal(decl(".operator", "top", "(max-width: 700px)"), "0", "phone chat starts at the viewport top");
   assert.match(decl(".operator", "padding-top", "(max-width: 700px)"), /var\(--studio-mobile-chrome-clearance\)/, "transcript clears the floating controls");
   assert.equal(decl(".studio-header", "background", "(max-width: 700px)"), "transparent");
+  assert.equal(decl(".studio-brand", "display", "(max-width: 700px)"), "flex", "phones keep the project and chat identity visible");
+  assert.equal(decl(".studio-brand-context", "max-width", "(max-width: 700px)"), "100%", "phone identity uses the full floating pill");
   assert.equal(decl(".studio-header", "border-bottom", "(max-width: 700px)"), "0");
   assert.match(decl(".studio-menu-toggle", "position", "(max-width: 700px)"), /fixed/);
   assert.equal(decl(".studio-header", "z-index", "(max-width: 700px)"), "50", "phone chrome stacking context stays above fullscreen Studio");
@@ -586,7 +590,7 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 
 
 test("Studio uses one midnight and moonlight design-token system", async () => {
-  assert.match(cssSource, /--ink-0: #141414/);
+  assert.match(cssSource, /--ink-0: #101011/);
   assert.match(cssSource, /--accent: #e08a4f/);
   assert.match(cssSource, /--chat-max: 760px/);
   assert.equal(decl(".prompt-row", "background"), "var(--ink-2)", "a quiet, stable composer surface");

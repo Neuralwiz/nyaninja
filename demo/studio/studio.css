@@ -4,8 +4,9 @@
    Cascade order:
      1. Fonts & tokens   5. Conversation     9. Libraries & menu
      2. Base             6. Work trace      10. Preview, toast, utilities
-     3. Shell & header   7. Evidence cards  11. Responsive
-     4. Stage & home     8. Composer        12. Motion preferences (last)
+     3. Shell & header   7. Evidence cards  10b. Workspace canvas
+     4. Stage & home     8. Composer        11. Responsive
+                                            12. Motion preferences (last)
    Every component has exactly one base rule. Later sections may change
    layout at a breakpoint; they do not restyle a component from scratch.
    ========================================================================== */
@@ -29,12 +30,12 @@
 :root {
   color-scheme: dark;
 
-  /* Graphite canvas, panels, inputs, hover and selected surfaces. */
-  --ink-0: #141414;
-  --ink-1: #191a1c;
-  --ink-2: #202124;
-  --ink-3: #292b2f;
-  --ink-4: #35383f;
+  /* Obsidian canvas, panels, inputs, hover and selected surfaces. */
+  --ink-0: #101011;
+  --ink-1: #16171a;
+  --ink-2: #1c1d21;
+  --ink-3: #26282d;
+  --ink-4: #32353c;
   --line-1: rgb(255 255 255 / 7%);
   --line-2: rgb(255 255 255 / 11%);
   --line-3: rgb(255 255 255 / 18%);
@@ -48,7 +49,7 @@
   /* Primary action: a single light control. */
   --primary: #f2f2f2;
   --primary-hover: #ffffff;
-  --on-primary: #141414;
+  --on-primary: #101011;
 
   /* Sparse warm accent: live state, focus and links — graphite stays dominant. */
   --accent: #e08a4f;
@@ -98,6 +99,9 @@
   --radius-lg: 16px;
   --radius-pill: 999px;
   --shadow-pop: 0 28px 70px -24px rgba(0, 0, 0, .8), 0 0 0 1px var(--line-2);
+  --elev-1: inset 0 1px 0 rgb(255 255 255 / 4%), 0 10px 28px -18px rgb(0 0 0 / 72%);
+  --elev-2: inset 0 1px 0 rgb(255 255 255 / 5%), 0 18px 44px -22px rgb(0 0 0 / 78%);
+  --glow-accent: 0 0 0 3px var(--accent-soft);
   --ring: 0 0 0 2px var(--accent);
   --focus: var(--accent);
 
@@ -177,7 +181,8 @@ svg { display: block; }
   gap: var(--space-2);
   padding: var(--safe-top) max(14px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: var(--ink-0);
+  background: color-mix(in srgb, var(--ink-0) 92%, var(--ink-1));
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 2%);
 }
 .studio-brand { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; margin-left: 8px; padding-left: 16px; border-left: 1px solid var(--line-2); }
 .studio-brand-context {
@@ -368,7 +373,9 @@ svg { display: block; }
   place-items: center;
   overflow: hidden;
   border-left: 1px solid var(--line-1);
-  background: var(--ink-1);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 2%), transparent 88px),
+    var(--ink-1);
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 .studio.studio-open .scene { display: grid; animation: studio-in var(--slow) var(--ease) both; }
@@ -405,9 +412,9 @@ svg { display: block; }
 .home-prompt-title {
   color: var(--text-1);
   font-size: var(--fs-display);
-  font-weight: 510;
-  line-height: 1.16;
-  letter-spacing: -.045em;
+  font-weight: 520;
+  line-height: 1.14;
+  letter-spacing: -.048em;
   text-wrap: balance;
 }
 /* Saved games: the home shelf and "Mina spel". */
@@ -650,7 +657,9 @@ svg { display: block; }
    keyboard instead pin the compact composer below the scrolling content. */
 .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden]))) {
   overflow-y: auto;
-  background: radial-gradient(ellipse 580px 380px at 50% 42%, rgb(142 180 255 / 4%), transparent);
+  background:
+    radial-gradient(ellipse 640px 400px at 50% 36%, rgb(224 138 79 / 7%), transparent 68%),
+    radial-gradient(ellipse 420px 280px at 50% 78%, rgb(255 255 255 / 2.5%), transparent 70%);
 }
 .operator-empty {
   flex: none;
@@ -667,16 +676,17 @@ svg { display: block; }
   padding: 6px 10px;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-sm);
-  background: var(--ink-1);
+  background: color-mix(in srgb, var(--ink-1) 88%, transparent);
   color: var(--text-2);
   font-size: var(--fs-sm);
   font-weight: 480;
   text-align: left;
-  transition: background var(--fast) var(--ease), color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 .starter svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--accent); }
 .starter:is(:hover, :focus-visible) { background: var(--ink-2); border-color: var(--line-3); color: var(--text-1); }
-.starter:active { background: var(--ink-3); }
+.starter:active { background: var(--ink-3); transform: translateY(1px); }
 .prompt-shell:has(.chat-log.active, .mission-library:not([hidden])) :is(.starters, .operator-empty, .recent-games),
 .keyboard-open .prompt-shell :is(.starters, .operator-empty, .recent-games) { display: none; }
 
@@ -716,7 +726,8 @@ svg { display: block; }
   width: auto;
   max-width: min(78%, 640px);
   padding: 9px 14px;
-  border-radius: 20px;
+  border: 1px solid var(--line-1);
+  border-radius: 18px;
   background: var(--ink-2);
   box-shadow: none;
   font-size: var(--fs-md);
@@ -774,7 +785,7 @@ svg { display: block; }
 .message-body.markdown a { color: var(--accent-strong); text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; overflow-wrap: anywhere; }
 .message-body.markdown a:hover { text-decoration-color: currentColor; }
 .message-body.markdown code { padding: .08em .28em; border-radius: 4px; background: var(--ink-3); color: var(--text-1); font: 400 .86em/1.5 var(--font-mono); }
-.message-body.markdown pre { position: relative; margin: 0 0 14px; padding: 14px 16px; overflow: auto; border: 1px solid var(--line-1); border-radius: 12px; background: var(--ink-0); }
+.message-body.markdown pre { position: relative; margin: 0 0 14px; padding: 14px 16px; overflow: auto; border: 1px solid var(--line-1); border-radius: 12px; background: var(--ink-0); box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%); }
 .message-body.markdown pre code { padding: 0; background: none; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.7; white-space: pre; tab-size: 2; }
 .message-body.markdown blockquote { margin: 1em 0 1.2em; padding: .15em 0 .15em 14px; border-left: 2px solid var(--accent-line); color: var(--text-2); }
 .message-body.markdown hr { margin: 1.4em 0; border: 0; height: 1px; background: var(--line-2); }
@@ -783,7 +794,7 @@ svg { display: block; }
 .message-body.markdown :is(th, td) { padding: 9px 12px; border-bottom: 1px solid var(--line-1); text-align: left; vertical-align: top; }
 .message-body.markdown th { background: rgba(255,255,255,.035); color: var(--text-2); font-weight: 600; }
 .message-body.markdown tr:last-child td { border-bottom: 0; }
-.code-block { margin: 1em 0 1.15em; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--ink-1); }
+.code-block { margin: 1em 0 1.15em; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--radius-md); background: var(--ink-1); box-shadow: var(--elev-1); }
 .code-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; background: var(--ink-2); color: var(--text-3); }
 .code-bar span { margin-right: auto; font: 500 12px/1.5 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-bar button { min-height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 500 12px/1.4 var(--font-sans); }
@@ -829,7 +840,7 @@ svg { display: block; }
   border: 1px solid var(--line-2);
   border-radius: 16px;
   background: var(--ink-2);
-  box-shadow: none;
+  box-shadow: var(--elev-1);
 }
 .html-preview-head {
   display: flex;
@@ -1437,10 +1448,10 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   border: 1px solid var(--line-2);
   border-radius: 24px;
   background: var(--ink-2);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%);
+  box-shadow: var(--elev-1);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { border-color: var(--line-3); box-shadow: 0 0 0 2px var(--accent-soft); }
+.prompt-row:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), var(--elev-1); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 .composer-context {
   display: flex;
@@ -1564,7 +1575,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 @media (min-height: 540px) {
   :where(html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden])))) .prompt-row {
     padding: 10px;
-    box-shadow: 0 12px 40px -16px rgb(0 0 0 / 48%), inset 0 1px 0 rgb(255 255 255 / 4%);
+    box-shadow: var(--elev-2);
   }
   html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden]))) .composer-main {
     #commandInput { grid-area: 1 / 1 / 2 / -1; padding-inline: 9px; min-height: 60px; }
@@ -1612,7 +1623,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   padding: 10px;
   border: 1px solid var(--line-1);
   background: var(--ink-1);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--elev-2), var(--shadow-pop);
   overflow: hidden;
   animation: rail-in .16s var(--ease) both;
 }
@@ -1820,7 +1831,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--ink-1);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--elev-2), var(--shadow-pop);
   animation: rise .2s var(--ease) both;
   border: 1px solid var(--line-2);
 }
@@ -2145,7 +2156,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   padding: 7px 12px;
   border-radius: 10px;
   background: var(--ink-2);
-  box-shadow: 0 0 0 1px var(--line-2);
+  box-shadow: var(--elev-1), 0 0 0 1px var(--line-2);
   color: var(--text-2);
   font-size: var(--fs-xs);
   font-weight: 500;
@@ -2202,6 +2213,90 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 
 @keyframes rail-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
 
+/* 10b. Workspace canvas ---------------------------------------------------- */
+/* Tabs and close share one 48px row. The tab strip can scroll independently
+   of long paths, source lines and terminal output below it. */
+.workspace-panel {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding-top: 48px;
+  container: workspace / inline-size;
+}
+.workspace-panel[hidden] { display: none; }
+.workspace-tabs { display: flex; flex: 0 0 48px; margin: -48px 56px 0 8px; overflow-x: auto; scrollbar-width: none; }
+.workspace-tab { flex: none; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
+.workspace-tab:hover { background: var(--ink-2); color: var(--text-1); }
+.workspace-tab[aria-selected="true"] { color: var(--text-1); box-shadow: inset 0 -2px var(--accent); background: rgb(224 138 79 / 6%); }
+.workspace-tab:focus-visible, .workspace-file-list button:focus-visible { outline-offset: -3px; }
+.workspace-body { flex: 1; min-height: 0; overflow: hidden; padding: 16px 16px max(16px, var(--studio-safe-bottom)); display: flex; flex-direction: column; }
+.workspace-pane { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.workspace-empty { margin: 36px auto 0; max-width: 36ch; padding: 0 16px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; text-align: center; }
+.workspace-files-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.workspace-file-search input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--ink-0); color: var(--text-1); font-size: var(--fs-sm); }
+.workspace-file-search input:focus-visible { outline-offset: -2px; }
+.workspace-file-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; overflow: auto; min-height: 0; max-height: 42%; }
+.workspace-folder { padding: 8px 10px 2px; color: var(--text-4); font: 500 var(--fs-xs)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.workspace-file-list button { width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 500 12.5px/1.4 var(--font-mono); text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.workspace-file-list button.in-folder { padding-left: 22px; }
+.workspace-file-list button:hover { background: var(--ink-3); color: var(--text-1); }
+.workspace-file-list button[aria-current="true"] { background: var(--accent-soft); color: var(--accent-strong); }
+.workspace-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-file-meta { color: var(--text-3); font-size: var(--fs-xs); }
+.workspace-file-head, .workspace-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--text-3); font: 600 12px/1.4 var(--font-mono); }
+.workspace-file-head[hidden], .workspace-file-view[hidden], .workspace-copy[hidden] { display: none; }
+.workspace-file-head span, .workspace-pane-head span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.workspace-copy { flex: none; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: 500 var(--fs-xs)/1.4 var(--font-sans); }
+.workspace-copy:hover { color: var(--text-1); background: var(--ink-3); }
+.workspace-copy[data-copied] { color: var(--ok); }
+.workspace-file-view, .workspace-diff-body, .workspace-terminal-entry pre { margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--ink-0); color: var(--text-2); font: var(--fs-sm)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; box-shadow: inset 0 0 0 1px var(--line-1), inset 0 1px 0 rgb(255 255 255 / 3%); }
+.workspace-file-view { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-content: start; flex: 1 1 auto; min-height: 0; }
+.workspace-line-no { color: var(--text-4); text-align: right; user-select: none; }
+.workspace-line { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-diff { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.workspace-diff-body { flex: 1 1 auto; min-height: 0; }
+#workspaceTerminalPane:not([hidden]) { display: flex; flex-direction: column; }
+.workspace-terminal-entry { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 12px; }
+.workspace-terminal-entry header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 0 0 6px; color: var(--text-3); font: 12px/1.45 var(--font-mono); }
+.workspace-terminal-entry header span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.workspace-terminal-entry pre { flex: 1 1 auto; min-height: 0; }
+.workspace-diff .diff-add { display: block; color: #4fd6a0; background: var(--ok-soft); }
+.workspace-diff .diff-del { display: block; color: #ff7482; background: var(--bad-soft); }
+.workspace-diff .diff-ctx { display: block; color: var(--text-2); }
+.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden],
+#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty,
+#gameRoom:has(.build-board) #workspacePanel { display: none; }
+@container workspace (max-width: 450px) {
+  .workspace-tab { padding-inline: 8px; font-size: var(--fs-xs); }
+  .workspace-body { padding-inline: 10px; }
+}
+@container workspace (min-width: 680px) {
+  .workspace-files-pane:not([hidden]):has(.workspace-file-view:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(180px, 28%) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: 16px;
+  }
+  .workspace-file-list { grid-area: 2 / 1; max-height: none; }
+  .workspace-file-head { grid-area: 1 / 2; }
+  .workspace-file-view { grid-area: 2 / 2; }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .workspace-tab, .workspace-file-list button, .workspace-file-search input, .workspace-copy { min-height: var(--control-touch); }
+  .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
+}
+
+/* Keep workspace tabs below the floating mobile navigation controls. */
+@media (max-width: 700px) {
+  .studio.studio-open .workspace-panel { padding-top: calc(var(--studio-mobile-chrome-clearance) + 48px); }
+  .studio.studio-open .workspace-tabs { margin-right: 56px; margin-left: 8px; }
+  .studio.studio-open .progress-panel { margin-top: calc(var(--studio-mobile-chrome-clearance) + 48px); max-height: calc(100% - var(--studio-mobile-chrome-clearance) - 48px); }
+}
+
 /* 11. Responsive ----------------------------------------------------------- */
 @media (hover: none) {
   .turn-actions, .memory-actions { opacity: 1; }
@@ -2248,7 +2343,30 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
        above the fullscreen Studio scene (35) and the play-chat sheet (40). */
     z-index: 50;
   }
-  .studio-brand { display: none; }
+  .studio-brand {
+    display: flex;
+    position: fixed;
+    z-index: 1;
+    top: calc(var(--safe-top) + 10px);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + (var(--control-touch) + 8px) * 2);
+    right: calc(max(12px, env(safe-area-inset-right, 0px)) + var(--control-touch) + 8px);
+    height: var(--control-touch);
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    border-left: 0;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--ink-1) 90%, transparent);
+    box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgba(0, 0, 0, .72);
+    backdrop-filter: blur(14px) saturate(1.1);
+    pointer-events: none;
+    justify-content: center;
+  }
+  .studio-brand-context,
+  .studio-crumb-chat:not(:empty) { max-width: 100%; font-size: var(--fs-xs); }
+  .studio.preview-active .studio-brand,
+  .studio.preview-expanded .studio-brand,
+  .studio.studio-open .studio-brand { display: none; }
   .studio-menu-toggle,
   .quick-chat,
   .studio-toggle,
@@ -2300,7 +2418,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio-menu-backdrop { inset: 0; }
   .operator { top: 0; padding-top: var(--studio-mobile-chrome-clearance); }
   .operator-empty { padding-bottom: var(--space-6); padding-top: 0; }
-  .chat-log { padding-top: 8px; padding-bottom: 18px; }
+  .chat-log { padding-top: 8px; padding-bottom: 28px; }
   .browser-handoff { padding: 14px; gap: 10px; }
   .browser-handoff .handoff-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .browser-handoff .handoff-actions .handoff-cancel { grid-column: 1 / -1; justify-self: start; min-height: 32px; }
@@ -2441,89 +2559,6 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .chat-message.user:has(.message-edit) { max-width: calc(100% - 48px); }
 }
 
-/* Tabs and close share one 48px row. The tab strip can scroll independently
-   of long paths, source lines and terminal output below it. */
-.workspace-panel {
-  grid-area: 1 / 1;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  padding-top: 48px;
-  container: workspace / inline-size;
-}
-.workspace-panel[hidden] { display: none; }
-.workspace-tabs { display: flex; flex: 0 0 48px; margin: -48px 56px 0 8px; overflow-x: auto; scrollbar-width: none; }
-.workspace-tab { flex: none; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; }
-.workspace-tab:hover { background: var(--ink-2); color: var(--text-1); }
-.workspace-tab[aria-selected="true"] { color: var(--text-1); box-shadow: inset 0 -2px var(--accent); }
-.workspace-tab:focus-visible, .workspace-file-list button:focus-visible { outline-offset: -3px; }
-.workspace-body { flex: 1; min-height: 0; overflow: hidden; padding: 16px 16px max(16px, var(--studio-safe-bottom)); display: flex; flex-direction: column; }
-.workspace-pane { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.workspace-empty { margin: 36px auto 0; max-width: 36ch; padding: 0 16px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; text-align: center; }
-.workspace-files-pane { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-.workspace-file-search input { width: 100%; min-height: 36px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--ink-0); color: var(--text-1); font-size: var(--fs-sm); }
-.workspace-file-search input:focus-visible { outline-offset: -2px; }
-.workspace-file-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 1px; overflow: auto; min-height: 0; max-height: 42%; }
-.workspace-folder { padding: 8px 10px 2px; color: var(--text-4); font: 500 var(--fs-xs)/1.4 var(--font-mono); overflow-wrap: anywhere; }
-.workspace-file-list button { width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); font: 500 12.5px/1.4 var(--font-mono); text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.workspace-file-list button.in-folder { padding-left: 22px; }
-.workspace-file-list button:hover { background: var(--ink-3); color: var(--text-1); }
-.workspace-file-list button[aria-current="true"] { background: var(--accent-soft); color: var(--accent-strong); }
-.workspace-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-file-meta { color: var(--text-3); font-size: var(--fs-xs); }
-.workspace-file-head, .workspace-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--text-3); font: 600 12px/1.4 var(--font-mono); }
-.workspace-file-head[hidden], .workspace-file-view[hidden], .workspace-copy[hidden] { display: none; }
-.workspace-file-head span, .workspace-pane-head span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.workspace-copy { flex: none; min-height: 32px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font: 500 var(--fs-xs)/1.4 var(--font-sans); }
-.workspace-copy:hover { color: var(--text-1); background: var(--ink-3); }
-.workspace-copy[data-copied] { color: var(--ok); }
-.workspace-file-view, .workspace-diff-body, .workspace-terminal-entry pre { margin: 0; padding: 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--ink-0); color: var(--text-2); font: var(--fs-sm)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; box-shadow: inset 0 0 0 1px var(--line-1); }
-.workspace-file-view { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-content: start; flex: 1 1 auto; min-height: 0; }
-.workspace-line-no { color: var(--text-4); text-align: right; user-select: none; }
-.workspace-line { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.workspace-diff { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
-.workspace-diff-body { flex: 1 1 auto; min-height: 0; }
-#workspaceTerminalPane:not([hidden]) { display: flex; flex-direction: column; }
-.workspace-terminal-entry { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 0 12px; }
-.workspace-terminal-entry header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin: 0 0 6px; color: var(--text-3); font: 12px/1.45 var(--font-mono); }
-.workspace-terminal-entry header span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.workspace-terminal-entry pre { flex: 1 1 auto; min-height: 0; }
-.workspace-diff .diff-add { display: block; color: #4fd6a0; background: var(--ok-soft); }
-.workspace-diff .diff-del { display: block; color: #ff7482; background: var(--bad-soft); }
-.workspace-diff .diff-ctx { display: block; color: var(--text-2); }
-.workspace-files-pane[hidden], .workspace-diff[hidden], .workspace-pane[hidden],
-#gameRoom:has(#workspacePanel:not([hidden])) #studioEmpty,
-#gameRoom:has(.build-board) #workspacePanel { display: none; }
-@container workspace (max-width: 450px) {
-  .workspace-tab { padding-inline: 8px; font-size: var(--fs-xs); }
-  .workspace-body { padding-inline: 10px; }
-}
-@container workspace (min-width: 680px) {
-  .workspace-files-pane:not([hidden]):has(.workspace-file-view:not([hidden])) {
-    display: grid;
-    grid-template-columns: minmax(180px, 28%) minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    column-gap: 16px;
-  }
-  .workspace-file-list { grid-area: 2 / 1; max-height: none; }
-  .workspace-file-head { grid-area: 1 / 2; }
-  .workspace-file-view { grid-area: 2 / 2; }
-}
-@media (max-width: 700px), (pointer: coarse) {
-  .workspace-tab, .workspace-file-list button, .workspace-file-search input, .workspace-copy { min-height: var(--control-touch); }
-  .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
-}
-
-/* Keep workspace tabs below the floating mobile navigation controls. */
-@media (max-width: 700px) {
-  .studio.studio-open .workspace-panel { padding-top: calc(var(--studio-mobile-chrome-clearance) + 48px); }
-  .studio.studio-open .workspace-tabs { margin-right: 56px; margin-left: 8px; }
-  .studio.studio-open .progress-panel { margin-top: calc(var(--studio-mobile-chrome-clearance) + 48px); max-height: calc(100% - var(--studio-mobile-chrome-clearance) - 48px); }
-}
-
 /* One viewport owner: the scene is fixed in layout viewport coordinates.
    Its child fills the scene rather than establishing another fixed origin. */
 html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) {
@@ -2548,18 +2583,6 @@ html.keyboard-open .studio .scene:has(.project-preview.active.browser-live) .pro
 }
 html.keyboard-open .studio .project-preview.active.browser-live iframe { min-height: 0; max-height: 100%; }
 
-/* 12. Motion preferences (keep last) --------------------------------------- */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: .001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .001ms !important;
-    scroll-behavior: auto !important;
-  }
-  .studio.preview-expanded .studio-header { transition: none; }
-  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
-}
-
 .turn-live-preview { display: block; width: fit-content; max-width: 100%; margin: 12px 0; padding: 9px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--ink-2); color: var(--text-1); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .turn-live-preview:hover { background: var(--ink-3); }
 .turn-live-preview:focus-visible { outline: none; box-shadow: var(--ring); }
@@ -2575,4 +2598,17 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
   }
   .project-preview.active .preview-chrome { max-width: 100%; min-width: 0; }
   .project-preview.active iframe { min-width: 0; min-height: 0; max-width: 100%; }
+}
+
+/* 12. Motion preferences (keep last) --------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .studio.preview-expanded .studio-header { transition: none; }
+  .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
+  .starter:active { transform: none; }
 }
