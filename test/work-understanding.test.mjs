@@ -38,6 +38,14 @@ test('underspecified assignments ask one focused question', () => {
   assert.match(ownerClarificationAnswer(understanding), /Vilken specifik artefakt/);
 });
 
+test('a Studio workspace debug request does not ask which GitHub repository to inspect', () => {
+  const understanding = composeWorkUnderstanding({
+    goal: 'Debug this codebase and fix the failing tests. Change strategy if the first fix fails.'
+  });
+  assert.equal(understanding.knowledgeGaps.includes('repository_identity'), false);
+  assert.equal(understanding.proceedWithoutClarification, true);
+});
+
 test('a later owner message can fill a repository gap without dropping the original goal', () => {
   const filled = composeTurnWorkUnderstanding({
     goal: 'Inspect the repository source',

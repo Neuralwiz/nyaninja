@@ -69,7 +69,9 @@ function requiredCapabilities(goal) {
 function knowledgeGaps(goal, capabilities, { repositoryKnown = false } = {}) {
   const text = String(goal ?? '');
   const gaps = [];
-  if (capabilities.includes('repository_inspect') && repositoryKnown !== true &&
+  // A Studio workspace, failing test or local debug request is not an unnamed
+  // GitHub repository. Ask which repository only when the owner named that surface.
+  if (/\b(?:repo(?:sitory)?|github)\b/i.test(text) && repositoryKnown !== true &&
       !/\b(?:neuralwiz\/[a-z0-9._-]+|github\.com\/)\b/i.test(text)) {
     gaps.push('repository_identity');
   }
