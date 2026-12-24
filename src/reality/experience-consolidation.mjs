@@ -40,7 +40,7 @@ function experienceWindow(entries, limit) {
   const attribution = [...entries].reverse().find(row =>
     row?.kind === 'cognition' && row.name === 'cognition.skill_attribution') ?? null;
   const sourceDigest = digest({
-    classificationVersion: 3,
+    classificationVersion: 4,
     sourceRefs,
     friction: friction.map(row => row.hash),
     attribution: attribution?.hash ?? null
@@ -76,7 +76,7 @@ export async function consolidateMissionExperience({ journal, limit = 500 } = {}
     });
   }
 
-  const counts = { success: 0, failure: 0, unknown: 0, other: 0 };
+  const counts = { success: 0, failure: 0, unknown: 0, partial: 0, blocked: 0, other: 0 };
   const groups = new Map();
   for (const entry of source) {
     const category = classifyEntry(entry);

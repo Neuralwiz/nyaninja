@@ -7,7 +7,7 @@ import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, recordCausalExperiment
 } from './causal-learning.mjs';
 import {
-  createMissionEvolutionCycle, evaluateMissionEvolutionCycle
+  createMissionEvolutionCycle, evaluateMissionEvolutionCycle, evaluateDualEvolutionGate
 } from '../core/mission-evolution-cycle.mjs';
 import { rankResearchFrontier } from './research-frontier.mjs';
 
@@ -115,6 +115,36 @@ export function attributeCognitiveSkillUse({
   });
 }
 
+const MIN_CALIBRATION_SAMPLES = 5;
+
+/** Use resolved journal outcomes when the sample is large enough; otherwise record explicit uncertainty. */
+export function calibratedFlywheelOutcomes(journal, projectId) {
+  const resolved = (journal?.entries ?? []).filter(entry =>
+    entry?.name === 'reality.prediction_resolved' &&
+    entry.input?.projectId === projectId &&
+    (entry.output?.outcomeId === 'recovered' || entry.output?.outcomeId === 'unresolved'));
+  if (resolved.length < MIN_CALIBRATION_SAMPLES) {
+    return Object.freeze({
+      source: 'explicit_uncertainty',
+      sampleSize: resolved.length,
+      outcomes: Object.freeze([
+        { id: 'recovered', probability: 0.5 },
+        { id: 'unresolved', probability: 0.5 }
+      ])
+    });
+  }
+  const recovered = resolved.filter(entry => entry.output.outcomeId === 'recovered').length;
+  const probability = Number((recovered / resolved.length).toFixed(4));
+  return Object.freeze({
+    source: 'journal_outcomes',
+    sampleSize: resolved.length,
+    outcomes: Object.freeze([
+      { id: 'recovered', probability },
+      { id: 'unresolved', probability: Number((1 - probability).toFixed(4)) }
+    ])
+  });
+}
+
 function unresolvedPrediction(journal, predictionId) {
   const recorded = journal.entries.find(entry =>
     entry?.name === 'reality.prediction_recorded' && entry.input?.predictionId === predictionId);
@@ -137,6 +167,7 @@ export async function recordFlywheelPrediction({
     return Object.freeze({ status: 'already_recorded', predictionId });
   }
   const createdAt = new Date().toISOString();
+  const calibrated = calibratedFlywheelOutcomes(journal, projectId);
   return recordPrediction({
     journal,
     prediction: {
@@ -144,10 +175,7 @@ export async function recordFlywheelPrediction({
       id: predictionId,
       projectId,
       proposition: 'The next similar investigation recovers a verified implementation.',
-      outcomes: [
-        { id: 'recovered', probability: reusedSkillIds.length ? 0.7 : 0.4 },
-        { id: 'unresolved', probability: reusedSkillIds.length ? 0.3 : 0.6 }
-      ],
+      outcomes: calibrated.outcomes,
       contextDigest: digest({ goal, reusedSkillIds, projectId, phase }),
       createdAt,
       expiresAt: new Date(Date.now() + 3_600_000).toISOString()
@@ -604,6 +632,25 @@ export async function evaluateFlywheelStrategies({
       }
     ]
   });
+  const dual = evaluateDualEvolutionGate({
+    cycle,
+    constructorResult: {
+      status: recoveredPassed ? 'completed' : 'failed',
+      candidateSha: sha64('candidate-recovery'),
+      baseSha
+    },
+    challengerFindings: [{
+      independent: true,
+      modifiedAcceptance: false,
+      status: degradedPassed ? 'counterexample' : 'covered'
+    }],
+    gateResult: {
+      status: recoveredPassed ? 'passed' : 'failed',
+      independent: true,
+      candidateSha: sha64('candidate-recovery'),
+      checks: [{ id: 'independent-verification', status: recoveredPassed ? 'passed' : 'failed' }]
+    }
+  });
   await journal.append({
     kind: 'cognition', name: 'cognition.strategy_compared',
     status: decision.selectedCandidateId === 'content-recovery' && causal.status === 'admitted' ? 'completed' : 'blocked',
@@ -612,10 +659,11 @@ export async function evaluateFlywheelStrategies({
       causalStatus: causal.status, causalReason: causal.reason ?? null,
       selectedCandidateId: decision.selectedCandidateId,
       degradedRejected: decision.selectedCandidateId !== 'literal-repeat',
-      frontierSelected: frontier.selected
+      frontierSelected: frontier.selected,
+      dualEvolutionAccepted: dual.accepted
     }
   });
-  return Object.freeze({ causal, frontier, cycle, decision });
+  return Object.freeze({ causal, frontier, cycle, decision, dual });
 }
 
 export { identifyInvestigationObject };

@@ -1,5 +1,5 @@
 import { resolveJournalEntryMissionId } from './mission-scope.mjs';
-import { composeMissionOutcomeVerification } from './mission-outcome-verification.mjs';
+import { composeMissionOutcomeVerification, findDeliveredResultDigest } from './mission-outcome-verification.mjs';
 import { toolCallSubject } from './tool-subject.mjs';
 
 const MAX_REPLAY_ITEMS = 600;
@@ -98,7 +98,8 @@ export async function createMissionReplaySnapshot({
   });
 
   const outcome = composeMissionOutcomeVerification({
-    receipts: matching, chainIntegrity: 'verified', goal, executionStatus
+    receipts: matching, chainIntegrity: chainVerified ? 'verified' : 'failed', goal, executionStatus,
+    missionId, resultDigest: findDeliveredResultDigest(matching)
   });
   return Object.freeze({
     schema: 'nyaninja/mission-replay-snapshot/v1',

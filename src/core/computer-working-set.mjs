@@ -5,7 +5,9 @@
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const SHA256 = /^[a-f0-9]{64}$/;
-const BROWSER_OBSERVE_TOOLS = new Set(['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_read']);
+const BROWSER_OBSERVE_TOOLS = new Set([
+  'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_read', 'browser_upload'
+]);
 const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', 'browser_upload']);
 const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
 
@@ -19,11 +21,25 @@ function screenshotDigestOf(output) {
   return SHA256.test(digest ?? '') ? digest : null;
 }
 
+function browserIdentity(entry, output, domain, url, digest) {
+  const sessionGeneration = Number.isSafeInteger(output.sessionGeneration) ? output.sessionGeneration
+    : Number.isSafeInteger(entry.input?.sessionGeneration) ? entry.input.sessionGeneration : 0;
+  const tabId = clip(output.tabId ?? output.authState?.tabId ?? entry.input?.tabId ?? output.activeTargetId, 80) ?? 'unspecified';
+  const navigation = clip(output.navigationState ?? url, 200) ?? 'unobserved';
+  return [
+    'browser',
+    sessionGeneration,
+    tabId,
+    domain ?? 'active',
+    navigation,
+    digest ?? 'no-digest'
+  ].join(':');
+}
+
 export function browserComputerObservation(entry) {
   if (entry?.kind !== 'tool') return null;
-  const output = isRecord(entry.output) ? entry.output : null;
-  if (!output) return null;
-  if (BROWSER_OBSERVE_TOOLS.has(entry.name)) {
+  const output = isRecord(entry.output) ? entry.output : {};
+  if (BROWSER_OBSERVE_TOOLS.has(entry.name) || (BROWSER_MUTATION_TOOLS.has(entry.name) && FAILED_BROWSER_STATUSES.has(clip(output.status, 32)))) {
     const auth = isRecord(output.authState) ? output.authState : null;
     const reason = clip(output.reason, 80);
     const recovered = reason === 'BROWSER_SESSION_RECOVERED' || reason === 'BROWSER_SESSION_UNAVAILABLE';
@@ -31,34 +47,44 @@ export function browserComputerObservation(entry) {
     const state = clip(auth?.state, 40) ?? (recovered ? 'blank_or_lost_tab' : null);
     const digest = digestOf(output);
     const screenshotDigest = screenshotDigestOf(output);
-    if (!state && !url && !recovered && !digest) return null;
+    const actionStatus = clip(output.status, 32) ?? clip(entry.status, 32);
+    const failedWithoutPayload = BROWSER_MUTATION_TOOLS.has(entry.name) &&
+      (FAILED_BROWSER_STATUSES.has(actionStatus) || entry.status === 'failed') &&
+      !state && !url && !recovered && !digest;
+    if (!state && !url && !recovered && !digest && !failedWithoutPayload && entry.name !== 'browser_upload') return null;
     const domain = clip(auth?.domain, 120);
     const idpDomain = clip(auth?.idpDomain, 120);
     const requiresTakeover = auth?.requiresTakeover === true;
-    const actionStatus = clip(output.status, 32);
     const prediction = clip(output.prediction?.status, 24);
     const attention = clip(output.attention?.reason ?? output.attention?.level, 40);
     const modalities = isRecord(output.observation?.modalities) ? output.observation.modalities : null;
     const changed = output.changes?.url === true || output.changes?.title === true ||
       (typeof output.changes?.textDigest === 'string' && output.changes.textDigest.length > 0);
+    const tabId = clip(output.tabId ?? auth?.tabId ?? entry.input?.tabId ?? output.activeTargetId, 80);
+    const sessionGeneration = Number.isSafeInteger(output.sessionGeneration) ? output.sessionGeneration : 0;
     const excerptParts = [
       state ?? actionStatus ?? 'observed',
       domain ? '@ ' + domain : null,
+      tabId ? 'tab ' + tabId : null,
+      sessionGeneration ? 'gen ' + sessionGeneration : null,
       idpDomain ? 'via ' + idpDomain : null,
       recovered ? '(' + reason + ')' : null,
       digest ? 'obs ' + digest.slice(0, 12) : null,
       screenshotDigest ? 'shot ' + screenshotDigest.slice(0, 12) : null,
       modalities?.dom_accessibility === 'observed' ? 'dom' : null,
       prediction && prediction !== 'not_run' ? 'pred ' + prediction : null,
-      attention ? 'attn ' + attention : null
+      attention ? 'attn ' + attention : null,
+      failedWithoutPayload ? 'failed_without_observation' : null
     ].filter(Boolean);
     return {
       kind: 'browser_state',
       tool: entry.name,
-      path: domain ?? url ?? 'browser:active',
+      path: (tabId ?? domain ?? url ?? 'browser:active'),
       url,
       domain,
       idpDomain,
+      tabId,
+      sessionGeneration,
       authState: state,
       requiresTakeover,
       dismissible: auth?.dismissible === true,
@@ -70,6 +96,7 @@ export function browserComputerObservation(entry) {
       prediction,
       attention,
       changed: changed === true,
+      failedWithoutPayload,
       modalities: modalities ? {
         screenshot: modalities.screenshot ?? 'not_run',
         dom_accessibility: modalities.dom_accessibility ?? 'not_run',
@@ -80,7 +107,7 @@ export function browserComputerObservation(entry) {
       elementCount: Number.isSafeInteger(output.observation?.elementCount) ? output.observation.elementCount : null,
       receiptId: clip(entry.id, 40),
       excerpt: excerptParts.join(' '),
-      identity: 'browser:' + (domain ?? 'active') + ':' + (state ?? digest ?? url ?? 'page')
+      identity: browserIdentity(entry, { ...output, tabId, sessionGeneration }, domain, url, digest)
     };
   }
   if (entry.name === 'browser_handoff') {
@@ -90,23 +117,27 @@ export function browserComputerObservation(entry) {
     if (!status) return null;
     const domain = clip(takeover?.domain ?? verification?.afterDomain ?? verification?.beforeDomain, 120);
     const idpDomain = clip(takeover?.idpDomain, 120);
+    const tabId = clip(takeover?.tabId ?? output.tabId, 80);
+    const sessionGeneration = Number.isSafeInteger(output.sessionGeneration ?? takeover?.sessionGeneration)
+      ? (output.sessionGeneration ?? takeover.sessionGeneration) : 0;
     return {
       kind: 'browser_handoff',
       tool: 'browser_handoff',
       path: domain ? 'handoff:' + domain : 'handoff:browser',
       domain,
       idpDomain,
+      tabId,
+      sessionGeneration,
       handoffId: clip(output.handoffId, 40),
       resumePoint: clip(takeover?.resumePoint, 120),
       expectedPostCondition: clip(takeover?.expectedPostCondition, 200),
-      tabId: clip(takeover?.tabId, 80),
       handoffStatus: clip(output.status, 32),
       verificationStatus: clip(verification?.status, 40),
       cleared: verification?.cleared === true,
       reason: clip(verification?.reason ?? takeover?.reason ?? output.reason, 80),
       receiptId: clip(entry.id, 40),
       excerpt: 'handoff ' + status + (domain ? ' @ ' + domain : '') + (idpDomain ? ' via ' + idpDomain : ''),
-      identity: 'browser:handoff:' + (domain ?? 'active')
+      identity: 'browser:handoff:' + (sessionGeneration || 0) + ':' + (tabId ?? 'unspecified') + ':' + (domain ?? 'active')
     };
   }
   return null;
@@ -169,6 +200,13 @@ function vaultSecretsFromReceipts(rows) {
   })).filter(entry => entry.name);
 }
 
+function sameBrowserScope(left, right) {
+  if (!left || !right) return false;
+  if ((left.sessionGeneration ?? 0) !== (right.sessionGeneration ?? 0)) return false;
+  if ((left.tabId ?? null) && (right.tabId ?? null) && left.tabId !== right.tabId) return false;
+  return true;
+}
+
 export function composeComputerKnowledge({ receipts = [] } = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const knowledgeGaps = [];
@@ -190,45 +228,55 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
       if (BROWSER_MUTATION_TOOLS.has(bObs.tool) || FAILED_BROWSER_STATUSES.has(bObs.actionStatus)) {
         latestMutation = { ...bObs, index: i };
       }
-      if (FAILED_BROWSER_STATUSES.has(bObs.actionStatus) || bObs.prediction === 'mismatch') {
+      if (FAILED_BROWSER_STATUSES.has(bObs.actionStatus) || bObs.prediction === 'mismatch' || bObs.failedWithoutPayload) {
         latestFailedAction = { ...bObs, index: i };
         consecutiveFailedActions += 1;
-      } else if (bObs.tool === 'browser_snapshot' || bObs.actionStatus === 'ok') {
+      } else if (bObs.tool !== 'browser_snapshot' && bObs.actionStatus === 'ok') {
         consecutiveFailedActions = 0;
         latestFailedAction = latestFailedAction && latestFailedAction.index > i ? latestFailedAction : null;
       }
+      // A later snapshot does not clear a failed action. Only a successful
+      // mutation after a fresh observation can reset the failure history.
       if (bObs.tool === 'browser_act' && bObs.requiresTakeover) {
-        const scope = bObs.domain ?? 'active';
+        const scope = (bObs.sessionGeneration ?? 0) + ':' + (bObs.tabId ?? bObs.domain ?? 'active');
         actualAuthAttempts.set(scope, (actualAuthAttempts.get(scope) ?? 0) + 1);
       }
       if (bObs.requiresTakeover || bObs.authState === 'blank_or_lost_tab' || bObs.recovered) {
-        const key = (bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
+        const key = (bObs.sessionGeneration ?? 0) + ':' + (bObs.tabId ?? bObs.domain ?? 'active') + ':' + (bObs.authState ?? 'blocked');
         authAttemptCounts.set(key, (authAttemptCounts.get(key) ?? 0) + 1);
-      } else if (bObs.authState === 'signed_in') {
-        actualAuthAttempts.delete(bObs.domain ?? 'active');
+      } else if (bObs.authState === 'signed_in' && bObs.tool === 'browser_snapshot') {
+        const scope = (bObs.sessionGeneration ?? 0) + ':' + (bObs.tabId ?? bObs.domain ?? 'active');
+        actualAuthAttempts.delete(scope);
         for (const key of [...authAttemptCounts.keys()]) {
-          if (key.startsWith((bObs.domain ?? 'active') + ':')) authAttemptCounts.delete(key);
+          if (key.startsWith(scope + ':') || key.startsWith((bObs.sessionGeneration ?? 0) + ':' + (bObs.domain ?? 'active') + ':')) {
+            authAttemptCounts.delete(key);
+          }
         }
       }
     } else if (bObs?.kind === 'browser_handoff') {
       latestHandoff = { ...bObs, index: i };
       if (bObs.handoffStatus === 'still_waiting' || bObs.verificationStatus === 'handoff_still_blocked') {
-        const scope = bObs.domain ?? 'active';
+        const scope = (bObs.sessionGeneration ?? 0) + ':' + (bObs.tabId ?? bObs.domain ?? 'active');
         actualAuthAttempts.set(scope, (actualAuthAttempts.get(scope) ?? 0) + 1);
       }
       if (bObs.verificationStatus === 'handoff_verified_cleared') {
-        if (bObs.domain) actualAuthAttempts.delete(bObs.domain);
-        else actualAuthAttempts.clear();
+        const scope = (bObs.sessionGeneration ?? 0) + ':' + (bObs.tabId ?? bObs.domain ?? 'active');
+        actualAuthAttempts.delete(scope);
         for (const key of [...authAttemptCounts.keys()]) {
-          if (!bObs.domain || key.startsWith(bObs.domain + ':')) authAttemptCounts.delete(key);
+          if (key.startsWith(scope + ':') || (!bObs.tabId && bObs.domain && key.includes(':' + bObs.domain + ':'))) {
+            authAttemptCounts.delete(key);
+          }
         }
       }
     }
   }
 
   const handoffDeclined = latestHandoff?.verificationStatus === 'handoff_declined';
+  const handoffMatchesBrowser = !latestHandoff || !latestBrowser || sameBrowserScope(latestHandoff, latestBrowser) ||
+    (!latestHandoff.tabId && !latestBrowser.tabId);
   const handoffClearedAfterBrowser = Boolean(
     latestHandoff?.verificationStatus === 'handoff_verified_cleared' &&
+    handoffMatchesBrowser &&
     (!latestBrowser || latestHandoff.index >= latestBrowser.index)
   );
   if (handoffDeclined) {
@@ -237,8 +285,11 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
     if (latestBrowser && (latestBrowser.authState === 'blank_or_lost_tab' || latestBrowser.recovered) && !handoffClearedAfterBrowser) {
       knowledgeGaps.push('browser_tab_lost');
     }
+    if (latestHandoff && latestBrowser && !handoffMatchesBrowser) {
+      knowledgeGaps.push('browser_handoff_unrelated_session');
+    }
     if (latestHandoff?.verificationStatus === 'handoff_still_blocked' &&
-        !(latestBrowser?.authState === 'signed_in' && latestBrowser.index > latestHandoff.index)) {
+        !(latestBrowser?.authState === 'signed_in' && latestBrowser.index > latestHandoff.index && handoffMatchesBrowser)) {
       knowledgeGaps.push('browser_handoff_still_blocked');
     }
     if (latestHandoff?.handoffStatus === 'still_waiting') {
@@ -256,10 +307,15 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
       latestMutation.tool !== 'browser_snapshot') {
     knowledgeGaps.push('browser_observation_stale_after_act');
   }
+  if (latestMutation?.tool === 'browser_upload' &&
+      (!latestSnapshot || latestSnapshot.index < latestMutation.index)) {
+    knowledgeGaps.push('browser_upload_requires_reobservation');
+  }
   if (latestMutation?.prediction === 'mismatch' || latestFailedAction?.prediction === 'mismatch') {
     knowledgeGaps.push('browser_prediction_mismatch');
   }
-  if (latestFailedAction && (!latestSnapshot || latestFailedAction.index >= (latestSnapshot.index ?? -1))) {
+  if (latestFailedAction && (!latestSnapshot || latestFailedAction.index >= (latestSnapshot.index ?? -1) ||
+      (latestSnapshot && latestFailedAction.index < latestSnapshot.index && consecutiveFailedActions > 0))) {
     knowledgeGaps.push('browser_action_failed');
   }
   if (consecutiveFailedActions >= 2) {
@@ -268,15 +324,26 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
   if (latestMutation?.changed && latestSnapshot && latestSnapshot.index < latestMutation.index) {
     knowledgeGaps.push('browser_page_changed');
   }
+  if (latestBrowser?.authState === 'signed_in' && latestMutation && latestSnapshot &&
+      latestMutation.index > latestSnapshot.index) {
+    knowledgeGaps.push('browser_auth_stale');
+  }
+  if (latestBrowser?.authState === 'signed_in' && !latestBrowser.digest) {
+    knowledgeGaps.push('browser_auth_unbound');
+  }
 
   const latestAuth = latestBrowser?.authState ? {
     state: latestBrowser.authState,
     domain: latestBrowser.domain,
     idpDomain: latestBrowser.idpDomain,
     requiresTakeover: latestBrowser.requiresTakeover,
-    url: latestBrowser.url
+    url: latestBrowser.url,
+    tabId: latestBrowser.tabId,
+    sessionGeneration: latestBrowser.sessionGeneration
   } : null;
-  const priorAuthAttempts = latestAuth ? (actualAuthAttempts.get(latestAuth.domain ?? 'active') ?? 0) : 0;
+  const priorAuthAttempts = latestAuth
+    ? (actualAuthAttempts.get((latestAuth.sessionGeneration ?? 0) + ':' + (latestAuth.tabId ?? latestAuth.domain ?? 'active')) ?? 0)
+    : 0;
   const escalation = latestAuth ? evaluateReceiptEscalation({
     authState: latestAuth,
     vaultSecrets: vaultSecretsFromReceipts(rows),
@@ -298,6 +365,8 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
 export function browserObservationStaleReason(observation, latest) {
   if (!observation || observation.kind !== 'browser_state' || !latest) return null;
   if (observation.receiptId && latest.receiptId && observation.receiptId === latest.receiptId) return null;
+  if ((observation.sessionGeneration ?? 0) !== (latest.sessionGeneration ?? 0)) return 'browser_session_changed';
+  if (observation.tabId && latest.tabId && observation.tabId !== latest.tabId) return 'browser_tab_changed';
   if (observation.url && latest.url && observation.url !== latest.url) return 'browser_page_changed';
   if (observation.digest && latest.digest && observation.digest !== latest.digest) return 'browser_observation_changed';
   if (observation.authState && latest.authState && observation.authState !== latest.authState) return 'browser_auth_changed';

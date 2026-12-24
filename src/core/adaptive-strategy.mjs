@@ -115,7 +115,8 @@ function receiptHistory(receipts, toolName) {
     .map(item => {
       if (item.status !== 'ok') return item;
       const outcome = classifyToolOutcome(item);
-      if (outcome === 'unknown') return { ...item, status: 'unknown' };
+      if (outcome === 'unknown' || outcome === 'partial') return { ...item, status: 'unknown' };
+      if (outcome === 'blocked') return { ...item, status: 'blocked' };
       if (outcome === 'failure' || failureOf(item)) return { ...item, status: 'failed' };
       return item;
     });
