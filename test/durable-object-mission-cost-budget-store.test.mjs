@@ -14,7 +14,7 @@ function storage() {
 }
 const id = value => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
 
-test('new mission model budgets default to one US dollar', () => {
+test('new mission model budgets default to two US dollars', () => {
   const store = createDurableObjectMissionCostBudgetStore({ storage: storage() });
   assert.equal(store.get({ missionId: 'mission-default' }).budgetMicroUsd, 2_000_000);
 });
@@ -95,27 +95,29 @@ test('late settlement after reservation expiry is rejected and concurrent missio
   assert.equal(store.reserve({ missionId: 'mission-a', reservationId: id(7) }).reserved, false);
 });
 
-test('an owner continuation opens another bounded slice without resetting spend', () => {
-  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 1_000_000 });
+test('an owner continuation migrates a legacy ceiling once without resetting spend', () => {
+  const db = storage();
+  const store = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 1_000_000 });
   store.reserve({ missionId: 'mission-askvakt', reservationId: id(201), amountMicroUsd: 229_900 });
   store.settle({ missionId: 'mission-askvakt', reservationId: id(201), actualMicroUsd: 229_900, costSource: 'provider' });
   assert.equal(store.get({ missionId: 'mission-askvakt' }).remainingMicroUsd, 770_100);
   assert.equal(store.reserve({ missionId: 'mission-askvakt', reservationId: id(202), amountMicroUsd: 800_800 }).reason, 'MISSION_COST_CEILING_EXCEEDED');
-  const raised = store.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-1' });
+  const upgraded = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 2_000_000 });
+  const raised = upgraded.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-1' });
   assert.equal(raised.raised, true);
   assert.equal(raised.budget.budgetMicroUsd, 2_000_000);
   assert.equal(raised.budget.spentMicroUsd, 229_900);
   assert.equal(raised.budget.remainingMicroUsd, 1_770_100);
-  assert.equal(store.reserve({ missionId: 'mission-askvakt', reservationId: id(203), amountMicroUsd: 800_800 }).reserved, true);
-  const replay = store.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-1' });
+  assert.equal(upgraded.reserve({ missionId: 'mission-askvakt', reservationId: id(203), amountMicroUsd: 800_800 }).reserved, true);
+  const replay = upgraded.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-1' });
   assert.equal(replay.raised, false);
   assert.equal(replay.reason, 'MISSION_COST_OWNER_GRANT_USED');
   assert.equal(replay.budget.budgetMicroUsd, 2_000_000);
-  for (let grant = 2; grant <= 12; grant++) store.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-' + grant });
-  const capped = store.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-13' });
+  for (let grant = 2; grant <= 12; grant++) upgraded.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-' + grant });
+  const capped = upgraded.continueOwnerRun({ missionId: 'mission-askvakt', grantKey: 'run-askvakt-13' });
   assert.equal(capped.raised, false);
   assert.equal(capped.reason, 'MISSION_COST_CEILING_CAP');
-  assert.equal(capped.budget.budgetMicroUsd, 10_000_000);
+  assert.equal(capped.budget.budgetMicroUsd, 2_000_000);
 });
 
 test('budget diagnostics distinguish conservative charges from provider charges', () => {
