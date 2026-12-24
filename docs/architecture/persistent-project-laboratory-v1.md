@@ -33,3 +33,5 @@ Filesystem snapshots restore writable files only. World identity lives in Durabl
 GPU, creative specialists and production deploy are outside this slice.
 
 Continuity across a second compatible Mission is recorded in [Computational continuity v1](computational-continuity-v1.md).
+
+P0 correctness repairs and the source-grounded connection matrix are in [Deep system integration — 2026-12-24](deep-system-integration-2026-12-24.md).

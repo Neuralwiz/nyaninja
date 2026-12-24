@@ -26,17 +26,88 @@ function resolveRelative(from, specifier, files) {
   return candidates.find(candidate => files.has(candidate)) ?? null;
 }
 
+function stripJsNoise(content) {
+  let output = '';
+  let index = 0;
+  while (index < content.length) {
+    const current = content[index];
+    const next = content[index + 1];
+    if (current === '/' && next === '/') {
+      while (index < content.length && content[index] !== '\n') index += 1;
+      continue;
+    }
+    if (current === '/' && next === '*') {
+      index += 2;
+      while (index < content.length && !(content[index] === '*' && content[index + 1] === '/')) index += 1;
+      index += 2;
+      output += ' ';
+      continue;
+    }
+    if (current === '"' || current === "'" || current === '`') {
+      const quote = current;
+      output += quote;
+      index += 1;
+      while (index < content.length) {
+        if (content[index] === '\\') {
+          output += content[index] + (content[index + 1] ?? '');
+          index += 2;
+          continue;
+        }
+        output += content[index];
+        if (content[index] === quote) {
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    output += current;
+    index += 1;
+  }
+  return output;
+}
+
+function packageImports(files) {
+  const raw = files.get('package.json');
+  if (typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.imports && typeof parsed.imports === 'object' ? parsed.imports : {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveSpecifier(from, specifier, files, aliases) {
+  if (specifier.startsWith('.')) return resolveRelative(from, specifier, files);
+  if (specifier.startsWith('#') && typeof aliases[specifier] === 'string') {
+    const mapped = aliases[specifier].replace(/^\.\//, '');
+    return files.has(mapped) ? mapped : resolveRelative('package.json', './' + mapped, files);
+  }
+  return null;
+}
+
 function graphFor(files) {
   const imports = new Map(), importedBy = new Map(), unresolvedImports = [];
+  const aliases = packageImports(files);
   for (const [file, content] of files) {
+    if (file === 'package.json' || file.endsWith('.json') || file.endsWith('.lock')) {
+      imports.set(file, imports.get(file) ?? new Set());
+    }
     if (!CODE_EXTENSIONS.includes(posix.extname(file).toLowerCase())) continue;
     imports.set(file, new Set());
     importedBy.set(file, importedBy.get(file) ?? new Set());
-    const pattern = /(?:\bimport\s+(?:[\s\S]*?\s+from\s*)?|\bexport\s+[\s\S]*?\s+from\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["'](\.[^"']+)["']/g;
+    const source = stripJsNoise(content);
+    const pattern = /(?:\bimport\s+(?:[\s\S]*?\s+from\s*)?|\bexport\s+[\s\S]*?\s+from\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)["']([^"']+)["']/g;
     let match;
-    while ((match = pattern.exec(content)) !== null) {
-      const target = resolveRelative(file, match[1], files);
-      if (!target) { unresolvedImports.push({ from: file, specifier: match[1] }); continue; }
+    while ((match = pattern.exec(source)) !== null) {
+      const specifier = match[1];
+      const target = resolveSpecifier(file, specifier, files, aliases);
+      if (!target) {
+        unresolvedImports.push({ from: file, specifier });
+        continue;
+      }
       imports.get(file).add(target);
       if (!importedBy.has(target)) importedBy.set(target, new Set());
       importedBy.get(target).add(file);

@@ -108,8 +108,10 @@ import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs
 
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
-import { composeEnvironmentGenome, dependencyPreparationIdentity, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
+import { composeEnvironmentGenome, dependencyPreparationIdentity, environmentReuseEligible, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
 import { createActionIdentity } from '../core/action-memory.mjs';
+import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impact.mjs';
+import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
 import { createCandidateVerificationContract, bindCandidateVerificationEvidence } from '../core/candidate-verification-contract.mjs';
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
@@ -2010,13 +2012,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           baselineFiles: candidateFiles,
           acceptanceTests: frozen,
           environmentDigest: genome.digest,
-          artifactDigest
+          artifactDigest,
+          missionId
         });
         const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract });
         const bound = bindCandidateVerificationEvidence(contract, {
           evaluatorId: evaluated.evaluatorId,
           contractDigest: evaluated.contractDigest,
           candidateDigest: evaluated.candidateDigest,
+          missionId: evaluated.missionId ?? missionId,
           acceptanceTestDigest: evaluated.acceptanceTestDigest,
           environmentDigest: evaluated.environmentDigest,
           artifactDigest: evaluated.artifactDigest,
@@ -2049,7 +2053,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (action === 'inspect') {
           return executionAgent.inspectLaboratoryRepository({
             workspaceDigest: laboratorySourceRevision(snapshot),
-            workspaceFileCount: snapshot.files.length
+            workspaceFileCount: snapshot.files.length,
+            workspaceFiles: snapshot.files,
+            expectedSourceRevision: laboratorySourceRevision(snapshot)
           });
         }
         return executionAgent.materializeLaboratoryRepository({
@@ -2534,6 +2540,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               timeoutSeconds: 300
             }, snapshot, binaryAssets, currentMissionRunFence()),
             reuseDependencyInstall: environmentGenome && runtimeProfile ? async ({ lockfileDigest, runtimeProfileDigest, workspaceDigest }) => {
+              if (environmentReuseEligible(environmentGenome).eligible !== true) return { reused: false, reason: environmentGenome.reuseBlockedReason };
               const inputDigest = lockfileDigest ?? workspaceDigest;
               if (!inputDigest) return { reused: false };
               const identity = dependencyPreparationIdentity({
@@ -2558,6 +2565,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               await executionAgent.recordDependencyInstall({ identity });
             } : null,
             reuseVerifiedBuild: environmentGenome && runtimeProfile && includeTests !== false ? async ({ planDigest, workspaceDigest, runtimeProfileDigest }) => {
+              if (environmentReuseEligible(environmentGenome).eligible !== true) return { reused: false, reason: environmentGenome.reuseBlockedReason };
               if (!planDigest || !workspaceDigest || !runtimeProfileDigest) return { reused: false };
               const key = verifiedBuildIdentity({
                 environmentDigest: environmentGenome.compatibilityDigest,
@@ -2571,13 +2579,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               });
             } : null,
             reuseAction: environmentGenome && runtimeProfile ? async ({ kind, command, workspaceDigest, runtimeProfileDigest }) => {
+              if (environmentReuseEligible(environmentGenome).eligible !== true) return { reused: false, reason: environmentGenome.reuseBlockedReason };
+              if (typeof projectCoordinator.listMissionEvents === 'function' && missionId) {
+                const events = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
+                const batch = composeObservationBatch({ receipts: events ?? [], projectId, missionId });
+                if (batch) {
+                  const observation = observationBatchEligibleForReuse(batch);
+                  if (observation.eligible !== true) return { reused: false, reason: observation.reason };
+                }
+              }
               const identity = createActionIdentity({
                 kind,
                 command,
                 inputsDigest: workspaceDigest,
                 environmentDigest: environmentGenome.compatibilityDigest,
                 toolchainDigest: runtimeProfileDigest,
-                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex')
+                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex'),
+                projectId: requestedProjectId
               });
               return executionAgent.inspectActionMemory({
                 identity, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
@@ -2590,11 +2608,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 inputsDigest: workspaceDigest,
                 environmentDigest: environmentGenome.compatibilityDigest,
                 toolchainDigest: runtimeProfileDigest,
-                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex')
+                policyDigest: createHash('sha256').update(canonicalJson({ includeTests, buildRoot, securityProfile: 'execution_internet' })).digest('hex'),
+                projectId: requestedProjectId
               });
               const logsDigest = createHash('sha256').update(String(stdout ?? '') + '\n' + String(stderr ?? '')).digest('hex');
-              const outputDigest = createHash('sha256').update(canonicalJson({ kind, command, logsDigest, workspaceDigest })).digest('hex');
-              await executionAgent.recordActionMemory({ identity, outputDigest, logsDigest });
+              await executionAgent.recordActionMemory({
+                identity,
+                logsDigest,
+                artifacts: (snapshot.files ?? []).map(file => ({ path: file.path, sha256: file.sha256, content: file.content })),
+                producerId: 'project_build',
+                missionId,
+                verificationDigest: logsDigest,
+                independentVerification: false
+              });
             } : null
           });
           result = { ...result, buildRoot: buildRoot || null, environmentGenome, cacheHit: result.stages?.some(stage => stage.reused === true) === true };
@@ -4617,6 +4643,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.write_started', path, mode });
         const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+        if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
+          const snapshot = typeof projectCoordinator.getWorkspaceExecutionSnapshot === 'function'
+            ? await projectCoordinator.getWorkspaceExecutionSnapshot().catch(() => null) : null;
+          let changedPaths = [path];
+          try {
+            if (snapshot?.files) {
+              const impact = analyzeMissionDependencyImpact({
+                files: snapshot.files,
+                edits: [{ path, op: mode === 'create' ? 'create' : 'replace', content }]
+              });
+              changedPaths = [...new Set([path, ...impact.changedPaths, ...impact.transitiveDependents])];
+            }
+          } catch {}
+          await executionAgent.invalidateActionMemory({
+            kind: 'install', projectId: requestedProjectId, changedPaths
+          }).catch(() => undefined);
+        }
         return result;
       },
       reconcile: async ({ path, content, mode, expectedSha256 }, { operationId }) => {
@@ -4654,6 +4697,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.append_started', path });
         const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+        if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
+          await executionAgent.invalidateActionMemory({
+            kind: 'install', projectId: requestedProjectId, changedPaths: [path]
+          }).catch(() => undefined);
+        }
         return result;
       }
     });
@@ -4677,6 +4725,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.restore_started', path, version });
         const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+        if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
+          await executionAgent.invalidateActionMemory({
+            kind: 'install', projectId: requestedProjectId, changedPaths: [path]
+          }).catch(() => undefined);
+        }
         return result;
       }
     });
@@ -4695,7 +4748,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         },
         required: ['path', 'expectedSha256'], additionalProperties: false
       },
-      execute: async ({ path, expectedSha256 }) => projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() })
+      execute: async ({ path, expectedSha256 }) => {
+        const result = await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() });
+        if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
+          await executionAgent.invalidateActionMemory({
+            kind: 'install', projectId: requestedProjectId, changedPaths: [path]
+          }).catch(() => undefined);
+        }
+        return result;
+      }
     });
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
