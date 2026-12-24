@@ -1932,6 +1932,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onHandoff:payload=>{if(!ownsStream())return;renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>{if(ownsStream())renderAgentScreenshot(assistant,payload);},
   onSources:payload=>{
+   if(!ownsStream())return;
    const next=Array.isArray(payload?.sources)?payload.sources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12):[];
    if(next.length){progress.sources=next;renderProgressPanel();}
   },
