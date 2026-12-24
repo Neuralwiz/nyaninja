@@ -225,3 +225,12 @@ test('eligible tools survive a bounded registry full of disabled and suppressed 
   assert.equal(env.tools.length,128);
   assert.deepEqual(env.tools.filter(tool=>tool.eligible).map(tool=>tool.name),['z_workspace_read']);
 });
+
+test('semantic uncertainty in successful transport changes adaptive alternative ranking', () => {
+  const value = registry();
+  value.register({name:'browser_probe',description:'Probe page',risk:'read',capabilities:['web.read'],effects:['observe.page'],execute:async()=>({})});
+  const input = {environment:observeAdaptiveEnvironment({registry:value}),registry:value,failedToolName:'browser_read',diagnosis:{category:'transient_failure',stopCurrentPath:false}};
+  assert.equal(rankAdaptiveStrategies(input).selected.toolName,'browser_extract');
+  const decision = rankAdaptiveStrategies({...input,receipts:[{kind:'tool',name:'browser_extract',status:'ok',output:{status:'unknown'},id:'uncertain-1'}]});
+  assert.equal(decision.selected.toolName,'browser_probe');
+});
