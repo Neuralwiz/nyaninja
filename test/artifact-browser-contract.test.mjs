@@ -48,7 +48,7 @@ test('nested app build entrypoints resolve to their own artifact preview', () =>
     capability: { token: 'capability_token_123456', expiresAt: Date.now() + 60_000 }
   });
   assert.equal(preview.entrypoint, 'xai-site/dist/index.html');
-  assert.match(preview.url, new RegExp('/v1/projects/website-project/artifacts/' + digest + '/capability_token_123456/xai-site/dist/index\\\\.html$'));
+  assert.ok(preview.url.endsWith('/v1/projects/website-project/artifacts/' + digest + '/capability_token_123456/xai-site/dist/index.html'));
 });
 
 test('ambiguous, unsafe or expired artifact entrypoints never choose a preview', () => {
