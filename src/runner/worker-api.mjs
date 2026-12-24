@@ -1869,7 +1869,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'computer_observe',
-      description: 'Observe the existing Linux execution computer: CPU, memory, disk, background jobs, and installed toolchain versions. Returns a digest-bound receipt for the Operator working set. Reuse a still-valid computer_observe receipt instead of repeating which, version or inventory probes. This observation is not permission and not proof of a successful build or experiment.',
+      description: 'Observe the existing Linux execution computer: CPU, memory, disk, background jobs, and installed toolchain versions. Returns a digest-bound receipt for the Operator working set. Reuse a still-valid computer_observe receipt instead of repeating which, version or inventory probes. After a container snapshot restore, observe again: filesystem state may return, running processes do not. Toolchain facts are reused while the image identity is unchanged. This observation is not permission and not proof of a successful build or experiment.',
       risk: 'read', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read'],
       effects: ['process'],
@@ -1887,7 +1887,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         diskTotalBytes: output?.diskTotalBytes ?? null,
         activeRunnerJobs: output?.activeRunnerJobs ?? null,
         jobs: Array.isArray(output?.jobs) ? output.jobs.slice(0, 12) : [],
-        toolchain: Array.isArray(output?.toolchain) ? output.toolchain.slice(0, 12) : []
+        toolchain: Array.isArray(output?.toolchain) ? output.toolchain.slice(0, 12) : [],
+        imageIdentity: output?.imageIdentity ?? null,
+        toolchainReused: output?.toolchainReused === true,
+        restoredFromSnapshot: output?.restoredFromSnapshot === true,
+        processesPreserved: output?.processesPreserved === true
       })
     });
   }

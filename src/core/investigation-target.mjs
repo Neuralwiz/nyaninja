@@ -796,6 +796,10 @@ export function composeObservationWorkingSet({
         activeRunnerJobs: computer.latestLinux.activeRunnerJobs,
         lostJobs: computer.latestLinux.lostJobs,
         availableTools: Object.freeze([...(computer.latestLinux.availableTools ?? [])]),
+        imageIdentity: computer.latestLinux.imageIdentity ?? null,
+        restoredFromSnapshot: computer.latestLinux.restoredFromSnapshot === true,
+        processesPreserved: computer.latestLinux.processesPreserved === true,
+        toolchainReused: computer.latestLinux.toolchainReused === true,
         excerpt: computer.latestLinux.excerpt
       }) : null,
       escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
@@ -865,7 +869,7 @@ export function formatObservationWorkingSet(workingSet) {
       : null;
   const linuxComputer = workingSet.computer?.latestLinux
     ? 'Linux computer: ' + (workingSet.computer.latestLinux.excerpt ?? 'observed') +
-      '. Reuse this receipt until a later terminal, job or build changes the computer.'
+      '. Reuse this receipt until a later terminal, job or build changes the computer. Snapshot restore does not preserve running processes; reuse toolchain facts while the image identity is unchanged.'
     : null;
   const computer = [browserComputer, linuxComputer].filter(Boolean).join('\n') || null;
   return [

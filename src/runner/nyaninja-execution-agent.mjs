@@ -27,6 +27,9 @@ const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
 const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
+const TERMINAL_SNAPSHOT_SCHEMA = "nyaninja/linux-container-snapshot/v1";
+const TOOLCHAIN_CACHE_KEY = "nyaninja:terminal:toolchain-cache:v1";
+const TOOLCHAIN_CACHE_SCHEMA = "nyaninja/linux-toolchain-cache/v1";
 const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
 const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
@@ -207,6 +210,22 @@ function safeWorkspacePath(value) {
   return isUserProjectWorkspacePath(value);
 }
 
+function snapshotRecord(value) {
+  if (typeof value === "string" && value) return { id: value, imageIdentity: null };
+  if (value && typeof value === "object" && typeof value.id === "string" && value.id) {
+    return {
+      id: value.id,
+      imageIdentity: typeof value.imageIdentity === "string" && /^[a-f0-9]{64}$/.test(value.imageIdentity)
+        ? value.imageIdentity : null
+    };
+  }
+  return null;
+}
+
+function toolchainIdentity(toolchain) {
+  return createHash("sha256").update(canonicalJson(toolchain)).digest("hex");
+}
+
 function byteStream(value) {
   const bytes = encoder.encode(JSON.stringify(value));
   return new ReadableStream({
@@ -326,7 +345,14 @@ export class NyaNinjaExecutionAgent extends Agent {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, {}));
+      const lifecycle = this.containerLifecycle ?? { restoredFromSnapshot: false, processesPreserved: true, reported: true };
+      const reportRestore = lifecycle.restoredFromSnapshot === true && lifecycle.reported !== true;
+      if (reportRestore) lifecycle.reported = true;
+      const cached = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+      const reuseToolchain = !reportRestore &&
+        cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
+        Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12;
+      const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
           !Number.isInteger(observed.cpuSlots) || observed.cpuSlots < 1 ||
           !Number.isSafeInteger(observed.availableMemoryBytes) || observed.availableMemoryBytes < 1 ||
@@ -336,6 +362,13 @@ export class NyaNinjaExecutionAgent extends Agent {
           !Array.isArray(observed.toolchain) || observed.toolchain.length > 12) {
         throw new Error("COMPUTER_OBSERVATION_INVALID");
       }
+      const toolchain = observed.toolchain.slice(0, 12).map(tool => ({
+        name: typeof tool?.name === "string" ? tool.name.slice(0, 32) : null,
+        available: tool?.available === true,
+        version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null
+      }));
+      const imageIdentity = toolchainIdentity(toolchain);
+      const toolchainReused = reuseToolchain && observed.toolchainReused === true;
       const body = {
         schema: observed.schema,
         cpuSlots: observed.cpuSlots,
@@ -355,12 +388,27 @@ export class NyaNinjaExecutionAgent extends Agent {
           exitCode: Number.isSafeInteger(job?.exitCode) ? job.exitCode : null,
           port: Number.isInteger(job?.port) ? job.port : null
         })),
-        toolchain: observed.toolchain.slice(0, 12).map(tool => ({
-          name: typeof tool?.name === "string" ? tool.name.slice(0, 32) : null,
-          available: tool?.available === true,
-          version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null
-        }))
+        toolchain,
+        imageIdentity,
+        toolchainReused,
+        restoredFromSnapshot: reportRestore,
+        processesPreserved: reportRestore ? false : true
       };
+      await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, {
+        schema: TOOLCHAIN_CACHE_SCHEMA,
+        imageIdentity,
+        toolchain,
+        observedAt: Date.now()
+      });
+      const storedSnapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      if (storedSnapshot) {
+        await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
+          schema: TERMINAL_SNAPSHOT_SCHEMA,
+          id: storedSnapshot.id,
+          imageIdentity,
+          capturedAt: Date.now()
+        });
+      }
       if (guard) await guard.assertCurrent();
       return { ...body, digest: createHash("sha256").update(canonicalJson(body)).digest("hex"), observedAt: Date.now() };
     } finally {
@@ -430,20 +478,40 @@ export class NyaNinjaExecutionAgent extends Agent {
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
     if (!container.running) {
-      const snapshotId = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
       const common = {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true,
         instance: "standard-2"
       };
-      if (typeof snapshotId === "string" && snapshotId) {
-        await container.start({ ...common, containerSnapshot: { id: snapshotId } });
+      let restoredFromSnapshot = false;
+      if (snapshot?.id) {
+        try {
+          await container.start({ ...common, containerSnapshot: { id: snapshot.id } });
+          restoredFromSnapshot = true;
+        } catch {
+          if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
+          else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
+          await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
+          await container.start({
+            ...common,
+            image: container.images?.base ?? "cloudflare/debian-trixie"
+          });
+        }
       } else {
         await container.start({
           ...common,
           image: container.images?.base ?? "cloudflare/debian-trixie"
         });
       }
+      this.containerLifecycle = {
+        restoredFromSnapshot,
+        processesPreserved: false,
+        snapshotId: restoredFromSnapshot ? snapshot.id : null,
+        reported: false
+      };
+    } else if (!this.containerLifecycle) {
+      this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: true, snapshotId: null, reported: true };
     }
     await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
     return container;
@@ -661,7 +729,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     let snapshotSize = null;
     try {
       const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
-      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, snapshot.id);
+      const cache = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
+        schema: TERMINAL_SNAPSHOT_SCHEMA,
+        id: snapshot.id,
+        imageIdentity: typeof cache?.imageIdentity === "string" ? cache.imageIdentity : null,
+        capturedAt: Date.now()
+      });
       workspacePersistence = "durable";
       snapshotSize = snapshot.size;
     } catch {

@@ -1,7 +1,7 @@
 # Cognitive compute fabric v1
 
-Status: source-grounded integration map plus the first connected Linux observation slice  
-Inspected revision: `development` at `00f4f66b4b47de326445b391f0ab14c63cb5e460`  
+Status: source-grounded integration map plus Linux observation, snapshot restore reporting and toolchain reuse  
+Inspected revision: `development` at `0c676717` after merging observation P1; candidate branch includes that merge  
 Date: 2026-12-24 (Europe/Stockholm)
 
 This document records what the current source actually implements. Configuration, comments and older plans are not proof. Production `main` / live Worker tag at inspection: `edb1dbc1c2f575776ed03007fee29f3f33d9ad47`. This candidate is not deployed.
@@ -29,7 +29,8 @@ NyaNinja does not use the `@cloudflare/sandbox` SDK. Execution and repair are cu
 | Mission lease fencing on terminal/jobs | yes | execution agent → coordinator | lease and fencing tests | `not_run` |
 | Agent-loop checkpoints | yes | coordinator store | unit | `not_run` |
 | Container filesystem snapshots | yes | `snapshotContainer` after terminal export | source assertions | Cloudflare restore of a live project container `not_run` |
-| Snapshot restore of running processes | no | n/a | n/a | Cloudflare docs: snapshots omit memory and processes |
+| Snapshot restore of running processes | no | restore receipt reports `processesPreserved: false` | local harness | Cloudflare docs: snapshots omit memory and processes |
+| Toolchain computational memory | yes, this slice | execution Durable Object cache reused by `computer_observe` | local harness | `not_run` |
 | Cgroup CPU/memory telemetry for Mission concurrency | yes | scheduler budget | unit + local harness | `not_run` |
 | Receipt-derived Linux computer observation | yes, this slice | `computer_observe` → journal → working set | focused unit + local harness | `not_run` |
 | Disk / toolchain / job projection in Operator working set | yes, this slice | `composeComputerKnowledge` | focused unit | `not_run` |
@@ -47,7 +48,7 @@ NyaNinja does not use the `@cloudflare/sandbox` SDK. Execution and repair are cu
 
 ## Snapshot and process rule
 
-Cloudflare Container snapshots capture the writable root filesystem only. They do not capture memory or running processes. A restored container runs its entrypoint again. NyaNinja already treats a stopped computer as losing preview servers. Job metadata can survive on disk with dead PIDs and surface as `lost`. This slice reports lost jobs through `computer_observe`; it does not restart them automatically.
+Cloudflare Container snapshots capture the writable root filesystem only. They do not capture memory or running processes. A restored container runs its entrypoint again. NyaNinja already treats a stopped computer as losing preview servers. Job metadata can survive on disk with dead PIDs and surface as `lost`. `computer_observe` reports restore, `processesPreserved: false` and lost jobs; it does not restart jobs automatically. Snapshot records now bind the snapshot id to a toolchain image identity. A failed restore falls back to the current image.
 
 Project execution snapshots remain the durable source of truth for permitted `/workspace` text files. They are not VM snapshots.
 
@@ -64,16 +65,16 @@ Large bytes stay out of model context. Build artifact serving still materializes
 
 ## Smallest remaining sequence
 
-Keep Mission Reliability P0 work on its own branches. After this observation slice:
+Keep Mission Reliability P0 work on its own branches. After this observation and restore slice:
 
-1. Reconcile background jobs after container wake: treat restored PIDs as untrusted, mark lost jobs, require an explicit restart.
-2. Bind snapshot identity to the container image version; fail closed or take a fresh snapshot after an image change.
-3. Stream large build artifacts instead of buffering them in the Worker.
-4. Connect the existing compute/work budget ledger to research/simulation dispatch.
-5. Only then consider generated tools, compiled deterministic programs, or optional GPU adapters. Generated tools must not register themselves or widen privileges.
+1. Stream large build artifacts instead of buffering them in the Worker.
+2. Connect the existing compute/work budget ledger to research/simulation dispatch.
+3. Only then consider generated tools, compiled deterministic programs, or optional GPU adapters. Generated tools must not register themselves or widen privileges.
+
+Toolchain reuse is computational memory on the existing execution Durable Object, not a second memory store. Live CPU, memory, disk and jobs are still measured on every `computer_observe`.
 
 Creative engines already present in the image remain environment capabilities. This slice observes them; it does not expand game, 3D or asset product surfaces.
 
 ## Verification for this slice
 
-Focused tests cover the observe script, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.
+Focused tests cover the observe script, toolchain reuse, restore reporting, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.

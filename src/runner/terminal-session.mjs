@@ -264,7 +264,12 @@ print(json.dumps(result, separators=(',', ':')))
 `;
 /** Bounded Linux computer observation for the Operator working set. No process command lines. */
 export const COMPUTER_OBSERVE_SCRIPT = String.raw`
-import json, os, re, shutil, subprocess
+import json, os, re, shutil, subprocess, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    data = {}
+if not isinstance(data, dict): data = {}
 def read(path):
     try:
         with open(path) as f: return f.read().strip()
@@ -353,17 +358,38 @@ def probe(executable, argv):
         return {'name': executable, 'available': completed.returncode == 0, 'version': version}
     except Exception:
         return {'name': executable, 'available': False, 'version': None}
-toolchain = [
-    probe('node', ['node', '--version']),
-    probe('npm', ['npm', '--version']),
-    probe('python3', ['python3', '--version']),
-    probe('git', ['git', '--version']),
-    probe('ffmpeg', ['ffmpeg', '-version']),
-    probe('blender', ['blender', '--version']),
-    probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
-]
+cached = data.get('toolchain')
+toolchain_reused = False
+toolchain = []
+if isinstance(cached, list) and 1 <= len(cached) <= 12:
+    cleaned = []
+    valid = True
+    for tool in cached:
+        if not isinstance(tool, dict) or not isinstance(tool.get('name'), str) or not tool.get('name'):
+            valid = False
+            break
+        version = tool.get('version')
+        cleaned.append({
+            'name': tool['name'][:32],
+            'available': tool.get('available') is True,
+            'version': version[:80] if isinstance(version, str) else None
+        })
+    if valid and cleaned:
+        toolchain = cleaned
+        toolchain_reused = True
+if not toolchain_reused:
+    toolchain = [
+        probe('node', ['node', '--version']),
+        probe('npm', ['npm', '--version']),
+        probe('python3', ['python3', '--version']),
+        probe('git', ['git', '--version']),
+        probe('ffmpeg', ['ffmpeg', '-version']),
+        probe('blender', ['blender', '--version']),
+        probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
+    ]
 result = {
     'schema': 'nyaninja/linux-computer-observation/v1',
+    'toolchainReused': toolchain_reused,
     'cpuSlots': cpu_count,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,

@@ -147,11 +147,17 @@ test('a lost background job after snapshot restore is a linux observation gap', 
       availableMemoryBytes: 256 * 1024 * 1024,
       diskFreeBytes: 512 * 1024 * 1024,
       jobs: [{ jobId: 'jdead0001', state: 'lost' }],
-      toolchain: []
+      toolchain: [],
+      restoredFromSnapshot: true,
+      processesPreserved: false,
+      imageIdentity: 'f'.repeat(64)
     }
   };
   const knowledge = composeComputerKnowledge({ receipts: [observe] });
   assert.ok(knowledge.knowledgeGaps.includes('linux_job_lost'));
+  assert.equal(knowledge.latestLinux.restoredFromSnapshot, true);
+  assert.equal(knowledge.latestLinux.processesPreserved, false);
+  assert.match(formatObservationWorkingSet(composeObservationWorkingSet({ receipts: [observe] })), /processes not preserved/);
   const focused = focusMissionTools([
     { name: 'workspace_read_file', description: 'read' },
     { name: 'computer_observe', description: 'observe computer' },

@@ -181,6 +181,10 @@ test('computer observe reports capacity, disk, jobs and toolchain without proces
     assert.equal(result.jobs[0].state, 'running');
     assert.equal(Object.hasOwn(result.jobs[0], 'command'), false);
     assert.ok(result.toolchain.some(tool => tool.name === 'python3' && tool.available === true));
+    assert.equal(result.toolchainReused, false);
+    const reused = python(env, COMPUTER_OBSERVE_SCRIPT, { toolchain: result.toolchain });
+    assert.equal(reused.toolchainReused, true);
+    assert.deepEqual(reused.toolchain, result.toolchain);
     python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6, op: 'stop', id: 'j0b5e401' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -39,7 +39,11 @@ function localComputer() {
   };
   const rows = new Map();
   const agent = Object.create(NyaNinjaExecutionAgent.prototype);
-  agent.ctx = { container, storage: { get: async key => rows.get(key), put: async (key, value) => { rows.set(key, value); } } };
+  agent.ctx = { container, storage: {
+    get: async key => rows.get(key),
+    put: async (key, value) => { rows.set(key, value); },
+    delete: async key => { rows.delete(key); }
+  } };
   agent.env = { REPAIR_COORDINATOR: { getByName: () => ({ assertMissionRunFence: async () => true }) } };
   agent.terminalQueue = Promise.resolve();
   return { agent, root, workspace, rows, cleanup: () => { spawnSync('bash', ['-c', 'pkill -f "nyaninja-test-server" || true']); rmSync(root, { recursive: true, force: true }); } };
@@ -70,6 +74,29 @@ test('computer observe returns a digest-bound Linux receipt from the live projec
     assert.ok(observation.diskTotalBytes >= 1);
     assert.ok(Array.isArray(observation.toolchain));
     assert.equal(observation.toolchain.some(tool => Object.hasOwn(tool, 'command')), false);
+    assert.match(observation.imageIdentity, /^[a-f0-9]{64}$/);
+    assert.equal(observation.toolchainReused, false);
+    const reused = await agent.observeComputer(missionFence);
+    assert.equal(reused.toolchainReused, true);
+    assert.equal(reused.imageIdentity, observation.imageIdentity);
+    assert.deepEqual(reused.toolchain, observation.toolchain);
+  } finally { cleanup(); }
+});
+
+test('snapshot restore reports that running processes were not preserved', { skip: !usable }, async () => {
+  const { agent, root, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'restore-test-mission', runId: 'restore-test-run', attemptId: 'restore-test-attempt', generation: 1 };
+  try {
+    agent.ctx.container.running = false;
+    agent.ctx.container.start = async () => { agent.ctx.container.running = true; };
+    await agent.ctx.storage.put('nyaninja:terminal:snapshot:v1', { schema: 'nyaninja/linux-container-snapshot/v1', id: 'snap-restore-1', imageIdentity: null });
+    const observation = await agent.observeComputer(missionFence);
+    assert.equal(observation.restoredFromSnapshot, true);
+    assert.equal(observation.processesPreserved, false);
+    assert.equal(observation.toolchainReused, false);
+    const later = await agent.observeComputer(missionFence);
+    assert.equal(later.restoredFromSnapshot, false);
+    assert.equal(later.toolchainReused, true);
   } finally { cleanup(); }
 });
 

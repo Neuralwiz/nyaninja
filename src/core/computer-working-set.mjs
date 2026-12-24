@@ -125,6 +125,10 @@ export function linuxComputerObservation(entry) {
     const availableTools = Array.isArray(output.toolchain)
       ? output.toolchain.filter(tool => tool?.available === true).map(tool => clip(tool.name, 32)).filter(Boolean)
       : [];
+    const imageIdentity = SHA256.test(output.imageIdentity ?? '') ? output.imageIdentity : null;
+    const restoredFromSnapshot = output.restoredFromSnapshot === true;
+    const processesPreserved = output.processesPreserved === true;
+    const toolchainReused = output.toolchainReused === true;
     return {
       kind: 'linux_computer',
       tool: 'computer_observe',
@@ -136,6 +140,10 @@ export function linuxComputerObservation(entry) {
       activeRunnerJobs: Number.isInteger(output.activeRunnerJobs) ? output.activeRunnerJobs : runningJobs,
       lostJobs,
       availableTools,
+      imageIdentity,
+      restoredFromSnapshot,
+      processesPreserved,
+      toolchainReused,
       receiptId: clip(entry.id, 40),
       excerpt: [
         Number.isInteger(output.cpuSlots) ? output.cpuSlots + ' cpu' : null,
@@ -144,6 +152,9 @@ export function linuxComputerObservation(entry) {
         runningJobs + ' jobs',
         lostJobs ? lostJobs + ' lost' : null,
         availableTools.length ? availableTools.join(',') : null,
+        restoredFromSnapshot ? 'restored, processes not preserved' : null,
+        toolchainReused ? 'toolchain reused' : null,
+        imageIdentity ? 'image ' + imageIdentity.slice(0, 12) : null,
         digest ? 'obs ' + digest.slice(0, 12) : null
       ].filter(Boolean).join(' '),
       identity: 'linux:computer:' + (digest ?? entry.id ?? 'observe')
