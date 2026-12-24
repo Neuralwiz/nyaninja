@@ -45,3 +45,14 @@ test('compacted receipt digest preserves semantic uncertainty despite transport 
  assert.match(receiptDigest([{...receipt,output:{status:'failed'}}]),/semantic outcome failed/);
  assert.doesNotMatch(receiptDigest([{...receipt,output:{sourceRead:true}}]),/semantic outcome/);
 });
+
+import { retireOldToolImages, RETIRED_IMAGE_TEXT } from '../src/core/mission-memory.mjs';
+test('retired screenshot markers collapse without losing live or owner images',()=>{
+ const image={type:'input_image',image_url:'data:image/png;base64,AA=='};
+ const owner={role:'user',content:[image]};
+ const messages=[owner,{role:'tool',content:[image,image,image,{type:'input_text',text:'evidence'},image]}];
+ assert.equal(retireOldToolImages(messages,1),3);
+ assert.equal(messages[0],owner);
+ assert.deepEqual(messages[1].content,[{type:'input_text',text:RETIRED_IMAGE_TEXT},{type:'input_text',text:'evidence'},image]);
+ assert.equal(retireOldToolImages(messages,1),0);
+});
