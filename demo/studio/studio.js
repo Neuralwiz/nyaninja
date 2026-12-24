@@ -1904,7 +1904,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{const url=projectArtifactUrl(payload?.artifactUrl);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}link.textContent="Öppna byggd förhandsvisning";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
+  onArtifact:payload=>{const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
