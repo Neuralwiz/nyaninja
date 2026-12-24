@@ -43,12 +43,10 @@ export async function inspectRenderedFrames(frames = []) {
       // A completely uniform decoded frame is not evidence of visible gameplay.
       const pixels = image.data;
       let uniform = true;
-      for (let i = 4; i < pixels.length; i += 4) {
-        if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) { uniform = false; break; }
-      }
-      // Measure channel ranges, not just luminance: equally bright colors can still contain detail.
       const low = [255,255,255], high = [0,0,0];
+      // One pass; preserve exact RGBA uniformity and RGB contrast independently.
       for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] !== pixels[0] || pixels[i+1] !== pixels[1] || pixels[i+2] !== pixels[2] || pixels[i+3] !== pixels[3]) uniform = false;
         for (let c = 0; c < 3; c++) {
           low[c] = Math.min(low[c], pixels[i+c]);
           high[c] = Math.max(high[c], pixels[i+c]);
