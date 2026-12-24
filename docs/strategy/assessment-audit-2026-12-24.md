@@ -210,4 +210,4 @@ Senare samma dygn, 2026-12-24 kväll (Europe/Stockholm):
 
 #592, #595, #597, #598, #599, #601 och #603 är mergade. De är inte längre öppna kandidater. Issues #59 och #134 är fortfarande öppna. Live non-game Mission delivery och live resume är fortfarande `not_run` i den här avstämningen.
 
-Öppna kandidater mot `development` vid avstämningen: #604, #607, #608, #610, #611, #613, #614 och #615. En öppen PR är inte `main` och inte live.
+Öppna kandidater mot `development` vid avstämningen: #604, #608, #610, #611, #613, #614 och #615. #607 stängdes som ersatt av #610. En öppen PR är inte `main` och inte live.
