@@ -59,6 +59,20 @@ test('Mission capacity telemetry is read from the live project container, not mo
   } finally { cleanup(); }
 });
 
+test('computer observe returns a digest-bound Linux receipt from the live project container', { skip: !usable }, async () => {
+  const { agent, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'observe-test-mission', runId: 'observe-test-run', attemptId: 'observe-test-attempt', generation: 1 };
+  try {
+    const observation = await agent.observeComputer(missionFence);
+    assert.equal(observation.schema, 'nyaninja/linux-computer-observation/v1');
+    assert.match(observation.digest, /^[a-f0-9]{64}$/);
+    assert.ok(observation.cpuSlots >= 1);
+    assert.ok(observation.diskTotalBytes >= 1);
+    assert.ok(Array.isArray(observation.toolchain));
+    assert.equal(observation.toolchain.some(tool => Object.hasOwn(tool, 'command')), false);
+  } finally { cleanup(); }
+});
+
 test('the chat terminal is a persistent session whose long output keeps its real end', { skip: !usable }, async () => {
   const { agent, workspace, cleanup } = localComputer();
   const missionFence = { projectId: 'a'.repeat(32), missionId: 'terminal-test-mission', runId: 'terminal-test-run', attemptId: 'terminal-test-attempt', generation: 1 };

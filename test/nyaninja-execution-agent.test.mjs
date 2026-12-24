@@ -49,6 +49,9 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(agent, /async getMissionConcurrencyTelemetry\(\)/);
   assert.match(agent, /EXECUTION_CAPACITY_SCRIPT/);
   assert.match(api, /getMissionConcurrencyTelemetry: \(\) => executionAgent\.getMissionConcurrencyTelemetry\(\)/);
+  assert.match(agent, /async observeComputer\(/);
+  assert.match(api, /name: 'computer_observe'/);
+  assert.match(api, /executionAgent\.observeComputer\(currentMissionRunFence\(\)\)/);
   assert.ok(api.indexOf('const executionAgent =') < api.indexOf('createProjectNyaNinjaRuntime({'), 'the project execution binding must exist before runtime composition');
 });
 

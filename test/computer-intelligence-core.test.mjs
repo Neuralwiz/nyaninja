@@ -98,3 +98,64 @@ test('repeated failed browser actions and prediction mismatch require a strategy
   ], { goal: 'continue inbox task', receipts: failed });
   assert.ok(focused.slice(0, 3).some(tool => tool.name === 'browser_snapshot' || tool.name === 'browser_find'));
 });
+
+test('linux computer observations stay retained until a later terminal or job change', () => {
+  const observe = {
+    id: 'c1', kind: 'tool', name: 'computer_observe', status: 'ok',
+    output: {
+      schema: 'nyaninja/linux-computer-observation/v1',
+      digest: 'd'.repeat(64),
+      cpuSlots: 2,
+      availableMemoryBytes: 512 * 1024 * 1024,
+      diskFreeBytes: 1024 * 1024 * 1024,
+      activeRunnerJobs: 1,
+      jobs: [{ jobId: 'jabc12345', state: 'running', port: 5173 }],
+      toolchain: [{ name: 'node', available: true, version: 'v22.24.0' }, { name: 'ffmpeg', available: true, version: 'ffmpeg 6' }]
+    }
+  };
+  const retained = composeObservationWorkingSet({ receipts: [observe] });
+  assert.equal(retained.computer.latestLinux.cpuSlots, 2);
+  assert.equal(retained.retained.some(item => item.kind === 'linux_computer'), true);
+  assert.match(formatObservationWorkingSet(retained), /Linux computer:/);
+  assert.equal(composeComputerKnowledge({ receipts: [observe] }).latestLinux.availableTools.includes('node'), true);
+
+  const stale = composeObservationWorkingSet({
+    receipts: [observe, {
+      id: 't1', kind: 'tool', name: 'terminal_exec', status: 'ok',
+      input: { command: 'echo changed' },
+      output: { exitCode: 0, stdout: 'changed', workspaceRevision: 2 }
+    }]
+  });
+  assert.ok(stale.knowledgeGaps.includes('linux_observation_stale'));
+  assert.equal(stale.retained.some(item => item.kind === 'linux_computer'), false);
+  assert.equal(composeMissionIntelligence({
+    receipts: [observe, {
+      id: 't1', kind: 'tool', name: 'terminal_exec', status: 'ok',
+      input: { command: 'echo changed' },
+      output: { exitCode: 0, stdout: 'changed', workspaceRevision: 2 }
+    }]
+  }).execute.nextAction, 'observe');
+});
+
+test('a lost background job after snapshot restore is a linux observation gap', () => {
+  const observe = {
+    id: 'c2', kind: 'tool', name: 'computer_observe', status: 'ok',
+    output: {
+      schema: 'nyaninja/linux-computer-observation/v1',
+      digest: 'e'.repeat(64),
+      cpuSlots: 2,
+      availableMemoryBytes: 256 * 1024 * 1024,
+      diskFreeBytes: 512 * 1024 * 1024,
+      jobs: [{ jobId: 'jdead0001', state: 'lost' }],
+      toolchain: []
+    }
+  };
+  const knowledge = composeComputerKnowledge({ receipts: [observe] });
+  assert.ok(knowledge.knowledgeGaps.includes('linux_job_lost'));
+  const focused = focusMissionTools([
+    { name: 'workspace_read_file', description: 'read' },
+    { name: 'computer_observe', description: 'observe computer' },
+    { name: 'terminal_job', description: 'jobs' }
+  ], { goal: 'continue the linux build', receipts: [observe] });
+  assert.ok(focused.slice(0, 2).some(tool => tool.name === 'computer_observe' || tool.name === 'terminal_job'));
+});

@@ -279,6 +279,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('ops_mutation_unverified')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
+  else if (observations.knowledgeGaps.includes('linux_observation_stale') || observations.knowledgeGaps.includes('linux_job_lost')) nextAction = 'observe';
   else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
   else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||

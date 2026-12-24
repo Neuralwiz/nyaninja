@@ -2,7 +2,9 @@ import { workspaceCheck } from './engineering-check.mjs';
 import {
   browserComputerObservation,
   browserObservationStaleReason,
-  composeComputerKnowledge
+  composeComputerKnowledge,
+  linuxComputerObservation,
+  linuxObservationStaleReason
 } from './computer-working-set.mjs';
 
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i;
@@ -485,6 +487,10 @@ function browserObservation(entry) {
   return browserComputerObservation(entry);
 }
 
+function linuxObservation(entry) {
+  return linuxComputerObservation(entry);
+}
+
 function terminalFailed(entry) {
   const output = isRecord(entry?.output) ? entry.output : {};
   return entry?.status === 'failed' || output.ok === false ||
@@ -597,7 +603,7 @@ export function composeObservationWorkingSet({
   }
 
   for (const [index, entry] of rows.entries()) {
-    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry) ?? terminalObservation(entry);
+    const observation = workspaceObservation(entry) ?? githubObservation(entry) ?? searchObservation(entry) ?? opsObservation(entry) ?? browserObservation(entry) ?? linuxObservation(entry) ?? terminalObservation(entry);
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
@@ -617,6 +623,14 @@ export function composeObservationWorkingSet({
       staleReason = 'workspace_revision_changed';
     } else if (observation.kind === 'browser_state') {
       staleReason = browserObservationStaleReason(observation, computer.latestBrowser);
+    } else if (observation.kind === 'linux_computer' || observation.kind === 'linux_toolchain' || observation.kind === 'linux_job') {
+      const laterMutation = rows.slice(index + 1).some(later =>
+        (later?.kind === 'tool' && ['terminal_exec', 'project_build'].includes(later.name)) ||
+        (later?.kind === 'tool' && later.name === 'terminal_job' && ['start', 'stop'].includes(later.input?.action ?? later.input?.op)));
+      staleReason = linuxObservationStaleReason(observation, {
+        laterMutation,
+        latestDigest: computer.latestLinux?.digest ?? null
+      });
     } else if (observation.kind === 'terminal_command') {
       if (currentRevision !== null && observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
         staleReason = 'workspace_revision_changed';
@@ -726,6 +740,17 @@ export function composeObservationWorkingSet({
         url: computer.latestBrowser.url,
         digest: computer.latestBrowser.digest
       }) : null,
+      latestLinux: computer.latestLinux ? Object.freeze({
+        receiptId: computer.latestLinux.receiptId,
+        digest: computer.latestLinux.digest,
+        cpuSlots: computer.latestLinux.cpuSlots,
+        availableMemoryBytes: computer.latestLinux.availableMemoryBytes,
+        diskFreeBytes: computer.latestLinux.diskFreeBytes,
+        activeRunnerJobs: computer.latestLinux.activeRunnerJobs,
+        lostJobs: computer.latestLinux.lostJobs,
+        availableTools: Object.freeze([...(computer.latestLinux.availableTools ?? [])]),
+        excerpt: computer.latestLinux.excerpt
+      }) : null,
       escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
     }),
     knowledgeGaps: Object.freeze([...new Set(orderedGaps)].slice(0, 12)),
@@ -756,7 +781,7 @@ export function formatObservationWorkingSet(workingSet) {
   if (!workingSet.retained.length && !workingSet.invalidated.length && !workingSet.knowledgeGaps.length &&
       !workingSet.radar.repeatedIdenticalReads && !workingSet.identity.repository && !workingSet.identity.commitSha &&
       !Number.isSafeInteger(workingSet.identity.workspaceRevision) &&
-      !workingSet.computer?.latestBrowser && !workingSet.computer?.escalation) {
+      !workingSet.computer?.latestBrowser && !workingSet.computer?.latestLinux && !workingSet.computer?.escalation) {
     return null;
   }
   const identity = [
@@ -776,7 +801,7 @@ export function formatObservationWorkingSet(workingSet) {
     ? workingSet.invalidated.map(item => (item.path ?? item.tool) + ' (' + item.staleReason + ')').join('; ')
     : 'none';
   const gaps = workingSet.knowledgeGaps.length ? workingSet.knowledgeGaps.join(', ') : 'none';
-  const computer = workingSet.computer?.latestBrowser
+  const browserComputer = workingSet.computer?.latestBrowser
     ? 'Computer: ' + [
         workingSet.computer.latestBrowser.authState,
         workingSet.computer.latestBrowser.domain,
@@ -791,6 +816,11 @@ export function formatObservationWorkingSet(workingSet) {
       ? 'Computer escalation: ' + (workingSet.computer.escalation.step ?? 'observe') +
         ' → ' + (workingSet.computer.escalation.action ?? 'browser_snapshot') + '.'
       : null;
+  const linuxComputer = workingSet.computer?.latestLinux
+    ? 'Linux computer: ' + (workingSet.computer.latestLinux.excerpt ?? 'observed') +
+      '. Reuse this receipt until a later terminal, job or build changes the computer.'
+    : null;
+  const computer = [browserComputer, linuxComputer].filter(Boolean).join('\n') || null;
   return [
     'OBSERVATION WORKING SET (journal-derived; reuse still-valid receipts; not permission and not proof):',
     'Identity: ' + identity + '.',

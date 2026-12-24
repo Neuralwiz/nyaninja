@@ -1860,6 +1860,32 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   if (executionAgent && projectCoordinator) {
     registry.register({
+      name: 'computer_observe',
+      description: 'Observe the existing Linux execution computer: CPU, memory, disk, background jobs, and installed toolchain versions. Returns a digest-bound receipt for the Operator working set. Reuse a still-valid computer_observe receipt instead of repeating which, version or inventory probes. This observation is not permission and not proof of a successful build or experiment.',
+      risk: 'read', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read'],
+      effects: ['process'],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => {
+        await assertCurrentMissionRunFence();
+        return executionAgent.observeComputer(currentMissionRunFence());
+      },
+      toReceiptOutput: ({ output }) => ({
+        schema: output?.schema ?? null,
+        digest: output?.digest ?? null,
+        cpuSlots: output?.cpuSlots ?? null,
+        availableMemoryBytes: output?.availableMemoryBytes ?? null,
+        diskFreeBytes: output?.diskFreeBytes ?? null,
+        diskTotalBytes: output?.diskTotalBytes ?? null,
+        activeRunnerJobs: output?.activeRunnerJobs ?? null,
+        jobs: Array.isArray(output?.jobs) ? output.jobs.slice(0, 12) : [],
+        toolchain: Array.isArray(output?.toolchain) ? output.toolchain.slice(0, 12) : []
+      })
+    });
+  }
+
+  if (executionAgent && projectCoordinator) {
+    registry.register({
       name: 'engine_runtime_probe',
       description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=inventory to check Blender, Python and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
       risk: 'write', version: '1.0.0',

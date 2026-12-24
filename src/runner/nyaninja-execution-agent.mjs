@@ -1,5 +1,6 @@
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { canonicalJson } from "../core/journal.mjs";
 import { Buffer } from "node:buffer";
 import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
@@ -9,7 +10,7 @@ import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mj
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
-  CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
+  COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
@@ -318,6 +319,53 @@ export class NyaNinjaExecutionAgent extends Agent {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
     return telemetry;
+  }
+
+  /** Receipt-ready Linux observation. This does not authorize tools or claim success. */
+  async observeComputer(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, {}));
+      if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
+          !Number.isInteger(observed.cpuSlots) || observed.cpuSlots < 1 ||
+          !Number.isSafeInteger(observed.availableMemoryBytes) || observed.availableMemoryBytes < 1 ||
+          !Number.isSafeInteger(observed.diskFreeBytes) || observed.diskFreeBytes < 0 ||
+          !Number.isSafeInteger(observed.diskTotalBytes) || observed.diskTotalBytes < 1 ||
+          !Array.isArray(observed.jobs) || observed.jobs.length > 12 ||
+          !Array.isArray(observed.toolchain) || observed.toolchain.length > 12) {
+        throw new Error("COMPUTER_OBSERVATION_INVALID");
+      }
+      const body = {
+        schema: observed.schema,
+        cpuSlots: observed.cpuSlots,
+        activeCpuProcesses: observed.activeCpuProcesses,
+        availableMemoryBytes: observed.availableMemoryBytes,
+        memoryPerTaskBytes: observed.memoryPerTaskBytes,
+        runnerSlots: observed.runnerSlots,
+        activeRunnerJobs: observed.activeRunnerJobs,
+        cpuPressure: observed.cpuPressure ?? null,
+        memoryPressure: observed.memoryPressure ?? null,
+        diskFreeBytes: observed.diskFreeBytes,
+        diskTotalBytes: observed.diskTotalBytes,
+        jobs: observed.jobs.slice(0, 12).map(job => ({
+          jobId: typeof job?.jobId === "string" ? job.jobId.slice(0, 16) : null,
+          name: typeof job?.name === "string" ? job.name.slice(0, 60) : null,
+          state: typeof job?.state === "string" ? job.state.slice(0, 16) : "unknown",
+          exitCode: Number.isSafeInteger(job?.exitCode) ? job.exitCode : null,
+          port: Number.isInteger(job?.port) ? job.port : null
+        })),
+        toolchain: observed.toolchain.slice(0, 12).map(tool => ({
+          name: typeof tool?.name === "string" ? tool.name.slice(0, 32) : null,
+          available: tool?.available === true,
+          version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null
+        }))
+      };
+      if (guard) await guard.assertCurrent();
+      return { ...body, digest: createHash("sha256").update(canonicalJson(body)).digest("hex"), observedAt: Date.now() };
+    } finally {
+      guard?.close();
+    }
   }
 
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
