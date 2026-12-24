@@ -284,7 +284,13 @@ export function retireOldToolImages(messages, keep) {
       if (isImagePart(part) && ++seen > keep) { retired++; parts.unshift({ type: 'input_text', text: RETIRED_IMAGE_TEXT }); }
       else parts.unshift(part);
     }
-    if (parts.some((part, at) => part !== message.content[at])) messages[index] = { ...message, content: parts };
+    // One retirement marker per adjacent run is enough; retain all live images and other text.
+    const compact = parts.filter((part, at) => !(part?.type === 'input_text' &&
+      part.text === RETIRED_IMAGE_TEXT && parts[at - 1]?.type === 'input_text' &&
+      parts[at - 1].text === RETIRED_IMAGE_TEXT));
+    if (compact.length !== message.content.length || compact.some((part, at) => part !== message.content[at])) {
+      messages[index] = { ...message, content: compact };
+    }
   }
   return retired;
 }
