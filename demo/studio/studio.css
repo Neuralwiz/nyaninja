@@ -2559,3 +2559,7 @@ html.keyboard-open .studio .project-preview.active.browser-live iframe { min-hei
   .studio.preview-expanded .studio-header { transition: none; }
   .studio-rail, .starter, .prompt-row, .send { animation: none; transition: none; }
 }
+
+.turn-live-preview { display: block; width: fit-content; max-width: 100%; margin: 12px 0; padding: 9px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--ink-2); color: var(--text-1); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.turn-live-preview:hover { background: var(--ink-3); }
+.turn-live-preview:focus-visible { outline: none; box-shadow: var(--ring); }

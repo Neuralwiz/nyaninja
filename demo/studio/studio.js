@@ -1310,7 +1310,8 @@ function renderMissionPlan(assistant,payload){
   if(item.note){const note=document.createElement("small");note.textContent=String(item.note).slice(0,240);li.append(note);}
   return li;
  });
- turn.plan.replaceChildren(...rows());
+ const planKey=JSON.stringify(steps.map(item=>[item.title,item.status,item.note]));
+ if(turn.planKey!==planKey){turn.plan.replaceChildren(...rows());turn.planKey=planKey;}
  turn.plan.hidden=!steps.length;turn.planCard.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
  const skipped=steps.filter(item=>item.status==="skipped").length;
  const blocked=steps.filter(item=>item.status==="blocked").length;
@@ -1903,7 +1904,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
+  onArtifact:payload=>{const url=projectArtifactUrl(payload?.artifactUrl);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}link.textContent="Öppna byggd förhandsvisning";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},
