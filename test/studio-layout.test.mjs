@@ -714,6 +714,17 @@ test("Browser handoff is a calm owner action with a concise destination and same
   assert.match(cssSource, /\.browser-handoff \.handoff-actions \{ align-items: center/);
 });
 
+test("Live View opens a tab only after the owner clicks the handoff control", () => {
+  const showLiveView = appScript.match(/function showBrowserLiveView\(liveUrl,pageUrl\)\{[\s\S]*?\n\}/);
+  assert.ok(showLiveView, "takeover still mounts Live View through showBrowserLiveView");
+  assert.doesNotMatch(showLiveView[0], /window\.open/, "mounting Live View must not open a tab");
+  assert.match(appScript, /take\.addEventListener\("click",\(\)=>\{showBrowserLiveView\(liveUrl,payload\.pageUrl\);\}\)/);
+  assert.match(appScript, /open\.className="secondary handoff-open"/);
+  assert.match(appScript, /open\.addEventListener\("click",\(\)=>window\.open\(liveUrl\.href,"_blank","noopener,noreferrer"\)\)/);
+  assert.equal([...appScript.matchAll(/window\.open\(/g)].length, 1, "Studio opens a browser tab only from the explicit handoff control");
+  assert.match(cssSource, /\.browser-handoff \.handoff-actions \{[^}]*flex-wrap:\s*wrap/, "handoff actions stay reachable instead of overflowing the chat column");
+});
+
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
   assert.equal(decl(".chat-log.active", "gap"), "clamp(18px, 2.4vh, 28px)", "conversation turns keep a compact Cursor-like rhythm");
   assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
