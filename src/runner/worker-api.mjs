@@ -141,6 +141,7 @@ import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './projec
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode } from './github-repository-provider.mjs';
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
+import { createSourceReadBudget } from '../core/source-read-budget.mjs';
 import {
   createOpsAgentTools,
   OPS_CLOUDFLARE_READ_CAPABILITIES,
@@ -1712,9 +1713,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toReceiptOutput: ({ output }) => readerReceipt(output)
   });
 
+  const githubSourceReadBudget = createSourceReadBudget();
   if (projectCoordinator && projectOwned) {
     registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
     registry.register(createGitHubPublicInspectTool({
+      projectId,
+      readBudget: githubSourceReadBudget,
       resolveProvider: async () => {
         if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
             typeof projectCoordinator.listProjectConnections !== 'function') {
@@ -1847,7 +1851,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       projectId,
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
-      readPatch
+      readPatch,
+      readBudget: githubSourceReadBudget
     })) registry.register(tool);
   }
 
@@ -4439,6 +4444,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         missionLeaseLost = true;
         return { allowed: false, reason: 'MISSION_RUN_FENCE_REJECTED' };
       }
+    }
+    if (tool.name === 'update_plan') {
+      // Loop-native plan memory. Fence and lease were already checked above.
+      // This does not authorize writes, change the owner goal, or skip execution fencing.
+      return { allowed: true };
     }
     if (tool.name === 'ask_owner') {
       return projectCoordinator && missionId && missionRunStarted
