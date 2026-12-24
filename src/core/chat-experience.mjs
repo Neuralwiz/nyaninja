@@ -102,6 +102,12 @@ export function chatFailureMessage(code, userMessage = '') {
     OWNER_CONTINUATION_NOT_APPROVED: ['Åtgärden är inte godkänd, så ingenting utförs.', 'The action is not approved, so nothing is executed.'],
     OWNER_CONTINUATION_GOAL_MISMATCH: ['Fortsättningen hör inte till det ursprungliga uppdraget. Ingenting startades.', 'The continuation does not belong to the original task. Nothing was started.'],
     OWNER_DECISION_ALREADY_ANSWERED: ['Det här valet är redan sparat. Ladda om samtalet för att se det.', 'This choice is already saved. Reload the conversation to see it.'],
+    MISSION_NOT_ACTIVE: ['Det här uppdraget är avslutat. Starta en ny chatt om du vill ge ett nytt uppdrag. Det gamla arbetet finns kvar.', 'This task is already closed. Start a new chat for a new assignment. The previous work is unchanged.'],
+    MISSION_RECOVERY_REQUIRED: ['Det finns ett avbrutet körsteg i samma uppdrag. Skicka samma meddelande igen eller skriv fortsätt, så återupptas det utan att göra om avslutat arbete.', 'This task has an interrupted run. Send the same message again or write continue, and it will resume without repeating finished work.'],
+    MISSION_MULTIPLE_INTERRUPTED_RUNS: ['Flera avbrutna körningar gör att uppdraget inte kan återupptas automatiskt. Öppna uppdraget och välj hur det ska fortsätta.', 'Several interrupted runs prevent an automatic resume. Open the task and choose how it should continue.'],
+    MISSION_RUN_ALREADY_ACTIVE: ['Uppdraget körs redan. Vänta tills den pågående körningen är klar innan du skickar ett nytt meddelande.', 'This task is already running. Wait for the current run to finish before sending another message.'],
+    MISSION_RUN_TERMINATION_UNPROVEN: ['Den tidigare körningen kunde inte bekräftas som avslutad. Inget nytt arbete startades.', 'The previous run could not be confirmed as finished. No new work was started.'],
+    MISSION_RUN_OUTCOME_UNKNOWN: ['Utfallet av den tidigare körningen är okänt. Inget nytt arbete startades, så inget görs två gånger.', 'The previous run outcome is unknown. No new work was started, so nothing is done twice.'],
     AGENT_RUN_FAILED: ['Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen – om det upprepas behöver vi felsöka körningen.', 'Something unexpected interrupted the run. No unverified work is marked complete. Please try again; if it repeats, we should inspect the run.']
   };
   return (messages[code] ?? messages.AGENT_RUN_FAILED)[swedish ? 0 : 1];

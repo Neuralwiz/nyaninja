@@ -15,6 +15,8 @@ test('bounded health-tag questions are deterministic observations', () => {
   assert.equal(isDeterministicHealthObservation('Repair the failing health test in Neuralwiz/nyaninja'), false);
   assert.equal(isDeterministicHealthObservation('Inspect GET /health in Neuralwiz/nyaninja and report the production health tag currently served. Use github_inspect_public_source. Do not modify files.'), false);
   assert.equal(isDeterministicHealthObservation('Say hello in one word.'), false);
+  assert.equal(isDeterministicHealthObservation('Read https://nyaninja.cryptchat.chat/health and report only the deployed version tag. Do not change any files, do not publish, and stop after the observation.'), true);
+  assert.equal(isDeterministicHealthObservation('Using the same observation method, report whether GET /health still returns ok true. Do not change anything.'), false);
 });
 
 test('health observation reads Worker metadata and spends no model budget', async () => {

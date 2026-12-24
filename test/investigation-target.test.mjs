@@ -5,6 +5,7 @@ import {
   composeSourceKnowledgeState,
   composeObservationWorkingSet,
   resolveSourceInspectionRequest,
+  sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard,
   unsubstantiatedSourceClaim
 } from '../src/core/investigation-target.mjs';
@@ -159,6 +160,28 @@ test('finish guard asks for one alternative query before accepting an unread sou
     output: { failureCode: 'GITHUB_RATE_LIMITED' }
   }]);
   assert.equal(blocked.reason, 'SOURCE_INCOMPLETE');
+});
+
+test('unread source or diagnose-only inspection cannot be treated as completed work', () => {
+  assert.equal(sourceInspectionRemainsIncomplete([{
+    kind: 'tool', name: 'github_inspect_public_source', status: 'failed',
+    output: { failureCode: 'GITHUB_RATE_LIMITED' }
+  }]), true);
+  assert.equal(sourceInspectionRemainsIncomplete([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { publicError: 'GITHUB_RATE_LIMITED', sourceReadiness: 'not_confirmed' }
+  }]), true);
+  assert.equal(sourceInspectionRemainsIncomplete([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { sourceReadiness: 'public_repository_confirmed' }
+  }, {
+    kind: 'tool', name: 'github_inspect_public_source', status: 'ok',
+    output: { sourceRead: true, content: 'export function health() {}', path: 'src/runner/worker-api.mjs' }
+  }]), false);
+  assert.equal(sourceInspectionRemainsIncomplete([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { sourceReadiness: 'public_repository_confirmed' }
+  }], { sourceInspectRequested: false }), false);
 });
 
 test('Mission Replay binds goalDigest when the mission goal is supplied', async () => {

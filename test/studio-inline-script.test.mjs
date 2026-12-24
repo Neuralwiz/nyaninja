@@ -104,6 +104,10 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'success', text: 'Klart' });
   assert.deepEqual(turnVerdict({ status: 'completed' }, { recovered: true }), { state: 'success', text: 'Klart · hämtat efter avbrott' });
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run', receipts: [{ kind: 'tool', name: 'observe_worker_health' }] }).state, 'warning');
+  assert.match(turnVerdict({ status: 'completed', outcomeVerification: 'not_run', receiptCount: 1 }).text, /inte oberoende verifierat/);
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'failed', receipts: [{ kind: 'verification' }] }).state, 'error');
+  assert.equal(turnVerdict({ status: 'completed', outcomeVerification: 'not_run' }).state, 'success');
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'not_run' } }).state, 'warning');
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'failed' } }).state, 'error');
   assert.equal(turnVerdict({ status: 'failed' }).state, 'error');

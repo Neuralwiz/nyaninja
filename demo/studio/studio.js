@@ -1296,7 +1296,12 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  else if(outcome?.reason==="LATEST_PROJECT_BUILD_UNAVAILABLE"){state="warning";text="Det senaste bygget kunde inte verifieras";}
  else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text=outcome.gameRequired?"Spelversionen är inte verifierad":"Verifieringen är ofullständig";}
  else if(outcome?.status==="passed"){state="success";text=(outcome.gameRequired??game)?"Spelet är byggt och speltestat":"Byggt och testat";}
- else if(status==="completed"){state="success";text="Klart";}
+ else if(status==="completed"){
+  const receiptCount=Array.isArray(meta?.receipts)?meta.receipts.length:(Number.isSafeInteger(meta?.receiptCount)?meta.receiptCount:0);
+  if(meta?.outcomeVerification==="failed"){state="error";text="Verifieringen misslyckades";}
+  else if(meta?.outcomeVerification&&meta.outcomeVerification!=="passed"&&receiptCount>0){state="warning";text="Körningen är klar · resultatet är inte oberoende verifierat";}
+  else{state="success";text="Klart";}
+ }
  else if(status==="completed_with_caveat"){state="warning";text="Klart med förbehåll";}
  else{state="error";text="Det gick inte hela vägen";}
  if(recovered&&["success","warning"].includes(state)&&status!=="cancelled")text+=" · hämtat efter avbrott";
@@ -3120,6 +3125,8 @@ async function restoreChatSession({showError=false}={}){
     // Only the approval on the very last turn can still be decided; earlier ones are history.
     for(const card of log.querySelectorAll(".approval-card,.decision-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
+    lastAssistant._savedOutcomeVerification=typeof message.outcomeVerification==="string"?message.outcomeVerification:null;
+    lastAssistant._savedReceiptCount=Number.isSafeInteger(message.receiptCount)?message.receiptCount:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
     for(const decision of message.ownerDecisions||[])renderOwnerDecision(item,decision);
     if(message.chatAsset)showChatAsset(item,message.chatAsset);
@@ -3151,7 +3158,7 @@ async function restoreChatSession({showError=false}={}){
    createTurn(lastAssistant,{live:false});
    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
    restoreChatTerminal(lastAssistant,activity);
-   const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
+   const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed",outcomeVerification:lastAssistant._savedOutcomeVerification,receiptCount:lastAssistant._savedReceiptCount},{game:lastAssistant._turn.game});
    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
   }else if(lastAssistant)restoreChatTerminal(lastAssistant,activity);
   if(["awaiting_approval","awaiting_input"].includes(lastAssistant?._savedStatus)){
