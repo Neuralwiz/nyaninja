@@ -170,7 +170,16 @@ export function createChatAssetTools({
         if (report.status !== 'passed') return { status: 'failed', structuralEvidence: report };
         const assets = await projectCoordinator.listProjectAssets({ projectId });
         const baseline = baselineId ? assets.find(a => a.assetId === baselineId && a.contentType === 'model/gltf-binary') : null;
-        if (baselineId && !baseline) fail('CHAT_ASSET_NOT_FOUND');
+        if (baselineId && !baseline) {
+          return {
+            status: 'not_run',
+            reason: 'CHAT_ASSET_BASELINE_NOT_FOUND',
+            continueMission: true,
+            chatAsset: null,
+            baselineId,
+            next: 'The supplied baseline asset ID is not in this project inventory. For a new construction, omit baselineId and compile again. For a revision, use the exact stored asset ID from a prior receipt. Do not invent an ID.'
+          };
+        }
         let baselineStructural = null;
         if (baseline) {
           const readBaseline = readProjectAssetBytes(projectCoordinator, projectId, bucket);
