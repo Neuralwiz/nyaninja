@@ -1,13 +1,13 @@
 # Branch reconciliation — 2026-12-24
 
-Inspected `main` `f0ad2c8ccd30645589c58195a012bb7f67222013`. Production `/health` reports the same tag. Remote heads: 117. Open PRs: #579, #581, #582. Draft PRs: 0.
+Inspected `main` `f13d9ac3ba5d5c20a18bc201347ecd6dc903d2a4` after #582 merged. Remote heads: 117. Open PRs after cleanup: #583. Draft PRs: 0. #579 and #581 were closed as superseded by #582.
 
 The machine-readable register is [branch-reconciliation-2026-12-24.json](branch-reconciliation-2026-12-24.json). Restore an archived head with `git fetch origin <full-sha>`.
 
 ## Current dispositions
 
-- **INTEGRATE:** #582 recovers workspace identity, digest-bound browser evidence and nested HTML entrypoints.
-- **DUPLICATE:** #579 and #581 target the same P0 gaps. #579 fails syntax; #581 breaks preview-token and fixture contracts. Close them only after #582 lands.
+- **MERGED:** #582 landed workspace identity, digest-bound browser evidence and nested HTML entrypoints on `main`.
+- **DUPLICATE:** #579 and #581 were closed after #582 landed. Their unique heads still need archive tags before deletion.
 - **MERGED / SUPERSEDED / ARCHIVE:** remaining heads are either already on `main`, replaced by later main implementations, or paused P3 trees preserved by archive tags.
 - **UNKNOWN:** none.
 

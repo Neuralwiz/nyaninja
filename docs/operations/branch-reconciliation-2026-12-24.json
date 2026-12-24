@@ -1,7 +1,7 @@
 {
   "schema": "nyaninja/branch-reconciliation-register/v1",
   "inspectedAt": "2026-12-24T16:50:00Z",
-  "main": "f0ad2c8ccd30645589c58195a012bb7f67222013",
+  "main": "f13d9ac3ba5d5c20a18bc201347ecd6dc903d2a4",
   "development": "684de9bebbd76b6158ed5191efc452da26ccff88",
   "productionHealth": {
     "url": "https://nyaninja.cryptchat.chat/health",
@@ -13,7 +13,7 @@
   },
   "counts": {
     "remoteBranches": 117,
-    "openPrs": 3,
+    "openPrs": 1,
     "draftPrs": 0,
     "closedPrs": 559,
     "closedUnmergedPrs": 165,
@@ -29,44 +29,15 @@
     "unknown": 0,
     "deletionCandidates": 112,
     "deletedBranches": 0,
-    "closedPrsThisPass": 0
+    "closedPrsThisPass": 2,
+    "integratedPrsThisPass": 1
   },
   "openPrs": [
     {
-      "baseRefName": "main",
-      "headRefName": "cursor/delivery-evidence-identity-7b47",
-      "headRefOid": "6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24",
-      "isDraft": false,
-      "mergeStateStatus": "UNSTABLE",
-      "mergeable": "MERGEABLE",
-      "number": 582,
-      "title": "Bind delivery to digest-bound browser evidence and Studio identity",
-      "updatedAt": "2026-12-24T16:45:02Z",
-      "url": "https://github.com/Neuralwiz/nyaninja/pull/582"
-    },
-    {
-      "baseRefName": "main",
-      "headRefName": "fix/require-bound-browser-evidence",
-      "headRefOid": "a863f5af721852bc2b05461875909ea6738b42d3",
-      "isDraft": false,
-      "mergeStateStatus": "UNSTABLE",
-      "mergeable": "MERGEABLE",
-      "number": 581,
-      "title": "Require digest-bound browser evidence before product delivery",
-      "updatedAt": "2026-12-24T16:01:41Z",
-      "url": "https://github.com/Neuralwiz/nyaninja/pull/581"
-    },
-    {
-      "baseRefName": "main",
-      "headRefName": "fix/studio-workspace-identity-fence",
-      "headRefOid": "8309efa827867b7b4ad61a73d7170fc534654a10",
-      "isDraft": false,
-      "mergeStateStatus": "UNSTABLE",
-      "mergeable": "MERGEABLE",
-      "number": 579,
-      "title": "Prevent stale workspace and unrelated game reuse for website creation",
-      "updatedAt": "2026-12-24T15:27:57Z",
-      "url": "https://github.com/Neuralwiz/nyaninja/pull/579"
+      "number": 583,
+      "title": "Record branch reconciliation and recover the browser action-loop regression",
+      "headRefName": "cursor/repo-reconciliation-fb04",
+      "url": "https://github.com/Neuralwiz/nyaninja/pull/583"
     }
   ],
   "recoveredThisPass": [
@@ -80,12 +51,12 @@
     {
       "priority": "P0",
       "item": "PR #582 digest-bound browser evidence, nested artifact entrypoints, Studio identity fence",
-      "status": "open_waiting_ci"
+      "status": "merged_to_main"
     },
     {
       "priority": "P0",
       "item": "Close #579 and #581 after #582 lands",
-      "status": "blocked_on_582"
+      "status": "closed_superseded"
     },
     {
       "priority": "P1",
@@ -99,11 +70,10 @@
     }
   ],
   "approvalRequired": [
-    "Merge PR #582 only after exact-head CI including Browser Game Proof is green.",
-    "Close superseded PRs #579 and #581 after #582 lands.",
+    "Wait for main f13d9ac3 exact-SHA CI and production health tag.",
+    "Merge #583 after its exact-head CI is green.",
     "Fast-forward development to main.",
-    "Create missing archive tags for superseded heads that lack them.",
-    "Delete remote branches on the prepared deletion list after rechecking heads."
+    "Create missing archive tags, then delete remote branches from the prepared list after rechecking heads."
   ],
   "deletionListPrepared": true,
   "deletionExecuted": false,
@@ -490,14 +460,14 @@
           "headSha": "6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24"
         }
       ],
-      "openPr": 582,
+      "openPr": null,
       "ancestorOfMain": false,
       "changedBlobsEqualMain": false,
       "archiveTags": [],
-      "category": "INTEGRATE",
+      "category": "MERGED",
       "risk": "high",
-      "recommendedAction": "review_and_merge_after_green_ci",
-      "note": "Open PR #582. Combined recovery of #579 and #581 plus nested HTML entrypoints. verify, Studio Chromium and web-agent Chromium succeeded; Playwright still running at inventory time."
+      "recommendedAction": "delete_after_approval",
+      "note": "Merged as #582 into main f13d9ac3ba5d5c20a18bc201347ecd6dc903d2a4. Exact head 6045b9b0163e7e49fa2a45b7d6689a9dc9b56a24 is an ancestor of main."
     },
     {
       "branch": "cursor/engineering-core-focus-704b",
@@ -3281,14 +3251,14 @@
           "headSha": "a863f5af721852bc2b05461875909ea6738b42d3"
         }
       ],
-      "openPr": 581,
+      "openPr": null,
       "ancestorOfMain": false,
       "changedBlobsEqualMain": false,
       "archiveTags": [],
       "category": "DUPLICATE",
       "risk": "high",
-      "recommendedAction": "close_after_582_lands",
-      "note": "Open PR #581. Digest-bound browser evidence is required, but the signed-token regex and fixture updates broke preview URL tests and Browser Game Proof. #582 recovers the fail-closed check without those regressions."
+      "recommendedAction": "archive_then_delete_after_approval",
+      "note": "Closed as superseded by #582, now on main f13d9ac3. Unique head should be archived before deletion."
     },
     {
       "branch": "fix/reuse-owner-workspace-session",
@@ -3832,14 +3802,14 @@
           "headSha": "8309efa827867b7b4ad61a73d7170fc534654a10"
         }
       ],
-      "openPr": 579,
+      "openPr": null,
       "ancestorOfMain": false,
       "changedBlobsEqualMain": false,
       "archiveTags": [],
       "category": "DUPLICATE",
       "risk": "high",
-      "recommendedAction": "close_after_582_lands",
-      "note": "Open PR #579. Unique Studio identity fence is real, but verify fails because test/studio-inline-script.test.mjs contains literal \\\\n tokens and does not parse. #582 recovers the same fence with a valid test."
+      "recommendedAction": "archive_then_delete_after_approval",
+      "note": "Closed as superseded by #582, now on main f13d9ac3. Unique head should be archived before deletion."
     },
     {
       "branch": "fix/terminal-process-cleanup",
