@@ -19,9 +19,9 @@ A requirement is verified only when every mapped task is completed, its independ
 - requirement ID and original request source digest;
 - immutable compiled plan digest;
 - mapped task ID and exact task result digest;
-- produced artifact digest and evaluator digest.
+- produced artifact digest and evaluator digest. Workspace task results bind the file `sha256` when no separate `artifactDigest` is present.
 
-The journal chain is verified before any evidence is counted. An evidence entry with a failed, unknown or not-run status never satisfies a requirement. A task completion receipt alone is not proof of the requirement.
+The journal chain is verified before any evidence is counted. An evidence entry with a failed, unknown or not-run status never satisfies a requirement. A task completion receipt alone is not proof of the requirement. A later workspace edit that changes a verified file digest invalidates the previous pass on restore and progress.
 
 ## Operational artifact trace versus requirement proof
 
