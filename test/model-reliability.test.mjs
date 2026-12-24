@@ -163,7 +163,7 @@ test('model timeout gets one concise recovery attempt instead of repeating the s
   assert.doesNotMatch(calls[1], /before any tool call was accepted/);
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'MODEL_TIMEOUT');
-  assert.equal(events.filter(event => event.type === 'agent.model_progress').length, 2);
+  assert.equal(events.filter(event => event.type === 'agent.model_progress' && event.phase === 'response.created').length, 2);
   assert.equal(events.filter(event => event.type === 'agent.model_retry').length, 1);
   assert.equal(events.find(event => event.type === 'agent.model_retry').maxRetries, 1);
 });

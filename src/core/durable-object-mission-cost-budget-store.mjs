@@ -1,4 +1,4 @@
-const DEFAULT_BUDGET_MICRO_USD = 1_000_000;
+const DEFAULT_BUDGET_MICRO_USD = 2_000_000;
 const DEFAULT_RESERVATION_MICRO_USD = 150_000;
 const DEFAULT_TTL_MS = 15 * 60_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -195,8 +195,8 @@ export function createDurableObjectMissionCostBudgetStore({
           result = { raised: false, reason: 'MISSION_COST_OWNER_GRANT_USED', budget: snapshot(record) };
           return;
         }
-        const capMicroUsd = Math.min(1_000_000_000_000, Math.max(record.budgetMicroUsd, budgetMicroUsd * 10));
-        const nextBudget = Math.min(capMicroUsd, record.budgetMicroUsd + budgetMicroUsd);
+        // Owner continuation may migrate an older ceiling, never accumulate new slices.
+        const nextBudget = Math.max(record.budgetMicroUsd, budgetMicroUsd);
         if (nextBudget <= record.budgetMicroUsd) {
           if (expired) storage.kv.put(key, record);
           result = { raised: false, reason: 'MISSION_COST_CEILING_CAP', budget: snapshot(record) };

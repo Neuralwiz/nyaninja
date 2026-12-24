@@ -92,7 +92,7 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
   assert.equal(captured.input[0].content[1].type, 'input_image');
   assert.deepEqual(captured.input[1], { type: 'function_call', call_id: 'call-7', name: 'search_web', arguments: '{"query":"latest"}' });
   assert.deepEqual(captured.input[2], { type: 'function_call_output', call_id: 'call-7', output: '{"found":true}' });
-  assert.deepEqual(deltas.filter(event => event.type !== 'stream_activity'), [{ type: 'text_delta', text: 'A grounded answer.' }]);
+  assert.deepEqual(deltas.filter(event => event.type !== 'stream_activity'), [{ type: 'model_progress', phase: 'provider_dispatched' }, { type: 'model_progress', phase: 'provider_headers' }, { type: 'text_delta', text: 'A grounded answer.' }]);
 });
 
 

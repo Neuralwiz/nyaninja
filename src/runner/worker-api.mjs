@@ -6011,12 +6011,13 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
             });
             else if (event.type === 'agent.model_started') send('status', {
               phase: 'model_started', tone: 'working',
-              label: 'Bedömer nästa steg',
+              label: 'Förbereder relevant kontext',
               step: event.step, provider: event.provider, model: event.model
             });
             else if (event.type === 'agent.model_progress') send('status', {
               phase: 'model_progress', tone: 'working',
-              label: event.phase === 'context_pressure_reduction' ? 'Minskar kontexten för nästa anrop' : event.phase === 'budget_economy_fallback' ? 'Anpassar modellvalet till återstående budget' : event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : event.phase === 'reasoning' ? 'Analyserar och väger information' : 'Bearbetar nästa steg'
+              contextPreparationMs: event.contextPreparationMs ?? null, requestFootprint: event.requestFootprint ?? null,
+              label: event.phase === 'context_ready' ? 'Kontext klar · förbereder modellanslutning' : event.phase === 'provider_dispatched' ? 'Modellanrop skickat · väntar på respons' : event.phase === 'provider_headers' ? 'Modellanslutning etablerad' : event.phase === 'context_pressure_reduction' ? 'Minskar kontexten för nästa anrop' : event.phase === 'budget_economy_fallback' ? 'Anpassar modellvalet till återstående budget' : event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : event.phase === 'reasoning' ? 'Analyserar och väger information' : 'Bearbetar nästa steg'
             });
             else if (event.type === 'agent.model_output_progress') send('status', {
               phase: 'model_output_progress', tone: 'working',

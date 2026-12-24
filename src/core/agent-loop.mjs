@@ -677,7 +677,6 @@ export async function runAgent({
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
-    const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
@@ -696,8 +695,7 @@ export async function runAgent({
       : messages;
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
-     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 ||
-      (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
+     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
      const omitUnavailableTools=policy.omitUnavailableTools===true || pressure;
      const projectedMessages=compactSelfModel?outboundMessages.map(message=>
       message.role==='system'&&typeof message.content==='string'&&
@@ -740,6 +738,7 @@ export async function runAgent({
       :requestFootprint(callMessages,requestTools);
      return {requestTools,callMessages,footprint};
     };
+    const contextStartedAt=now();
     let built=await buildCall(budgetCompactLevel>0,budgetCompactLevel,narrowTools);
     // Fit the next reservation before any paid call when the serialized request would
     // cross long-context pricing. Compact history first and keep the authorized catalog
@@ -753,6 +752,10 @@ export async function runAgent({
     if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
+    emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});
+    const dispatchBudget=remainingRunMs();
+    if(dispatchBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
+    const timeoutMs=Math.min(policy.modelTimeoutMs,dispatchBudget);
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
@@ -762,7 +765,7 @@ export async function runAgent({
       else if(event?.type==='text_delta'){if(!outputStarted){outputStarted=true;emit({type:'agent.model_output_progress',step});}emit({...event,step});}
       else emit(event);
      }
-    }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
+    }),timeoutMs,dispatchBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
      policy.modelIdleTimeoutMs>0?{ms:Math.min(policy.modelIdleTimeoutMs,timeoutMs),code:'MODEL_TIMEOUT'}:null);
     modelError=null; break;
    } catch(error) {

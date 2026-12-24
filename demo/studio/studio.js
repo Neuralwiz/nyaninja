@@ -615,10 +615,12 @@ function appendDraft(body,value){
  };
  const schedule=()=>{
   if(body._frame||body._renderTimer||!body.classList.contains("is-draft"))return;
+  // Show the first available text immediately; coalesce later bursts.
+  if(body._shown===0){body._frame=requestAnimationFrame(tick);return;}
   body._renderTimer=setTimeout(()=>{
    body._renderTimer=0;
    body._frame=requestAnimationFrame(tick);
-  },48);
+  },64);
  };
  schedule();
 }
@@ -846,10 +848,11 @@ function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)retu
 function followChat(force=false){
  const log=$("#chatLog");
  if(force||log._pinned!==false){
-  if(log._followFrame)cancelAnimationFrame(log._followFrame);
+  if(force)log._pinned=true;
+  if(log._followFrame)return;
   log._followFrame=requestAnimationFrame(()=>{
    log._followFrame=0;
-   if(force||log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
+   if(log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
   });
  }
  else $("#jumpToLatest").hidden=false;
@@ -1307,7 +1310,8 @@ function renderMissionPlan(assistant,payload){
   if(item.note){const note=document.createElement("small");note.textContent=String(item.note).slice(0,240);li.append(note);}
   return li;
  });
- turn.plan.replaceChildren(...rows());
+ const planKey=JSON.stringify(steps.map(item=>[item.title,item.status,item.note]));
+ if(turn.planKey!==planKey){turn.plan.replaceChildren(...rows());turn.planKey=planKey;}
  turn.plan.hidden=!steps.length;turn.planCard.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
  const skipped=steps.filter(item=>item.status==="skipped").length;
  const blocked=steps.filter(item=>item.status==="blocked").length;
@@ -1900,7 +1904,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
+  onArtifact:payload=>{const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>showProjectPreview(null,url);if(!studioDismissed)showProjectPreview(null,url);},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onOwnerDecisionRequired:payload=>{renderOwnerDecision(assistant,payload);followChat();},

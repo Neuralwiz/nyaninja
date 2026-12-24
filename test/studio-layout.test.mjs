@@ -108,7 +108,7 @@ test("Visual assets are delivered inside chat with a larger single-image preview
 
 test("Assistant answers stream in calm batches and render safe, attributed inline visuals", () => {
   assert.match(appScript, /setTimeout\(\(\)=>\{/);
-  assert.match(appScript, /\},48\);/, "provider token bursts are coalesced before Markdown is rebuilt");
+  assert.match(appScript, /\},64\);/, "provider token bursts are coalesced before Markdown is rebuilt");
   assert.match(appScript, /function safeChatImageHref\(/);
   assert.match(appScript, /img\.loading="lazy"/);
   assert.match(appScript, /img\.referrerPolicy="no-referrer"/);
@@ -711,7 +711,7 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(decl(".chat-log.active", "gap"), "clamp(14px, 2vh, 22px)", "conversation turns keep a compact Cursor-like rhythm");
+  assert.equal(decl(".chat-log.active", "gap"), "clamp(18px, 2.4vh, 28px)", "conversation turns keep a compact Cursor-like rhythm");
   assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
   assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
@@ -737,7 +737,7 @@ test("Live stream additions follow the transcript unless the owner has scrolled 
   const terminalEnd = appScript.indexOf("\nfunction renderAgentScreenshot(", terminalStart);
   assert.match(appScript.slice(terminalStart, terminalEnd), /followChat\(\)/,
     "terminal output does not silently grow below the visible transcript");
-  assert.match(appScript, /requestAnimationFrame\(\(\)=>\{[\s\S]*?if\(force\|\|log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
+  assert.match(appScript, /requestAnimationFrame\(\(\)=>\{[\s\S]*?if\(log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
     "manual scroll position is still respected");
   assert.match(appScript, /Webbläsaren är tillbaka hos NyaNinja\./,
     "a released handoff card states that the browser returned to NyaNinja");

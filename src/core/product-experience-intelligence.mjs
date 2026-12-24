@@ -140,7 +140,7 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       if (landmarks) add(evidence, 'semantic-landmarks', path, 'Semantic page landmarks or landmark roles are present', landmarks);
       if (h1) add(evidence, 'primary-heading', path, 'Primary heading element is present', h1);
       if (withoutAlt) add(evidence, 'images-missing-alt', path, 'Image elements without an alt attribute were found', withoutAlt);
-      if (fieldControls.length > namedControls) add(evidence, 'controls-name-review', path, 'Some form controls have no explicit accessible-name hint in source; associated labels and dynamic names need browser review', fieldControls.length - namedControls);
+      if (eligibleFieldControls.length > namedControls) add(evidence, 'controls-name-review', path, 'Some form controls have no explicit accessible-name hint in source; associated labels and dynamic names need browser review', eligibleFieldControls.length - namedControls);
       if (/<meta\b[^>]*name\s*=\s*["']viewport["']/i.test(source)) add(evidence, 'viewport-metadata', path, 'Viewport metadata is present');
     }
     if (isCss) {

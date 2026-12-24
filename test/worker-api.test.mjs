@@ -1903,16 +1903,18 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
 
     const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
-    assert.equal(activityBatches.length, 2);
+    assert.ok(activityBatches.length >= 2);
+    let nextActivityIndex = 1;
     const activityItems = activityBatches.flatMap((batch, index) => {
       assert.equal(batch.payload.runId, started.payload.runId);
       assert.equal(batch.payload.attemptId, started.payload.attemptId);
-      assert.equal(batch.payload.firstActivityIndex, index * 4 + 1);
+      assert.equal(batch.payload.firstActivityIndex, nextActivityIndex);
+      nextActivityIndex += batch.payload.items.length;
       assert.equal(batch.payload.lastActivityIndex,
         batch.payload.firstActivityIndex + batch.payload.items.length - 1);
       return batch.payload.items;
     });
-    assert.deepEqual(activityItems.map(item => item.index), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(activityItems.map(item => item.index), Array.from({length: 9}, (_, i) => i + 1));
     assert.ok(activityItems.some(item => item.activityType === 'project.memory_loaded'));
     assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').tone, 'warning');
     assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').details.memoryBackfillComplete, false);
@@ -1921,7 +1923,7 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.ok(activityItems.some(item => item.activityType === 'agent.answer_ready'));
     assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret|isometric camera/);
     assert.match(streamText, /"activityPersistenceStatus":"durable"/);
-    assert.match(streamText, /"activityCount":6/);
+    assert.match(streamText, /"activityCount":9/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
