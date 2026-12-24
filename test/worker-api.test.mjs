@@ -3452,7 +3452,7 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
   const digest = 'd'.repeat(64);
   const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
     workspaceIntegrityStatus: 'verified', artifactStatus: 'captured', artifactPreview: { status: 'available' },
-    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
+    browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest }, artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
   const receipt = { kind: 'tool', name: 'project_build', status: 'ok', output: build };
   const exploration = { kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok', output: {
     schema: 'nyaninja/artifact-exploration/v1', status: 'passed', verification: 'passed', verdict: 'exploration_only', artifactDigest: digest } };
