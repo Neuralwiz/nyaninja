@@ -1257,7 +1257,7 @@ function turnEvent(item,payload,{replay=false}={}){
 function turnVerdict(meta,{recovered=false,game=false}={}){
  const outcome=meta?.projectOutcome||null,status=meta?.status;
  let state,text;
- if(status==="blocked"&&meta?.reason==="COST_CEILING_EXCEEDED"){state="warning";text="Pausad · arbetet finns kvar";}
+ if(status==="blocked"&&["COST_CEILING_EXCEEDED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="failed"){state="error";text="Körningen misslyckades";}
  else if(outcome?.reason==="PROJECT_CHANGED_AFTER_BUILD"){state="warning";text="Projektet har ändrats och behöver byggas om";}
  else if(outcome?.reason==="PROJECT_ASSET_DELIVERY_FAILED"){state="error";text="Resurserna kunde inte verifieras";}

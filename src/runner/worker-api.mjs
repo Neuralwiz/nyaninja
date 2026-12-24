@@ -6408,6 +6408,9 @@ export async function handleXaiChat(request, env, { hostedRun = false, hostedRun
           }
           answer += '\n\nKontrollera budgeten innan du fortsätter samma uppdrag.';
         }
+        else if (result.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
+          answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
+        }
         else if (result.reason === 'RUN_TIME_BUDGET') {
           const read = sourcesReadFromReceipts(result.receipts);
           answer = read.length

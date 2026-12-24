@@ -499,5 +499,7 @@ test('Studio distinguishes cost and time exhaustion in live and replayed activit
   const verdictSource = source.slice(source.indexOf('function turnVerdict'), source.indexOf('const GLOBAL_STATE_TEXT'));
   const verdict = new Function(verdictSource + '\nreturn turnVerdict;')();
   assert.deepEqual(verdict({status:'blocked',reason:'COST_CEILING_EXCEEDED',projectOutcome:{status:'failed'}}), {state:'warning',text:'Pausad · arbetet finns kvar'});
+  assert.deepEqual(verdict({status:'blocked',reason:'MODEL_TIMEOUT',projectOutcome:{status:'failed'}}), {state:'warning',text:'Pausad · arbetet finns kvar'});
+  assert.equal(verdict({status:'failed',reason:'MODEL_TIMEOUT'}).state,'error');
   assert.equal(verdict({status:'completed',projectOutcome:{status:'failed'}}).state,'error');
 });
