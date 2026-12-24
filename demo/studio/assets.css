@@ -18,7 +18,7 @@
   overflow-wrap: anywhere;
   border-radius: var(--radius-md);
   background: var(--ink-1);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--elev-2, var(--shadow-pop)), var(--shadow-pop);
   color: var(--text-1);
   font-size: var(--fs-sm);
 }

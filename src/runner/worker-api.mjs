@@ -21,7 +21,10 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
+import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
+import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
@@ -138,6 +141,7 @@ import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './projec
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
 import { GITHUB_API_USER_AGENT, createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider, exchangeGitHubUserCode } from './github-repository-provider.mjs';
 import { createGitHubAgentTools, createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from './github-agent-tools.mjs';
+import { createSourceReadBudget } from '../core/source-read-budget.mjs';
 import {
   createOpsAgentTools,
   OPS_CLOUDFLARE_READ_CAPABILITIES,
@@ -1709,9 +1713,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toReceiptOutput: ({ output }) => readerReceipt(output)
   });
 
+  const githubSourceReadBudget = createSourceReadBudget();
   if (projectCoordinator && projectOwned) {
     registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
     registry.register(createGitHubPublicInspectTool({
+      projectId,
+      readBudget: githubSourceReadBudget,
       resolveProvider: async () => {
         if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
             typeof projectCoordinator.listProjectConnections !== 'function') {
@@ -1844,7 +1851,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       projectId,
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
-      readPatch
+      readPatch,
+      readBudget: githubSourceReadBudget
     })) registry.register(tool);
   }
 
@@ -4402,8 +4410,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let missionRepairVerifier = null;
   let missionRepairVerifierBinding = null;
   let continuationToolCalls = 0;
+  let sourceInspectDispatchAllowlist = null;
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
+    if (Array.isArray(sourceInspectDispatchAllowlist) && !isSourceInspectToolAllowed(tool?.name, sourceInspectDispatchAllowlist)) {
+      return { allowed: false, reason: 'SOURCE_INSPECT_TOOL_DENIED' };
+    }
+    if (Array.isArray(sourceInspectDispatchAllowlist) && tool?.name === 'github_diagnose_source' &&
+        (typeof args?.repository !== 'string' || !args.repository.trim())) {
+      return { allowed: false, reason: 'REPOSITORY_REQUIRED' };
+    }
     if (agentGrant) {
       const capabilities = tool.capabilities ?? [];
       const allowed = new Set(delegatedGrantChatCapabilities(agentGrant));
@@ -4428,6 +4444,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         missionLeaseLost = true;
         return { allowed: false, reason: 'MISSION_RUN_FENCE_REJECTED' };
       }
+    }
+    if (tool.name === 'update_plan') {
+      // Loop-native plan memory. Fence and lease were already checked above.
+      // This does not authorize writes, change the owner goal, or skip execution fencing.
+      return { allowed: true };
     }
     if (tool.name === 'ask_owner') {
       return projectCoordinator && missionId && missionRunStarted
@@ -4997,9 +5018,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
     !isPublicResearchRequest(policyMessage, { ownerGoal }) && !isIndependentWebMission(policyMessage) &&
     !missionContinuationAuthorization;
+  const namedFileTarget = resolveNamedFileInspectionTarget(policyMessage);
+  const knownInspectRepository = namedFileTarget.repositoryStatus === 'named' || namedFileTarget.repositoryStatus === 'own_product'
+    ? namedFileTarget.repository
+    : (isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null);
   const sourceDiagnoseFirst = registry.get('github_diagnose_source')?.availability === true &&
+    Boolean(knownInspectRepository) &&
     (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
-      isBoundedSourceInspectRequest(policyMessage));
+      isBoundedSourceInspectRequest(policyMessage) || isSourceInspectionRequest(policyMessage));
   const priorInspectReceipts = [];
   for (const event of Array.isArray(missionContext?.events) ? missionContext.events : []) {
     if (event?.type !== 'mission.agent_activity') continue;
@@ -5016,17 +5042,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     }
   }
-  let initialInspection = !inspectExisting
-    ? (sourceDiagnoseFirst ? 'github_diagnose_source' : null)
+  const namedFileFastPath = namedFileTarget.ready === true && sourceDiagnoseFirst &&
+    !isEngineeringRepairRequest(policyMessage);
+  let initialInspection = namedFileFastPath
+    ? { name: 'github_diagnose_source', arguments: { repository: knownInspectRepository } }
+    : !inspectExisting
+    ? (sourceDiagnoseFirst ? { name: 'github_diagnose_source', arguments: { repository: knownInspectRepository } } : null)
     : engineering ? 'workspace_analyze_project'
     : currentProjectTask?.statusRequest ? currentProjectTask.inspection
     : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
       ? 'game_inspect_project' : null;
   // A successful inspect at this workspace revision is still current — do not force another.
-  if (initialInspection && initialInspection !== 'github_diagnose_source' &&
+  const initialInspectionName = typeof initialInspection === 'string' ? initialInspection : initialInspection?.name ?? null;
+  if (initialInspectionName && initialInspectionName !== 'github_diagnose_source' &&
       inspectionStillValid(priorInspectReceipts, {
-        inspection: initialInspection,
+        inspection: initialInspectionName,
         workspaceRevision: chatWorkspaceRevision
       })) {
     initialInspection = null;
@@ -5049,6 +5080,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const resourcePlan = composeAdaptiveResourcePlan({
     message: policyMessage, ownerGoal, remainingUsd, webSearch
   });
+  sourceInspectDispatchAllowlist = resourcePlan.toolScope === 'source_inspect'
+    ? composeSourceInspectAllowlist({
+      repositoryKnown: Boolean(knownInspectRepository),
+      connectionValidationRequired: true,
+      planPersistence: true,
+      workspaceRead: Boolean(projectCoordinator && projectOwned)
+    })
+    : null;
   const selectedChatModel = resourcePlan.model;
   const selectedChatMaxOutputTokens = resourcePlan.maxOutputTokens;
   const deterministicHealth = isDeterministicHealthObservation(body.message) &&
@@ -5314,9 +5353,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
       ? env.CF_VERSION_METADATA.tag : null,
+    toolNameAllowlist: sourceInspectDispatchAllowlist,
+    deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
+      ? namedFileTarget : null,
     toolCapabilities: (() => {
       const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
-        'github.connection.read', 'github.repositories.read', 'mission.plan.commit'
+        ...sourceInspectCapabilities({ connectionValidationRequired: true }),
+        ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
       ] : resourcePlan.toolScope === 'compact' ? [
         'web.read',
         ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
@@ -5745,6 +5788,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
     } catch {}
   }
+  const routingMeasurement = projectChatRoutingBaseline({
+    message: policyMessage,
+    remainingUsd,
+    live: {
+      modelRounds: result?.progress?.modelCalls ?? null,
+      toolCalls: Array.isArray(result?.receipts) ? result.receipts.filter(row => row.kind === 'tool').length : null,
+      repeatedReads: null,
+      cacheHits: null,
+      durationMs: null,
+      costUsd: Number.isFinite(result?.progress?.costUsd) ? result.progress.costUsd : (Number.isFinite(result?.runCostUsd) ? result.runCostUsd : null)
+    }
+  });
   const engineeringMetrics = engineering
     ? projectEngineeringMissionMetrics({
       receipts: result.receipts,
@@ -5762,6 +5817,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ...result,
     projectOutcome,
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
+    routingMeasurement,
     coworkerEvaluation,
     workUnderstanding: missionContext?.workUnderstanding ?? null,
     suggestions: ['completed', 'completed_with_caveat'].includes(result.status) ? suggestions : [],
