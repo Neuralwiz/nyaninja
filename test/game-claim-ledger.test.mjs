@@ -417,3 +417,11 @@ test('slot rounds are proven only with complete desktop and phone samples, shown
   assert.equal(noShown.status, 'not_implemented');
   assert.equal(noShown.reason, 'SLOT_SHOWN_WIN_NOT_RECORDED');
 });
+
+test('uniform rendered evidence prevents an all-proven gameplay verdict', () => {
+ const ledger = evaluateClaimLedger({claims:[{id:'game_starts',scenario:'boot',label:'start'}],artifactDigest:digest,
+ run:{status:'completed',contract:true,pageLoaded:true,renderedVisuals:{status:'not_run',findings:[{label:'boot',issue:'FRAME_UNIFORM'}]},scenarios:{boot:{snaps:[{state:{scene:'play',player:{x:1}}}],shots:[]}}}});
+ assert.equal(ledger.claims.find(row=>row.id==='rendered_visuals').status,'not_run');
+ assert.notEqual(ledger.verdict,'proven');
+ assert.match(ledgerRepairBrief(ledger),/Uniform rendered frame/);
+});
