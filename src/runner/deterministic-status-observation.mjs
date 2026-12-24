@@ -5,12 +5,13 @@
 
 const HEALTH_ASK = /\b(?:vilken|what|which|läs|read|rapporterar|säger|report|live|tag)\b/i;
 const HEALTH_TARGET = /\/health\b|\bversion\.tag\b/i;
-const MUTATION = /\b(?:fix|repair|implement|build|debug|patch|deploy|skriv om|ändra fil)/i;
+const HEALTH_VERSION = /\b(?:version\.tag|deployed version(?: tag)?|health tag|version tag|live version)\b/i;
+const MUTATION = /\b(?:fix|repair|implement|build|debug|patch|deploy)\b|\b(?:skriv om|ändra fil)/i
 
 export function isDeterministicHealthObservation(message) {
   const text = String(message ?? '').trim();
   if (!text || text.length > 500) return false;
-  if (!HEALTH_TARGET.test(text) || !HEALTH_ASK.test(text)) return false;
+  if (!HEALTH_TARGET.test(text) || !HEALTH_ASK.test(text) || !HEALTH_VERSION.test(text)) return false;
   if (MUTATION.test(text) && !/\b(?:ändra inga filer|do not modify files|don't modify files)\b/i.test(text)) {
     return false;
   }
