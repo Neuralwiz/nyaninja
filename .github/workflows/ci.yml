@@ -47,6 +47,9 @@ jobs:
       - name: Validate Cloudflare repair Worker bundle
         run: |
           set -o pipefail
+          original=$(mktemp)
+          cp container/Dockerfile "$original"
+          trap 'cp "$original" container/Dockerfile; rm -f "$original"' EXIT
           for attempt in 1 2 3; do
             log=$(mktemp)
             if npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle 2>&1 | tee "$log"; then
@@ -58,6 +61,11 @@ jobs:
               exit 1
             fi
             rm -f "$log"
+            # Switch only the CI dry-run to the same official Node image version.
+            # Production keeps the original registry; no verification is skipped.
+            if [ "$attempt" -eq 1 ]; then
+              sed -i 's|^ARG NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:|ARG NODE_BASE_IMAGE=docker.io/library/node:|' container/Dockerfile
+            fi
             sleep "$((attempt * 20))"
           done
           exit 1

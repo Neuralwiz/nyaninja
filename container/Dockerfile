@@ -1,4 +1,5 @@
-FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
+ARG NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
+FROM ${NODE_BASE_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV npm_config_update_notifier=false
