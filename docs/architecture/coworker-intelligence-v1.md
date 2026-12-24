@@ -53,4 +53,4 @@ Creative/3D benchmark E stays paused under the engineering-core focus.
 - Live delegated grants in this environment can expire independently of the owner project key.
 - Alarm auto-resume (#134) remains a separate gap. Ordinary interrupted turns still pause until the owner continues.
 - Reviewed production Mission DAG verifiers bind when the project is durable and owned. Ordinary chat tools that never enter that DAG still leave independent verification `not_run`.
-- Open PR #593 wakes only an owner-authorized compiled-plan continuation after Runner settlement. It does not resume ordinary chat turns.
+- After Runner settlement, the project coordinator alarm may wake the existing chat host for an owner-authorized Mission continuation. The host still rechecks the grant, plan digest and run fence. That wake does not resume ordinary chat turns.
