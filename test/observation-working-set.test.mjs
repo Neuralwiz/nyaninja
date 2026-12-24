@@ -242,3 +242,14 @@ test('prior verified lessons stay historical evidence and do not claim current s
   assert.ok(!composeObservationWorkingSet({receipts:[write,check]}).knowledgeGaps.includes('check_missing_after_write'));
   assert.ok(composeObservationWorkingSet({receipts:[{...check,historical:true},{...write,historical:false}]}).knowledgeGaps.includes('check_missing_after_write'));
 });
+
+import { composeComputerKnowledge } from '../src/core/computer-working-set.mjs';
+
+test('authentication retry budget counts actions within the current domain and resets after sign-in', () => {
+  const obs = (name, domain, state = 'needs_sign_in') => ({kind:'tool',name,status:'ok',output:{authState:{domain,state,requiresTakeover:state !== 'signed_in'}}});
+  const attempts = Array.from({length:3}, () => obs('browser_act','a.example'));
+  assert.equal(composeComputerKnowledge({receipts:attempts}).escalation.step,'anti_loop_stop');
+  assert.notEqual(composeComputerKnowledge({receipts:[...attempts,obs('browser_snapshot','b.example')]}).escalation.step,'anti_loop_stop');
+  assert.notEqual(composeComputerKnowledge({receipts:[...attempts,obs('browser_snapshot','a.example','signed_in'),obs('browser_snapshot','a.example')]}).escalation.step,'anti_loop_stop');
+  assert.notEqual(composeComputerKnowledge({receipts:Array.from({length:5},()=>obs('browser_snapshot','a.example'))}).escalation.step,'anti_loop_stop');
+});
