@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from '../src/core/investigation-target.mjs';
 import { composeComputerKnowledge } from '../src/core/computer-working-set.mjs';
 import { composeMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
+import { composeCausalHypothesisSet } from '../src/core/causal-hypothesis.mjs';
+import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 import { shouldAttachScreenshot } from '../src/adapters/browser/browser-tools.mjs';
 import { resolveBrowserHandoffId } from '../src/runner/browser-handoff-target.mjs';
 
@@ -74,4 +76,25 @@ test('interrupted handoff resume reuses a waiting checkpoint id instead of minti
   assert.match(source, /persistedTakeover\?\.status === 'waiting'/);
   const waiting = 'handoff_' + 'c'.repeat(32);
   assert.equal(resolveBrowserHandoffId({ requestedHandoffId: waiting, runId: 'run-2', step: 9, toolCallIndex: 1 }), waiting);
+});
+
+test('repeated failed browser actions and prediction mismatch require a strategy change', () => {
+  const failed = [
+    { id: 'a1', kind: 'tool', name: 'browser_snapshot', status: 'ok', output: { status: 'ok', url: 'https://app.example.com/inbox', authState: { state: 'signed_in', domain: 'app.example.com', requiresTakeover: false }, observation: { digest } } },
+    { id: 'a2', kind: 'tool', name: 'browser_act', status: 'ok', output: { status: 'no_effect', reason: 'BROWSER_STAGNATION_LIMIT', url: 'https://app.example.com/inbox', prediction: { status: 'mismatch' }, authState: { state: 'signed_in', domain: 'app.example.com', requiresTakeover: false } } },
+    { id: 'a3', kind: 'tool', name: 'browser_act', status: 'ok', output: { status: 'stale_ref', url: 'https://app.example.com/inbox', prediction: { status: 'mismatch' }, authState: { state: 'signed_in', domain: 'app.example.com', requiresTakeover: false } } }
+  ];
+  const intel = composeMissionIntelligence({ receipts: failed });
+  assert.ok(intel.observations.knowledgeGaps.includes('browser_prediction_mismatch'));
+  assert.ok(intel.observations.knowledgeGaps.includes('browser_action_loop'));
+  assert.equal(intel.execute.nextAction, 'change_strategy');
+  const hypothesis = composeCausalHypothesisSet({ receipts: failed }).hypotheses.find(item => item.id === 'browser_action_assumption');
+  assert.equal(hypothesis?.nextProbe, 'change_strategy');
+  const focused = focusMissionTools([
+    { name: 'workspace_read_file', description: 'read' },
+    { name: 'browser_snapshot', description: 'observe' },
+    { name: 'browser_find', description: 'find' },
+    { name: 'browser_tabs', description: 'tabs' }
+  ], { goal: 'continue inbox task', receipts: failed });
+  assert.ok(focused.slice(0, 3).some(tool => tool.name === 'browser_snapshot' || tool.name === 'browser_find'));
 });
