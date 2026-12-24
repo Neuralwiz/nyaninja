@@ -12,8 +12,8 @@ import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSou
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
 export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
-import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents } from './artifact-browser-contract.mjs';
-export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents };
+import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint } from './artifact-browser-contract.mjs';
+export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { constructionFeedback, constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
@@ -2585,9 +2585,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           })
           : null;
         activeGameArtifact = artifactPreview ? { url: artifactPreview.url, artifactDigest: artifactCapture.manifest.artifactDigest, expiresAt: artifactPreview.expiresAt, workspaceRevision: snapshot.revision, workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown' } : null;
-        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
-          file.path === 'dist/index.html' || file.path === 'build/index.html'
-        ) === true;
+        const hasHtmlEntrypoint = Boolean(resolveBuildHtmlEntrypoint(artifactCapture.manifest));
         const artifactPreviewReason = artifactPreview ? null
           : artifactCapture.status === 'captured'
             ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'

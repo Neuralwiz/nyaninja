@@ -113,7 +113,7 @@ test('a paused run says it waits for approval and is never reported as finished'
 
 test('Studio consumes server heartbeats and says so on the turn line when the server goes quiet', () => {
   assert.match(source, /else if\(event===\"heartbeat\"\)onHeartbeat\?\.\(payload\)/);
-  assert.match(source, /onHeartbeat:\(\)=>noteTurnSignal\(assistant\)/);
+  assert.match(source, /onHeartbeat:\(\)=>\{if\(ownsStream\(\)\)noteTurnSignal\(assistant\);\}/);
   assert.match(source, /const stale=silent>35_000/);
   assert.match(source, /"ingen signal på "/);
 });
@@ -288,6 +288,12 @@ test('explicit new game and project prompts switch to a clean project before the
   const diabloApi = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => false, 'm1', null, null, () => false, () => true, () => false, () => true, () => diabloCalls.push('switch'), () => diabloCalls.push('blocked'));
   assert.equal(diabloApi.submitNewProjectPrompt('Skapa ett Diablo-liknande spel'), false);
   assert.deepEqual(diabloCalls, ['switch']);
+  const websiteCalls = [];
+  const websiteApi = route(() => [{ id: 'p1', title: 'Askvakt' }], 'p1', () => false, 'm1', null, null, () => false, () => false, () => false, () => true, () => websiteCalls.push('switch'), () => websiteCalls.push('blocked'));
+  assert.equal(websiteApi.submitNewProjectPrompt('Skapa en hemsida med blå bakgrund'), false);
+  assert.deepEqual(websiteCalls, ['switch']);
+  assert.equal(websiteApi.submitNewProjectPrompt('Lägg till en hemsida-länk i spelet'), true);
+  assert.deepEqual(websiteCalls, ['switch']);
   const previewCalls = [];
   const previewApi = route(() => [{ id: 'p1', title: 'The Ashen Crown' }], 'p1', () => true, null, null, null, () => false, () => false, () => false, () => true, () => previewCalls.push('switch'), () => previewCalls.push('blocked'));
   assert.equal(previewApi.submitNewProjectPrompt('Bygg en enkel startsida'), true);
@@ -502,4 +508,30 @@ test('Studio distinguishes cost and time exhaustion in live and replayed activit
   assert.deepEqual(verdict({status:'blocked',reason:'MODEL_TIMEOUT',projectOutcome:{status:'failed'}}), {state:'warning',text:'Pausad · arbetet finns kvar'});
   assert.equal(verdict({status:'failed',reason:'MODEL_TIMEOUT'}).state,'error');
   assert.equal(verdict({status:'completed',projectOutcome:{status:'failed'}}).state,'error');
+});
+
+test('all streamed Studio mutations are fenced to their originating project', () => {
+  const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
+  assert.match(handlers, /const streamProjectId=projectId,streamAccessKey=projectAccessKey/);
+  assert.match(handlers, /const ownsStream=\(\)=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant\.isConnected/);
+  for (const callback of ['onDelta', 'onStatus', 'onHeartbeat', 'onArtifact', 'onPlan', 'onApprovalRequired', 'onOwnerDecisionRequired', 'onReset', 'onHandoff', 'onScreenshot', 'onSources', 'onLedger', 'onAssetPack', 'onTerminalOutput', 'onDone']) {
+    const lines = handlers.split('\n');
+    const index = lines.findIndex(value => value.includes(callback + ':'));
+    const line = lines.slice(index, index + 3).join(' ');
+    assert.match(line, /ownsStream\(\)/, callback + ' must reject stale project events');
+  }
+});
+
+test('workspace refresh ignores a late response from another project or an older revision', () => {
+  const refresh = source.slice(source.indexOf('async function refresh(){'), source.indexOf('function bind(){'));
+  assert.match(refresh, /const boundProjectId=projectId,boundAccessKey=projectAccessKey/);
+  assert.match(refresh, /if\(projectId!==boundProjectId\|\|projectAccessKey!==boundAccessKey\)return;/);
+  assert.match(refresh, /if\(Number\.isSafeInteger\(payload\?\.revision\)&&payload\.revision<workspaceRevision\)return;/);
+});
+
+test('a later paid turn resumes the confirmed Mission instead of minting a second identity', () => {
+  const ensure = source.slice(source.indexOf('function ensureActiveMissionId()'), source.indexOf('function announceMissionReplayContext()'));
+  assert.match(ensure, /localStorage\.getItem\(missionConfirmationKey\)/);
+  assert.match(ensure, /!missionBoundToOtherProject\(confirmed\)/);
+  assert.match(source, /if\(!submitNewProjectPrompt\(message,resumedFreshProjectDraft\)\)return;\s*ensureActiveMissionId\(\);/);
 });
