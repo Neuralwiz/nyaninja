@@ -696,8 +696,7 @@ export async function runAgent({
       : messages;
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
-     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 ||
-      (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
+     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || !architectureRequired;
      const omitUnavailableTools=policy.omitUnavailableTools===true || pressure;
      const projectedMessages=compactSelfModel?outboundMessages.map(message=>
       message.role==='system'&&typeof message.content==='string'&&
