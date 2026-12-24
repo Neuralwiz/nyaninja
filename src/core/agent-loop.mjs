@@ -749,6 +749,18 @@ export async function runAgent({
      built=await buildCall(true,1,narrowTools);
      emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
     }
+    // Advisory snapshot only: the provider's atomic reservation remains authoritative.
+    if(!budgetContextRetry&&budgetCompactLevel<2&&typeof model.budgetFit==='function'){
+     let fit=null;
+     try{fit=await withTimeout(()=>model.budgetFit({messages:built.callMessages,tools:built.requestTools}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs,2000)),'BUDGET_SNAPSHOT_TIMEOUT',signal);}catch{}
+     if(fit&&fit.remainingMicroUsd>0&&fit.minimumMicroUsd>fit.remainingMicroUsd&&!signal?.aborted){
+      const compact=await buildCall(true,2,true);
+      if(compact.footprint<built.footprint){
+       built=compact;budgetCompactLevel=2;narrowTools=true;runBudgetPressure=true;runNarrowTools=true;
+       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
+      }
+     }
+    }
     if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
