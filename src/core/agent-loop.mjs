@@ -677,7 +677,6 @@ export async function runAgent({
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
-    const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
     let outputStarted=false;
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
@@ -754,6 +753,9 @@ export async function runAgent({
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
     emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});
+    const dispatchBudget=remainingRunMs();
+    if(dispatchBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
+    const timeoutMs=Math.min(policy.modelTimeoutMs,dispatchBudget);
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
@@ -763,7 +765,7 @@ export async function runAgent({
       else if(event?.type==='text_delta'){if(!outputStarted){outputStarted=true;emit({type:'agent.model_output_progress',step});}emit({...event,step});}
       else emit(event);
      }
-    }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
+    }),timeoutMs,dispatchBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
      policy.modelIdleTimeoutMs>0?{ms:Math.min(policy.modelIdleTimeoutMs,timeoutMs),code:'MODEL_TIMEOUT'}:null);
     modelError=null; break;
    } catch(error) {
