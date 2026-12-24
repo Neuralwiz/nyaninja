@@ -12,6 +12,7 @@ import {
   runInvestigation
 } from '../src/reality/investigation-runtime.mjs';
 import {
+  attributeCognitiveSkillUse,
   closeCognitiveFlywheel,
   createIndependentPatternVerifier,
   createIndependentSkillVerifier,
@@ -796,4 +797,86 @@ test('ordinary chat goals do not invent an investigation observation', async () 
   const closed = runtime.journal.entries.find(entry => entry.name === 'cognition.flywheel_closed');
   assert.equal(closed?.output?.verificationStatus, 'not_run');
   assert.equal(closed?.output?.attribution?.verifiedEffect, false);
+});
+
+test('successful skill application without a comparable baseline is not a verified improvement', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-missing-baseline', projectId: 'project-flywheel', missionId: 'mission-missing-baseline'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  const goal = 'Inspect GET /health';
+  const skillEngineView = {
+    getSkill: () => ({ status: 'proven_in_scope' }),
+    evaluateApplicability: () => ({ applicable: true })
+  };
+  await journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest(goal) },
+    output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
+  });
+  const attribution = attributeCognitiveSkillUse({
+    journal, skillEngine: skillEngineView, goal,
+    retrieval: journal.entries.find(entry => entry.name === 'skill.retrieval'),
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'completed',
+      resultSha256: 'd'.repeat(64), skillUsed: true
+    },
+    verification: { status: 'passed' }
+  });
+  assert.equal(attribution.applied, true);
+  assert.equal(attribution.successfulApplication, true);
+  assert.equal(attribution.baselineObserved, false);
+  assert.equal(attribution.measuredImprovement, false);
+  assert.equal(attribution.verifiedEffect, false);
+
+  const improved = attributeCognitiveSkillUse({
+    journal, skillEngine: skillEngineView, goal,
+    retrieval: journal.entries.find(entry => entry.name === 'skill.retrieval'),
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'completed',
+      resultSha256: 'd'.repeat(64), skillUsed: true
+    },
+    verification: { status: 'passed' },
+    baselineCorrect: false
+  });
+  assert.equal(improved.baselineObserved, true);
+  assert.equal(improved.measuredImprovement, true);
+  assert.equal(improved.verifiedEffect, true);
+
+  const alreadyCorrect = attributeCognitiveSkillUse({
+    journal, skillEngine: skillEngineView, goal,
+    retrieval: journal.entries.find(entry => entry.name === 'skill.retrieval'),
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'completed',
+      resultSha256: 'd'.repeat(64), skillUsed: true
+    },
+    verification: { status: 'passed' },
+    baselineCorrect: true
+  });
+  assert.equal(alreadyCorrect.successfulApplication, true);
+  assert.equal(alreadyCorrect.verifiedEffect, false);
+});
+
+test('flywheel closure does not record verified effect when the comparable baseline is absent', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-close-missing-baseline', projectId: 'project-flywheel', missionId: 'mission-close-missing-baseline'
+  });
+  const patternEngine = createPatternEngine({ journal });
+  const skillEngine = createCognitiveSkillEngine({ journal, patternEngine, projectId: 'project-flywheel' });
+  const goal = 'Inspect GET /health';
+  await journal.append({
+    kind: 'cognition', name: 'skill.retrieval', status: 'ok',
+    input: { goalDigest: goalDigest(goal) },
+    output: { skillIds: ['skill-investigation-recovery'], authority: 'reference_only' }
+  });
+  const closed = await closeCognitiveFlywheel({
+    journal, skillEngine, projectId: 'project-flywheel', goal,
+    investigationResult: {
+      schema: 'nyaninja/investigation-result/v1', status: 'completed',
+      resultSha256: 'e'.repeat(64), skillUsed: true
+    }
+  });
+  assert.equal(closed.attribution.baselineObserved, false);
+  assert.equal(closed.attribution.verifiedEffect, false);
 });
