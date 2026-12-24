@@ -203,3 +203,15 @@ test('incomplete source evidence cannot count as progress and recovery survives 
   assert.equal(read(resumed,{sourceRead:false}).transitions[0].transition,'REGRESSED');
  }
 });
+
+import {classifyToolOutcome} from '../src/core/tool-outcome-classification.mjs';
+test('semantic outcome agrees with progress ledger on incomplete source reads', () => {
+ for (const name of ['github_inspect_source','github_inspect_public_source']) {
+  for (const output of [{sourceRead:false},{status:'incomplete'}]) {
+   const receipt=tool(name,{},output);
+   assert.equal(classifyToolOutcome(receipt),'unknown');
+   assert.equal(createProgressLedger().observeStep([receipt]).progressed,false);
+  }
+  assert.equal(classifyToolOutcome(tool(name,{}, {sourceRead:true,content:'code'})),'success');
+ }
+});
