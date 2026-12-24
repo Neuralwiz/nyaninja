@@ -54,10 +54,12 @@ let browser = null;
 const pageErrors = [];
 const viewports = [
   { name: 'desktop', width: 1440, height: 900 },
+  { name: 'laptop-wide', width: 1280, height: 800 },
   { name: 'laptop', width: 1024, height: 768 },
   { name: 'tablet-portrait', width: 768, height: 1024 },
   { name: 'tablet-landscape-short', width: 844, height: 390 },
   { name: 'phone', width: 390, height: 844 },
+  { name: 'phone-narrow', width: 360, height: 740 },
   { name: 'phone-compact', width: 320, height: 568 }
 ];
 const report = { schema: 'nyaninja/studio-layout-smoke/v1', status: 'passed', viewports: [], interactions: {} };
@@ -102,7 +104,9 @@ try {
         stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
         scriptLoaded: [...document.scripts].some(script => script.src.endsWith('/studio.js')),
         studioToggleVisible: Boolean(studioToggle && getComputedStyle(studioToggle).display !== 'none'),
-        studioOpen: document.querySelector('#studio').classList.contains('studio-open')
+        studioOpen: document.querySelector('#studio').classList.contains('studio-open'),
+        brandDisplay: getComputedStyle(document.querySelector('.studio-brand')).display,
+        brand: rect('.studio-brand')
       };
     });
     assert.equal(metrics.stylesheetLoaded, true, viewport.name + ': stylesheet missing');
@@ -125,6 +129,10 @@ try {
     // The chat is the main surface: it starts with Studio closed and gets the room.
     assert.equal(metrics.studioOpen, false, viewport.name + ': Studio should start closed');
     assert.equal(metrics.studioToggleVisible, true, viewport.name + ': Studio toggle is hidden');
+    if (viewport.width <= 700) {
+      assert.equal(metrics.brandDisplay, 'flex', viewport.name + ': phone identity is hidden');
+      assert.ok(metrics.brand && metrics.brand.width >= 72 && metrics.brand.right <= viewport.width - 12, viewport.name + ': phone identity collides with chrome');
+    }
     assert.ok(metrics.operator.width >= Math.min(360, viewport.width - 1), viewport.name + ': chat column is too narrow');
     assert.ok(metrics.operator.height >= viewport.height - metrics.header.height - 20, viewport.name + ': chat does not fill the height');
     if (viewport.name === 'tablet-landscape-short') {

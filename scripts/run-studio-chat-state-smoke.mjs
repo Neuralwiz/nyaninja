@@ -317,7 +317,15 @@ page.on('pageerror', e => errors.push(e.message));
 page.on('dialog', d => { errors.push('dialog:' + d.message()); d.dismiss(); });
 await page.goto(base, { waitUntil: 'load' });
 const failures = [];
-const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
+const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail !== '' && detail != null ? ' · ' + detail : '')); if (!ok) failures.push(name); };
+const installLiveViewOpenProbe = () => page.evaluate(() => {
+  window.__openedLiveViews = Array.isArray(window.__openedLiveViews) ? window.__openedLiveViews : [];
+  window.open = url => {
+    window.__openedLiveViews.push(String(url ?? ''));
+    return { closed: false };
+  };
+});
+const liveViewTabUrl = url => /^https:\/\/live\.browser\.run\/(?:ui\/view|session\/)/.test(url) && /[?&]mode=tab(?:&|$)/.test(url);
 const send = async text => { await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
 
 // 0. Empty state offers what NyaNinja can do; the composer is a real multi-line field.
@@ -797,11 +805,8 @@ await page.screenshot({ path: resolve(OUTPUT, 'asset-followup.png') });
 
 // 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
 scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;
-await page.evaluate(() => {
-  window.__openedLiveViews = [];
-  window.open = url => { window.__openedLiveViews.push(String(url)); return { closed: false }; };
-  startNewMission();
-});
+await page.evaluate(() => { window.__openedLiveViews = []; startNewMission(); });
+await installLiveViewOpenProbe();
 const beforeHandoffRequests = chatRequestIdentities.length;
 await send('Logga in på Skills Sverige och fortsätt självskattningen.');
 await page.waitForSelector('.browser-handoff[data-state="waiting"]', { timeout: 10000 });
@@ -827,9 +832,31 @@ const takeover = await page.evaluate(() => ({
   state: document.querySelector('.browser-handoff')?.dataset.state || ''
 }));
 check('takeover mounts Live View beside the chat and does not stop the run', takeover.opened === 0 && takeover.live && /^https:\/\/live\.browser\.run\/(?:ui\/view|session\/)/.test(takeover.frame) && /[?&]mode=tab(?:&|$)/.test(takeover.frame) && takeover.mode === 'handoff' && takeover.state === 'waiting', JSON.stringify(takeover));
+// Takeover opens Studio and animates the chat column. Click only after the owner control is settled and fully hittable.
+await page.waitForFunction(() => {
+  const button = document.querySelector('.browser-handoff .handoff-open');
+  const log = document.querySelector('#chatLog');
+  if (!button || !log) return false;
+  const rect = button.getBoundingClientRect();
+  const column = log.getBoundingClientRect();
+  const visible = rect.width >= 8 && rect.height >= 8 && rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
+  const insideChat = rect.left >= column.left - 1 && rect.right <= column.right + 1;
+  const previous = window.__handoffOpenRect;
+  const stable = previous && Math.abs(previous.x - rect.x) < 0.5 && Math.abs(previous.y - rect.y) < 0.5;
+  window.__handoffOpenRect = { x: rect.x, y: rect.y };
+  const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return Boolean(visible && insideChat && stable && hit && (hit === button || button.contains(hit)));
+}, null, { timeout: 5000 });
+await installLiveViewOpenProbe();
 await page.locator('.browser-handoff .handoff-open').click();
-const openedLiveView = await page.evaluate(() => window.__openedLiveViews[0] || '');
-check('Live View opens in a tab only after the owner clicks that button', /^https:\/\/live\.browser\.run\/(?:ui\/view|session\/)/.test(openedLiveView) && /[?&]mode=tab(?:&|$)/.test(openedLiveView), openedLiveView);
+await page.waitForFunction(() => (window.__openedLiveViews || []).length === 1, null, { timeout: 3000 }).catch(() => {});
+const openedProbe = await page.evaluate(() => ({
+  opened: window.__openedLiveViews?.[0] || '',
+  count: window.__openedLiveViews?.length || 0,
+  stubbed: String(window.open).includes('__openedLiveViews')
+}));
+const openedLiveView = openedProbe.opened;
+check('Live View opens in a tab only after the owner clicks that button', openedProbe.count === 1 && liveViewTabUrl(openedLiveView), JSON.stringify(openedProbe));
 await page.locator('.browser-handoff .handoff-return').evaluate(button => { button.click(); button.click(); });
 await new Promise((resolveRelease, rejectRelease) => {
   const deadline = Date.now() + 5000;
