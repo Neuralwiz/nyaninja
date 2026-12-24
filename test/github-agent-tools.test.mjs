@@ -310,3 +310,142 @@ test('source diagnosis reports a public rate limit without recommending an immed
   assert.match(result.next, /rate-limited/);
   assert.doesNotMatch(result.next, /Inspect with github_inspect_public_source/);
 });
+
+function inspectProvider({ files, delayMs = 0, reads, indexes }) {
+  return {
+    createSnapshot: async ({ repository, ref }) => {
+      indexes.push({ repository, ref: ref ?? null });
+      return {
+        manifest: {
+          repository: 'Neuralwiz/nyaninja', resolvedCommitSha: 'a'.repeat(40), complete: true, fileCount: files.length,
+          files: files.map(file => ({ path: file.path, size: file.content.length, sha: 'c'.repeat(40) }))
+        },
+        manifestSha256: 'd'.repeat(64)
+      };
+    },
+    readSnapshotFile: async ({ path }) => {
+      reads.push(path);
+      if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+      const file = files.find(item => item.path === path);
+      return { content: file.content, verified: true, commitSha: 'a'.repeat(40), path };
+    }
+  };
+}
+
+test('pinned public source reads reuse content-hash evidence and record provenance', async () => {
+  const reads = [];
+  const indexes = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => inspectProvider({
+      files: [{ path: 'src/core/agent-loop.mjs', content: 'export async function runAgent() {}\n' }],
+      reads, indexes
+    })
+  });
+  assert.equal(tool.concurrency, 'parallel');
+  const first = await tool.execute({
+    repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: 'src/core/agent-loop.mjs'
+  });
+  const second = await tool.execute({
+    repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: 'src/core/agent-loop.mjs'
+  });
+  assert.equal(first.cacheHit, false);
+  assert.equal(second.cacheHit, true);
+  assert.equal(first.contentSha256, second.contentSha256);
+  assert.equal(first.observation.commitSha, 'a'.repeat(40));
+  assert.equal(first.observation.path, 'src/core/agent-loop.mjs');
+  assert.equal(reads.length, 1);
+  assert.equal(indexes.length, 1);
+});
+
+test('independent pinned public reads overlap and stay inside the observation budget', async () => {
+  const reads = [];
+  const indexes = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const files = Array.from({ length: 6 }, (_, index) => ({
+    path: 'src/file-' + index + '.mjs', content: 'export const n = ' + index + ';\n'
+  }));
+  const provider = inspectProvider({ files, reads, indexes });
+  const originalRead = provider.readSnapshotFile;
+  provider.readSnapshotFile = async input => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 40));
+      return await originalRead(input);
+    } finally { inFlight -= 1; }
+  };
+  const tool = createGitHubPublicInspectTool({ providerFactory: () => provider });
+  const results = await Promise.all(files.map(file => tool.execute({
+    repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: file.path
+  })));
+  assert.equal(results.every(result => result.sourceRead === true), true);
+  assert.equal(maxInFlight > 1, true);
+  assert.equal(maxInFlight <= 4, true);
+  assert.equal(indexes.length, 1, 'parallel pinned reads share one verified snapshot');
+});
+
+test('private source inspection reuses a pinned file and does not replay the blob read', async () => {
+  const reads = [];
+  const indexes = [];
+  const coordinator = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [{ provider: 'github', accountId: '42' }]
+  };
+  const privateTools = createGitHubAgentTools({
+    coordinator, projectId, loadConnection: async () => ({ credentials: { accessToken: 'never-return-this-token' } }),
+    providerFactory: () => ({
+      verifyConnection: async () => identity,
+      listAccessibleRepositories: async () => [],
+      ...inspectProvider({
+        files: [{ path: 'src/main.mjs', content: 'first\nsecond\nthird' }],
+        reads, indexes
+      })
+    })
+  });
+  const inspect = privateTools.find(item => item.name === 'github_inspect_source');
+  const input = { accountId: '42', repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: 'src/main.mjs' };
+  const first = await inspect.execute(input);
+  const second = await inspect.execute(input);
+  assert.equal(first.cacheHit, false);
+  assert.equal(second.cacheHit, true);
+  assert.equal(second.content, first.content);
+  assert.equal(reads.length, 1);
+  assert.equal(inspect.concurrency, 'parallel');
+});
+
+test('a different pinned commit does not reuse another commit file cache', async () => {
+  const reads = [];
+  const tool = createGitHubPublicInspectTool({
+    providerFactory: () => ({
+      createSnapshot: async ({ ref }) => ({
+        manifest: {
+          repository: 'Neuralwiz/nyaninja',
+          resolvedCommitSha: ref === 'b'.repeat(40) ? 'b'.repeat(40) : 'a'.repeat(40),
+          complete: true, fileCount: 1,
+          files: [{ path: 'src/core/agent-loop.mjs', size: 12, sha: 'c'.repeat(40) }]
+        },
+        manifestSha256: ref === 'b'.repeat(40) ? 'e'.repeat(64) : 'd'.repeat(64)
+      }),
+      readSnapshotFile: async ({ path }) => {
+        reads.push(path);
+        return {
+          content: reads.length === 1 ? 'export const first = 1;\n' : 'export const second = 2;\n',
+          verified: true,
+          commitSha: reads.length === 1 ? 'a'.repeat(40) : 'b'.repeat(40),
+          path
+        };
+      }
+    })
+  });
+  const first = await tool.execute({
+    repository: 'Neuralwiz/nyaninja', ref: 'a'.repeat(40), path: 'src/core/agent-loop.mjs'
+  });
+  const second = await tool.execute({
+    repository: 'Neuralwiz/nyaninja', ref: 'b'.repeat(40), path: 'src/core/agent-loop.mjs'
+  });
+  assert.equal(first.cacheHit, false);
+  assert.equal(second.cacheHit, false);
+  assert.notEqual(first.contentSha256, second.contentSha256);
+  assert.equal(reads.length, 2);
+});
