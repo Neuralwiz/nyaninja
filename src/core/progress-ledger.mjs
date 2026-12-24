@@ -92,6 +92,11 @@ export function failureOf(receipt) {
   return String(code).slice(0, 100);
  }
  if (!output || typeof output !== 'object') return null;
+ // Match Mission Intelligence's source-evidence recovery contract.
+ if (['github_inspect_source','github_inspect_public_source'].includes(receipt.name) &&
+     (output.sourceRead === false || output.status === 'incomplete')) {
+  return 'SOURCE_EVIDENCE_INCOMPLETE';
+ }
  // The workspace revision and command timings change on every attempted fix.
  // Compare diagnostics, not the synchronization envelope, for root checks.
  if (receipt.name === 'terminal_exec' && output.checkInputsDigest && Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) {
