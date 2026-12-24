@@ -68,7 +68,7 @@ export function createDurableObjectMissionWorkBudgetStore({
   });
   const validateRecord = record => {
     if (record?.schema !== 'nyaninja/mission-compute-work/v1' ||
-        record.budgetWorkUnits !== budgetWorkUnits ||
+        !validUnits(record.budgetWorkUnits) || record.budgetWorkUnits < 1 ||
         !validUnits(record.spentWorkUnits) || !validUnits(record.reservedWorkUnits) ||
         !record.reservations || typeof record.reservations !== 'object' || Array.isArray(record.reservations)) {
       fail('MISSION_WORK_BUDGET_RECORD_INVALID');
