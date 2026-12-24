@@ -2039,6 +2039,79 @@ test('a failed model turn persists the same owner-facing answer that the live st
   }
 });
 
+test('a failed chat turn restores the same delivery and resumes the original run', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [];
+  let mission = null;
+  let modelCalls = 0;
+  const missionStub = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission() { return mission; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({
+        seq: missionEvents.length + 1, eventId: 'evt-' + (missionEvents.length + 1),
+        type: command.type, payload: command.payload, actor: command.actor, causationId: command.causationId
+      });
+      if (command.type === 'mission.accepted') {
+        mission = { missionId: command.missionId, projectId: command.projectId, state: 'accepted', goal: command.payload.goal };
+      }
+      return { created: true, event: { seq: missionEvents.length }, mission: mission ?? { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    if (modelCalls === 1) {
+      return new Response(JSON.stringify({ error: { message: 'rejected' } }), {
+        status: 400, headers: { 'content-type': 'application/json' }
+      });
+    }
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'The prototype outline is saved.' }] }]
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const missionId = 'mission-failed-resume';
+    const message = 'Create an original dark fantasy game prototype.';
+    const first = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.116', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0006', message, projectId: previewProjectId, missionId, webSearch: false })
+    }), chatEnv);
+    const firstDone = [...(await first.text()).matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(firstDone.status, 'failed');
+    const firstRunId = firstDone.runId;
+    const history = await parsed(await handleRepairControlRequest(new Request(
+      'https://repair.example/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat',
+      { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+    ), chatEnv));
+    assert.equal(history.status, 200);
+    assert.equal(history.body.messages.at(-1).content, firstDone.answer);
+    assert.equal(history.body.messages.at(-1).status, 'failed');
+    assert.equal(history.body.pendingRun.status, 'resume');
+    assert.equal(history.body.pendingRun.runId, firstRunId);
+    const second = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.117', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0007', message, projectId: previewProjectId, missionId, webSearch: false })
+    }), chatEnv);
+    const secondDone = [...(await second.text()).matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(secondDone.runId, firstRunId);
+    assert.equal(secondDone.status, 'completed');
+    assert.match(secondDone.answer, /prototype outline is saved/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('chat refuses to remint a new mission identity when the requested mission is terminal', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;
