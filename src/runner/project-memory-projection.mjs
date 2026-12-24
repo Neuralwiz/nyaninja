@@ -60,8 +60,17 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         role: 'assistant', content: payload.message.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null,
         status: typeof payload.status === 'string' ? payload.status : 'unknown',
+        ...(typeof payload.runId === 'string' ? { runId: payload.runId } : {}),
+        ...(typeof payload.reason === 'string' && payload.reason ? { reason: payload.reason.slice(0, 80) } : {}),
         ...(typeof payload.outcomeVerification === 'string' ? { outcomeVerification: payload.outcomeVerification } : {}),
         ...(Number.isSafeInteger(payload.receiptCount) && payload.receiptCount >= 0 ? { receiptCount: payload.receiptCount } : {}),
+        ...(payload.projectOutcome && typeof payload.projectOutcome === 'object' && typeof payload.projectOutcome.status === 'string'
+          ? { projectOutcome: {
+            status: payload.projectOutcome.status.slice(0, 32),
+            reason: typeof payload.projectOutcome.reason === 'string' && payload.projectOutcome.reason
+              ? payload.projectOutcome.reason.slice(0, 80) : null,
+            gameRequired: payload.projectOutcome.gameRequired === true
+          } } : {}),
         ...(payload.chatAsset && typeof payload.chatAsset === 'object' && typeof payload.chatAsset.path === 'string' ? { chatAsset: payload.chatAsset } : {}),
         ownerDecisions: Array.isArray(payload.ownerDecisions) ? payload.ownerDecisions
           .filter(item => item && typeof item.decisionId === 'string' && /^d_[a-f0-9]{32}$/.test(item.decisionId) &&
@@ -93,6 +102,25 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
   }
   const boundedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(120, limit)) : 80;
   return messages.slice(-boundedLimit);
+}
+
+/** Bind restored chat activity to the interrupted run, else the last answered run. */
+export function selectChatHistoryActivityFilter(events, { pendingRun = null, messages = [] } = {}) {
+  const rows = Array.isArray(events) ? events : [];
+  const answeredRunId = [...(Array.isArray(messages) ? messages : [])].reverse()
+    .find(item => item?.role === 'assistant' && typeof item.runId === 'string')?.runId ?? null;
+  const latestStart = [...rows].reverse().find(event =>
+    event?.type === 'mission.agent_run_started' && typeof event.payload?.runId === 'string') ?? null;
+  const runId = pendingRun?.status === 'resume' && typeof pendingRun.runId === 'string'
+    ? pendingRun.runId
+    : answeredRunId ?? (typeof latestStart?.payload?.runId === 'string' ? latestStart.payload.runId : null);
+  if (!runId) return null;
+  const start = [...rows].reverse().find(event =>
+    event?.type === 'mission.agent_run_started' && event.payload?.runId === runId) ?? null;
+  return {
+    runId,
+    ...(typeof start?.payload?.attemptId === 'string' ? { attemptId: start.payload.attemptId } : {})
+  };
 }
 
 function projectMemoryText(value, maxLength = 900) {

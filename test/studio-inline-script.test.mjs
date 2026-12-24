@@ -115,6 +115,13 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }).text, 'Byggt och testat');
 });
 
+test('Studio restore uses the same saved verdict fields as the live done event', () => {
+  assert.match(source, /lastAssistant\._savedProjectOutcome=message\.projectOutcome&&typeof message\.projectOutcome==="object"\?message\.projectOutcome:null/);
+  assert.match(source, /projectOutcome:lastAssistant\._savedProjectOutcome/);
+  assert.match(source, /reason:lastAssistant\._savedReason/);
+  assert.match(source, /if\(activity\.length\|\|lastAssistant\._savedStatus\)/);
+});
+
 test('Studio consumes server heartbeats and says so on the turn line when the server goes quiet', () => {
   assert.match(source, /else if\(event===\"heartbeat\"\)onHeartbeat\?\.\(payload\)/);
   assert.match(source, /onHeartbeat:\(\)=>\{if\(ownsStream\(\)\)noteTurnSignal\(assistant\);\}/);

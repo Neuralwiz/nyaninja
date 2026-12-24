@@ -151,7 +151,7 @@ export async function runAgent({
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
- resumeNote=null,requiredCapabilities=[]
+ resumeNote=null,requiredCapabilities=[],previousFailureClass=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -688,7 +688,7 @@ export async function runAgent({
     const buildCall=async(pressure,compactLevel,narrow)=>{
      // Recompute from the journal before ranking; hints never grant authority.
      const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
+     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.

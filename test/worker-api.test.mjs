@@ -801,6 +801,60 @@ test('project chat history is restored only through the matching owner cookie', 
   ]);
 });
 
+test('project chat history activity follows the interrupted run, not the previous completed turn', async () => {
+  const missionId = 'studio-history-activity-bind';
+  const events = [
+    { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Create a dark fantasy game.' } },
+    { eventId: 'evt-2', type: 'mission.agent_run_started', seq: 2, occurredAt: '2026-12-04T10:00:01.000Z', payload: { runId: 'run-1', attemptId: 'attempt-1' } },
+    {
+      eventId: 'evt-3', type: 'mission.agent_activity', seq: 3, occurredAt: '2026-12-04T10:00:02.000Z',
+      payload: {
+        runId: 'run-1', attemptId: 'attempt-1',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Första steget', tone: 'working', details: { step: 1 } }]
+      }
+    },
+    { eventId: 'evt-4', type: 'mission.assistant_response', seq: 4, occurredAt: '2026-12-04T10:01:00.000Z', payload: { message: 'The first playable slice is saved.', runId: 'run-1', status: 'completed', outcomeVerification: 'not_run', receiptCount: 1, projectOutcome: { status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameRequired: true } } },
+    { eventId: 'evt-5', type: 'mission.message_received', seq: 5, occurredAt: '2026-12-04T10:02:00.000Z', payload: { message: 'Add a ranged enemy.' } },
+    { eventId: 'evt-6', type: 'mission.agent_run_started', seq: 6, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted', attemptId: 'attempt-interrupted' } },
+    {
+      eventId: 'evt-7', type: 'mission.agent_activity', seq: 7, occurredAt: '2026-12-04T10:02:02.000Z',
+      payload: {
+        runId: 'run-interrupted', attemptId: 'attempt-interrupted',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Avbrutet steg', tone: 'working', details: { step: 2 } }]
+      }
+    }
+  ];
+  const chatCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(query) {
+      return { missionId: query.missionId, projectId: query.projectId, state: 'understanding', updatedAt: events.at(-1).occurredAt };
+    },
+    async listMissionEvents() { return structuredClone(events); }
+  };
+  const chatEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return chatCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat';
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET',
+    headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] }
+  }), chatEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.pendingRun.status, 'resume');
+  assert.equal(result.body.pendingRun.runId, 'run-interrupted');
+  assert.deepEqual(result.body.activity.map(item => item.label), ['Avbrutet steg']);
+  assert.deepEqual(result.body.messages[1].projectOutcome, {
+    status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameRequired: true
+  });
+});
+
 test('owner Mission Replay serves hash-verified durable run history without private payloads', async () => {
   const missionId = 'mission-replay-route';
   const runId = 'replay-route-run';
@@ -1864,6 +1918,8 @@ test('underspecified chat asks one clarification question without a model call',
     const saved = appended.find(item => item.type === 'mission.assistant_response');
     assert.equal(saved.payload.outcomeVerification, 'not_run');
     assert.equal(saved.payload.receiptCount, 0);
+    assert.equal(saved.payload.reason, 'CLARIFICATION_REQUIRED');
+    assert.equal(typeof saved.payload.projectOutcome?.status, 'string');
   } finally {
     globalThis.fetch = originalFetch;
   }

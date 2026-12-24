@@ -97,7 +97,8 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 export function focusMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
-  requiredCapabilities = [], evidenceToolHints = [], priorReceipts = []
+  requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
+  previousFailureClass = null
 } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
@@ -110,12 +111,18 @@ export function focusMissionTools(tools, {
   const lastTool = [...recent].reverse().find(row => row.kind === 'tool') ?? null;
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
   const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts);
-  const nextAction = intelligence.execute.nextAction;
+  const observedAction = intelligence.execute.nextAction;
+  // A previous turn that repeated identical failed actions must change ranking,
+  // not only the prompt. Reconciliation still wins over a strategy change.
+  const nextAction = previousFailureClass === 'strategy_stagnation' &&
+    !['reconcile', 'report_known_blocker'].includes(observedAction)
+    ? 'change_strategy' : observedAction;
   const evidenceBound = receipts.some(row => row?.kind === 'tool') ||
     (Array.isArray(priorReceipts) && priorReceipts.some(row => row?.kind === 'tool')) ||
     intelligence.plan.openCount > 0 ||
     intelligence.observations.knowledgeGaps.length > 0 ||
-    intelligence.understand?.unknownWrite === true;
+    intelligence.understand?.unknownWrite === true ||
+    previousFailureClass === 'strategy_stagnation';
   const actionable = nextAction === 'diagnose' || nextAction === 'reuse_observations' ||
     nextAction === 'change_strategy' || nextAction === 'reconcile' ||
     intelligence.observations.knowledgeGaps.length > 0 ||

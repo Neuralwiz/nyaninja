@@ -18,7 +18,7 @@ import {
   response
 } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImage, validHistoryContent } from './chat-http-contract.mjs';
-import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
+import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
 import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal } from './chat-policy.mjs';
@@ -118,7 +118,7 @@ import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeri
 import { createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
-import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousStrategyNote } from '../core/coworker-evaluation.mjs';
+import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousFailureClass, previousStrategyNote } from '../core/coworker-evaluation.mjs';
 import { slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
@@ -505,7 +505,7 @@ const ASSET_FAILURE_TEXT = Object.freeze({
   PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
 });
 
-import { latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
+import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 export { summarizeProjectOutcome };
 export { chatAnswerPolicy };
 export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = {}) {
@@ -5289,6 +5289,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     },
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
     priorMissionReceipts: missionId && projectCoordinator ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId }) : [],
+    previousFailureClass: previousFailureClass(missionContext?.events),
     priorVerifiedLessons: (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
       record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
       record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
@@ -5659,6 +5660,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             receipts: result.receipts, executionStatus: result.status, goal: body.message
           }).outcomeVerification,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
+          ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
+          ...(compactProjectOutcomeForChat(projectOutcome) ? { projectOutcome: compactProjectOutcomeForChat(projectOutcome) } : {}),
           ...(compactEvaluation?.digest ? { evaluationDigest: compactEvaluation.digest } : {}),
           ...(compactEvaluation?.failureClass ? { failureClass: compactEvaluation.failureClass } : {}),
           ...(result.chatAsset ? { chatAsset: result.chatAsset } : {})
@@ -7787,19 +7790,15 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'CHAT_HISTORY_UNAVAILABLE' });
       }
       const messages = projectChatMessagesFromEvents(events);
-      const latestRunStart = [...events].reverse().find(item => item?.type === 'mission.agent_run_started') ?? null;
-      const latestRunPayload = latestRunStart?.payload ?? {};
-      const activity = typeof latestRunPayload.runId === 'string'
-        ? projectChatActivityFromEvents(events, 120, {
-          runId: latestRunPayload.runId,
-          attemptId: typeof latestRunPayload.attemptId === 'string' ? latestRunPayload.attemptId : undefined
-        })
-        : [];
       const latestUser = [...messages].reverse().find(item => item.role === 'user' && item.handoff !== true) ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
         ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true, ...(latestUser.imageAttached === true ? { imageAvailable: latestUser.attachmentAvailable === true } : {}) }
         : recovery.status === 'blocked' ? { status: 'blocked', reason: recovery.reason } : null;
+      const activityFilter = selectChatHistoryActivityFilter(events, { pendingRun, messages });
+      const activity = activityFilter
+        ? projectChatActivityFromEvents(events, 120, activityFilter)
+        : [];
       return response(200, {
         ok: true,
         mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },

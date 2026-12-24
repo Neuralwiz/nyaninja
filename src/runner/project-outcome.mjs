@@ -224,3 +224,14 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
   }
   return { ...base, status: 'passed', reason: null, gameplayStatus: 'passed' };
 }
+
+/** Owner-visible build/playtest verdict without artifact URLs or ledger payloads. */
+export function compactProjectOutcomeForChat(outcome) {
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) return null;
+  if (typeof outcome.status !== 'string' || !outcome.status) return null;
+  return Object.freeze({
+    status: outcome.status.slice(0, 32),
+    reason: typeof outcome.reason === 'string' && outcome.reason ? outcome.reason.slice(0, 80) : null,
+    gameRequired: outcome.gameRequired === true
+  });
+}

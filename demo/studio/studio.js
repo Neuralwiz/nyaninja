@@ -3125,8 +3125,10 @@ async function restoreChatSession({showError=false}={}){
     // Only the approval on the very last turn can still be decided; earlier ones are history.
     for(const card of log.querySelectorAll(".approval-card,.decision-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
+    lastAssistant._savedReason=typeof message.reason==="string"?message.reason:null;
     lastAssistant._savedOutcomeVerification=typeof message.outcomeVerification==="string"?message.outcomeVerification:null;
     lastAssistant._savedReceiptCount=Number.isSafeInteger(message.receiptCount)?message.receiptCount:null;
+    lastAssistant._savedProjectOutcome=message.projectOutcome&&typeof message.projectOutcome==="object"?message.projectOutcome:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
     for(const decision of message.ownerDecisions||[])renderOwnerDecision(item,decision);
     if(message.chatAsset)showChatAsset(item,message.chatAsset);
@@ -3154,13 +3156,21 @@ async function restoreChatSession({showError=false}={}){
    const fresh=document.createElement("button");fresh.type="button";fresh.className="button-primary";fresh.textContent="Ny chatt i projektet";
    fresh.addEventListener("click",()=>startNewMission());
    actions.append(fresh);assistant.append(actions);
-  }else if(lastAssistant&&activity.length){
-   createTurn(lastAssistant,{live:false});
-   for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
-   restoreChatTerminal(lastAssistant,activity);
-   const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed",outcomeVerification:lastAssistant._savedOutcomeVerification,receiptCount:lastAssistant._savedReceiptCount},{game:lastAssistant._turn.game});
-   finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
-  }else if(lastAssistant)restoreChatTerminal(lastAssistant,activity);
+  }else if(lastAssistant){
+   if(activity.length||lastAssistant._savedStatus){
+    createTurn(lastAssistant,{live:false});
+    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
+    restoreChatTerminal(lastAssistant,activity);
+    const verdict=turnVerdict({
+     status:lastAssistant._savedStatus||"completed",
+     reason:lastAssistant._savedReason,
+     outcomeVerification:lastAssistant._savedOutcomeVerification,
+     receiptCount:lastAssistant._savedReceiptCount,
+     projectOutcome:lastAssistant._savedProjectOutcome
+    },{game:lastAssistant._turn.game});
+    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
+   }else restoreChatTerminal(lastAssistant,activity);
+  }
   if(["awaiting_approval","awaiting_input"].includes(lastAssistant?._savedStatus)){
    $("#commandInput").placeholder=lastAssistant._savedStatus==="awaiting_input"?DECISION_WAITING_PLACEHOLDER:APPROVAL_WAITING_PLACEHOLDER;
   }else{
