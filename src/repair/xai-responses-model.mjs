@@ -401,7 +401,10 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       }
       if (!response.ok) {
         const payload = await parseErrorPayload(response);
-        if (response.status === 429) await settleRejected(reservationId, payload);
+        // Apply the same explicit rejection accounting after the effort fallback.
+        if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+          await settleRejected(reservationId, payload);
+        }
         throw providerError(response, payload);
       }
       const result = await readResponseStream(response, onEvent, signal);

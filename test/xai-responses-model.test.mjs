@@ -591,3 +591,14 @@ test('opt-in economy fallback preserves input and reserves before the only provi
   assert.ok(fit.fullMicroUsd>=fit.minimumMicroUsd);
   assert.equal(reservations,0);
 });
+
+ test('explicit client rejection after effort fallback settles both reservations', async () => {
+  const reservations=[], settlements=[];
+  let requests=0;
+  const model=createXaiResponsesModel({apiKey:'test',reasoningEffort:'low',costBudget:{reserve:async input=>{reservations.push(input);return {reserved:true};},settle:async input=>{settlements.push(input);return {settled:true};}},fetchImpl:async()=>++requests===1?new Response(JSON.stringify({error:{param:'reasoning.effort',message:'unsupported'}}),{status:400}):new Response(JSON.stringify({error:{message:'invalid request'}}),{status:400})});
+  await assert.rejects(()=>model.complete({messages:[{role:'user',content:'hello'}]}));
+  assert.equal(requests,2);
+  assert.equal(settlements.length,2);
+  assert.deepEqual(settlements.map(x=>x.reservationId),reservations.map(x=>x.reservationId));
+  assert.ok(settlements.every(x=>x.actualMicroUsd===0&&x.outcome==='failed'));
+});
