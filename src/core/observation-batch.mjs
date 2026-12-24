@@ -166,6 +166,22 @@ export function observationBatchRemainsIncomplete(batch) {
   return batch.status !== 'complete' || batch.conflicts.length > 0 || batch.missingEvidence.length > 0;
 }
 
+export function observationBatchEligibleForReuse(batch) {
+  if (!batch || batch.schema !== OBSERVATION_BATCH_SCHEMA) {
+    return Object.freeze({ eligible: false, reason: 'OBSERVATION_BATCH_MISSING' });
+  }
+  if (batch.status !== 'complete' || batch.revisionPinned !== true || observationBatchRemainsIncomplete(batch)) {
+    return Object.freeze({
+      eligible: false,
+      reason: batch.status === 'revision_mismatch' ? 'OBSERVATION_MIXED_OR_STALE_REVISION' : 'OBSERVATION_BATCH_INCOMPLETE'
+    });
+  }
+  if (!COMMIT.test(batch.commitSha ?? '')) {
+    return Object.freeze({ eligible: false, reason: 'OBSERVATION_REVISION_UNPINNED' });
+  }
+  return Object.freeze({ eligible: true, reason: null, batchDigest: batch.batchDigest, commitSha: batch.commitSha });
+}
+
 export function formatObservationBatch(batch) {
   if (!batch || batch.schema !== OBSERVATION_BATCH_SCHEMA) return null;
   const files = batch.files.length

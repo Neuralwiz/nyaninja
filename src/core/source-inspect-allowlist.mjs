@@ -34,7 +34,14 @@ export const SOURCE_INSPECT_DENIED_TOOLS = Object.freeze([
   'workspace_append_file',
   'workspace_restore_file',
   'terminal_exec',
-  'project_build'
+  'project_build',
+  'laboratory_world',
+  'laboratory_wake',
+  'laboratory_verify',
+  'laboratory_repository',
+  'laboratory_tree_inspect',
+  'capability_acquire',
+  'capability_revoke'
 ]);
 
 export const SOURCE_INSPECT_WORKSPACE_READ_TOOLS = Object.freeze([

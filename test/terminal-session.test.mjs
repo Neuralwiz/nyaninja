@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import {
-  CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
+  COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
   readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
 } from '../src/runner/terminal-session.mjs';
 
@@ -158,7 +158,38 @@ test('execution capacity telemetry reads cgroup CPU, memory pressure and real ba
     assert.ok(Number.isInteger(result.activeCpuProcesses) && result.activeCpuProcesses >= 0);
     assert.ok(result.cpuPressure === null || (result.cpuPressure >= 0 && result.cpuPressure <= 1));
     assert.ok(result.memoryPressure === null || (result.memoryPressure >= 0 && result.memoryPressure <= 1));
+    assert.ok(Number.isSafeInteger(result.diskFreeBytes) && result.diskFreeBytes >= 0);
+    assert.equal(result.diskPerTaskBytes, 268435456);
     python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6, op: 'stop', id: 'jcapacity01' });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('computer observe reports capacity, disk, jobs and toolchain without process command lines', { skip: !hasPython }, () => {
+  const { root, env } = sandbox();
+  try {
+    const start = python(env, TERMINAL_JOB_SCRIPT, {
+      wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6,
+      op: 'start', id: 'j0b5e401', command: 'sleep 10', waitSeconds: 0
+    });
+    assert.equal(start.job.state, 'running');
+    const result = python(env, COMPUTER_OBSERVE_SCRIPT, {});
+    assert.equal(result.schema, 'nyaninja/linux-computer-observation/v1');
+    assert.ok(Number.isInteger(result.cpuSlots) && result.cpuSlots >= 1);
+    assert.ok(Number.isSafeInteger(result.availableMemoryBytes) && result.availableMemoryBytes >= 1);
+    assert.ok(Number.isSafeInteger(result.diskFreeBytes) && result.diskFreeBytes >= 0);
+    assert.ok(Number.isSafeInteger(result.diskTotalBytes) && result.diskTotalBytes >= 1);
+    assert.equal(result.activeRunnerJobs, 1);
+    assert.equal(result.jobs[0].jobId, 'j0b5e401');
+    assert.equal(result.jobs[0].state, 'running');
+    assert.equal(Object.hasOwn(result.jobs[0], 'command'), false);
+    assert.ok(result.toolchain.some(tool => tool.name === 'python3' && tool.available === true));
+    assert.equal(typeof result.os, 'string');
+    assert.equal(typeof result.arch, 'string');
+    assert.equal(result.toolchainReused, false);
+    const reused = python(env, COMPUTER_OBSERVE_SCRIPT, { toolchain: result.toolchain });
+    assert.equal(reused.toolchainReused, true);
+    assert.deepEqual(reused.toolchain, result.toolchain);
+    python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 6, op: 'stop', id: 'j0b5e401' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

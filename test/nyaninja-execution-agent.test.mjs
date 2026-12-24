@@ -49,6 +49,16 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(agent, /async getMissionConcurrencyTelemetry\(\)/);
   assert.match(agent, /EXECUTION_CAPACITY_SCRIPT/);
   assert.match(api, /getMissionConcurrencyTelemetry: \(\) => executionAgent\.getMissionConcurrencyTelemetry\(\)/);
+  assert.match(agent, /async observeComputer\(/);
+  assert.match(api, /name: 'computer_observe'/);
+  assert.match(api, /name: 'laboratory_world'/);
+  assert.match(api, /name: 'laboratory_wake'/);
+  assert.match(api, /name: 'laboratory_verify'/);
+  assert.match(api, /name: 'laboratory_repository'/);
+  assert.match(api, /name: 'laboratory_tree_inspect'/);
+  assert.match(api, /materialize_candidate/);
+  assert.match(api, /evaluateLaboratoryCandidate/);
+  assert.match(api, /executionAgent\.observeComputer\(currentMissionRunFence\(\)\)/);
   assert.ok(api.indexOf('const executionAgent =') < api.indexOf('createProjectNyaNinjaRuntime({'), 'the project execution binding must exist before runtime composition');
 });
 
@@ -92,8 +102,11 @@ test('primary chat stream renders a browser handoff instead of silently dropping
 test('Linux workspace snapshots are restored after the container stops and refreshed after commands', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(source, /TERMINAL_SNAPSHOT_KEY/);
-  assert.match(source, /containerSnapshot: \{ id: snapshotId \}/);
+  assert.match(source, /containerSnapshot: \{ id: snapshot.id \}/);
   assert.match(source, /snapshotContainer\(\{ name: "nyaninja-workspace" \}\)/);
+  assert.match(source, /nyaninja\/linux-container-snapshot\/v1/);
+  assert.match(source, /processesPreserved: false/);
+  assert.match(source, /TOOLCHAIN_CACHE_KEY/);
   assert.match(source, /workspacePersistence = "durable"/);
   assert.match(source, /workspacePersistence = "snapshot_failed"/);
 });
@@ -148,7 +161,7 @@ test('remote execution revalidates Mission lease and kills terminal process grou
   assert.match(api, /assertMissionRunFence\(\{ \.\.\.fence, now: Date\.now\(\) \}\)/);
   assert.match(api, /executeTerminalBatch\(\{ commands \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.match(api, /manageJob\(request, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
-  assert.match(api, /timeoutSeconds: 30\n            \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
+  assert.match(api, /observeComputer\(currentMissionRunFence\(\)\)/);
   assert.match(api, /timeoutSeconds: 300\n            \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
   assert.doesNotMatch(api, /executeTerminal\([\s\S]*?\}, snapshot, binaryAssets\)/);
 });

@@ -26,6 +26,9 @@ export function createIntelligenceCycleTool({ emit, getJournal, registry } = {})
         allowedCapabilities: { type: 'array', maxItems: 32, items: { type: 'string' } },
         evolution: object,
         candidateReports: { type: 'array', maxItems: 6, items: object },
+        laboratoryObservations: { type: 'array', maxItems: 12, items: object },
+        laboratoryHypotheses: { type: 'array', maxItems: 12, items: object },
+        laboratoryEvolution: object,
         budget: object,
         interruptAfter: { type: 'string', enum: ['observe', 'consolidate', 'hydrate', 'frontier', 'research', 'hypothesize', 'bind', 'evaluate', 'decide'] }
       },

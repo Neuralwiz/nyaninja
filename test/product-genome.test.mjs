@@ -187,6 +187,21 @@ test('keeps the Product Genome digest stable when its own snapshot and proposal 
 });
 
 
+test('includes Linux computer observations as product runtime receipts', async () => {
+  const journal = new RunJournal({ runId: 'run-genome-linux', missionId, store: memoryJournalStore() });
+  await journal.append({
+    kind: 'tool', name: 'computer_observe', status: 'ok',
+    input: { missionId }, output: { schema: 'nyaninja/linux-computer-observation/v1', digest: 'd'.repeat(64) }
+  });
+  await journal.append({
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { missionId }, output: { exitCode: 0 }
+  });
+  const snapshot = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });
+  assert.equal(snapshot.realityModel.receiptCount, 2);
+  assert.equal(snapshot.realityModel.runtimeObservationCount, 1);
+});
+
 test('excludes the proposal tool receipt from its own Product Genome digest', async () => {
   const journal = new RunJournal({ runId: 'run-genome-proposal-tool', missionId, store: memoryJournalStore() });
   const first = await createProductGenomeSnapshot({ missionId, planDigest, requirementContract, journals: [journal] });

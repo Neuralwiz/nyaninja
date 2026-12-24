@@ -8,6 +8,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const BROWSER_OBSERVE_TOOLS = new Set(['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_read']);
 const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', 'browser_upload']);
 const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
+const LINUX_MUTATION_TOOLS = new Set(['terminal_exec', 'terminal_job', 'project_build', 'laboratory_wake', 'laboratory_repository']);
 
 function digestOf(output) {
   const digest = output?.observation?.digest ?? output?.worldState?.digest ?? output?.observationDigest ?? null;
@@ -112,6 +113,103 @@ export function browserComputerObservation(entry) {
   return null;
 }
 
+export function linuxComputerObservation(entry) {
+  if (entry?.kind !== 'tool' || !['ok', 'failed'].includes(entry.status)) return null;
+  const output = isRecord(entry.output) ? entry.output : null;
+  if (!output) return null;
+  if (entry.name === 'computer_observe' && output.schema === 'nyaninja/linux-computer-observation/v1') {
+    const digest = SHA256.test(output.digest ?? '') ? output.digest : null;
+    const jobs = Array.isArray(output.jobs) ? output.jobs.slice(0, 12) : [];
+    const lostJobs = jobs.filter(job => job?.state === 'lost').length;
+    const runningJobs = jobs.filter(job => job?.state === 'running').length;
+    const availableTools = Array.isArray(output.toolchain)
+      ? output.toolchain.filter(tool => tool?.available === true).map(tool => clip(tool.name, 32)).filter(Boolean)
+      : [];
+    const imageIdentity = SHA256.test(output.imageIdentity ?? '') ? output.imageIdentity : null;
+    const restoredFromSnapshot = output.restoredFromSnapshot === true;
+    const processesPreserved = output.processesPreserved === true;
+    const toolchainReused = output.toolchainReused === true;
+    return {
+      kind: 'linux_computer',
+      tool: 'computer_observe',
+      path: 'linux:computer',
+      digest,
+      cpuSlots: Number.isInteger(output.cpuSlots) ? output.cpuSlots : null,
+      availableMemoryBytes: Number.isSafeInteger(output.availableMemoryBytes) ? output.availableMemoryBytes : null,
+      diskFreeBytes: Number.isSafeInteger(output.diskFreeBytes) ? output.diskFreeBytes : null,
+      activeRunnerJobs: Number.isInteger(output.activeRunnerJobs) ? output.activeRunnerJobs : runningJobs,
+      lostJobs,
+      availableTools,
+      imageIdentity,
+      restoredFromSnapshot,
+      processesPreserved,
+      toolchainReused,
+      receiptId: clip(entry.id, 40),
+      excerpt: [
+        Number.isInteger(output.cpuSlots) ? output.cpuSlots + ' cpu' : null,
+        Number.isSafeInteger(output.availableMemoryBytes) ? Math.round(output.availableMemoryBytes / 1048576) + 'MiB mem' : null,
+        Number.isSafeInteger(output.diskFreeBytes) ? Math.round(output.diskFreeBytes / 1048576) + 'MiB disk' : null,
+        runningJobs + ' jobs',
+        lostJobs ? lostJobs + ' lost' : null,
+        availableTools.length ? availableTools.join(',') : null,
+        restoredFromSnapshot ? 'restored, processes not preserved' : null,
+        toolchainReused ? 'toolchain reused' : null,
+        imageIdentity ? 'image ' + imageIdentity.slice(0, 12) : null,
+        digest ? 'obs ' + digest.slice(0, 12) : null
+      ].filter(Boolean).join(' '),
+      identity: 'linux:computer:' + (digest ?? entry.id ?? 'observe')
+    };
+  }
+  if (entry.name === 'engine_runtime_probe') {
+    const executable = clip(entry.input?.executable ?? output.executable, 64);
+    if (!executable) return null;
+    const excerpt = clip(String(output.stdout ?? output.runtimeProbe ?? '').replace(/\s+/g, ' '), 180);
+    return {
+      kind: 'linux_toolchain',
+      tool: 'engine_runtime_probe',
+      path: 'linux:toolchain:' + executable,
+      executable,
+      runtimeProbe: clip(output.runtimeProbe, 40),
+      exitCode: Number.isSafeInteger(output.exitCode) ? output.exitCode : null,
+      receiptId: clip(entry.id, 40),
+      excerpt,
+      identity: JSON.stringify(['linux-toolchain', executable, output.exitCode ?? null, excerpt ?? ''])
+    };
+  }
+  if (entry.name === 'terminal_job') {
+    const job = isRecord(output.job) ? output.job : null;
+    const jobs = Array.isArray(output.jobs) ? output.jobs.slice(0, 12) : job ? [job] : [];
+    if (!jobs.length && !clip(output.status, 32)) return null;
+    const lostJobs = jobs.filter(item => item?.state === 'lost').length;
+    const runningJobs = jobs.filter(item => item?.state === 'running').length;
+    const jobId = clip(job?.jobId ?? entry.input?.jobId, 16);
+    return {
+      kind: 'linux_job',
+      tool: 'terminal_job',
+      path: jobId ? 'linux:job:' + jobId : 'linux:jobs',
+      jobId,
+      action: clip(entry.input?.action ?? entry.input?.op, 16),
+      state: clip(job?.state, 16),
+      runningJobs,
+      lostJobs,
+      port: Number.isInteger(job?.port) ? job.port : null,
+      receiptId: clip(entry.id, 40),
+      excerpt: [clip(output.status, 32), jobId, clip(job?.state, 16), lostJobs ? lostJobs + ' lost' : null].filter(Boolean).join(' '),
+      identity: JSON.stringify(['linux-job', jobId ?? 'list', job?.state ?? output.status ?? null, runningJobs, lostJobs])
+    };
+  }
+  return null;
+}
+
+export function linuxObservationStaleReason(observation, { laterMutation = false, latestDigest = null } = {}) {
+  if (!observation || !['linux_computer', 'linux_toolchain', 'linux_job'].includes(observation.kind)) return null;
+  if (observation.kind === 'linux_computer' && latestDigest && observation.digest && observation.digest !== latestDigest) {
+    return 'linux_observation_changed';
+  }
+  if (laterMutation) return 'linux_computer_changed';
+  return null;
+}
+
 function hostMatches(host, pattern) {
   if (!host || typeof pattern !== 'string') return false;
   const clean = pattern.trim().toLowerCase().replace(/^www\./, '');
@@ -177,12 +275,20 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
   let latestSnapshot = null;
   let latestMutation = null;
   let latestFailedAction = null;
+  let latestLinux = null;
+  let latestLinuxMutationIndex = -1;
   let consecutiveFailedActions = 0;
   const authAttemptCounts = new Map();
   const actualAuthAttempts = new Map();
 
   for (let i = 0; i < rows.length; i++) {
     const entry = rows[i];
+    if (entry?.kind === 'tool' && LINUX_MUTATION_TOOLS.has(entry.name) &&
+        (entry.name !== 'terminal_job' || ['start', 'stop'].includes(entry.input?.action ?? entry.input?.op))) {
+      latestLinuxMutationIndex = i;
+    }
+    const linuxObs = linuxComputerObservation(entry);
+    if (linuxObs?.kind === 'linux_computer') latestLinux = { ...linuxObs, index: i };
     const bObs = browserComputerObservation(entry);
     if (bObs?.kind === 'browser_state') {
       latestBrowser = { ...bObs, index: i };
@@ -265,6 +371,12 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
   if (consecutiveFailedActions >= 2) {
     knowledgeGaps.push('browser_action_loop');
   }
+  if (latestLinux && latestLinuxMutationIndex > latestLinux.index) {
+    knowledgeGaps.push('linux_observation_stale');
+  }
+  if (latestLinux?.lostJobs > 0) {
+    knowledgeGaps.push('linux_job_lost');
+  }
   if (latestMutation?.changed && latestSnapshot && latestSnapshot.index < latestMutation.index) {
     knowledgeGaps.push('browser_page_changed');
   }
@@ -290,6 +402,7 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
     latestHandoff,
     latestSnapshot,
     latestMutation,
+    latestLinux,
     escalation,
     consecutiveFailedActions
   };

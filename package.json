@@ -56,7 +56,9 @@
     "skill:proof": "node scripts/run-cognitive-skill-proof.mjs",
     "flywheel:proof": "node scripts/run-cognitive-flywheel-proof.mjs",
     "growth:proof": "node scripts/run-verified-intelligence-growth-proof.mjs",
-    "agent:external": "node scripts/run-external-agent-mission.mjs"
+    "agent:external": "node scripts/run-external-agent-mission.mjs",
+    "singular:benchmark": "node scripts/run-singular-benchmark.mjs",
+    "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",

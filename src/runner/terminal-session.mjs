@@ -197,7 +197,7 @@ print(json.dumps(result))
 
 /** Read real Linux cgroup/process capacity from the isolated project computer. */
 export const EXECUTION_CAPACITY_SCRIPT = String.raw`
-import json, os, re
+import json, os, re, shutil
 def read(path):
     try:
         with open(path) as f: return f.read().strip()
@@ -258,7 +258,155 @@ result = {
     'runnerSlots': max(0, int(os.environ.get('NYANINJA_MAX_RUNNING_JOBS', '6')) - running_jobs),
     'activeRunnerJobs': running_jobs,
     'cpuPressure': pressure('/proc/pressure/cpu'),
-    'memoryPressure': pressure('/proc/pressure/memory')
+    'memoryPressure': pressure('/proc/pressure/memory'),
+    'diskFreeBytes': shutil.disk_usage('.').free,
+    'diskTotalBytes': shutil.disk_usage('.').total,
+    'diskPerTaskBytes': int(os.environ.get('NYANINJA_DISK_PER_TASK_BYTES', '268435456'))
+}
+print(json.dumps(result, separators=(',', ':')))
+`;
+/** Bounded Linux computer observation for the Operator working set. No process command lines. */
+export const COMPUTER_OBSERVE_SCRIPT = String.raw`
+import json, os, platform, re, shutil, subprocess, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    data = {}
+if not isinstance(data, dict): data = {}
+def read(path):
+    try:
+        with open(path) as f: return f.read().strip()
+    except Exception: return None
+cpu_count = os.cpu_count() or 1
+cpu_max = read('/sys/fs/cgroup/cpu.max')
+if cpu_max:
+    parts = cpu_max.split()
+    if len(parts) == 2 and parts[0] != 'max':
+        try: cpu_count = max(1, min(64, int(int(parts[0]) / int(parts[1]))))
+        except Exception: pass
+mem_limit = read('/sys/fs/cgroup/memory.max')
+mem_current = read('/sys/fs/cgroup/memory.current')
+available = None
+try:
+    if mem_limit and mem_limit != 'max': available = max(1, int(mem_limit) - int(mem_current or '0'))
+except Exception: available = None
+if available is None:
+    meminfo = read('/proc/meminfo') or ''
+    match = re.search(r'^MemAvailable:\s+(\d+)\s+kB$', meminfo, re.M)
+    available = max(1, int(match.group(1)) * 1024) if match else 1
+def pressure(path):
+    value = read(path)
+    if not value: return None
+    match = re.search(r'^some\s+.*?avg10=([0-9.]+)', value, re.M)
+    if not match: return None
+    try: return max(0.0, min(1.0, float(match.group(1)) / 100.0))
+    except Exception: return None
+def alive(meta):
+    try:
+        pid = int(meta['pid'])
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        return bool(fields) and fields[0] != 'Z' and (meta.get('pidStartTicks') is None or fields[19] == meta['pidStartTicks'])
+    except Exception: return False
+def exit_code(root, job_id):
+    try:
+        with open(os.path.join(root, job_id + '.exit')) as f: return int(f.read().strip())
+    except Exception: return None
+jobs_root = os.environ.get('NYANINJA_STATE', '/root/.nyaninja') + '/jobs'
+jobs = []
+running_jobs = 0
+try:
+    names = sorted(name[:-5] for name in os.listdir(jobs_root) if name.endswith('.json'))
+except Exception:
+    names = []
+for job_id in names[:12]:
+    try:
+        with open(os.path.join(jobs_root, job_id + '.json')) as f: meta = json.load(f)
+    except Exception:
+        continue
+    running = alive(meta)
+    code = exit_code(jobs_root, job_id)
+    state = 'running' if running else ('stopped' if meta.get('stoppedAt') else ('exited' if code is not None else 'lost'))
+    if running: running_jobs += 1
+    jobs.append({
+        'jobId': job_id[:16],
+        'name': (meta.get('name') or '')[:60] or None,
+        'state': state,
+        'exitCode': code,
+        'port': meta.get('port') if isinstance(meta.get('port'), int) else None
+    })
+active = 0
+try:
+    for name in os.listdir('/proc'):
+        if name.isdigit():
+            stat = read('/proc/' + name + '/stat') or ''
+            state = stat.rsplit(')', 1)[-1].strip().split()
+            if state and state[0] in ('R', 'D'): active += 1
+except Exception: pass
+workspace = os.environ.get('NYANINJA_WORKSPACE', '/workspace')
+if not os.path.isdir(workspace): workspace = os.getcwd()
+disk_free = disk_total = None
+try:
+    usage = os.statvfs(workspace)
+    disk_free = int(usage.f_bavail * usage.f_frsize)
+    disk_total = int(usage.f_blocks * usage.f_frsize)
+except Exception: pass
+def probe(executable, argv):
+    path = argv[0] if argv[0].startswith('/') else shutil.which(executable)
+    if not path or (argv[0].startswith('/') and not os.path.exists(path)):
+        return {'name': executable, 'available': False, 'version': None}
+    try:
+        completed = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+        text = ((completed.stdout or '') + '\n' + (completed.stderr or '')).strip().splitlines()
+        version = text[0][:80] if text else None
+        return {'name': executable, 'available': completed.returncode == 0, 'version': version}
+    except Exception:
+        return {'name': executable, 'available': False, 'version': None}
+cached = data.get('toolchain')
+toolchain_reused = False
+toolchain = []
+if isinstance(cached, list) and 1 <= len(cached) <= 12:
+    cleaned = []
+    valid = True
+    for tool in cached:
+        if not isinstance(tool, dict) or not isinstance(tool.get('name'), str) or not tool.get('name'):
+            valid = False
+            break
+        version = tool.get('version')
+        cleaned.append({
+            'name': tool['name'][:32],
+            'available': tool.get('available') is True,
+            'version': version[:80] if isinstance(version, str) else None
+        })
+    if valid and cleaned:
+        toolchain = cleaned
+        toolchain_reused = True
+if not toolchain_reused:
+    toolchain = [
+        probe('node', ['node', '--version']),
+        probe('npm', ['npm', '--version']),
+        probe('python3', ['python3', '--version']),
+        probe('git', ['git', '--version']),
+        probe('ffmpeg', ['ffmpeg', '-version']),
+        probe('blender', ['blender', '--version']),
+        probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
+    ]
+result = {
+    'schema': 'nyaninja/linux-computer-observation/v1',
+    'toolchainReused': toolchain_reused,
+    'os': (platform.system() + ' ' + platform.release()).strip()[:80],
+    'arch': platform.machine()[:40],
+    'cpuSlots': cpu_count,
+    'activeCpuProcesses': max(0, active - 1),
+    'availableMemoryBytes': available,
+    'memoryPerTaskBytes': int(os.environ.get('NYANINJA_MEMORY_PER_TASK_BYTES', '536870912')),
+    'runnerSlots': max(0, int(os.environ.get('NYANINJA_MAX_RUNNING_JOBS', '6')) - running_jobs),
+    'activeRunnerJobs': running_jobs,
+    'cpuPressure': pressure('/proc/pressure/cpu'),
+    'memoryPressure': pressure('/proc/pressure/memory'),
+    'diskFreeBytes': disk_free,
+    'diskTotalBytes': disk_total,
+    'jobs': jobs,
+    'toolchain': toolchain
 }
 print(json.dumps(result, separators=(',', ':')))
 `;
