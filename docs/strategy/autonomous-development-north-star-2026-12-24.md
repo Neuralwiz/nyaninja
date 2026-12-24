@@ -99,7 +99,7 @@ Gap: these are bounded evaluators. They are not a general construction contest f
 
 Designed intent: a persistent simulated world that continues to develop under declared rules.
 
-Current source: [src/core/genesis-world-state.mjs](../../src/core/genesis-world-state.mjs) builds a digest-bound dependency graph of hashed nodes. `game_world_experiment` exercises a small discrete arena. Game, 3D, Godot, and robotics remain paused. The later world/character production contract is recorded only on open PR #603, not in this `development` tree.
+Current source: [src/core/genesis-world-state.mjs](../../src/core/genesis-world-state.mjs) builds a digest-bound dependency graph of hashed nodes. `game_world_experiment` exercises a small discrete arena. Game, 3D, Godot, and robotics remain paused. At the original inspection, the later world/character production contract was recorded only on then-open PR #603. See the later same-day reconciliation below.
 
 Gap: there is no persistent ecology, climate, or civilization runtime. A world-state graph is not a living world.
 
@@ -188,4 +188,4 @@ Later implementation of Living Worlds, Genesis Forge, Prometheus, or general lab
 
 The inspection above remains the historical snapshot.
 
-Later on 2026-12-24 evening (Europe/Stockholm), `origin/main` and `origin/development` are both `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`. Live `/health` reports the same tag. #603 is merged, so Genesis Forge documentation is on `main` as a designed future track. #607 is closed as superseded by #610, which contains that compute-fabric work. `computer_observe` is still absent from current `main`. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`.
+Later on 2026-12-24 evening (Europe/Stockholm), `origin/main` and `origin/development` are both `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`. Live `/health` reports the same tag. #603 is merged, so Genesis Forge documentation is on `main` as a designed future track. #607 closed without merge. Open PR [#610](https://github.com/Neuralwiz/nyaninja/pull/610) starts from that compute-fabric candidate and still contains `computer_observe`. That tool remains absent from current `main`. #610 is not `main` and is not live. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`.
