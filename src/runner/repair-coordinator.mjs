@@ -40,6 +40,19 @@ import { reconcileRunnerTaskSettlements } from './runner-mission-settlement.mjs'
 import { continuationCheckpointSequence, createMissionContinuationCheckpoint, decideMissionContinuation } from '../core/mission-supervisor.mjs';
 import { resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 
+const CONTINUATION_WAKE_KEY = 'nyaninja:mission-continuation-wake:v1';
+const CONTINUATION_WAKE_RETRY_REASONS = new Set([
+  'RUNNER_SETTLEMENT_NOT_RECONCILED',
+  'MISSION_TASKS_STILL_RUNNING',
+  'MISSION_DEPENDENCIES_NOT_READY',
+  'MISSION_CONTINUATION_WAKE_FAILED',
+  'MISSION_CONTINUATION_COORDINATOR_UNAVAILABLE'
+]);
+
+function continuationWakeId(mission) {
+  return mission.projectId + ':' + mission.missionId;
+}
+
 function missionCapabilityProfilesFromEnvironment(env) {
   try { return resolveProductionMissionBindings(env).capabilityProfiles; }
   catch (error) {
@@ -254,10 +267,12 @@ export class RepairCoordinator extends DurableObject {
     // Preserve causal order: Runner activity receipt first, Mission task settlement second.
     await this.syncRunnerMissionOutbox();
     const taskSettlement = await this.reconcileRunnerTaskSettlements();
+    const continuationWakes = await this.wakeAuthorizedMissionContinuations(taskSettlement.missions ?? []);
     const taskLeases = await this.missionTaskStore.reconcileExpiredLeases({ now: Date.now(), limit: 1000 });
     const delivery = await this.syncRunnerMissionOutbox();
     const pending = taskSettlement.pending > 0 || taskSettlement.nextCursor !== null ||
-      taskLeases.pendingScan || delivery.remaining > 0 || recovery.pendingOutbox > 0;
+      taskLeases.pendingScan || delivery.remaining > 0 || recovery.pendingOutbox > 0 ||
+      continuationWakes.pending > 0;
     const leaseTimes = [recovery.nextLeaseExpiresAt, taskLeases.nextLeaseExpiresAt]
       .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)))
       .map(value => Date.parse(value));
@@ -271,8 +286,56 @@ export class RepairCoordinator extends DurableObject {
     }
     await this.armFinanceWatchAlarm();
     return { ...recovery, taskSettlements: taskSettlement.settled, taskSettlementsPending: taskSettlement.pending,
+      continuationWakes: continuationWakes.woken, continuationWakesPending: continuationWakes.pending,
       taskLeasesExpired: taskLeases.expired, taskLeaseScanPending: taskLeases.pendingScan,
       delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
+  }
+
+  async wakeAuthorizedMissionContinuations(missions = []) {
+    // The chat host alarm attempts one grant-bound wake after a completed or paused
+    // run. If Runner settlement is still pending then, that attempt is discarded.
+    // This alarm is only a later wakeup: the host rechecks authorization and the
+    // supervisor still owns the continue/wait/stop decision.
+    const stored = await this.ctx.storage.get(CONTINUATION_WAKE_KEY);
+    const pending = new Map();
+    for (const mission of [...(Array.isArray(stored) ? stored : []), ...(Array.isArray(missions) ? missions : [])]) {
+      if (typeof mission?.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(mission.projectId) ||
+          typeof mission?.missionId !== 'string' || !mission.missionId) continue;
+      pending.set(continuationWakeId(mission), { projectId: mission.projectId, missionId: mission.missionId });
+    }
+    if (pending.size === 0) {
+      await this.ctx.storage.delete(CONTINUATION_WAKE_KEY);
+      return { woken: 0, pending: 0 };
+    }
+    if (typeof this.env?.CHAT_RUN_HOST?.getByName !== 'function') {
+      await this.ctx.storage.delete(CONTINUATION_WAKE_KEY);
+      return { woken: 0, pending: 0 };
+    }
+    const remaining = [];
+    let woken = 0;
+    const now = Date.now();
+    for (const mission of pending.values()) {
+      const authorization = await this.getMissionContinuationAuthorization({ missionId: mission.missionId, now });
+      if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
+          authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now) {
+        continue;
+      }
+      try {
+        const host = this.env.CHAT_RUN_HOST.getByName(continuationWakeId(mission));
+        const response = await host.fetch('https://live-run/wake-continuation', { method: 'POST' });
+        const body = await response.json().catch(() => null);
+        if (body?.continued === true) {
+          woken++;
+          continue;
+        }
+        if (CONTINUATION_WAKE_RETRY_REASONS.has(body?.reason)) remaining.push(mission);
+      } catch {
+        remaining.push(mission);
+      }
+    }
+    if (remaining.length) await this.ctx.storage.put(CONTINUATION_WAKE_KEY, remaining);
+    else await this.ctx.storage.delete(CONTINUATION_WAKE_KEY);
+    return { woken, pending: remaining.length };
   }
 
   async withRunnerLifecycle(operation) {
