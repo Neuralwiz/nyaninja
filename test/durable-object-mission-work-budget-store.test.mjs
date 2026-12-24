@@ -156,3 +156,13 @@ test('validates ledger configuration and refuses inconsistent stored counters', 
   assert.throws(() => store.get({ projectId: 'project-a', missionId: 'mission-a' }),
     /MISSION_WORK_BUDGET_RECORD_INVALID/);
 });
+
+test('configuration changes preserve existing mission ceilings and allow settlement',()=>{
+ const db=storage();const original=createDurableObjectMissionWorkBudgetStore({storage:db,budgetWorkUnits:100_000});
+ const proposal=estimate();const input={fence:fence(),reservationId:id(501)};
+ assert.equal(original.reserve({...input,estimate:proposal}).reserved,true);
+ const updated=createDurableObjectMissionWorkBudgetStore({storage:db,budgetWorkUnits:500_000});
+ const result=updated.settle({...input,actualWorkUnits:proposal.workUnits});
+ assert.equal(result.settled,true);assert.equal(result.budget.budgetWorkUnits,100_000);assert.equal(result.budget.spentWorkUnits,proposal.workUnits);
+ assert.equal(updated.get({projectId:'project-a',missionId:'mission-new'}).budgetWorkUnits,500_000);
+});
