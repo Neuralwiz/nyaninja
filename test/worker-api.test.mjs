@@ -1812,6 +1812,63 @@ test('chat fails closed before model or tools when the durable run-start event c
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('underspecified chat asks one clarification question without a model call', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async appendMissionEvent(command) {
+      appended.push(command);
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    throw new Error('MODEL_MUST_NOT_RUN');
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.113',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        clientMessageId: 'guard-client-message-0003',
+        message: 'Fix it',
+        projectId: previewProjectId,
+        missionId: 'mission-clarify',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 0);
+    assert.equal(done.status, 'completed_with_caveat');
+    assert.equal(done.reason, 'CLARIFICATION_REQUIRED');
+    assert.match(done.answer, /Vilken specifik artefakt/);
+    assert.equal(done.workUnderstanding.proceedWithoutClarification, false);
+    const saved = appended.find(item => item.type === 'mission.assistant_response');
+    assert.equal(saved.payload.outcomeVerification, 'not_run');
+    assert.equal(saved.payload.receiptCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('chat refuses to remint a new mission identity when the requested mission is terminal', async () => {
   const originalFetch = globalThis.fetch;
   let modelCalls = 0;

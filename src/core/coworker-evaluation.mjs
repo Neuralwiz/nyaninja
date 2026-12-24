@@ -138,6 +138,33 @@ export function composeCoworkerEvaluation({
   return Object.freeze(record);
 }
 
+export function compactCoworkerEvaluation(evaluation) {
+  if (!isRecord(evaluation) || evaluation.schema !== COWORKER_EVALUATION_SCHEMA) return null;
+  const failure = classifyCoworkerFailure(evaluation);
+  return Object.freeze({
+    schema: 'nyaninja/coworker-evaluation-compact/v1',
+    digest: typeof evaluation.digest === 'string' ? evaluation.digest : null,
+    operatingMode: typeof evaluation.operatingMode === 'string' ? evaluation.operatingMode : null,
+    outcomeVerification: evaluation.verifiedResults?.outcomeVerification ?? 'not_run',
+    failureClass: failure.class,
+    receiptCount: Array.isArray(evaluation.actions) ? evaluation.actions.length : 0,
+    selfCertificationRejected: evaluation.selfCertificationRejected === true
+  });
+}
+
+export function previousStrategyNote(events) {
+  const rows = Array.isArray(events) ? events : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const payload = rows[index]?.payload;
+    if (rows[index]?.type !== 'mission.assistant_response' || !isRecord(payload)) continue;
+    if (payload.failureClass === 'strategy_stagnation') {
+      return 'PREVIOUS TURN EVALUATION (observation, not permission): identical failed actions were repeated. Change strategy before retrying the same call. A finished turn is not independent verification.';
+    }
+    return null;
+  }
+  return null;
+}
+
 export function classifyCoworkerFailure(evaluation) {
   if (!isRecord(evaluation) || evaluation.schema !== COWORKER_EVALUATION_SCHEMA) {
     return Object.freeze({ class: 'unknown', retainImprovement: false });

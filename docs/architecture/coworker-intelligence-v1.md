@@ -10,10 +10,14 @@ Give the existing chat Operator a job model, three operating modes and an evalua
 
 - `recordChatMission` keeps the requested `missionId`. A terminal Mission fails closed with `MISSION_NOT_ACTIVE` instead of minting a new identity.
 - On `mission.understanding_started`, chat stores a deterministic `nyaninja/work-understanding/v1` projection derived from the owner goal. No extra model call is made.
+- Each later turn recomputes understanding from the original goal plus the current message. A follow-up can fill a gap; it cannot invent a missing target.
+- If the current assignment is still underspecified, chat asks one clarification question and does not open a model call.
 - Substantial turns inject that projection into the Operator system context. Simple conversation stays on the cheap path.
-- After a run, chat returns `nyaninja/coworker-evaluation/v1`. Independent verification remains `not_run` unless a bound verifier receipt exists.
+- After a run, chat returns `nyaninja/coworker-evaluation/v1`. Independent verification remains `not_run` unless a bound verifier receipt exists. Compact verification fields are stored on `mission.assistant_response` so Studio restore stays honest.
+- Studio reports a tool-using `completed` turn as unverified unless `outcomeVerification` is `passed`.
+- If the previous turn repeated identical failed actions, the next substantial turn receives that observation and is told to change strategy.
 - Deterministic `/health` observation answers only explicit version-tag questions. A later `/health` follow-up that asks about `ok` or another field stays on the Operator path.
-- If source inspection was attempted and the source remains unread, chat downgrades `completed` to `completed_with_caveat`.
+- If source inspection was attempted and the source remains unread, chat downgrades `completed` to `completed_with_caveat`. Diagnose-only receipts caveat a turn only when source inspection was requested.
 
 ## Operating modes
 

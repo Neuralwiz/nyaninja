@@ -66,10 +66,11 @@ function requiredCapabilities(goal) {
   return Object.freeze([...new Set(capabilities)]);
 }
 
-function knowledgeGaps(goal, capabilities) {
+function knowledgeGaps(goal, capabilities, { repositoryKnown = false } = {}) {
   const text = String(goal ?? '');
   const gaps = [];
-  if (capabilities.includes('repository_inspect') && !/\b(?:neuralwiz\/[a-z0-9._-]+|github\.com\/)\b/i.test(text)) {
+  if (capabilities.includes('repository_inspect') && repositoryKnown !== true &&
+      !/\b(?:neuralwiz\/[a-z0-9._-]+|github\.com\/)\b/i.test(text)) {
     gaps.push('repository_identity');
   }
   if (capabilities.includes('browser') && !/https?:\/\//i.test(text)) gaps.push('target_url');
@@ -95,13 +96,14 @@ export function composeWorkUnderstanding({
   message = '',
   operatingMode = null,
   projectId = null,
-  missionId = null
+  missionId = null,
+  repositoryKnown = false
 } = {}) {
   const objective = clip(goal || message, 4000);
   if (!objective) throw new Error('WORK_UNDERSTANDING_GOAL_REQUIRED');
   const mode = resolveOperatingMode(objective, operatingMode);
   const capabilities = requiredCapabilities(objective);
-  const gaps = mode === 'conversation' ? Object.freeze([]) : knowledgeGaps(objective, capabilities);
+  const gaps = mode === 'conversation' ? Object.freeze([]) : knowledgeGaps(objective, capabilities, { repositoryKnown });
   const risk = mode === 'conversation' ? 'read_only' : classifyRisk(objective);
   const approvalRequired = ['publication', 'financial', 'irreversible', 'production', 'external_communication'].includes(risk);
   const question = mode === 'conversation' ? null : clarificationQuestion(gaps);
@@ -148,6 +150,45 @@ export function composeWorkUnderstanding({
     ...understanding,
     digest: digest(JSON.stringify(understanding))
   });
+}
+
+/**
+ * Rebuild understanding for the current turn from the original Mission goal
+ * plus the latest owner message. A later message can fill a gap; it cannot
+ * erase a still-underspecified original assignment.
+ */
+export function composeTurnWorkUnderstanding({
+  goal = '',
+  message = '',
+  operatingMode = null,
+  projectId = null,
+  missionId = null,
+  repositoryKnown = false
+} = {}) {
+  const original = clip(goal || message, 4000);
+  const current = clip(message || goal, 4000);
+  const combined = original && current && original !== current
+    ? clip(original + '\n' + current, 4000)
+    : (original || current);
+  return composeWorkUnderstanding({
+    goal: combined,
+    message: current || original,
+    operatingMode,
+    projectId,
+    missionId,
+    repositoryKnown
+  });
+}
+
+export function ownerClarificationAnswer(understanding) {
+  if (!isRecord(understanding) || understanding.proceedWithoutClarification === true) return null;
+  const gaps = Array.isArray(understanding.knowledgeGaps) ? understanding.knowledgeGaps : [];
+  if (gaps.includes('referent')) {
+    return 'Vilken specifik artefakt, vilket repository eller vilken sida ska det här uppdraget använda?';
+  }
+  if (gaps.includes('target_url')) return 'Vilken exakt URL ska öppnas?';
+  if (gaps.includes('repository_identity')) return 'Vilket repository ska inspekteras?';
+  return typeof understanding.clarificationQuestion === 'string' ? understanding.clarificationQuestion : null;
 }
 
 export function workUnderstandingFromEvents(events, fallback = {}) {

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  composeTurnWorkUnderstanding,
   composeWorkUnderstanding,
+  ownerClarificationAnswer,
   renderWorkUnderstanding,
   resolveOperatingMode,
   workUnderstandingFromEvents
@@ -33,6 +35,22 @@ test('underspecified assignments ask one focused question', () => {
   const understanding = composeWorkUnderstanding({ goal: 'Fix it' });
   assert.equal(understanding.proceedWithoutClarification, false);
   assert.match(understanding.clarificationQuestion, /Which specific artifact/);
+  assert.match(ownerClarificationAnswer(understanding), /Vilken specifik artefakt/);
+});
+
+test('a later owner message can fill a repository gap without dropping the original goal', () => {
+  const filled = composeTurnWorkUnderstanding({
+    goal: 'Inspect the repository source',
+    message: 'Use Neuralwiz/nyaninja and read src/runner/chat-http-handler.mjs'
+  });
+  assert.equal(filled.proceedWithoutClarification, true);
+  assert.match(filled.objective, /Inspect the repository source/);
+  const ownProduct = composeTurnWorkUnderstanding({
+    goal: 'Inspect nyaninja source for the chat handler',
+    message: 'Inspect nyaninja source for the chat handler',
+    repositoryKnown: true
+  });
+  assert.equal(ownProduct.knowledgeGaps.includes('repository_identity'), false);
 });
 
 test('publication requests require approval and stored understanding is reused', () => {
