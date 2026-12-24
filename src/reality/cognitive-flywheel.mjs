@@ -7,7 +7,7 @@ import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, recordCausalExperiment
 } from './causal-learning.mjs';
 import {
-  createMissionEvolutionCycle, evaluateMissionEvolutionCycle
+  createMissionEvolutionCycle, evaluateMissionEvolutionCycle, evaluateDualEvolutionGate
 } from '../core/mission-evolution-cycle.mjs';
 import { rankResearchFrontier } from './research-frontier.mjs';
 
@@ -61,12 +61,14 @@ function operatorAppliedSkill({ journal, retrieval, investigationResult } = {}) 
 }
 
 /**
- * Separate retrieved, selected, applied and verified skill effect.
- * Retrieval, journal integrity or a successful tool call alone is not improvement.
+ * Separate retrieved, selected, applied, successful application, measured
+ * improvement and causal evidence. Retrieval, journal integrity, a successful
+ * tool call or a missing baseline is not improvement.
  */
 export function attributeCognitiveSkillUse({
   journal, skillEngine = null, goal = '', retrieval = null,
-  investigationResult = null, verification = null, baselineCorrect = null
+  investigationResult = null, verification = null, baselineCorrect = null,
+  causalEvidence = null
 } = {}) {
   const retrievedIds = Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [];
   const selectedIds = retrievedIds.filter(skillId => {
@@ -79,8 +81,13 @@ export function attributeCognitiveSkillUse({
   });
   const application = operatorAppliedSkill({ journal, retrieval, investigationResult });
   const verified = investigationResult?.status === 'completed' && verification?.status === 'passed';
-  const verifiedEffect = selectedIds.length > 0 && application.applied && verified &&
-    (baselineCorrect == null || baselineCorrect === false);
+  const successfulApplication = selectedIds.length > 0 && application.applied && verified;
+  const baselineObserved = baselineCorrect === true || baselineCorrect === false;
+  const measuredImprovement = successfulApplication && baselineCorrect === false;
+  const causalEvidenceEstablished = measuredImprovement && causalEvidence === true;
+  // Compatibility field: older journals stored verifiedEffect. Missing baseline
+  // evidence must not establish improvement, so this now requires a measured gain.
+  const verifiedEffect = measuredImprovement;
   const falseAttribution = retrievedIds.length > 0 && !application.applied &&
     investigationResult?.status === 'completed';
   const negativeTransfer = application.applied && investigationResult != null &&
@@ -91,6 +98,10 @@ export function attributeCognitiveSkillUse({
     retrieved: retrievedIds.length > 0,
     selected: selectedIds.length > 0,
     applied: application.applied,
+    successfulApplication,
+    measuredImprovement,
+    causalEvidence: causalEvidenceEstablished,
+    baselineObserved,
     verifiedEffect,
     falseAttribution,
     negativeTransfer,
@@ -101,6 +112,36 @@ export function attributeCognitiveSkillUse({
     verificationStatus: verification?.status ?? 'not_run',
     authority: 'observation_only',
     grantsPermission: false
+  });
+}
+
+const MIN_CALIBRATION_SAMPLES = 5;
+
+/** Use resolved journal outcomes when the sample is large enough; otherwise record explicit uncertainty. */
+export function calibratedFlywheelOutcomes(journal, projectId) {
+  const resolved = (journal?.entries ?? []).filter(entry =>
+    entry?.name === 'reality.prediction_resolved' &&
+    entry.input?.projectId === projectId &&
+    (entry.output?.outcomeId === 'recovered' || entry.output?.outcomeId === 'unresolved'));
+  if (resolved.length < MIN_CALIBRATION_SAMPLES) {
+    return Object.freeze({
+      source: 'explicit_uncertainty',
+      sampleSize: resolved.length,
+      outcomes: Object.freeze([
+        { id: 'recovered', probability: 0.5 },
+        { id: 'unresolved', probability: 0.5 }
+      ])
+    });
+  }
+  const recovered = resolved.filter(entry => entry.output.outcomeId === 'recovered').length;
+  const probability = Number((recovered / resolved.length).toFixed(4));
+  return Object.freeze({
+    source: 'journal_outcomes',
+    sampleSize: resolved.length,
+    outcomes: Object.freeze([
+      { id: 'recovered', probability },
+      { id: 'unresolved', probability: Number((1 - probability).toFixed(4)) }
+    ])
   });
 }
 
@@ -126,6 +167,7 @@ export async function recordFlywheelPrediction({
     return Object.freeze({ status: 'already_recorded', predictionId });
   }
   const createdAt = new Date().toISOString();
+  const calibrated = calibratedFlywheelOutcomes(journal, projectId);
   return recordPrediction({
     journal,
     prediction: {
@@ -133,10 +175,7 @@ export async function recordFlywheelPrediction({
       id: predictionId,
       projectId,
       proposition: 'The next similar investigation recovers a verified implementation.',
-      outcomes: [
-        { id: 'recovered', probability: reusedSkillIds.length ? 0.7 : 0.4 },
-        { id: 'unresolved', probability: reusedSkillIds.length ? 0.3 : 0.6 }
-      ],
+      outcomes: calibrated.outcomes,
       contextDigest: digest({ goal, reusedSkillIds, projectId, phase }),
       createdAt,
       expiresAt: new Date(Date.now() + 3_600_000).toISOString()
@@ -151,7 +190,8 @@ export async function recordFlywheelPrediction({
  */
 export async function closeCognitiveFlywheel({
   journal, skillEngine, projectId, goal = '',
-  observer = null, liveFetch = null, investigationResult = null
+  observer = null, liveFetch = null, investigationResult = null,
+  baselineCorrect = null, causalEvidence = null
 } = {}) {
   if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function') {
     fail('COGNITIVE_FLYWHEEL_JOURNAL_INVALID');
@@ -226,8 +266,15 @@ export async function closeCognitiveFlywheel({
     }
   }
 
+  const observedBaseline = baselineCorrect === true || baselineCorrect === false
+    ? baselineCorrect
+    : (investigationResult?.baselineCorrect === true || investigationResult?.baselineCorrect === false
+      ? investigationResult.baselineCorrect
+      : null);
   const attribution = attributeCognitiveSkillUse({
-    journal, skillEngine, goal, retrieval, investigationResult, verification
+    journal, skillEngine, goal, retrieval, investigationResult, verification,
+    baselineCorrect: observedBaseline,
+    causalEvidence: causalEvidence === true || investigationResult?.causalEvidence === true
   });
   await journal.append({
     kind: 'cognition', name: 'cognition.skill_attribution',
@@ -247,6 +294,10 @@ export async function closeCognitiveFlywheel({
       retrieved: attribution.retrieved,
       selected: attribution.selected,
       applied: attribution.applied,
+      successfulApplication: attribution.successfulApplication,
+      measuredImprovement: attribution.measuredImprovement,
+      causalEvidence: attribution.causalEvidence,
+      baselineObserved: attribution.baselineObserved,
       verifiedEffect: attribution.verifiedEffect,
       falseAttribution: attribution.falseAttribution
     };
@@ -581,6 +632,25 @@ export async function evaluateFlywheelStrategies({
       }
     ]
   });
+  const dual = evaluateDualEvolutionGate({
+    cycle,
+    constructorResult: {
+      status: recoveredPassed ? 'completed' : 'failed',
+      candidateSha: sha64('candidate-recovery'),
+      baseSha
+    },
+    challengerFindings: [{
+      independent: true,
+      modifiedAcceptance: false,
+      status: degradedPassed ? 'counterexample' : 'covered'
+    }],
+    gateResult: {
+      status: recoveredPassed ? 'passed' : 'failed',
+      independent: true,
+      candidateSha: sha64('candidate-recovery'),
+      checks: [{ id: 'independent-verification', status: recoveredPassed ? 'passed' : 'failed' }]
+    }
+  });
   await journal.append({
     kind: 'cognition', name: 'cognition.strategy_compared',
     status: decision.selectedCandidateId === 'content-recovery' && causal.status === 'admitted' ? 'completed' : 'blocked',
@@ -589,10 +659,11 @@ export async function evaluateFlywheelStrategies({
       causalStatus: causal.status, causalReason: causal.reason ?? null,
       selectedCandidateId: decision.selectedCandidateId,
       degradedRejected: decision.selectedCandidateId !== 'literal-repeat',
-      frontierSelected: frontier.selected
+      frontierSelected: frontier.selected,
+      dualEvolutionAccepted: dual.accepted
     }
   });
-  return Object.freeze({ causal, frontier, cycle, decision });
+  return Object.freeze({ causal, frontier, cycle, decision, dual });
 }
 
 export { identifyInvestigationObject };

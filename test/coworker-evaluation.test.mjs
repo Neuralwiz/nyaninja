@@ -48,6 +48,7 @@ test('independent verification can pass quality without using a default weighted
     receipts: [
       { kind: 'verification', id: 'v1', status: 'passed', output: { status: 'passed', resultDigest: digest } }
     ],
+    resultDigest: digest,
     weighting: { verification: 1, quality: 1 }
   });
   assert.equal(evaluation.verifiedResults.outcomeVerification, 'passed');

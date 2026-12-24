@@ -24,6 +24,8 @@ test('digest-bound independent verification can pass the outcome', () => {
   const digest = 'a'.repeat(64);
   const result = composeMissionOutcomeVerification({
     executionStatus: 'completed',
+    goal: 'Repair the route',
+    resultDigest: digest,
     receipts: [
       { kind: 'tool', name: 'workspace_write_file', status: 'ok' },
       { kind: 'verification', name: 'independent.route_segment', status: 'passed', output: { status: 'passed', resultDigest: digest } }
@@ -32,6 +34,20 @@ test('digest-bound independent verification can pass the outcome', () => {
   assert.equal(result.outcomeVerification, 'passed');
   assert.equal(result.resultDigest, digest);
   assert.equal(result.recoveryNeeded, false);
+});
+
+test('a missing delivered digest is not substituted with the verifier digest', () => {
+  const digest = 'a'.repeat(64);
+  const result = composeMissionOutcomeVerification({
+    executionStatus: 'completed',
+    goal: 'Repair the route',
+    receipts: [
+      { kind: 'verification', name: 'independent.route_segment', status: 'passed', output: { status: 'passed', resultDigest: digest } }
+    ]
+  });
+  assert.equal(result.outcomeVerification, 'not_run');
+  assert.equal(result.resultDigest, null);
+  assert.equal(result.verifierResultDigest, digest);
 });
 
 test('a later failed reverification overrides an earlier pass', () => {

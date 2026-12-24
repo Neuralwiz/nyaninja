@@ -1,7 +1,9 @@
 /**
  * Revision-pinned observation batches derived from existing journal receipts.
  * This is not a second journal, cache store or agent loop. Missing files stay
- * incomplete. Conflicting hashes for the same revision and path fail closed.
+ * incomplete. Conflicting hashes for the same revision, path and range fail closed.
+ * A complete batch of received observations is not proof that every required
+ * observation was collected.
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
@@ -12,24 +14,34 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/i;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clip = (value, max = 240) => typeof value === 'string' ? value.trim().slice(0, max) : null;
+const fullText = value => typeof value === 'string' && value.trim() ? value.trim() : null;
 
 function observationFromReceipt(entry) {
   if (entry?.kind !== 'tool' || !SOURCE_TOOLS.has(entry.name)) return null;
   const output = isRecord(entry.output) ? entry.output : {};
   const input = isRecord(entry.input) ? entry.input : {};
-  const repository = clip(output.repository ?? input.repository, 201);
+  const repository = fullText(output.repository ?? input.repository);
   const commitSha = COMMIT.test(output.commitSha ?? '') ? output.commitSha.toLowerCase() : null;
-  const path = clip(output.path ?? input.path ?? output.requestedPath, 240);
-  const query = clip(output.query ?? input.query, 80);
+  const path = fullText(output.path ?? input.path ?? output.requestedPath);
+  const query = fullText(output.query ?? input.query);
   if (!repository || (!path && !query && output.knowledgeState !== 'manifest_listed')) return null;
   const contentSha256 = SHA256.test(output.contentSha256 ?? '') ? output.contentSha256 : null;
-  const incomplete = entry.status !== 'ok' || output.sourceRead === false || output.status === 'incomplete' ||
-    output.knowledgeState === 'source_not_read' || (path && typeof output.content !== 'string' && output.knowledgeState !== 'manifest_listed');
+  const rangeSha256 = SHA256.test(output.rangeSha256 ?? output.contentSha256 ?? '') &&
+    (Number.isSafeInteger(output.startLine) || Number.isSafeInteger(input.startLine))
+    ? (SHA256.test(output.rangeSha256 ?? '') ? output.rangeSha256 : contentSha256)
+    : null;
+  const fileSha256 = SHA256.test(output.fileSha256 ?? '') ? output.fileSha256 : null;
   const startLine = Number.isSafeInteger(output.startLine) ? output.startLine
     : Number.isSafeInteger(input.startLine) ? input.startLine : null;
   const endLine = Number.isSafeInteger(output.endLine) ? output.endLine : null;
+  const partialRange = startLine != null || endLine != null;
+  const missingDigest = Boolean(path) && output.knowledgeState !== 'manifest_listed' &&
+    typeof output.content === 'string' && !contentSha256;
+  const incomplete = entry.status !== 'ok' || output.sourceRead === false || output.status === 'incomplete' ||
+    output.knowledgeState === 'source_not_read' || missingDigest ||
+    (path && typeof output.content !== 'string' && output.knowledgeState !== 'manifest_listed');
   return {
-    receiptId: clip(entry.id, 40),
+    receiptId: clip(entry.id, 80),
     tool: entry.name,
     repository,
     commitSha,
@@ -37,12 +49,16 @@ function observationFromReceipt(entry) {
     query: query ?? null,
     startLine,
     endLine,
+    partialRange,
     contentSha256,
+    rangeSha256: partialRange ? (rangeSha256 ?? contentSha256) : null,
+    fileSha256: fileSha256 ?? (partialRange ? null : contentSha256),
+    digestScope: partialRange ? 'range' : (contentSha256 ? 'file' : null),
     status: incomplete ? 'incomplete' : (output.knowledgeState === 'manifest_listed' ? 'manifest_listed' : 'observed'),
     cacheHit: output.cacheHit === true,
     coalesced: output.coalesced === true,
-    requestedRef: clip(input.ref, 255),
-    reason: clip(output.reason ?? output.error, 120)
+    requestedRef: fullText(input.ref),
+    reason: missingDigest ? 'SOURCE_DIGEST_MISSING' : clip(output.reason ?? output.error, 120)
   };
 }
 
@@ -50,9 +66,21 @@ function batchDigest(body) {
   return createHash('sha256').update(canonicalJson(body)).digest('hex');
 }
 
+function observationKey(item) {
+  return [
+    item.repository.toLowerCase(),
+    item.commitSha ?? 'unpinned',
+    item.path ?? item.query ?? 'manifest',
+    item.startLine ?? '',
+    item.endLine ?? '',
+    item.digestScope ?? ''
+  ].join('@');
+}
+
 /**
- * Compose one bounded batch from the latest contiguous GitHub source receipts
- * that share a repository and exact commit. Mixed revisions fail closed.
+ * Compose one bounded batch from GitHub source receipts that share a repository
+ * and exact commit. Mixed revisions fail closed. Conflict detection uses the
+ * full receipt set, not a truncated display window.
  */
 export function composeObservationBatch({
   receipts = [],
@@ -61,7 +89,8 @@ export function composeObservationBatch({
   runId = null,
   repository = null,
   commitSha = null,
-  batchId = null
+  batchId = null,
+  expectedObservations = null
 } = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const observations = [];
@@ -69,17 +98,17 @@ export function composeObservationBatch({
     const observation = observationFromReceipt(entry);
     if (observation) observations.push(observation);
   }
-  if (!observations.length) return null;
+  if (!observations.length && !Array.isArray(expectedObservations)) return null;
 
-  const latest = observations.at(-1);
-  const pinnedRepository = clip(repository, 201) ?? latest.repository;
+  const latest = observations.at(-1) ?? null;
+  const pinnedRepository = fullText(repository) ?? latest?.repository ?? null;
   const repositoryObservations = observations.filter(item =>
-    item.repository.toLowerCase() === pinnedRepository.toLowerCase()
-  ).slice(-8);
+    !pinnedRepository || item.repository.toLowerCase() === pinnedRepository.toLowerCase()
+  );
   const observedRevisions = [...new Set(repositoryObservations.map(item => item.commitSha).filter(Boolean))];
   const explicitCommit = COMMIT.test(commitSha ?? '') ? commitSha.toLowerCase() : null;
   const mixedWithoutPin = !explicitCommit && observedRevisions.length > 1;
-  const pinnedCommit = explicitCommit ?? (mixedWithoutPin ? null : (latest.commitSha ?? observedRevisions[0] ?? null));
+  const pinnedCommit = explicitCommit ?? (mixedWithoutPin ? null : (latest?.commitSha ?? observedRevisions[0] ?? null));
   const selected = mixedWithoutPin
     ? repositoryObservations
     : repositoryObservations.filter(item => !pinnedCommit || item.commitSha === pinnedCommit);
@@ -87,14 +116,38 @@ export function composeObservationBatch({
   const hashes = new Map();
   const conflicts = [];
   for (const item of selected) {
-    if (!item.path || !item.contentSha256 || !item.commitSha) continue;
-    const key = item.repository.toLowerCase() + '@' + item.commitSha + ':' + item.path;
+    if (!item.path || !item.commitSha) continue;
+    const digest = item.digestScope === 'range' ? item.rangeSha256 : item.fileSha256 ?? item.contentSha256;
+    if (!digest) continue;
+    const key = observationKey(item);
     const prior = hashes.get(key);
-    if (prior && prior !== item.contentSha256) {
-      conflicts.push({ path: item.path, commitSha: item.commitSha, hashes: [prior, item.contentSha256] });
+    if (prior && prior !== digest) {
+      conflicts.push({
+        path: item.path,
+        commitSha: item.commitSha,
+        startLine: item.startLine,
+        endLine: item.endLine,
+        digestScope: item.digestScope,
+        hashes: [prior, digest]
+      });
     } else {
-      hashes.set(key, item.contentSha256);
+      hashes.set(key, digest);
     }
+  }
+
+  const expected = Array.isArray(expectedObservations) ? expectedObservations : [];
+  const missingExpected = [];
+  for (const wanted of expected) {
+    const path = fullText(wanted?.path);
+    const query = fullText(wanted?.query);
+    if (!path && !query) continue;
+    const found = selected.some(item =>
+      (!path || item.path === path) &&
+      (!query || item.query === query) &&
+      item.status === 'observed' &&
+      (item.contentSha256 || item.fileSha256 || item.rangeSha256)
+    );
+    if (!found) missingExpected.push({ path, query, reason: 'EXPECTED_OBSERVATION_MISSING' });
   }
 
   const revisions = [...new Set(selected.map(item => item.commitSha).filter(Boolean))];
@@ -103,19 +156,19 @@ export function composeObservationBatch({
   const incomplete = selected.filter(item => item.status === 'incomplete');
   const mutableRef = selected.some(item => item.requestedRef && !COMMIT.test(item.requestedRef) && item.commitSha);
 
-  let status = 'complete';
+  let status = observations.length ? 'complete' : 'empty';
   if (conflicts.length) status = 'conflict';
   else if (mixedRevision || missingCommit) status = 'revision_mismatch';
-  else if (incomplete.length) status = 'incomplete';
+  else if (incomplete.length || missingExpected.length) status = 'incomplete';
   else if (!selected.length) status = 'empty';
 
   const receiptIds = selected.map(item => item.receiptId).filter(Boolean);
   const stableBatchId = typeof batchId === 'string' && batchId
     ? batchId
     : 'obs_' + createHash('sha256').update(canonicalJson({
-      projectId: clip(projectId, 120),
-      missionId: clip(missionId, 128),
-      runId: clip(runId, 128),
+      projectId: fullText(projectId),
+      missionId: fullText(missionId),
+      runId: fullText(runId),
       repository: pinnedRepository,
       commitSha: mixedRevision ? null : (pinnedCommit ?? null),
       receiptIds
@@ -123,19 +176,23 @@ export function composeObservationBatch({
   const body = {
     schema: OBSERVATION_BATCH_SCHEMA,
     batchId: stableBatchId,
-    projectId: clip(projectId, 120),
-    missionId: clip(missionId, 128),
-    runId: clip(runId, 128),
+    projectId: fullText(projectId),
+    missionId: fullText(missionId),
+    runId: fullText(runId),
     repository: pinnedRepository,
     commitSha: mixedRevision ? null : (pinnedCommit ?? null),
-    observationType: selected.every(item => item.status === 'manifest_listed') ? 'manifest' : 'github_source',
+    observationType: selected.length && selected.every(item => item.status === 'manifest_listed') ? 'manifest' : 'github_source',
     files: selected.map(item => ({
       path: item.path,
       query: item.query,
       startLine: item.startLine,
       endLine: item.endLine,
+      digestScope: item.digestScope,
       contentSha256: item.contentSha256,
-      status: conflicts.some(conflict => conflict.path === item.path) ? 'conflict' : item.status,
+      fileSha256: item.fileSha256,
+      rangeSha256: item.rangeSha256,
+      status: conflicts.some(conflict => conflict.path === item.path &&
+        conflict.startLine === item.startLine && conflict.endLine === item.endLine) ? 'conflict' : item.status,
       cacheHit: item.cacheHit,
       coalesced: item.coalesced,
       receiptId: item.receiptId,
@@ -150,10 +207,16 @@ export function composeObservationBatch({
       receiptIds: selected.map(item => item.receiptId).filter(Boolean),
       tools: [...new Set(selected.map(item => item.tool))]
     },
-    missingEvidence: incomplete.map(item => ({
-      path: item.path, query: item.query, reason: item.reason ?? 'SOURCE_NOT_READ', receiptId: item.receiptId
-    })),
+    missingEvidence: [
+      ...incomplete.map(item => ({
+        path: item.path, query: item.query, reason: item.reason ?? 'SOURCE_NOT_READ', receiptId: item.receiptId
+      })),
+      ...missingExpected
+    ],
     conflicts,
+    expectedObservationCount: expected.length,
+    collectedObservationCount: selected.filter(item => item.status === 'observed').length,
+    completeBatchIsNotRequiredCoverage: true,
     revisionPinned: Boolean(pinnedCommit) && !mixedRevision && !missingCommit,
     mutableRefResolved: mutableRef === true,
     authority: { authorizesTools: false, claimsSuccess: false, outcomeVerification: 'not_run' }
@@ -162,8 +225,25 @@ export function composeObservationBatch({
 }
 
 export function observationBatchRemainsIncomplete(batch) {
-  if (!batch || batch.schema !== OBSERVATION_BATCH_SCHEMA) return false;
+  if (batch == null) return false;
+  if (batch.schema !== OBSERVATION_BATCH_SCHEMA) return true;
   return batch.status !== 'complete' || batch.conflicts.length > 0 || batch.missingEvidence.length > 0;
+}
+
+export function observationBatchEligibleForReuse(batch) {
+  if (!batch || batch.schema !== OBSERVATION_BATCH_SCHEMA) {
+    return Object.freeze({ eligible: false, reason: 'OBSERVATION_BATCH_MISSING' });
+  }
+  if (batch.status !== 'complete' || batch.revisionPinned !== true || observationBatchRemainsIncomplete(batch)) {
+    return Object.freeze({
+      eligible: false,
+      reason: batch.status === 'revision_mismatch' ? 'OBSERVATION_MIXED_OR_STALE_REVISION' : 'OBSERVATION_BATCH_INCOMPLETE'
+    });
+  }
+  if (!COMMIT.test(batch.commitSha ?? '')) {
+    return Object.freeze({ eligible: false, reason: 'OBSERVATION_REVISION_UNPINNED' });
+  }
+  return Object.freeze({ eligible: true, reason: null, batchDigest: batch.batchDigest, commitSha: batch.commitSha });
 }
 
 export function formatObservationBatch(batch) {
@@ -172,6 +252,7 @@ export function formatObservationBatch(batch) {
     ? batch.files.map(file =>
       (file.receiptId ?? '?') + ' ' + (file.path ?? file.query ?? 'manifest') +
       (file.startLine ? ' lines ' + file.startLine + '-' + (file.endLine ?? '?') : '') +
+      (file.digestScope ? ' ' + file.digestScope : '') +
       (file.contentSha256 ? ' sha256 ' + file.contentSha256.slice(0, 12) : '') +
       ' ' + file.status +
       (file.cacheHit ? ' cache' : '') +
@@ -194,6 +275,7 @@ export function formatObservationBatch(batch) {
       ? 'Hash conflicts failed closed: ' + batch.conflicts.map(item => item.path).join(', ') + '.'
       : 'Hash conflicts: none.',
     'Cache hits: ' + batch.cache.hits + '. Coalesced reads: ' + batch.cache.coalesced + '.',
+    'A complete received batch is not proof that every required observation was collected.',
     'A later revision invalidates this batch. Observation is not outcome verification.'
   ].join('\n');
 }

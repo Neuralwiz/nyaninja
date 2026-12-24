@@ -73,6 +73,8 @@ export function createCognitiveSkillEngine({
   if (persistSkill != null && typeof persistSkill !== 'function') fail('COGNITIVE_SKILL_PERSISTENCE_INVALID');
 
   const skills = new Map();
+  const laboratoryReuse = new Map();
+  const acquiredCapabilities = new Map();
   let restoredProjectSkills = null;
 
   function resolveJournalReceipts(sourceReceipts) {
@@ -112,7 +114,23 @@ export function createCognitiveSkillEngine({
     if (typeof journal.hydrate === 'function') await journal.hydrate();
     if (typeof patternEngine.hydrate === 'function') await patternEngine.hydrate();
     skills.clear();
+    laboratoryReuse.clear();
+    acquiredCapabilities.clear();
     for (const entry of journal.entries ?? []) {
+      if (entry?.kind === 'cognition' && entry?.name === 'cognition.acquired_capability_recorded') {
+        const experience = entry.output?.experience;
+        if (experience?.schema === 'nyaninja/acquired-capability-experience/v1' && ID.test(experience.experienceId ?? '')) {
+          acquiredCapabilities.set(experience.experienceId, Object.freeze(structuredClone(experience)));
+        }
+        continue;
+      }
+      if (entry?.kind === 'cognition' && entry?.name === 'cognition.laboratory_reuse_recorded') {
+        const experience = entry.output?.experience;
+        if (experience?.schema === 'nyaninja/laboratory-reuse-experience/v1' && ID.test(experience.experienceId ?? '')) {
+          laboratoryReuse.set(experience.experienceId, Object.freeze(structuredClone(experience)));
+        }
+        continue;
+      }
       if (entry?.kind !== 'cognition' || entry?.name !== 'cognition.skill_recorded') continue;
       const skill = entry.output?.skill;
       if (verifyCognitiveSkill(skill) && skill.validityScope?.tenantScope === tenantScope &&
@@ -458,10 +476,127 @@ export function createCognitiveSkillEngine({
     await patternEngine.retrieve({
       query, domain, limit: Math.min(20, Math.max(limit, 5)), includeCandidates: false
     }).catch(() => []);
-    return [...skills.values()]
+    const proven = [...skills.values()]
       .filter(skill => evaluateApplicability({ skill, goal: query, domain, tenantScope: requestedTenant }).applicable)
       .slice(0, limit)
       .map(skill => structuredClone(skill));
+    if (proven.length >= limit) return proven;
+    const laboratory = [...laboratoryReuse.values()]
+      .filter(experience => laboratoryReuseApplicable(experience, query))
+      .slice(0, limit - proven.length)
+      .map(experience => structuredClone(experience));
+    if (proven.length + laboratory.length >= limit) return [...proven, ...laboratory];
+    const acquired = [...acquiredCapabilities.values()]
+      .filter(experience => acquiredCapabilityApplicable(experience, query))
+      .slice(0, limit - proven.length - laboratory.length)
+      .map(experience => structuredClone(experience));
+    return [...proven, ...laboratory, ...acquired];
+  }
+
+  function acquiredCapabilityApplicable(experience, query) {
+    if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
+        experience.grantsPermission !== false || experience.revoked === true) return false;
+    return /\b(?:laboratory_tree_inspect|acquired capability|tree digest|candidate world)\b/i.test(String(query ?? ''));
+  }
+
+  function laboratoryReuseApplicable(experience, query) {
+    if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
+        experience.grantsPermission !== false) return false;
+    return /\b(?:laboratory|reuse|project_build|install|restore|continuity|laboratorium|återanvänd)\b/i.test(String(query ?? ''));
+  }
+
+  async function recordLaboratoryReuseExperience({
+    experience, sourceReceipts, experienceId = 'lab-reuse-continuity'
+  } = {}) {
+    if (!await journal.verify()) fail('COGNITIVE_SKILL_JOURNAL_INTEGRITY_FAILED');
+    if (!isRecord(experience) || !ID.test(experienceId) || !Array.isArray(sourceReceipts) ||
+        sourceReceipts.length < 1 || sourceReceipts.length > 8) {
+      fail('COGNITIVE_SKILL_EXPERIENCE_INVALID');
+    }
+    resolveJournalReceipts(sourceReceipts);
+    if (experience.independentVerification?.status !== 'passed' ||
+        experience.independentVerification?.independent !== true) {
+      fail('LABORATORY_REUSE_UNVERIFIED');
+    }
+    if (!(experience.cacheHits > 0) || experience.measuredBenefit !== true) {
+      fail('LABORATORY_REUSE_BENEFIT_UNPROVEN');
+    }
+    const recorded = Object.freeze({
+      schema: 'nyaninja/laboratory-reuse-experience/v1',
+      experienceId,
+      skillId: experienceId,
+      skillSha256: digest({
+        experienceId,
+        cacheHits: experience.cacheHits,
+        coldMs: experience.coldMs ?? null,
+        warmMs: experience.warmMs ?? null,
+        evidenceDigest: experience.evidenceDigest ?? null
+      }),
+      cacheHits: experience.cacheHits,
+      coldMs: experience.coldMs ?? null,
+      warmMs: experience.warmMs ?? null,
+      evidenceDigest: experience.evidenceDigest ?? null,
+      eligible: true,
+      authority: 'reference_only',
+      grantsPermission: false,
+      changesApproval: false,
+      changesBudget: false,
+      changesVerification: false
+    });
+    await journal.append({
+      kind: 'cognition',
+      name: 'cognition.laboratory_reuse_recorded',
+      status: 'completed',
+      input: { experienceId, cacheHits: recorded.cacheHits },
+      output: { experience: recorded, authority: 'reference_only', grantsPermission: false }
+    });
+    laboratoryReuse.set(experienceId, recorded);
+    return recorded;
+  }
+
+  async function recordAcquiredCapabilityExperience({
+    experience, sourceReceipts, experienceId = 'acquired-tree-inspect'
+  } = {}) {
+    if (!await journal.verify()) fail('COGNITIVE_SKILL_JOURNAL_INTEGRITY_FAILED');
+    if (!isRecord(experience) || !ID.test(experienceId) || !Array.isArray(sourceReceipts) ||
+        sourceReceipts.length < 1 || sourceReceipts.length > 8) {
+      fail('COGNITIVE_SKILL_EXPERIENCE_INVALID');
+    }
+    resolveJournalReceipts(sourceReceipts);
+    if (experience.independentVerification?.status !== 'passed' ||
+        experience.independentVerification?.independent !== true) {
+      fail('ACQUIRED_CAPABILITY_UNVERIFIED');
+    }
+    if (experience.revoked === true) fail('ACQUIRED_CAPABILITY_REVOKED');
+    const recorded = Object.freeze({
+      schema: 'nyaninja/acquired-capability-experience/v1',
+      experienceId,
+      skillId: experienceId,
+      name: experience.name ?? 'laboratory_tree_inspect',
+      version: experience.version ?? '1.0.0',
+      verificationDigest: experience.verificationDigest ?? null,
+      skillSha256: digest({
+        experienceId,
+        name: experience.name ?? 'laboratory_tree_inspect',
+        verificationDigest: experience.verificationDigest ?? null
+      }),
+      eligible: true,
+      revoked: false,
+      authority: 'reference_only',
+      grantsPermission: false,
+      changesApproval: false,
+      changesBudget: false,
+      changesVerification: false
+    });
+    await journal.append({
+      kind: 'cognition',
+      name: 'cognition.acquired_capability_recorded',
+      status: 'completed',
+      input: { experienceId, name: recorded.name },
+      output: { experience: recorded, authority: 'reference_only', grantsPermission: false }
+    });
+    acquiredCapabilities.set(experienceId, recorded);
+    return recorded;
   }
 
   async function retireSkill({ skillId, reason = 'falsified' } = {}) {
@@ -554,6 +689,7 @@ export function createCognitiveSkillEngine({
 
   return Object.freeze({
     hydrate, hydrateProjectMemory, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
+    recordLaboratoryReuseExperience, recordAcquiredCapabilityExperience,
     evaluateApplicability, retireSkill, markSkillForReverification, composeSkills,
     selectNextObservation, summarizeCalibration: ({ projectId: scopedProjectId = null } = {}) =>
       summarizePredictionCalibration({ journal, projectId: scopedProjectId })

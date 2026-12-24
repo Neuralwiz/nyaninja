@@ -102,6 +102,23 @@ function createComparableModel() {
   };
 }
 
+async function measureComparableBaseline({ goal, observer, projectId }) {
+  const journal = new RunJournal({
+    runId: 'growth-baseline-' + digest(goal).slice(0, 10),
+    projectId, missionId: 'mission-growth-baseline'
+  });
+  try {
+    const baseline = await runInvestigation({
+      goal, journal, observer, mode: 'baseline', projectId
+    });
+    const proof = await independentlyVerifyInvestigation({ goal, result: baseline, observer });
+    return proof.status === 'passed';
+  } catch (error) {
+    if (String(error?.message ?? error) === 'INVESTIGATION_OBJECT_UNIDENTIFIED') return null;
+    throw error;
+  }
+}
+
 async function runArm({ runId, missionId, projectId, goal, observer, store, hydrate }) {
   const journal = new RunJournal({ runId, projectId, missionId });
   const runtime = createNyaNinjaRuntime({
@@ -138,6 +155,8 @@ async function runArm({ runId, missionId, projectId, goal, observer, store, hydr
   const tools = journal.entries.filter(entry => entry.kind === 'tool' &&
     ['workspace_read_file', 'workspace_search'].includes(entry.name));
   const correct = String(result.answer ?? '').includes('src/runner/worker-api.mjs');
+  const baselineCorrect = await measureComparableBaseline({ goal, observer, projectId });
+  const measuredImprovement = attribution?.successfulApplication === true && baselineCorrect === false;
   return {
     status: result.status,
     correct,
@@ -146,7 +165,9 @@ async function runArm({ runId, missionId, projectId, goal, observer, store, hydr
     skillIds: Array.isArray(retrieval?.output?.skillIds) ? retrieval.output.skillIds : [],
     skillRetrieved: Array.isArray(retrieval?.output?.skillIds) && retrieval.output.skillIds.length > 0,
     skillApplied: attribution?.applied === true,
-    verifiedEffect: attribution?.verifiedEffect === true,
+    baselineCorrect,
+    journalVerifiedEffect: attribution?.verifiedEffect === true,
+    verifiedEffect: measuredImprovement,
     falseAttribution: attribution?.falseAttribution === true,
     negativeTransfer: attribution?.negativeTransfer === true,
     admittedStatus: closed?.output?.admittedStatus ?? null,
@@ -470,7 +491,9 @@ const report = {
     controlDoesNotReuse: controlHoldout.skillRetrieved === false && controlHoldout.correct === false,
     treatmentLearns: recoveredTrain.correct === true && recoveredTrain.admittedStatus === 'proven_in_scope',
     holdoutImproves: treatmentHoldout.correct === true && controlHoldout.correct === false &&
-      treatmentHoldout.skillApplied === true && treatmentHoldout.verifiedEffect === true,
+      treatmentHoldout.skillApplied === true && treatmentHoldout.baselineCorrect === false &&
+      treatmentHoldout.verifiedEffect === true,
+    missingBaselineIsNotImprovement: treatmentHoldout.journalVerifiedEffect === false,
     unseenGeneralizes: treatmentUnseen.correct === true && treatmentUnseen.skillRetrieved === true &&
       treatmentUnseen.skillApplied === true,
     unrelatedDoesNotReuse: treatmentUnrelated.skillRetrieved === false,
@@ -507,7 +530,8 @@ const report = {
       combinedIgnored.skillApplied === false && combinedIgnored.correct === false &&
       combinedIgnored.verifiedEffect === false,
     appliedCombinedSkillsAttributeVerifiedEffect: compositionArms.every(row =>
-      row.combined.skillApplied === true && row.combined.verifiedEffect === true &&
+      row.combined.skillApplied === true && row.combined.baselineCorrect === false &&
+      row.combined.verifiedEffect === true && row.combined.journalVerifiedEffect === false &&
       row.combined.falseAttribution === false && row.combined.negativeTransfer === false)
   }
 };

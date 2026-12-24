@@ -1,5 +1,6 @@
 import { buildSecretScrubList, scrubSecretValues } from "../core/secret-redaction.mjs";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { canonicalJson } from "../core/journal.mjs";
 import { Buffer } from "node:buffer";
 import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
@@ -9,13 +10,20 @@ import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mj
 import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
-  CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
+  COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { resolveBuildHtmlEntrypoint } from "./artifact-browser-contract.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
+import { createProjectWorld, markProjectWorldSnapshot, verifyProjectWorld } from "../core/project-world.mjs";
+import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } from "../core/wake-recipe.mjs";
+import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory, hashActionArtifacts } from "../core/action-memory.mjs";
+import { createRepositoryLaboratory, hashLaboratoryManifest, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace, assertLaboratoryPath } from "../core/repository-laboratory.mjs";
+import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs";
+import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
+import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
 
@@ -26,6 +34,13 @@ const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
 const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
+const TERMINAL_SNAPSHOT_SCHEMA = "nyaninja/linux-container-snapshot/v1";
+const TOOLCHAIN_CACHE_KEY = "nyaninja:terminal:toolchain-cache:v1";
+const TOOLCHAIN_CACHE_SCHEMA = "nyaninja/linux-toolchain-cache/v1";
+const DEPENDENCY_STAMP_KEY = "nyaninja:terminal:dependency-stamp:v1";
+const DEPENDENCY_STAMP_SCHEMA = "nyaninja/dependency-preparation-stamp/v1";
+const BUILD_REUSE_KEY = "nyaninja:terminal:project-build-reuse:v1";
+const BUILD_REUSE_SCHEMA = "nyaninja/project-build-reuse/v1";
 const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
 const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
@@ -44,6 +59,91 @@ const MAX_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_BINARY_ASSET_IMPORT_FILES = 100;
 const BINARY_ASSET_SYNC_PATHS_KEY = "nyaninja:terminal:binary-asset-paths:v1";
 const PREVIEW_PORT_KEY = "nyaninja:terminal:preview-port:v1";
+const PROJECT_WORLDS_KEY = "nyaninja:project-worlds:v1";
+const WAKE_RECIPE_KEY = "nyaninja:wake-recipe:v1";
+const ACTION_MEMORY_KEY = "nyaninja:terminal:action-memory:v1";
+const ACTION_FLIGHT_KEY = "nyaninja:terminal:action-flight:v1";
+const LABORATORY_REPO_KEY = "nyaninja:repository-laboratory:v1";
+const CANDIDATE_WORLDS_KEY = "nyaninja:candidate-worlds:v1";
+const LABORATORY_MATERIALIZE_SCRIPT = [
+  "import hashlib, json, os, pathlib, shutil, sys",
+  "payload = json.load(sys.stdin)",
+  "root = pathlib.Path('/opt/nyaninja-lab')",
+  "staging = pathlib.Path('/opt/nyaninja-lab.next')",
+  "if str(root) != '/opt/nyaninja-lab' or str(staging) != '/opt/nyaninja-lab.next': raise SystemExit('LABORATORY_ROOT_DENIED')",
+  "if staging.exists(): shutil.rmtree(staging)",
+  "staging.mkdir(mode=0o755, parents=True)",
+  "written = 0; total = 0; largest = 0; rows = []",
+  "for item in payload['files']:",
+  "  rel = item['path']",
+  "  parts = rel.split('/')",
+  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') for p in parts): raise SystemExit('LABORATORY_PATH_DENIED')",
+  "  raw = item['content'].encode()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  if digest != item['sha256']: raise SystemExit('LABORATORY_HASH_MISMATCH')",
+  "  target = staging.joinpath(*parts)",
+  "  target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)",
+  "  if target.exists() or target.is_symlink(): raise SystemExit('LABORATORY_PATH_DENIED')",
+  "  target.write_bytes(raw)",
+  "  if target.is_symlink() or not target.is_file(): raise SystemExit('LABORATORY_SYMLINK_DENIED')",
+  "  written += 1; total += len(raw); largest = max(largest, len(raw))",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "for dirpath, dirnames, filenames in os.walk(staging):",
+  "  for name in dirnames + filenames:",
+  "    path = pathlib.Path(dirpath) / name",
+  "    if path.is_symlink(): raise SystemExit('LABORATORY_SYMLINK_DENIED')",
+  "backup = pathlib.Path('/opt/nyaninja-lab.prev')",
+  "if backup.exists(): shutil.rmtree(backup)",
+  "if root.exists(): root.rename(backup)",
+  "staging.rename(root)",
+  "if backup.exists(): shutil.rmtree(backup)",
+  "rows.sort(key=lambda row: row['path'])",
+  "print(json.dumps({'written': written, 'fileCount': written, 'totalBytes': total, 'largestFileBytes': largest, 'files': rows}, separators=(',', ':')))"
+].join("\n");
+const CANDIDATE_MATERIALIZE_SCRIPT = [
+  "import hashlib, json, pathlib, re, shutil, sys",
+  "payload = json.load(sys.stdin)",
+  "name = payload['name']",
+  "if not re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name): raise SystemExit('CANDIDATE_WORLD_NAME_INVALID')",
+  "root = pathlib.Path('/opt/nyaninja-worlds') / name",
+  "if not str(root).startswith('/opt/nyaninja-worlds/'): raise SystemExit('CANDIDATE_WORLD_ROOT_DENIED')",
+  "if root.exists(): shutil.rmtree(root)",
+  "root.mkdir(mode=0o755, parents=True)",
+  "written = 0; rows = []",
+  "for item in payload['files']:",
+  "  rel = item['path']",
+  "  parts = rel.split('/')",
+  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') for p in parts): raise SystemExit('CANDIDATE_WORLD_PATH_DENIED')",
+  "  raw = item['content'].encode()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  if digest != item['sha256']: raise SystemExit('CANDIDATE_WORLD_HASH_MISMATCH')",
+  "  target = root.joinpath(*parts)",
+  "  target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)",
+  "  target.write_bytes(raw)",
+  "  written += 1",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "rows.sort(key=lambda row: row['path'])",
+  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
+  "print(json.dumps({'written': written, 'fileCount': written, 'treeDigest': tree, 'root': str(root)}, separators=(',', ':')))"
+].join("\n");
+const CANDIDATE_INSPECT_SCRIPT = [
+  "import hashlib, json, pathlib, re, sys",
+  "payload = json.load(sys.stdin)",
+  "name = payload['name']",
+  "if not re.fullmatch(r'[a-z][a-z0-9._-]{0,63}', name): raise SystemExit('CANDIDATE_WORLD_NAME_INVALID')",
+  "root = pathlib.Path('/opt/nyaninja-worlds') / name",
+  "if not root.is_dir(): raise SystemExit('CANDIDATE_WORLD_MISSING')",
+  "rows = []; files = []",
+  "for path in sorted(root.rglob('*')):",
+  "  if not path.is_file(): continue",
+  "  rel = path.relative_to(root).as_posix()",
+  "  raw = path.read_bytes()",
+  "  digest = hashlib.sha256(raw).hexdigest()",
+  "  rows.append({'path': rel, 'sha256': digest})",
+  "  files.append({'path': rel, 'content': raw.decode(), 'sha256': digest})",
+  "tree = hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()",
+  "print(json.dumps({'fileCount': len(rows), 'treeDigest': tree, 'files': files, 'root': str(root)}, separators=(',', ':')))"
+].join("\n");
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -206,6 +306,22 @@ function safeWorkspacePath(value) {
   return isUserProjectWorkspacePath(value);
 }
 
+function snapshotRecord(value) {
+  if (typeof value === "string" && value) return { id: value, imageIdentity: null };
+  if (value && typeof value === "object" && typeof value.id === "string" && value.id) {
+    return {
+      id: value.id,
+      imageIdentity: typeof value.imageIdentity === "string" && /^[a-f0-9]{64}$/.test(value.imageIdentity)
+        ? value.imageIdentity : null
+    };
+  }
+  return null;
+}
+
+function toolchainIdentity(toolchain) {
+  return createHash("sha256").update(canonicalJson(toolchain)).digest("hex");
+}
+
 function byteStream(value) {
   const bytes = encoder.encode(JSON.stringify(value));
   return new ReadableStream({
@@ -306,18 +422,254 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
+  async deriveAdaptiveShellBudget(planMaxParallelism = 4) {
+    try {
+      const telemetry = await this.getMissionConcurrencyTelemetry();
+      return deriveAdaptiveShellBudget({ telemetry, planMaxParallelism });
+    } catch {
+      return deriveAdaptiveShellBudget({ telemetry: null, planMaxParallelism });
+    }
+  }
+
   /** Live resource view used by Mission scheduling; measurements come from this project's Linux cgroup. */
-  async getMissionConcurrencyTelemetry() {
+  async getMissionConcurrencyTelemetry(context = {}) {
     const container = await this.ensureContainer();
     const telemetry = JSON.parse(await runPython(container, EXECUTION_CAPACITY_SCRIPT, {}));
     if (!Number.isInteger(telemetry.cpuSlots) || telemetry.cpuSlots < 1 ||
         !Number.isSafeInteger(telemetry.availableMemoryBytes) || telemetry.availableMemoryBytes < 1 ||
         !Number.isSafeInteger(telemetry.memoryPerTaskBytes) || telemetry.memoryPerTaskBytes < 1 ||
         !Number.isInteger(telemetry.runnerSlots) || telemetry.runnerSlots < 0 ||
-        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0) {
+        !Number.isInteger(telemetry.activeCpuProcesses) || telemetry.activeCpuProcesses < 0 ||
+        (telemetry.diskFreeBytes !== undefined && (!Number.isSafeInteger(telemetry.diskFreeBytes) || telemetry.diskFreeBytes < 0)) ||
+        (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1)) ||
+        typeof telemetry.runtimeId !== "string" || !telemetry.runtimeId ||
+        !Number.isSafeInteger(telemetry.observedAtMs) ||
+        Date.now() - telemetry.observedAtMs > 15_000) {
       throw new Error("EXECUTION_CAPACITY_TELEMETRY_INVALID");
     }
-    return telemetry;
+    const runtimeId = typeof context?.projectId === "string" && context.projectId
+      ? context.projectId : telemetry.runtimeId;
+    return { ...telemetry, runtimeId };
+  }
+
+  /** Receipt-ready Linux observation. This does not authorize tools or claim success. */
+  async observeComputer(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const lifecycle = this.containerLifecycle ?? { restoredFromSnapshot: false, processesPreserved: true, reported: true };
+      const reportRestore = lifecycle.restoredFromSnapshot === true && lifecycle.reported !== true;
+      if (reportRestore) lifecycle.reported = true;
+      const cached = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+      const reuseToolchain = !reportRestore &&
+        cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
+        Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12;
+      const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
+      if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
+          !Number.isInteger(observed.cpuSlots) || observed.cpuSlots < 1 ||
+          !Number.isSafeInteger(observed.availableMemoryBytes) || observed.availableMemoryBytes < 1 ||
+          !Number.isSafeInteger(observed.diskFreeBytes) || observed.diskFreeBytes < 0 ||
+          !Number.isSafeInteger(observed.diskTotalBytes) || observed.diskTotalBytes < 1 ||
+          !Array.isArray(observed.jobs) || observed.jobs.length > 12 ||
+          !Array.isArray(observed.toolchain) || observed.toolchain.length > 12) {
+        throw new Error("COMPUTER_OBSERVATION_INVALID");
+      }
+      const toolchain = observed.toolchain.slice(0, 12).map(tool => ({
+        name: typeof tool?.name === "string" ? tool.name.slice(0, 32) : null,
+        available: tool?.available === true,
+        version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null
+      }));
+      const imageIdentity = toolchainIdentity(toolchain);
+      const toolchainReused = reuseToolchain && observed.toolchainReused === true;
+      const body = {
+        schema: observed.schema,
+        cpuSlots: observed.cpuSlots,
+        activeCpuProcesses: observed.activeCpuProcesses,
+        availableMemoryBytes: observed.availableMemoryBytes,
+        memoryPerTaskBytes: observed.memoryPerTaskBytes,
+        runnerSlots: observed.runnerSlots,
+        activeRunnerJobs: observed.activeRunnerJobs,
+        cpuPressure: observed.cpuPressure ?? null,
+        memoryPressure: observed.memoryPressure ?? null,
+        diskFreeBytes: observed.diskFreeBytes,
+        diskTotalBytes: observed.diskTotalBytes,
+        os: typeof observed.os === "string" ? observed.os.slice(0, 80) : null,
+        arch: typeof observed.arch === "string" ? observed.arch.slice(0, 40) : null,
+        jobs: observed.jobs.slice(0, 12).map(job => ({
+          jobId: typeof job?.jobId === "string" ? job.jobId.slice(0, 16) : null,
+          name: typeof job?.name === "string" ? job.name.slice(0, 60) : null,
+          state: typeof job?.state === "string" ? job.state.slice(0, 16) : "unknown",
+          exitCode: Number.isSafeInteger(job?.exitCode) ? job.exitCode : null,
+          port: Number.isInteger(job?.port) ? job.port : null
+        })),
+        toolchain,
+        imageIdentity,
+        toolchainReused,
+        snapshotId: typeof lifecycle.snapshotId === "string" ? lifecycle.snapshotId.slice(0, 120) : null,
+        restoredFromSnapshot: reportRestore,
+        processesPreserved: reportRestore ? false : true
+      };
+      await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, {
+        schema: TOOLCHAIN_CACHE_SCHEMA,
+        imageIdentity,
+        toolchain,
+        observedAt: Date.now()
+      });
+      const storedSnapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      if (storedSnapshot) {
+        await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
+          schema: TERMINAL_SNAPSHOT_SCHEMA,
+          id: storedSnapshot.id,
+          imageIdentity,
+          capturedAt: Date.now()
+        });
+      }
+      if (guard) await guard.assertCurrent();
+      return { ...body, digest: createHash("sha256").update(canonicalJson(body)).digest("hex"), observedAt: Date.now() };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  inspectDependencyReuse(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.inspectDependencyReuseSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectDependencyReuseSerial({
+    identity, buildRoot = "", workspaceSnapshot = null, binaryAssets = [], missionFence = null
+  } = {}) {
+    if (typeof identity !== "string" || !/^[a-f0-9]{64}$/.test(identity)) {
+      throw new Error("DEPENDENCY_PREPARATION_IDENTITY_INVALID");
+    }
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+      const stamp = await this.ctx.storage.get(DEPENDENCY_STAMP_KEY);
+      const cwd = buildRoot ? "/workspace/" + buildRoot : "/workspace";
+      const probe = await container.exec(["python3", "-c",
+        "import os,sys; root=sys.argv[1]; print('1' if os.path.isdir(os.path.join(root,'node_modules')) else '0')",
+        cwd
+      ], { cwd: "/workspace" });
+      const output = await probe.output();
+      const present = decoder.decode(output.stdout).trim() === "1";
+      if (stamp?.schema !== DEPENDENCY_STAMP_SCHEMA || stamp.identity !== identity || !present) {
+        return { reused: false, identity, nodeModulesPresent: present };
+      }
+      const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+      if (guard) await guard.assertCurrent();
+      return {
+        reused: true,
+        identity,
+        success: true,
+        exitCode: 0,
+        stdout: "Reused previously installed dependencies for the same environment and lockfile.",
+        stderr: "",
+        outputTruncated: false,
+        workspaceFiles: collected.files,
+        workspaceExportComplete: collected.complete === true,
+        cacheHit: true
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  recordDependencyInstall(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.recordDependencyInstallSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async recordDependencyInstallSerial({ identity } = {}) {
+    if (typeof identity !== "string" || !/^[a-f0-9]{64}$/.test(identity)) {
+      throw new Error("DEPENDENCY_PREPARATION_IDENTITY_INVALID");
+    }
+    await this.ctx.storage.put(DEPENDENCY_STAMP_KEY, {
+      schema: DEPENDENCY_STAMP_SCHEMA,
+      identity,
+      installedAt: Date.now()
+    });
+    return { recorded: true, identity };
+  }
+
+  async getReusableProjectBuild({ key } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) return null;
+    const record = await this.ctx.storage.get(BUILD_REUSE_KEY);
+    if (record?.schema !== BUILD_REUSE_SCHEMA || record.key !== key || typeof record.artifactDigest !== "string") return null;
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest: record.artifactDigest });
+    if (!manifest || manifest.artifactDigest !== record.artifactDigest) return null;
+    return { ...record, cacheHit: true, artifactManifest: manifest };
+  }
+
+  async recordReusableProjectBuild({ key, artifactDigest, planDigest, environmentDigest } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key) ||
+        typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+      throw new Error("PROJECT_BUILD_REUSE_INVALID");
+    }
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest) throw new Error("PROJECT_BUILD_REUSE_ARTIFACT_MISSING");
+    await this.ctx.storage.put(BUILD_REUSE_KEY, {
+      schema: BUILD_REUSE_SCHEMA,
+      key,
+      artifactDigest,
+      planDigest: typeof planDigest === "string" ? planDigest : null,
+      environmentDigest: typeof environmentDigest === "string" ? environmentDigest : null,
+      recordedAt: Date.now()
+    });
+    return { recorded: true, key, artifactDigest };
+  }
+
+  inspectVerifiedBuildReuse(input = {}) {
+    this.dependencyQueue ??= Promise.resolve();
+    const execution = this.dependencyQueue.then(() => this.inspectVerifiedBuildReuseSerial(input));
+    this.dependencyQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectVerifiedBuildReuseSerial({
+    key, buildRoot = "", workspaceSnapshot = null, binaryAssets = [], missionFence = null
+  } = {}) {
+    if (typeof key !== "string" || !/^[a-f0-9]{64}$/.test(key)) {
+      throw new Error("VERIFIED_BUILD_IDENTITY_INVALID");
+    }
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const reusable = await this.getReusableProjectBuild({ key });
+      if (!reusable) return { reused: false, identity: key, independentVerificationRequired: true };
+      const container = await this.ensureContainer();
+      await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+      const cwd = buildRoot ? "/workspace/" + buildRoot : "/workspace";
+      const probe = await container.exec(["python3", "-c",
+        "import os,sys; root=sys.argv[1]; print('1' if os.path.isdir(os.path.join(root,'dist')) or os.path.isdir(os.path.join(root,'build')) else '0')",
+        cwd
+      ], { cwd: "/workspace" });
+      const output = await probe.output();
+      const present = decoder.decode(output.stdout).trim() === "1";
+      if (!present) return { reused: false, identity: key, distPresent: false, independentVerificationRequired: true };
+      const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+      if (guard) await guard.assertCurrent();
+      return {
+        reused: true,
+        identity: key,
+        independentVerificationRequired: true,
+        success: true,
+        exitCode: 0,
+        stdout: "Reused a previously verified build output for the same environment, plan and workspace. Tests still run.",
+        stderr: "",
+        outputTruncated: false,
+        workspaceFiles: collected.files,
+        workspaceExportComplete: collected.complete === true,
+        cacheHit: true,
+        artifactDigest: reusable.artifactDigest
+      };
+    } finally {
+      guard?.close();
+    }
   }
 
   executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
@@ -382,20 +734,45 @@ export class NyaNinjaExecutionAgent extends Agent {
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
     if (!container.running) {
-      const snapshotId = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
       const common = {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true,
         instance: "standard-2"
       };
-      if (typeof snapshotId === "string" && snapshotId) {
-        await container.start({ ...common, containerSnapshot: { id: snapshotId } });
+      let restoredFromSnapshot = false;
+      if (snapshot?.id) {
+        try {
+          await container.start({ ...common, containerSnapshot: { id: snapshot.id } });
+          restoredFromSnapshot = true;
+        } catch {
+          if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
+          else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
+          await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
+          await this.markStoredWorldSnapshots({
+            id: snapshot.id,
+            status: "expired",
+            imageIdentity: snapshot.imageIdentity ?? null
+          });
+          await container.start({
+            ...common,
+            image: container.images?.base ?? "cloudflare/debian-trixie"
+          });
+        }
       } else {
         await container.start({
           ...common,
           image: container.images?.base ?? "cloudflare/debian-trixie"
         });
       }
+      this.containerLifecycle = {
+        restoredFromSnapshot,
+        processesPreserved: false,
+        snapshotId: restoredFromSnapshot ? snapshot.id : null,
+        reported: false
+      };
+    } else if (!this.containerLifecycle) {
+      this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: true, snapshotId: null, reported: true };
     }
     await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
     return container;
@@ -508,9 +885,11 @@ export class NyaNinjaExecutionAgent extends Agent {
         const container = await this.ensureContainer();
         const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
         await guard.assertCurrent();
+        const shellBudget = await this.deriveAdaptiveShellBudget(4);
         const batch = await executeReadOnlyTerminalBatch({
           container, commands: request.commands,
           readHeadTail, terminalText, maxOutputBytes: MAX_TERMINAL_OUTPUT_BYTES,
+          maxParallelism: Math.max(1, shellBudget.maxParallelism),
           signal: guard.signal,
           assertCurrent: guard.assertCurrent,
           terminateProcessGroup: (pid) => this.terminateProcessGroup(container, pid)
@@ -613,7 +992,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     let snapshotSize = null;
     try {
       const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
-      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, snapshot.id);
+      const cache = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
+        schema: TERMINAL_SNAPSHOT_SCHEMA,
+        id: snapshot.id,
+        imageIdentity: typeof cache?.imageIdentity === "string" ? cache.imageIdentity : null,
+        capturedAt: Date.now()
+      });
       workspacePersistence = "durable";
       snapshotSize = snapshot.size;
     } catch {
@@ -708,7 +1093,9 @@ export class NyaNinjaExecutionAgent extends Agent {
   async manageJobSerial(request, workspaceSnapshot = null, binaryAssets = []) {
     const container = await this.ensureContainer();
     const workspaceImport = request.op === "start" ? await this.importWorkspace(container, workspaceSnapshot, binaryAssets) : null;
-    const payload = { ...request, op: request.op === "preview" ? "port" : request.op, wrapper: TERMINAL_JOB_WRAPPER, maxRunning: MAX_RUNNING_JOBS,
+    const shellBudget = request.op === "start" ? await this.deriveAdaptiveShellBudget(4) : null;
+    const payload = { ...request, op: request.op === "preview" ? "port" : request.op, wrapper: TERMINAL_JOB_WRAPPER,
+      maxRunning: shellBudget ? Math.max(1, shellBudget.maxRunningJobs) : MAX_RUNNING_JOBS,
       // A server start waits for its port to listen (up to 20 s) unless told otherwise.
       ...(request.op === "start" && request.waitSeconds === undefined ? { waitSeconds: request.port ? 20 : 3 } : {}) };
     const result = JSON.parse(await runPython(container, TERMINAL_JOB_SCRIPT, payload));
@@ -1279,6 +1666,465 @@ export class NyaNinjaExecutionAgent extends Agent {
       } catch {
         return { targets: [], expiresInMs: null };
       } finally { guard?.close(); }
+    });
+  }
+
+  async readWorldStore() {
+    const stored = await this.ctx.storage.get(PROJECT_WORLDS_KEY);
+    return stored && typeof stored === "object" && !Array.isArray(stored) ? stored : { schema: "nyaninja/project-world-store/v1", worlds: {} };
+  }
+
+  async markStoredWorldSnapshots(snapshotRef) {
+    const store = await this.readWorldStore();
+    const worlds = {};
+    for (const [name, world] of Object.entries(store.worlds ?? {})) {
+      worlds[name] = verifyProjectWorld(world) ? markProjectWorldSnapshot(world, snapshotRef) : world;
+    }
+    await this.ctx.storage.put(PROJECT_WORLDS_KEY, { schema: "nyaninja/project-world-store/v1", worlds });
+  }
+
+  async establishProjectWorld(input = {}, missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const world = createProjectWorld({
+        ...input,
+        snapshotRef: input.snapshotRef ?? (snapshot?.id
+          ? { id: snapshot.id, status: "present", imageIdentity: snapshot.imageIdentity ?? null }
+          : { id: null, status: "absent" })
+      });
+      const store = await this.readWorldStore();
+      store.worlds = { ...(store.worlds ?? {}), [world.name]: world };
+      if (Array.isArray(input.acceptanceTests) && input.acceptanceTests.length) {
+        store.frozenAcceptance = input.acceptanceTests.map(file => ({
+          path: file.path, content: file.content, sha256: file.sha256
+        }));
+      }
+      await this.ctx.storage.put(PROJECT_WORLDS_KEY, store);
+      if (input.wakeRecipe) {
+        const recipe = createWakeRecipe(input.wakeRecipe);
+        await this.ctx.storage.put(WAKE_RECIPE_KEY, recipe);
+      }
+      if (guard) await guard.assertCurrent();
+      return { status: "ok", world, filesystemOnly: true, processesPreserved: false };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectProjectWorld({ name } = {}) {
+    const store = await this.readWorldStore();
+    const world = name ? store.worlds?.[name] ?? null : null;
+    return {
+      status: world && verifyProjectWorld(world) ? "ok" : "missing",
+      world,
+      worlds: Object.values(store.worlds ?? {}).filter(verifyProjectWorld),
+      frozenAcceptance: Array.isArray(store.frozenAcceptance) ? store.frozenAcceptance : [],
+      filesystemOnly: true,
+      processesPreserved: false
+    };
+  }
+
+  async expireProjectWorldSnapshot({ name } = {}) {
+    const inspected = await this.inspectProjectWorld({ name });
+    if (inspected.status !== "ok") return inspected;
+    const expired = markProjectWorldSnapshot(inspected.world, {
+      id: inspected.world.snapshotRef?.id ?? null,
+      status: "expired",
+      imageIdentity: inspected.world.snapshotRef?.imageIdentity ?? null
+    });
+    const store = await this.readWorldStore();
+    store.worlds[expired.name] = expired;
+    await this.ctx.storage.put(PROJECT_WORLDS_KEY, store);
+    if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(TERMINAL_SNAPSHOT_KEY);
+    else await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, null);
+    return {
+      status: "ok",
+      world: expired,
+      worldIdentityPreserved: expired.worldId === inspected.world.worldId,
+      snapshotStatus: "expired",
+      processesPreserved: false
+    };
+  }
+
+  async stopLaboratoryContainer() {
+    const container = this.ctx.container;
+    if (container?.running && typeof container.stop === "function") await container.stop();
+    else if (container) container.running = false;
+    this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: false, snapshotId: null, reported: true };
+    return { status: "ok", running: false, containerStopped: true, processesPreserved: false };
+  }
+
+  async restoreProjectWorld({ name, workspaceSnapshot = null, binaryAssets = [], laboratoryFiles = null, missionFence = null } = {}) {
+    const inspected = await this.inspectProjectWorld({ name });
+    if (inspected.status !== "ok") return { status: "failed", reason: "PROJECT_WORLD_MISSING", worldIdentityPreserved: false };
+    const world = inspected.world;
+    const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+    const snapshotExpired = !snapshot?.id || world.snapshotRef?.status === "expired";
+    if (this.ctx.container) this.ctx.container.running = false;
+    const container = await this.ensureContainer();
+    if (workspaceSnapshot) await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+    if (Array.isArray(laboratoryFiles) && laboratoryFiles.length) {
+      await this.materializeLaboratoryRepository({
+        projectId: world.projectId,
+        sourceRevision: world.sourceRevision,
+        files: laboratoryFiles,
+        missionFence
+      });
+    }
+    const candidateStore = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+    for (const candidate of Object.values(candidateStore)) {
+      if (!verifyIsolatedCandidateWorld(candidate)) continue;
+      await this.materializeCandidateWorld({
+        projectId: candidate.projectId,
+        name: candidate.name,
+        parentWorldId: candidate.parentWorldId,
+        sourceRevision: candidate.sourceRevision,
+        environmentGenomeDigest: candidate.environmentGenomeDigest,
+        files: candidate.files,
+        missionFence
+      });
+    }
+    const observation = await this.observeComputer(missionFence);
+    return {
+      status: "ok",
+      world,
+      worldIdentityPreserved: true,
+      snapshotExpired,
+      restoredFromSnapshot: observation.restoredFromSnapshot === true,
+      filesystemRestored: true,
+      processesPreserved: false,
+      observation
+    };
+  }
+
+  async wakeAndReconcile({
+    name, sourceRevision, environmentGenomeDigest, permissionScope, services, missionFence = null,
+    interrupted = false, filesystemRematerialized = false
+  } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const inspected = await this.inspectProjectWorld({ name });
+      if (inspected.status !== "ok") return { status: "failed", reason: "PROJECT_WORLD_MISSING", processesPreserved: false };
+      const storedRecipe = await this.ctx.storage.get(WAKE_RECIPE_KEY);
+      const recipe = verifyWakeRecipe(storedRecipe) ? storedRecipe : createWakeRecipe({
+        permissionScope, services, sourceRevision, environmentGenomeDigest
+      });
+      const observation = await this.observeComputer(missionFence);
+      const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+      const snapshotExpired = inspected.world.snapshotRef?.status === "expired" || !snapshot?.id;
+      const snapshotStatus = snapshotExpired && filesystemRematerialized !== true ? "expired" : "present";
+      const plan = reconcileWake({
+        recipe,
+        observation,
+        sourceRevision,
+        environmentGenomeDigest,
+        snapshotStatus,
+        imageCompatible: !snapshot?.imageIdentity || snapshot.imageIdentity === observation.imageIdentity,
+        interrupted
+      });
+      if (plan.status === "blocked" && plan.reason === "SNAPSHOT_EXPIRED") {
+        return { ...plan, world: inspected.world, worldIdentityPreserved: true, observation };
+      }
+      if (plan.status !== "restart_required" && plan.status !== "reconciled") {
+        return { ...plan, world: inspected.world, observation };
+      }
+      const restarts = [];
+      for (const service of plan.restarts) {
+        const started = await this.manageJob({
+          op: "start",
+          id: "j" + randomBytes(4).toString("hex"),
+          command: service.command,
+          port: service.port,
+          name: service.id,
+          cwd: "/workspace"
+        }, null, [], missionFence);
+        if (started?.status !== "ok" || started?.preview?.listening !== true) {
+          return { ...wakeStartupFailed("WAKE_STARTUP_FAILED"), world: inspected.world, observation, started };
+        }
+        restarts.push({ service: service.id, port: service.port, preview: started.preview ?? null, job: started.job ?? null });
+      }
+      const after = await this.observeComputer(missionFence);
+      const previewPort = restarts[0]?.port ?? recipe.services.find(service => service.kind === "preview_http")?.port ?? null;
+      const preview = previewPort ? await this.probePreview(previewPort, 2000) : { reachable: false };
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        reason: null,
+        world: inspected.world,
+        processesPreserved: false,
+        lostJobs: plan.lostJobs,
+        restarts,
+        previewAvailable: preview.reachable === true,
+        observation: after,
+        checks: {
+          ...plan.checks,
+          preview: preview.reachable === true ? "available" : "unavailable",
+          processOwnership: "restarted_authorized_services"
+        }
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  runActionSingleFlight(identity, execute) {
+    if (typeof identity !== "string" || typeof execute !== "function") throw new Error("ACTION_SINGLE_FLIGHT_INVALID");
+    this.actionFlights ??= new Map();
+    if (this.actionFlights.has(identity)) return this.actionFlights.get(identity);
+    const flight = Promise.resolve().then(execute).finally(() => this.actionFlights.delete(identity));
+    this.actionFlights.set(identity, flight);
+    return flight;
+  }
+
+  inspectActionMemory(input = {}) {
+    this.actionQueue ??= Promise.resolve();
+    const execution = this.actionQueue.then(() => this.inspectActionMemorySerial(input));
+    this.actionQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async inspectActionMemorySerial({ identity, workspaceSnapshot = null, binaryAssets = [], missionFence = null, corruptedCache = false } = {}) {
+    if (!identity || typeof identity.identity !== "string") throw new Error("ACTION_IDENTITY_INVALID");
+    this.actionFlights ??= new Map();
+    if (this.actionFlights.has(identity.identity)) return this.actionFlights.get(identity.identity);
+    const flight = (async () => {
+      const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+      const flightKey = ACTION_FLIGHT_KEY + ":" + identity.identity;
+      let acquiredFlight = false;
+      try {
+        const active = await this.ctx.storage.get(flightKey);
+        if (active?.identity === identity.identity && Number.isSafeInteger(active.startedAt) && Date.now() - active.startedAt < 120_000) {
+          return { reused: false, identity: identity.identity, reason: "ACTION_SINGLE_FLIGHT_IN_PROGRESS", deduplicated: true };
+        }
+        await this.ctx.storage.put(flightKey, { identity: identity.identity, startedAt: Date.now() });
+        acquiredFlight = true;
+        const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+        const record = corruptedCache ? { ...(store[identity.identity] ?? {}), outputDigest: "corrupt" } : store[identity.identity];
+        const container = await this.ensureContainer();
+        await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+        const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
+        const artifacts = (collected.files ?? []).map(file => ({ path: file.path, sha256: file.sha256, content: file.content }));
+        const inspected = inspectActionReuse(record, identity, {
+          artifacts,
+          expectedProjectId: identity.projectId,
+          expectedTenantId: identity.tenantId
+        });
+        if (inspected.reuse !== true) return { reused: false, identity: identity.identity, reason: inspected.reason };
+        if (guard) await guard.assertCurrent();
+        return {
+          reused: true,
+          identity: identity.identity,
+          success: true,
+          exitCode: 0,
+          stdout: "Reused a previously verified " + identity.kind + " action for the same inputs, command, environment, toolchain and policy.",
+          stderr: "",
+          outputTruncated: false,
+          workspaceFiles: collected.files,
+          workspaceExportComplete: collected.complete === true,
+          cacheHit: true,
+          outputDigest: record.outputDigest,
+          independentVerification: inspected.independentVerification === true
+        };
+      } finally {
+        if (acquiredFlight) {
+          if (typeof this.ctx.storage.delete === "function") await this.ctx.storage.delete(flightKey);
+          else await this.ctx.storage.put(flightKey, null);
+        }
+        guard?.close();
+      }
+    })();
+    this.actionFlights.set(identity.identity, flight);
+    try { return await flight; }
+    finally { this.actionFlights.delete(identity.identity); }
+  }
+
+  recordActionMemory(input = {}) {
+    this.actionQueue ??= Promise.resolve();
+    const execution = this.actionQueue.then(() => this.recordActionMemorySerial(input));
+    this.actionQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async recordActionMemorySerial({
+    identity, outputDigest = null, logsDigest, artifacts = [], producerId = "NyaNinjaExecutionAgent",
+    missionId = null, verificationDigest = null, independentVerification = false
+  } = {}) {
+    const hashed = hashActionArtifacts(artifacts);
+    const record = createActionMemoryRecord(identity, {
+      outputDigest: outputDigest ?? hashed.artifactDigest,
+      logsDigest,
+      producerId,
+      missionId,
+      verificationDigest,
+      independentVerification,
+      artifacts: hashed.artifacts
+    });
+    const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    store[identity.identity] = record;
+    await this.ctx.storage.put(ACTION_MEMORY_KEY, store);
+    return { recorded: true, identity: identity.identity, kind: identity.kind, reusable: record.reusable === true };
+  }
+
+  async invalidateActionMemory({ kind, inputsDigest, projectId = null, tenantId = null, changedPaths = [] } = {}) {
+    const store = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    const next = invalidateActionMemory(store, { kind, inputsDigest, projectId, tenantId, changedPaths });
+    await this.ctx.storage.put(ACTION_MEMORY_KEY, next);
+    return { invalidated: true, remaining: Object.keys(next).length };
+  }
+
+  async materializeLaboratoryRepository({
+    projectId, sourceRevision, files, owner = "laboratory", missionFence = null, expectedSourceRevision = null
+  } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      if (!Array.isArray(files) || files.length < 1 || files.length > 20_000) throw new Error("LABORATORY_FILES_INVALID");
+      const current = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+      if (expectedSourceRevision && current?.sourceRevision && current.sourceRevision !== expectedSourceRevision) {
+        throw new Error("LABORATORY_STALE_REVISION");
+      }
+      const normalized = files.map(file => {
+        if (typeof file?.path !== "string" || typeof file.content !== "string") throw new Error("LABORATORY_FILE_INVALID");
+        assertLaboratoryPath(file.path);
+        if (file.symlink === true) throw new Error("LABORATORY_SYMLINK_DENIED");
+        const sha256 = createHash("sha256").update(file.content).digest("hex");
+        if (file.sha256 && file.sha256 !== sha256) throw new Error("LABORATORY_HASH_MISMATCH");
+        return { path: file.path, content: file.content, sha256 };
+      });
+      const manifest = hashLaboratoryManifest(normalized);
+      await this.ctx.storage.put(LABORATORY_REPO_KEY, createRepositoryLaboratory({
+        projectId,
+        sourceRevision,
+        owner,
+        files: normalized,
+        totalBytes: normalized.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0) || 1,
+        largestFileBytes: Math.max(0, ...normalized.map(file => Buffer.byteLength(file.content))),
+        publication: "staging"
+      }));
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, LABORATORY_MATERIALIZE_SCRIPT, { files: normalized }));
+      if (receipt.fileCount !== manifest.fileCount) throw new Error("LABORATORY_PUBLICATION_INTERRUPTED");
+      const laboratory = createRepositoryLaboratory({
+        projectId,
+        sourceRevision,
+        owner,
+        files: normalized,
+        fileCount: receipt.fileCount,
+        totalBytes: receipt.totalBytes,
+        largestFileBytes: receipt.largestFileBytes,
+        treeDigest: manifest.treeDigest,
+        publication: "published"
+      });
+      await this.ctx.storage.put(LABORATORY_REPO_KEY, laboratory);
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        laboratory,
+        root: LABORATORY_ROOT,
+        written: receipt.written,
+        exceedsStudioLimits: laboratory.exceedsStudioLimits
+      };
+    } catch (error) {
+      const current = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+      if (current?.publication === "staging") {
+        await this.ctx.storage.put(LABORATORY_REPO_KEY, { ...current, publication: "interrupted" });
+      }
+      throw error;
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectComputationalContinuity({ projectId = null } = {}) {
+    const worlds = await this.inspectProjectWorld({});
+    const laboratory = await this.inspectLaboratoryRepository();
+    const actions = await this.ctx.storage.get(ACTION_MEMORY_KEY) ?? {};
+    const shellBudget = await this.deriveAdaptiveShellBudget(4);
+    return {
+      status: "ok",
+      schema: "nyaninja/computational-continuity/v1",
+      projectId,
+      worlds: worlds.worlds,
+      laboratory: laboratory.status === "ok" ? laboratory.laboratory : null,
+      actionCount: Object.keys(actions).length,
+      shellBudget,
+      filesystemOnly: true,
+      processesPreserved: false
+    };
+  }
+
+  async inspectLaboratoryRepository({
+    workspaceDigest = null, workspaceFileCount = 0, workspaceFiles = null, expectedSourceRevision = null
+  } = {}) {
+    const laboratory = await this.ctx.storage.get(LABORATORY_REPO_KEY);
+    if (!laboratory) return { status: "missing" };
+    const reconciliation = workspaceDigest
+      ? reconcileLaboratoryWithWorkspace({
+        laboratory,
+        workspaceDigest,
+        workspaceFileCount,
+        workspaceFiles,
+        laboratoryFiles: laboratory.manifest,
+        expectedSourceRevision,
+        publicationInterrupted: laboratory.publication !== "published"
+      })
+      : null;
+    return { status: "ok", laboratory, reconciliation, root: LABORATORY_ROOT };
+  }
+
+  async materializeCandidateWorld({
+    projectId, name, parentWorldId, sourceRevision, environmentGenomeDigest, files, missionFence = null
+  } = {}) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const world = createIsolatedCandidateWorld({
+        projectId, name, parentWorldId, sourceRevision, environmentGenomeDigest, files
+      });
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, CANDIDATE_MATERIALIZE_SCRIPT, {
+        name: world.name,
+        files: world.files
+      }));
+      const store = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+      store[world.name] = world;
+      await this.ctx.storage.put(CANDIDATE_WORLDS_KEY, store);
+      if (guard) await guard.assertCurrent();
+      return {
+        status: "ok",
+        world,
+        root: candidateWorldRoot(world.name),
+        written: receipt.written,
+        treeDigest: receipt.treeDigest,
+        baselineWorkspaceMutated: false
+      };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectCandidateWorld({ name } = {}) {
+    const store = await this.ctx.storage.get(CANDIDATE_WORLDS_KEY) ?? {};
+    const world = name ? store[name] ?? null : null;
+    if (!world || !verifyIsolatedCandidateWorld(world)) return { status: "missing", world: null, files: [] };
+    const container = await this.ensureContainer();
+    const receipt = JSON.parse(await runPython(container, CANDIDATE_INSPECT_SCRIPT, { name: world.name }));
+    return {
+      status: "ok",
+      world,
+      files: receipt.files,
+      treeDigest: receipt.treeDigest,
+      root: candidateWorldRoot(world.name),
+      independent: true
+    };
+  }
+
+  async inspectCandidateTree({ name, claimedDigest = null } = {}) {
+    const inspected = await this.inspectCandidateWorld({ name });
+    if (inspected.status !== "ok") return { status: "failed", reason: "CANDIDATE_WORLD_MISSING", independent: true };
+    return inspectCandidateTreeDigest({
+      files: inspected.files,
+      claimedDigest,
+      maxFiles: 2000
     });
   }
 }

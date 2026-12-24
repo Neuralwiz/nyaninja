@@ -81,5 +81,12 @@ test('task rechecks bind the plan and latest result, including legacy journal st
   const recheck = (planDigest, status) => ({ ...task(status, resultDigest), status: 'running', input: { planDigest, taskId: 'sample' } });
   const a = 'a'.repeat(64), b = 'b'.repeat(64);
   assert.equal(composeMissionOutcomeVerification({ receipts: [recheck(a, 'failed'), recheck(b, 'passed')] }).outcomeVerification, 'failed');
-  assert.equal(composeMissionOutcomeVerification({ receipts: [recheck(a, 'not_run'), recheck(a, 'passed')] }).outcomeVerification, 'passed');
+  const passed = composeMissionOutcomeVerification({
+    receipts: [recheck(a, 'not_run'), recheck(a, 'passed')],
+    executionStatus: 'completed',
+    resultDigest,
+    goal: 'sample'
+  });
+  assert.equal(passed.taskVerification, 'passed');
+  assert.equal(passed.outcomeVerification, 'passed');
 });

@@ -11,6 +11,8 @@ import { planAutonomousResearch, verifyAutonomousResearchPlan } from '../reality
 import { independentlyVerifyResearchResult, verifyResearchVerificationReceipt } from '../reality/research-result-verifier.mjs';
 import { validateAdaptiveExperiment } from './adaptive-experiment-contract.mjs';
 import { productResearchMemoryGaps } from '../reality/product-intelligence-bridge.mjs';
+import { selectLaboratoryObservation } from './laboratory-observation-selection.mjs';
+import { runLaboratoryEvolution } from './laboratory-evolution.mjs';
 
 export const MISSION_INTELLIGENCE_CYCLE_SCHEMA = 'nyaninja/mission-intelligence-cycle/v1';
 export const INTELLIGENCE_CYCLE_STEPS = Object.freeze([
@@ -79,6 +81,7 @@ export async function runMissionIntelligenceCycle({
   adaptiveExperiment = null, adaptiveFence = null, allowedCapabilities = [],
   experimentBinding = null, registry = null,
   evolution = null, candidateReports = null,
+  laboratoryObservations = null, laboratoryHypotheses = null, laboratoryEvolution = null,
   budget, interruptAfter = null, maxModelCalls = 0, model = null
 } = {}) {
   if (!journal || typeof journal.append !== 'function' || typeof journal.verify !== 'function') {
@@ -268,6 +271,15 @@ export async function runMissionIntelligenceCycle({
     } else {
       state.binding = state.binding ?? null;
     }
+    if (laboratoryObservations && laboratoryHypotheses) {
+      state.observationSelection = selectLaboratoryObservation({
+        hypotheses: laboratoryHypotheses,
+        observations: laboratoryObservations,
+        priorEvidence,
+        calibration,
+        maxCostUnits: budget.maxCostUnits
+      });
+    }
     state.completedSteps.push('bind');
     await appendCheckpoint(journal, state);
     if (shouldStop('bind')) {
@@ -277,7 +289,11 @@ export async function runMissionIntelligenceCycle({
   }
 
   if (!state.completedSteps.includes('evaluate')) {
-    if (evolution && candidateReports) {
+    if (laboratoryEvolution) {
+      state.laboratoryEvolution = await runLaboratoryEvolution(laboratoryEvolution);
+      state.evolution = state.laboratoryEvolution.cycle ?? null;
+      state.decision = state.laboratoryEvolution.decision ?? null;
+    } else if (evolution && candidateReports) {
       const cycle = verifyMissionEvolutionCycle(evolution) ? evolution : createMissionEvolutionCycle(evolution);
       const taskPlan = createMissionEvolutionTaskPlan({
         cycle,
@@ -362,6 +378,8 @@ export async function runMissionIntelligenceCycle({
     adaptive: state.adaptive ?? null,
     evolution: state.evolution ?? null,
     decision: state.decision ?? null,
+    observationSelection: state.observationSelection ?? null,
+    laboratoryEvolution: state.laboratoryEvolution ?? null,
     nextFrontier: state.nextFrontier ?? null,
     nextQuestionId: state.nextQuestionId ?? null,
     calibration: state.calibration ?? calibration,
