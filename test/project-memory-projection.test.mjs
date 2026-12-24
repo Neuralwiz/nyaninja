@@ -44,7 +44,7 @@ test('project chat projection keeps owner decisions and hides control answers', 
       ] }]
     } },
     { eventId: 's2', type: 'mission.agent_run_started', payload: { runId: 'run-1' } },
-    { eventId: 'a2', type: 'mission.assistant_response', payload: { runId: 'run-1', message: 'Publicerat i Staging.', status: 'completed', outcomeVerification: 'not_run', receiptCount: 2 } }
+    { eventId: 'a2', type: 'mission.assistant_response', payload: { runId: 'run-1', message: 'Publicerat i Staging.', status: 'completed', outcomeVerification: 'not_run', deliveryStatus: 'completed_unverified', receiptCount: 2 } }
   ]);
   assert.deepEqual(resumed.map(item => [item.role, item.content, item.status ?? null]), [
     ['user', 'Publicera', null],
@@ -52,6 +52,7 @@ test('project chat projection keeps owner decisions and hides control answers', 
     ['assistant', 'Publicerat i Staging.', 'completed']
   ]);
   assert.equal(resumed[2].outcomeVerification, 'not_run');
+  assert.equal(resumed[2].deliveryStatus, 'completed_unverified');
   assert.equal(resumed[2].receiptCount, 2);
   assert.equal(resumed[2].runId, 'run-1');
 });

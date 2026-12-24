@@ -63,6 +63,7 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         ...(typeof payload.runId === 'string' ? { runId: payload.runId } : {}),
         ...(typeof payload.reason === 'string' && payload.reason ? { reason: payload.reason.slice(0, 80) } : {}),
         ...(typeof payload.outcomeVerification === 'string' ? { outcomeVerification: payload.outcomeVerification } : {}),
+        ...(typeof payload.deliveryStatus === 'string' ? { deliveryStatus: payload.deliveryStatus } : {}),
         ...(Number.isSafeInteger(payload.receiptCount) && payload.receiptCount >= 0 ? { receiptCount: payload.receiptCount } : {}),
         ...(payload.projectOutcome && typeof payload.projectOutcome === 'object' && typeof payload.projectOutcome.status === 'string'
           ? { projectOutcome: {

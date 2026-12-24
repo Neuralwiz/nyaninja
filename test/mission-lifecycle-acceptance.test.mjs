@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import './support/cloudflare-stubs.mjs';
 import { projectStorage } from './support/project-storage.mjs';
@@ -91,6 +92,14 @@ async function history(env, missionId) {
   return { status: response.status, body: await response.json() };
 }
 
+async function progress(env, missionId) {
+  const response = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + projectId + '/missions/' + missionId + '/progress',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(projectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  return { status: response.status, body: await response.json() };
+}
+
 function readPlan(missionId, path, requirementIds = []) {
   return {
     schema: 'nyaninja/mission-plan/v1',
@@ -158,6 +167,7 @@ test('A/N/O: a successful mission restores the same conversation and delivers th
     assert.equal(first.done.missionId, missionId);
     assert.match(first.done.answer, /workspace file is present/);
     assert.equal(first.done.outcomeVerification, 'not_run');
+    assert.equal(first.done.deliveryStatus, 'completed');
     const restored = await history(env, missionId);
     assert.equal(restored.status, 200);
     assert.equal(restored.body.mission.missionId, missionId);
@@ -458,10 +468,12 @@ test('K: a bound Mission DAG verifier can pass independent verification into del
     assert.equal(result.status, 200, result.stream.slice(0, 400));
     assert.equal(['completed', 'completed_with_caveat'].includes(result.done.status), true);
     assert.equal(result.done.outcomeVerification, 'passed');
+    assert.equal(result.done.deliveryStatus, 'verified');
     const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
     assert.equal(journal.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'passed'), true);
     const restored = await history(env, missionId);
     assert.equal(restored.body.messages.at(-1).outcomeVerification, 'passed');
+    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'verified');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -491,6 +503,7 @@ test('L: a bound Mission DAG verifier failure reaches delivery as failed verific
     const result = await driveVerifiedRead(env, missionId, message);
     assert.equal(result.status, 200, result.stream.slice(0, 400));
     assert.equal(result.done.outcomeVerification, 'failed');
+    assert.equal(result.done.deliveryStatus, 'verification_failed');
     const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
     assert.equal(journal.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'failed'), true);
   } finally {
@@ -519,8 +532,368 @@ test('M: missing verifier evidence remains not_run', async () => {
     const result = await driveVerifiedRead(env, missionId, message);
     assert.equal(result.status, 200, result.stream.slice(0, 400));
     assert.equal(result.done.outcomeVerification, 'not_run');
+    assert.equal(result.done.deliveryStatus, 'completed_unverified');
     const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
     assert.equal(journal.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'passed'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+function twoStepReadPlan(missionId, requirementIds = []) {
+  return {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId,
+    missionId,
+    maxParallelism: 1,
+    tasks: [
+      {
+        id: 'inspect-a',
+        goal: 'Read the first workspace file and bind the result.',
+        capability: { id: 'workspace.read', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['workspace.read'],
+        dependsOn: [],
+        ...(requirementIds.length ? { requirementIds } : {}),
+        context: { toolArguments: { path: 'src/a.mjs' } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      },
+      {
+        id: 'inspect-b',
+        goal: 'Read the second workspace file only after the first result is verified.',
+        capability: { id: 'workspace.read', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['workspace.read'],
+        dependsOn: ['inspect-a'],
+        ...(requirementIds.length ? { requirementIds } : {}),
+        context: { toolArguments: { path: 'src/b.mjs' } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }
+    ]
+  };
+}
+
+function writeThenReadPlan(missionId, requirementIds = []) {
+  return {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId,
+    missionId,
+    maxParallelism: 1,
+    tasks: [
+      {
+        id: 'write-a',
+        goal: 'Create the confirmed workspace file.',
+        capability: { id: 'workspace.write', version: '1.0.0' },
+        risk: 'write',
+        permissions: ['workspace.write'],
+        dependsOn: [],
+        ...(requirementIds.length ? { requirementIds } : {}),
+        context: { toolArguments: { path: 'src/out.mjs', content: 'export const value = 3;\n', mode: 'create', expectedSha256: null } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      },
+      {
+        id: 'read-b',
+        goal: 'Read the confirmed file after the write is verified.',
+        capability: { id: 'workspace.read', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['workspace.read'],
+        dependsOn: ['write-a'],
+        ...(requirementIds.length ? { requirementIds } : {}),
+        context: { toolArguments: { path: 'src/out.mjs' } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }
+    ]
+  };
+}
+
+async function drivePlan(env, missionId, message, plan, clientMessageId) {
+  let turns = 0;
+  globalThis.fetch = async () => {
+    turns += 1;
+    if (turns === 1) {
+      return call('project_register_requirements', {
+        objectives: [{
+          id: 'read-pair',
+          sourceText: message.slice(0, 80),
+          outcome: 'Both dependent workspace results are independently verified.',
+          importance: 1
+        }]
+      }, 'register-pair');
+    }
+    if (turns === 2) return call('mission_commit_plan', { plan }, 'commit-pair');
+    if (turns === 3) return call('mission_execute_committed', {}, 'execute-pair');
+    return answer('The dependent Mission tasks finished and the bound verifier recorded its verdict.');
+  };
+  return chat(env, { missionId, message, clientMessageId });
+}
+
+async function missionTaskStates(coordinator, missionId) {
+  const mission = await coordinator.getMission({ projectId, missionId });
+  return coordinator.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+}
+
+function journalTaskEvents(journal, name) {
+  return journal.filter(row => row.kind === 'mission' && row.name === name);
+}
+
+test('P: a two-step DAG starts B only after A is verified and binds A digest to the result', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({
+    files: [
+      { path: 'src/a.mjs', content: 'export const a = 1;\n' },
+      { path: 'src/b.mjs', content: 'export const b = 2;\n' }
+    ]
+  });
+  const missionId = 'mission-accept-dag-order';
+  const message = 'Read src/a.mjs then src/b.mjs and confirm both digests with independent verification.';
+  try {
+    const result = await drivePlan(env, missionId, message, twoStepReadPlan(missionId, ['read-pair']), 'accept-dag-order-0001');
+    assert.equal(result.status, 200, result.stream.slice(0, 500));
+    assert.equal(result.done.missionId, missionId);
+    assert.equal(result.done.outcomeVerification, 'passed');
+    assert.equal(result.done.deliveryStatus, 'verified');
+    const states = await missionTaskStates(coordinator, missionId);
+    assert.equal(states['inspect-a'].verification.status, 'passed');
+    assert.equal(states['inspect-b'].verification.status, 'passed');
+    assert.equal(states['inspect-a'].verification.resultDigest, states['inspect-a'].resultDigest);
+    assert.equal(createHash('sha256').update(canonicalJson(states['inspect-a'].result)).digest('hex'), states['inspect-a'].resultDigest);
+    const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
+    const started = journalTaskEvents(journal, 'mission.task_started').map(row => row.input?.taskId);
+    const completed = journalTaskEvents(journal, 'mission.task_completed');
+    assert.deepEqual(started, ['inspect-a', 'inspect-b']);
+    const aCompleted = completed.find(row => row.input?.taskId === 'inspect-a');
+    const bStarted = journal.find(row => row.name === 'mission.task_started' && row.input?.taskId === 'inspect-b');
+    assert.equal(aCompleted.output?.verification, 'passed');
+    assert.equal(aCompleted.output?.resultDigest, states['inspect-a'].resultDigest);
+    assert.equal(aCompleted.seq < bStarted.seq, true);
+    const events = await coordinator.listMissionEvents({ projectId, missionId });
+    const completedActivity = events.filter(event =>
+      event.type === 'mission.task_activity' && event.payload?.activity === 'task_completed'
+    );
+    assert.deepEqual(completedActivity.map(event => event.payload.taskId).sort(), ['inspect-a', 'inspect-b']);
+    assert.equal(completedActivity.every(event => typeof event.payload.claimId === 'string' && event.payload.claimId), true);
+    assert.equal(completedActivity.every(event => event.payload.verificationStatus === 'passed'), true);
+    const mission = await coordinator.getMission({ projectId, missionId });
+    assert.equal(mission.state, 'completed');
+    const restored = await history(env, missionId);
+    assert.equal(restored.body.mission.missionId, missionId);
+    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'verified');
+    const proof = await progress(env, missionId);
+    assert.equal(proof.status, 200);
+    assert.equal(proof.body.missionState, 'completed');
+    assert.equal(proof.body.progress.requirements[0].proofStatus, 'verified');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Q: a failed verification of A blocks B on the same Mission', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({
+    files: [
+      { path: 'src/a.mjs', content: 'export const a = 1;\n' },
+      { path: 'src/b.mjs', content: 'export const b = 2;\n' }
+    ]
+  });
+  const originalRead = coordinator.readWorkspaceFile.bind(coordinator);
+  let aReads = 0;
+  coordinator.readWorkspaceFile = async input => {
+    const file = await originalRead(input);
+    if (input?.path === 'src/a.mjs' && file?.sha256) {
+      aReads += 1;
+      if (aReads === 1) {
+        await coordinator.writeWorkspaceFile({
+          path: 'src/a.mjs', content: 'export const a = 9;\n', mode: 'replace', expectedSha256: file.sha256
+        });
+      }
+    }
+    return file;
+  };
+  const missionId = 'mission-accept-dag-block';
+  const message = 'Read src/a.mjs then src/b.mjs and confirm both digests with independent verification.';
+  try {
+    const result = await drivePlan(env, missionId, message, twoStepReadPlan(missionId, ['read-pair']), 'accept-dag-block-0001');
+    assert.equal(result.status, 200, result.stream.slice(0, 500));
+    assert.equal(result.done.missionId, missionId);
+    assert.equal(result.done.outcomeVerification, 'failed');
+    assert.equal(result.done.deliveryStatus, 'verification_failed');
+    const journal = await coordinator.listJournalEntries({ prefix: 'run:' + result.done.runId + ':' });
+    assert.equal(journal.some(row => row.name === 'mission.task_started' && row.input?.taskId === 'inspect-b'), false);
+    const states = await missionTaskStates(coordinator, missionId);
+    assert.equal(states['inspect-a'].verification.status, 'failed');
+    assert.equal(states['inspect-b'] == null || states['inspect-b'].status !== 'completed', true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('R: changing A after verification invalidates the previous pass', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({
+    files: [
+      { path: 'src/a.mjs', content: 'export const a = 1;\n' },
+      { path: 'src/b.mjs', content: 'export const b = 2;\n' }
+    ]
+  });
+  const missionId = 'mission-accept-dag-invalidate';
+  const message = 'Read src/a.mjs then src/b.mjs and confirm both digests with independent verification.';
+  try {
+    const first = await drivePlan(env, missionId, message, twoStepReadPlan(missionId, ['read-pair']), 'accept-dag-invalidate-0001');
+    assert.equal(first.done.outcomeVerification, 'passed');
+    const current = await coordinator.readWorkspaceFile({ path: 'src/a.mjs' });
+    await coordinator.writeWorkspaceFile({
+      path: 'src/a.mjs', content: 'export const a = 4;\n', mode: 'replace', expectedSha256: current.sha256
+    });
+    const restored = await history(env, missionId);
+    assert.equal(restored.body.messages.at(-1).outcomeVerification, 'failed');
+    assert.equal(restored.body.messages.at(-1).deliveryStatus, 'verification_failed');
+    const proof = await progress(env, missionId);
+    assert.equal(proof.status, 200);
+    assert.equal(proof.body.progress.requirements[0].proofStatus, 'failed');
+    const followUp = await chat(env, {
+      missionId,
+      message: 'Confirm whether the earlier independent verification is still valid.',
+      clientMessageId: 'accept-dag-invalidate-0002'
+    });
+    assert.equal(followUp.error?.error, 'MISSION_NOT_ACTIVE');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('S: resume of a confirmed write does not repeat the side effect', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness();
+  const missionId = 'mission-accept-dag-resume';
+  const message = 'Create src/out.mjs, then read it back and confirm the digest with independent verification.';
+  try {
+    const first = await drivePlan(env, missionId, message, writeThenReadPlan(missionId, ['read-pair']), 'accept-dag-resume-0001');
+    assert.equal(first.status, 200, first.stream.slice(0, 500));
+    assert.equal(first.done.missionId, missionId);
+    assert.equal(first.done.outcomeVerification, 'passed');
+    const written = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
+    assert.equal(written.version, 1);
+    const firstStates = await missionTaskStates(coordinator, missionId);
+    const firstClaim = firstStates['write-a'].claimId;
+    const firstJournal = await coordinator.listJournalEntries({ prefix: 'run:' + first.done.runId + ':' });
+    assert.equal(firstJournal.filter(row => row.name === 'mission.task_completed' && row.input?.taskId === 'write-a').length, 1);
+    const resumed = await chat(env, {
+      missionId,
+      message: 'fortsätt',
+      clientMessageId: 'accept-dag-resume-0002'
+    });
+    assert.equal(resumed.error?.error, 'MISSION_NOT_ACTIVE');
+    const after = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
+    assert.equal(after.sha256, written.sha256);
+    assert.equal(after.version, written.version);
+    const resumedStates = await missionTaskStates(coordinator, missionId);
+    assert.equal(resumedStates['write-a'].claimId, firstClaim);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('U: an interrupted DAG resume keeps the same run and does not rewrite a verified file', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness();
+  const missionId = 'mission-accept-dag-interrupt';
+  const message = 'Create src/out.mjs, then read it back and confirm the digest with independent verification.';
+  const originalRead = coordinator.readWorkspaceFile.bind(coordinator);
+  const controller = new AbortController();
+  let holdB = true;
+  coordinator.readWorkspaceFile = async input => {
+    const file = await originalRead(input);
+    if (holdB && input?.path === 'src/out.mjs') {
+      const mission = await coordinator.getMission({ projectId, missionId }).catch(() => null);
+      if (mission?.planDigest) {
+        const states = await coordinator.getMissionTaskStates({
+          projectId, missionId, planDigest: mission.planDigest
+        });
+        if (states?.['write-a']?.verification?.status === 'passed' && states?.['read-b']?.status !== 'completed') {
+          controller.abort();
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+      }
+    }
+    return file;
+  };
+  try {
+    let turns = 0;
+    globalThis.fetch = async () => {
+      turns += 1;
+      if (turns === 1) {
+        return call('project_register_requirements', {
+          objectives: [{
+            id: 'read-pair',
+            sourceText: message.slice(0, 80),
+            outcome: 'Both dependent workspace results are independently verified.',
+            importance: 1
+          }]
+        }, 'register-interrupt');
+      }
+      if (turns === 2) return call('mission_commit_plan', { plan: writeThenReadPlan(missionId, ['read-pair']) }, 'commit-interrupt');
+      if (turns === 3) return call('mission_execute_committed', {}, 'execute-interrupt');
+      return answer('The interrupted Mission continued without rewriting the confirmed file.');
+    };
+    const interrupted = await chat(env, {
+      missionId, message, clientMessageId: 'accept-dag-interrupt-0001', signal: controller.signal
+    });
+    const written = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
+    assert.equal(written.version, 1);
+    const firstStates = await missionTaskStates(coordinator, missionId);
+    assert.equal(firstStates['write-a'].verification.status, 'passed');
+    assert.equal(firstStates['read-b']?.status === 'completed', false);
+    const firstClaim = firstStates['write-a'].claimId;
+    const restored = await history(env, missionId);
+    const resumeRunId = interrupted.done?.runId ?? restored.body.pendingRun?.runId;
+    assert.equal(typeof resumeRunId, 'string');
+    holdB = false;
+    coordinator.readWorkspaceFile = originalRead;
+    globalThis.fetch = async () => answer('The interrupted Mission continued without rewriting the confirmed file.');
+    const resumed = await chat(env, {
+      missionId, message, clientMessageId: 'accept-dag-interrupt-0001'
+    });
+    assert.equal(resumed.status, 200, resumed.stream.slice(0, 500));
+    assert.equal(resumed.done.missionId, missionId);
+    assert.equal(resumed.done.runId, resumeRunId);
+    assert.equal(resumed.done.outcomeVerification, 'passed');
+    const after = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
+    assert.equal(after.sha256, written.sha256);
+    assert.equal(after.version, 1);
+    const resumedStates = await missionTaskStates(coordinator, missionId);
+    assert.equal(resumedStates['write-a'].claimId, firstClaim);
+  } finally {
+    holdB = false;
+    coordinator.readWorkspaceFile = originalRead;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('T: an omitted requirement mapping is rejected on the chat commit path', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({ files: [{ path: 'src/a.mjs', content: 'export const a = 1;\n' }] });
+  const missionId = 'mission-accept-mapping';
+  const message = 'Read src/a.mjs and src/b.mjs after registering both owner requirements.';
+  let turns = 0;
+  globalThis.fetch = async () => {
+    turns += 1;
+    if (turns === 1) {
+      return call('project_register_requirements', {
+        objectives: [
+          { id: 'read-a', sourceText: 'src/a.mjs', outcome: 'A is verified.', importance: 1 },
+          { id: 'read-b', sourceText: 'src/b.mjs', outcome: 'B is verified.', importance: 1 }
+        ]
+      }, 'register-map');
+    }
+    if (turns === 2) return call('mission_commit_plan', { plan: readPlan(missionId, 'src/a.mjs', ['read-a']) }, 'commit-map');
+    return answer('The incomplete requirement mapping was rejected.');
+  };
+  try {
+    const result = await chat(env, { missionId, message, clientMessageId: 'accept-mapping-0001' });
+    assert.equal(result.status, 200, result.stream.slice(0, 500));
+    const mission = await coordinator.getMission({ projectId, missionId });
+    assert.equal(mission.compiledPlan == null, true);
+    assert.equal(result.done.outcomeVerification === 'passed', false);
   } finally {
     globalThis.fetch = originalFetch;
   }

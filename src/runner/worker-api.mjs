@@ -147,7 +147,7 @@ import {
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedAgentGrantFromRequest, delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
-import { composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification } from '../core/mission-outcome-verification.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -181,9 +181,9 @@ import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
 import { createMissionReplaySnapshot } from '../core/mission-replay-projection.mjs';
-import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../core/requirement-coverage.mjs';
+import { collectMissionEvidenceEntries, projectRequirementCoverage, workspaceTaskEvidenceCurrent } from '../core/requirement-coverage.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
-import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
+import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
@@ -4393,6 +4393,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
 
   let missionExecutionReady = false;
+  let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
   let missionRepairVerifier = null;
   let missionRepairVerifierBinding = null;
@@ -4593,6 +4594,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         verifierBindings,
         executionBindings
       });
+      missionTaskVerifier = verifier;
       const repairBuildBinding = executionBindings.find(binding => binding?.toolName === 'project_build');
       const repairVerifierBinding = repairBuildBinding && verifierBindings.find(binding =>
         binding?.capabilityId === repairBuildBinding.capabilityId &&
@@ -5471,6 +5473,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ? ['Fortsätt utveckla spelet med den här modellen', 'Inspektera modellens funktion i spelet']
       : ['Inspektera den här modellens aktuella revision', 'Fortsätt förbättra modellen utifrån mina ursprungliga krav', 'Visa vilka egenskaper som ännu inte verifierats'];
   }
+  // A later workspace change must not leave a previous independent pass standing.
+  if (missionTaskVerifier && projectCoordinator && missionId && runtime?.journal &&
+      typeof projectCoordinator.getMission === 'function' &&
+      typeof projectCoordinator.getMissionTaskStates === 'function') {
+    try {
+      const reverified = await revalidateCommittedMissionEvidence({
+        coordinator: projectCoordinator,
+        verifyTask: missionTaskVerifier,
+        journal: runtime.journal,
+        projectId, missionId, signal
+      });
+      if (reverified.length) {
+        result = { ...result, receipts: [...(result.receipts ?? []), ...reverified] };
+      }
+    } catch (error) {
+      emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'MISSION_REVALIDATION_FAILED').slice(0, 120) });
+    }
+  }
   // Resolve the final state once, before persisting the answer. A different
   // workspace writer or an R2-only change may have advanced during playtesting.
   const receipts = result.receipts ?? [];
@@ -5605,6 +5625,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       liveEmit({ type: 'mission.audit_persist_failed', event: 'artifact_evidence_recorded', reason: activityPersistError });
     }
   }
+  const outcomeSnapshot = composeMissionOutcomeVerification({
+    receipts: result.receipts, executionStatus: result.status, goal: body.message
+  });
+  const substantialEngineering = engineering === true ||
+    isRepositoryEngineeringRequest(policyMessage) ||
+    isRepositoryEngineeringRequest(ownerGoal) ||
+    (Array.isArray(result.receipts) && result.receipts.some(row =>
+      row?.name === 'mission_execute_committed' ||
+      (row?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row?.name))
+    ));
+  const deliveryStatus = composeMissionDeliveryStatus({
+    executionStatus: result.status,
+    outcomeVerification: outcomeSnapshot.outcomeVerification,
+    substantialEngineering
+  });
+  result = { ...result, deliveryStatus, outcomeVerification: outcomeSnapshot.outcomeVerification };
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
     try {
@@ -5616,9 +5652,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           receiptDigest: chatReceiptDigest(result.receipts),
           runCostUsd: accruedRunCostUsd(result),
           ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
-          outcomeVerification: composeMissionOutcomeVerification({
-            receipts: result.receipts, executionStatus: result.status, goal: body.message
-          }).outcomeVerification
+          outcomeVerification: outcomeSnapshot.outcomeVerification,
+          deliveryStatus
         }
       });
       missionRunPersisted = true;
@@ -5663,9 +5698,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           message: result.answer, runId, status: result.status,
           ownerApprovals: ownerApprovalRequests.slice(0, 12),
           ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [],
-          outcomeVerification: compactEvaluation?.outcomeVerification ?? composeMissionOutcomeVerification({
-            receipts: result.receipts, executionStatus: result.status, goal: body.message
-          }).outcomeVerification,
+          outcomeVerification: compactEvaluation?.outcomeVerification ?? outcomeSnapshot.outcomeVerification,
+          deliveryStatus,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
           ...(compactProjectOutcomeForChat(projectOutcome) ? { projectOutcome: compactProjectOutcomeForChat(projectOutcome) } : {}),
@@ -7797,6 +7831,26 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'CHAT_HISTORY_UNAVAILABLE' });
       }
       const messages = projectChatMessagesFromEvents(events);
+      if (mission.compiledPlan && mission.planDigest && typeof access.project.getMissionTaskStates === 'function') {
+        try {
+          const taskStates = await access.project.getMissionTaskStates({
+            projectId, missionId, planDigest: mission.planDigest
+          });
+          if (!(await workspaceTaskEvidenceCurrent(access.project, taskStates))) {
+            const lastAssistant = [...messages].reverse().find(item => item.role === 'assistant');
+            if (lastAssistant) {
+              lastAssistant.outcomeVerification = 'failed';
+              lastAssistant.deliveryStatus = 'verification_failed';
+            }
+          }
+        } catch {
+          const lastAssistant = [...messages].reverse().find(item => item.role === 'assistant');
+          if (lastAssistant?.outcomeVerification === 'passed') {
+            lastAssistant.outcomeVerification = 'failed';
+            lastAssistant.deliveryStatus = 'verification_failed';
+          }
+        }
+      }
       const latestUser = [...messages].reverse().find(item => item.role === 'user' && item.handoff !== true) ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
@@ -8098,6 +8152,7 @@ export async function handleRepairControlRequest(request, env) {
         total: readiness.length
       };
       if (ownerProgressView) {
+        const evidenceCurrent = await workspaceTaskEvidenceCurrent(project, taskStates);
         const proofSummary = requirementProof.status === 'evaluated'
           ? requirementProof.summary
           : null;
@@ -8111,9 +8166,11 @@ export async function handleRepairControlRequest(request, env) {
               id: row.id,
               outcome: row.outcome,
               importance: row.importance,
-              status: row.proofStatus === 'verified' ? 'verified' : row.status,
-              proofStatus: row.proofStatus,
-              reasons: row.proofReasons.length ? row.proofReasons : row.reasons
+              status: !evidenceCurrent ? 'blocked' : row.proofStatus === 'verified' ? 'verified' : row.status,
+              proofStatus: !evidenceCurrent ? 'failed' : row.proofStatus,
+              reasons: !evidenceCurrent
+                ? ['WORKSPACE_EVIDENCE_STALE']
+                : row.proofReasons.length ? row.proofReasons : row.reasons
             })),
             execution: {
               active: execution.active,
