@@ -152,15 +152,19 @@ export function compactCoworkerEvaluation(evaluation) {
   });
 }
 
-export function previousStrategyNote(events) {
+export function previousFailureClass(events) {
   const rows = Array.isArray(events) ? events : [];
   for (let index = rows.length - 1; index >= 0; index--) {
     const payload = rows[index]?.payload;
     if (rows[index]?.type !== 'mission.assistant_response' || !isRecord(payload)) continue;
-    if (payload.failureClass === 'strategy_stagnation') {
-      return 'PREVIOUS TURN EVALUATION (observation, not permission): identical failed actions were repeated. Change strategy before retrying the same call. A finished turn is not independent verification.';
-    }
-    return null;
+    return typeof payload.failureClass === 'string' ? payload.failureClass : null;
+  }
+  return null;
+}
+
+export function previousStrategyNote(events) {
+  if (previousFailureClass(events) === 'strategy_stagnation') {
+    return 'PREVIOUS TURN EVALUATION (observation, not permission): identical failed actions were repeated. Change strategy before retrying the same call. A finished turn is not independent verification.';
   }
   return null;
 }

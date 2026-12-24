@@ -26,6 +26,68 @@ export function chatModelConfigured(env) {
   if (env.MODEL_PROVIDER === 'ollama') return typeof env.OLLAMA_BASE_URL === 'string' && (env.OLLAMA_BASE_URL.startsWith('http://') || env.OLLAMA_BASE_URL.startsWith('https://'));
   return typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0;
 }
+
+/**
+ * Owner-facing delivery text for a finished chat turn. Live SSE and the
+ * persisted Mission response must use this same string so Studio restore
+ * cannot invent a different outcome.
+ */
+export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId = null } = {}) {
+  if (result?.integrationBlocker?.provider === 'github') {
+    return 'GitHub-anslutningen kan inte startas eftersom serverns OAuth- eller krypteringskonfiguration saknas eller är otillgänglig (' +
+      String(result.integrationBlocker.reason || 'GITHUB_INTEGRATION_NOT_CONFIGURED') +
+      '). Det här är ett serverkonfigurationsproblem, inte något som löses genom att du loggar in igen. Inga privata GitHub-åtgärder har utförts.';
+  }
+  if (result?.connectionHandoff?.provider === 'github') {
+    const connectionUrl = new URL('/connections.html', requestUrl || 'https://nyaninja.internal');
+    if (typeof projectId === 'string' && projectId) connectionUrl.searchParams.set('projectId', projectId);
+    const action = result.connectionHandoff.action;
+    const explanation = action === 'reconnect' ? 'GitHub-sessionen har gått ut eller kan inte längre verifieras.'
+      : action === 'connect' ? 'NyaNinja saknar en GitHub-anslutning för det här projektet.'
+      : action === 'select_account' ? 'Flera GitHub-konton är anslutna. Välj rätt konto i anslutningsvyn.'
+      : action === 'grant_repository' ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
+      : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
+    return explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
+      connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
+  }
+  let answer;
+  if (result?.status === 'completed' || result?.status === 'completed_with_caveat') {
+    answer = typeof result.answer === 'string' ? result.answer : '';
+  } else if (result?.status === 'awaiting_approval') {
+    answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
+  } else if (result?.status === 'awaiting_input') {
+    answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
+  } else if (result?.reason === 'COST_CEILING_EXCEEDED') {
+    answer = 'Jag pausade innan nästa modellsteg, eftersom det inte rymdes i den återstående budgeten. Det som redan gjorts finns kvar.';
+    const remaining = result.budgetDetails?.remainingMicroUsd;
+    const requested = result.budgetDetails?.requestedMicroUsd;
+    if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested >= 0) {
+      answer += '\n\nÅterstående budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
+    }
+    answer += '\n\nKontrollera budgeten innan du fortsätter samma uppdrag.';
+  } else if (result?.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
+    answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
+  } else if (result?.reason === 'RUN_TIME_BUDGET') {
+    const read = sourcesReadFromReceipts(result.receipts);
+    answer = read.length
+      ? 'Jag hann läsa ' + read.length + ' webbkällor innan körtiden tog slut.'
+      : 'Körtiden tog slut innan jag kunde slutföra uppdraget.';
+    answer += '\n\nAnalysen är inte färdig.';
+  } else if (typeof result?.answer === 'string' && result.answer.trim()) {
+    answer = result.answer;
+  } else {
+    answer = 'Agentkörningen stoppades säkert (' + String(result?.reason || result?.status || 'unknown') + '). Inga obekräftade åtgärder rapporteras som utförda.';
+  }
+  if (['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET'].includes(result?.reason)) {
+    const read = sourcesReadFromReceipts(result.receipts);
+    if (read.length) {
+      answer += '\n\n**Lästa källor:**\n' + read.slice(0, 8).map(source =>
+        '- ' + source.url).join('\n');
+    }
+  }
+  return answer;
+}
+
 async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch = null, hostDeadlineAt = null, hostedRunRecoveryProof = null, missionContinuation = null } = {}) {
   if (typeof runChat !== 'function' || typeof accruedRunCostUsd !== 'function') {
     throw new Error('CHAT_HTTP_HANDLER_UNBOUND');
@@ -74,6 +136,16 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({ projectId: body.projectId });
         if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
         agentGrant = access.grant;
+        executionKey = null;
+      } else if (hostedRun === true && missionContinuation != null &&
+          missionContinuation.projectId === body.projectId &&
+          missionContinuation.missionId === body.missionId) {
+        // The host already consumed the one-time continuation grant. Reconnect to
+        // the stored execution namespace without retaining or replaying the owner key.
+        providedExecutionNamespaceId = await coordinator(env, body.projectId).getProjectExecutionNamespaceId({
+          projectId: body.projectId
+        });
+        if (!providedExecutionNamespaceId) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
         executionKey = null;
       } else {
         if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
@@ -544,50 +616,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'working', label: 'Sammanställer och kontrollerar slutresultatet' });
           }
         });
-        let answer;
-        if (result.integrationBlocker?.provider === 'github') {
-          answer = 'GitHub-anslutningen kan inte startas eftersom serverns OAuth- eller krypteringskonfiguration saknas eller är otillgänglig (' +
-            String(result.integrationBlocker.reason || 'GITHUB_INTEGRATION_NOT_CONFIGURED') +
-            '). Det här är ett serverkonfigurationsproblem, inte något som löses genom att du loggar in igen. Inga privata GitHub-åtgärder har utförts.';
-        } else if (result.connectionHandoff?.provider === 'github') {
-          const connectionUrl = new URL('/connections.html', request.url);
-          connectionUrl.searchParams.set('projectId', projectId);
-          const action = result.connectionHandoff.action;
-          const explanation = action === 'reconnect' ? 'GitHub-sessionen har gått ut eller kan inte längre verifieras.'
-            : action === 'connect' ? 'NyaNinja saknar en GitHub-anslutning för det här projektet.'
-            : action === 'select_account' ? 'Flera GitHub-konton är anslutna. Välj rätt konto i anslutningsvyn.'
-            : action === 'grant_repository' ? 'GitHub-kontot är känt, men installationen har inte fått åtkomst till det aktuella repot.'
-            : 'GitHub-identiteten saknar den behörighet som krävs för åtgärden.';
-          answer = explanation + ' Jag har stoppat den privata GitHub-åtgärden utan att försöka kringgå behörigheten. [Öppna GitHub-anslutningar](' +
-            connectionUrl.toString() + '). Anslut kontot eller justera repository-åtkomsten där. Gå sedan tillbaka hit och välj **Gör om** på ditt ursprungliga meddelande. Då startar en ny kontrollerad körning; inget osäkert kommando återanvänds.';
-        } else if (result.status === 'completed' || result.status === 'completed_with_caveat') answer = result.answer;
-        else if (result.status === 'awaiting_approval') answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
-        else if (result.status === 'awaiting_input') answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
-        else if (result.reason === 'COST_CEILING_EXCEEDED') {
-          answer = 'Jag pausade innan nästa modellsteg, eftersom det inte rymdes i den återstående budgeten. Det som redan gjorts finns kvar.';
-          const remaining = result.budgetDetails?.remainingMicroUsd;
-          const requested = result.budgetDetails?.requestedMicroUsd;
-          if (Number.isSafeInteger(remaining) && remaining >= 0 && Number.isSafeInteger(requested) && requested >= 0) {
-            answer += '\n\nÅterstående budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
-          }
-          answer += '\n\nKontrollera budgeten innan du fortsätter samma uppdrag.';
-        }
-        else if (result.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
-          answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
-        }
-        else if (result.reason === 'RUN_TIME_BUDGET') {
-          const read = sourcesReadFromReceipts(result.receipts);
-          answer = read.length
-            ? 'Jag hann läsa ' + read.length + ' webbkällor innan körtiden tog slut.'
-            : 'Körtiden tog slut innan jag kunde slutföra uppdraget.';
-          answer += '\n\nAnalysen är inte färdig.';
-        }
-        else answer = 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        if (['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET'].includes(result.reason)) {
-          const read = sourcesReadFromReceipts(result.receipts);
-          if (read.length) answer += '\n\n**Lästa källor:**\n' + read.slice(0, 8).map(source =>
-            '- ' + source.url).join('\n');
-        }
+        const answer = typeof result.answer === 'string' && result.answer.trim()
+          ? result.answer
+          : composeChatDeliveryAnswer(result, { requestUrl: request.url, projectId });
         // Reconcile transient live discovery with authoritative completed tool receipts.
         const confirmedRead = sourcesReadFromReceipts(result.receipts);
         const confirmedUrls = new Set(confirmedRead.map(source => source.url));
@@ -609,7 +640,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             send('status', { phase: 'grant_spend', tone: 'warning', label: 'Delegationsbudgeten kunde inte bokföras' });
           }
         }
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: typeof result.coworkerEvaluation?.verifiedResults?.outcomeVerification === 'string' ? result.coworkerEvaluation.verifiedResults.outcomeVerification : outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

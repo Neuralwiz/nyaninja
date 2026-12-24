@@ -227,7 +227,7 @@ export function createNyaNinjaRuntime({
       }).catch(error => { journalWriteError ??= error; });
       pendingJournalWrites.push(write);
       await write;
-      try { input.onEvent?.(event); } catch {}
+      try { await input.onEvent?.(event); } catch {}
       return write;
     };
     if (projectId) {

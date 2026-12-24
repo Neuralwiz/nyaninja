@@ -3,10 +3,23 @@
  * Reuse the original run ID for an interrupted logical turn so durable tool
  * idempotency can replay completed work and quarantine ambiguous outcomes.
  */
+const PAUSE_REASONS = new Set([
+  'COST_CEILING_EXCEEDED',
+  'RUN_TIME_BUDGET',
+  'MODEL_TIMEOUT',
+  'STEP_BUDGET',
+  'TOOL_CALL_BUDGET'
+]);
+
+function isPauseReason(value) {
+  return typeof value === 'string' && PAUSE_REASONS.has(value);
+}
+
 export function resolveChatMissionRecovery(events, message, { continuation = false } = {}) {
   const rows = Array.isArray(events) ? events : [];
   const runStates = new Map();
   const responseRuns = new Set();
+  const pauseRuns = new Set();
   let latestUserMessage = null;
   let latestUserSeq = -1;
   let latestUserIndex = -1;
@@ -37,8 +50,10 @@ export function resolveChatMissionRecovery(events, message, { continuation = fal
       runStates.set(runId, 'running');
     } else if (event?.type === 'mission.agent_run_completed' && typeof runId === 'string' && runId) {
       runStates.set(runId, typeof event.payload?.status === 'string' ? event.payload.status : 'unknown');
+      if (isPauseReason(event.payload?.reason)) pauseRuns.add(runId);
     } else if (event?.type === 'mission.assistant_response' && typeof runId === 'string' && runId) {
       responseRuns.add(runId);
+      if (isPauseReason(event.payload?.reason)) pauseRuns.add(runId);
     }
   }
 
@@ -52,6 +67,7 @@ export function resolveChatMissionRecovery(events, message, { continuation = fal
 
   const resumable = [...runStates].filter(([runId, status]) =>
     status === 'running' || status === 'failed' || status === 'cancelled' ||
+    (status === 'blocked' && pauseRuns.has(runId)) ||
     (['completed', 'completed_with_caveat', 'blocked', 'awaiting_approval', 'awaiting_input'].includes(status) && !responseRuns.has(runId))
   );
   if (resumable.length === 0) {
