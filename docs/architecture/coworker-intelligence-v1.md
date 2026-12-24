@@ -14,7 +14,9 @@ Give the existing chat Operator a job model, three operating modes and an evalua
 - If the current assignment is still underspecified, chat asks one clarification question and does not open a model call.
 - Substantial turns inject that projection into the Operator system context. Simple conversation stays on the cheap path.
 - After a run, chat returns `nyaninja/coworker-evaluation/v1`. Independent verification remains `not_run` unless a bound verifier receipt exists. Compact verification fields, the turn reason, and a compact `projectOutcome` are stored on `mission.assistant_response` so Studio restore stays honest.
-- Failed, cancelled and blocked turns persist the same owner-facing delivery text that the live SSE `done` event sends, including cost-ceiling and runtime-budget pauses.
+- Failed, cancelled and blocked turns persist the same owner-facing delivery text that the live SSE `done` event sends, including cost-ceiling and runtime-budget pauses. The Mission reducer accepts `failed` and `cancelled` on `mission.assistant_response` so that delivery survives Studio restore.
+- A persisted pause (`COST_CEILING_EXCEEDED`, `RUN_TIME_BUDGET`, `MODEL_TIMEOUT`, `STEP_BUDGET`, `TOOL_CALL_BUDGET`) stays bound to the original `runId`. Studio restore exposes that run as pending, and the same owner message or an explicit continue resumes it. A different task cannot silently start a new run while the pause is unresolved.
+- Chat delivery keeps the agent-loop receipt list and adds bound `mission.task_completed` / `mission.task_reverified` / `kind: verification` receipts written to the live journal. Independent verification remains `not_run` unless those bound verifier receipts exist.
 - Studio reports a tool-using `completed` turn as unverified unless `outcomeVerification` is `passed`. Restore uses the same verdict fields as the live SSE `done` event, including build/playtest outcome.
 - Chat history activity is bound to the interrupted run when recovery is pending, otherwise to the last answered run.
 - If the previous turn repeated identical failed actions, the next substantial turn receives that observation and tool ranking treats the next action as `change_strategy` unless reconciliation is required.
@@ -49,4 +51,6 @@ Creative/3D benchmark E stays paused under the engineering-core focus.
 
 - Production still runs the previously deployed Worker until this change is released through the guarded path.
 - Live delegated grants in this environment can expire independently of the owner project key.
-- Alarm auto-resume (#134) and unbound production Mission DAG verifiers remain separate gaps.
+- Alarm auto-resume (#134) remains a separate gap. Ordinary interrupted turns still pause until the owner continues.
+- Reviewed production Mission DAG verifiers bind when the project is durable and owned. Ordinary chat tools that never enter that DAG still leave independent verification `not_run`.
+- Open PR #593 wakes only an owner-authorized compiled-plan continuation after Runner settlement. It does not resume ordinary chat turns.

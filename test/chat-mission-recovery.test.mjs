@@ -212,6 +212,38 @@ test('explicit continuation preserves a blocked run with a persisted response',(
  assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
  assert.deepEqual(resolveChatMissionRecovery(rows,'New task'),{status:'fresh',runId:null});
 });
+test('a persisted cost-ceiling pause remains continuable on the original run',()=>{
+ const rows=[
+  event('mission.accepted',null,{goal:'Build a model'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'blocked',reason:'COST_CEILING_EXCEEDED'}),
+  event('mission.assistant_response','run-stable',{message:'Budget paused',status:'blocked',reason:'COST_CEILING_EXCEEDED'})
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Build a model'),{status:'resume',runId:'run-stable'});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'New task'),{status:'blocked',reason:'MISSION_RECOVERY_REQUIRED'});
+});
+test('a persisted runtime-budget or timeout pause remains continuable on the original run',()=>{
+ for (const reason of ['RUN_TIME_BUDGET','MODEL_TIMEOUT','STEP_BUDGET','TOOL_CALL_BUDGET']) {
+  const rows=[
+   event('mission.accepted',null,{goal:'Build a model'}),
+   event('mission.agent_run_started','run-stable'),
+   event('mission.agent_run_completed','run-stable',{status:'blocked',reason}),
+   event('mission.assistant_response','run-stable',{message:'Paused',status:'blocked',reason})
+  ];
+  assert.deepEqual(resolveChatMissionRecovery(rows,'Build a model'),{status:'resume',runId:'run-stable'},reason);
+ }
+});
+test('a persisted GitHub blocked delivery stays terminal unless the owner continues',()=>{
+ const rows=[
+  event('mission.accepted',null,{goal:'Inspect the repository'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'blocked',reason:'GITHUB_CONNECTION_REQUIRED'}),
+  event('mission.assistant_response','run-stable',{message:'Connect GitHub',status:'blocked',reason:'GITHUB_CONNECTION_REQUIRED'})
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Inspect the repository'),{status:'fresh',runId:null});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
+});
 test('repeated explicit continuation retains its continuation marker',()=>{
  const rows=[event('mission.accepted',null,{goal:'Build a model'}),event('mission.message_received',null,{message:'fortsätt'}),event('mission.agent_run_started','run-stable')];
  assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});

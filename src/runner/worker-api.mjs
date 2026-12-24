@@ -5615,6 +5615,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           receiptDigest: chatReceiptDigest(result.receipts),
           runCostUsd: accruedRunCostUsd(result),
+          ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
           outcomeVerification: composeMissionOutcomeVerification({
             receipts: result.receipts, executionStatus: result.status, goal: body.message
           }).outcomeVerification

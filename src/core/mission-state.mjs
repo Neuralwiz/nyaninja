@@ -379,7 +379,7 @@ export function reduceMission(current, event) {
       if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
       requirePayloadString(payload, 'message', 12000);
       requirePayloadString(payload, 'runId', 160);
-      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked'].includes(payload.status)) {
+      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'awaiting_input', 'blocked', 'failed', 'cancelled'].includes(payload.status)) {
         fail('MISSION_RESPONSE_STATUS_INVALID');
       }
       responseCount += 1;

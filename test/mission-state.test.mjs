@@ -118,6 +118,18 @@ test('assistant response event rejects missing run identity or unsupported statu
     runId: 'chat-run-2',
     status: 'verified'
   }), /MISSION_RESPONSE_STATUS_INVALID/);
+  const failed = apply(m, 'mission.assistant_response', {
+    message: 'Agentkörningen stoppades säkert.',
+    runId: 'chat-run-failed',
+    status: 'failed'
+  });
+  assert.equal(failed.responseCount, 1);
+  const cancelled = apply(failed, 'mission.assistant_response', {
+    message: 'Körningen avbröts.',
+    runId: 'chat-run-cancelled',
+    status: 'cancelled'
+  });
+  assert.equal(cancelled.responseCount, 2);
 });
 
 test('pause and resume preserve the prior mission state', () => {

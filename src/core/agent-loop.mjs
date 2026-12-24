@@ -162,6 +162,21 @@ export async function runAgent({
  // journal during a tool call. Intelligence must read that live journal, not
  // only the agent-loop cache, or the next decision never sees the verifier.
  const currentReceipts=()=>Array.isArray(journal?.entries)?journal.entries:allReceipts;
+ // Delivery keeps the agent-loop receipt contract and adds bound verifier
+ // receipts the cache missed. Ordinary cognition and pulse journal writes stay
+ // out of the delivered receipt list so receiptCount does not silently change.
+ const deliveredReceipts=()=>{
+  const live=currentReceipts();
+  if(live===allReceipts)return allReceipts;
+  const seen=new Set(allReceipts.map(receipt=>receipt?.id??receipt?.hash).filter(Boolean));
+  const extra=live.filter(entry=>{
+   const id=entry?.id??entry?.hash;
+   if(id&&seen.has(id))return false;
+   if(entry?.kind==='verification')return true;
+   return entry?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(entry?.name);
+  });
+  return extra.length?[...allReceipts,...extra]:allReceipts;
+ };
  // The run budget is active execution time, not wall-clock time. Persist its remainder
  // with the checkpoint so owner handoffs and Worker restarts do not consume it.
  let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
@@ -190,7 +205,7 @@ export async function runAgent({
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
     let currentRevision=null;
     try { currentRevision=await getWorkspaceRevision({tool:'project_build'}); } catch {}
-    if(!Number.isSafeInteger(currentRevision)||currentRevision<0)return {status:'blocked',reason:'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE',receipts:allReceipts,journal};
+    if(!Number.isSafeInteger(currentRevision)||currentRevision<0)return {status:'blocked',reason:'AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE',receipts:deliveredReceipts(),journal};
     if(currentRevision!==checkpoint.workspaceRevision) staleRevision={checkpoint:checkpoint.workspaceRevision,current:currentRevision};
    }
   }
@@ -535,7 +550,7 @@ export async function runAgent({
     return null;
    }
    emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
-   return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
+   return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:deliveredReceipts(),journal,...(mission?{mission}:{})};
   }
   return null;
  };
@@ -610,20 +625,20 @@ export async function runAgent({
    const failure=await persistContinuation(step);
    if(failure)return failure;
    emit({type:'agent.answer_ready'});
-   return {status:'completed_with_caveat',answer:withRemainingPlan(answer),receipts:allReceipts,journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
+   return {status:'completed_with_caveat',answer:withRemainingPlan(answer),receipts:deliveredReceipts(),journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
   }
   await clearCheckpoint();
   emit({type:'agent.answer_ready'});
-  return {status,answer:withRemainingPlan(answer),receipts:allReceipts,journal,...(mission?{mission}:{}),runCostUsd,progress:progressReport()};
+  return {status,answer:withRemainingPlan(answer),receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd,progress:progressReport()};
  };
  let runBudgetPressure=false, runNarrowTools=false;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
-  if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+  if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
-  if(remainingRunMs()<=0){emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};}
+  if(remainingRunMs()<=0){emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:deliveredReceipts(),journal,runCostUsd,progress:progressReport()};}
   if(policy.maxRunCostUsd>0&&runCostUsd>=policy.maxRunCostUsd){
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd});
-   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:deliveredReceipts(),journal,runCostUsd,progress:progressReport()};
   }
   if(mission) {
    const stepsLeft=policy.maxSteps-step;
@@ -664,7 +679,7 @@ export async function runAgent({
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const hold=await refreshReadiness();
-   if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:allReceipts,journal};
+   if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:deliveredReceipts(),journal};
    if((observeReadiness||projectFeedback)&&getWorkspaceRevision){
     try {
      const revision=await withTimeout(()=>getWorkspaceRevision({runId,tool:'project_build'}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs)),'REVISION_TIMEOUT',signal);
@@ -858,7 +873,7 @@ export async function runAgent({
     if(failure)return failure;
     if(!checkpointDisabled&&checkpointVersion>0){
      emit({type:'agent.model_failed',step,reason:failureCode});
-     return {status:'blocked',reason:failureCode,receipts:allReceipts,journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:true};
+     return {status:'blocked',reason:failureCode,receipts:deliveredReceipts(),journal,mission,runCostUsd,progress:progressReport(),checkpointSaved:true};
     }
    }
    const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
@@ -869,7 +884,7 @@ export async function runAgent({
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
     ...(budgetDetails?{budgetDetails}:{}),
     providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
-   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,...(!cancelled&&budgetDetails?{budgetDetails}:{}),receipts:allReceipts,journal,runCostUsd,progress:progressReport()};
+   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,...(!cancelled&&budgetDetails?{budgetDetails}:{}),receipts:deliveredReceipts(),journal,runCostUsd,progress:progressReport()};
   }
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:initialInspection,workspaceRevision}});
@@ -954,7 +969,7 @@ export async function runAgent({
    const repairStartedAt=new Date(now()).toISOString();
    try {
     const hold=await refreshReadiness();
-    if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:allReceipts,journal};
+    if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:deliveredReceipts(),journal};
     const repairBudget=remainingRunMs();
     if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
     syncRuntimeToolMap([]);
@@ -974,7 +989,7 @@ export async function runAgent({
     if(cancelled) {
      await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step,...(readiness?{readiness}:{}),selfModelDigest:repairContextDigest,toolMapDigest:repairContextDigest?runtimeToolMapDigest:null},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
      emit({type:'agent.cancelled',step,reason:'OWNER_CANCELLED'});
-     return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+     return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
     }
     const rawReason=String(error?.code||error?.message||'MODEL_UNAVAILABLE');
     const reason=/^[A-Z0-9_:-]{1,80}$/.test(rawReason)?rawReason:'MODEL_UNAVAILABLE';
@@ -1001,12 +1016,12 @@ export async function runAgent({
   }
   if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
    await record({kind:'model',name:'protocol',status:'blocked',input:{step},output:{reason:'MODEL_RESPONSE_INVALID'}});
-   return {status:'blocked',reason:'MODEL_RESPONSE_INVALID',receipts:allReceipts,journal};
+   return {status:'blocked',reason:'MODEL_RESPONSE_INVALID',receipts:deliveredReceipts(),journal};
   }
   if(forceFinal) {
    await record({kind:'mission',name:'forced_answer',status:'blocked',input:{step},output:{reason:forceFinal}});
    emit({type:'agent.forced_answer_ignored',step,reason:forceFinal});
-   return {status:'blocked',reason:forceFinal==='LAST_STEP'?'STEP_BUDGET':forceFinal,receipts:allReceipts,journal,...(mission?{mission}:{})};
+   return {status:'blocked',reason:forceFinal==='LAST_STEP'?'STEP_BUDGET':forceFinal,receipts:deliveredReceipts(),journal,...(mission?{mission}:{})};
   }
   // A valid batch ends the consecutive protocol-error streak.
   protocolRecoveries=0;
@@ -1113,7 +1128,7 @@ export async function runAgent({
    if(toolCalls>=policy.maxToolCalls){
     const early=await drain();if(early)return early;
     // No action in this batch was dispatched: preserve the prior checkpoint and step.
-    if(toolCalls===toolCallsAtBatchStart)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
+    if(toolCalls===toolCallsAtBatchStart)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:deliveredReceipts(),journal};
     dispatchHold='TOOL_CALL_BUDGET';
     messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
     continue;
@@ -1348,7 +1363,7 @@ export async function runAgent({
       emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
      }
      emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
-     return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:allReceipts,journal};
+     return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:deliveredReceipts(),journal};
     }
     continue;
    }
@@ -1357,7 +1372,7 @@ export async function runAgent({
    if(observeReadiness){
     dispatchHold=await refreshReadiness();
     if(dispatchHold){
-     if(dispatchHold==='JOURNAL_INTEGRITY_INVALID'){await drain();return {status:'blocked',reason:dispatchHold,receipts:allReceipts,journal};}
+     if(dispatchHold==='JOURNAL_INTEGRITY_INVALID'){await drain();return {status:'blocked',reason:dispatchHold,receipts:deliveredReceipts(),journal};}
      messages.push({role:'tool',name:call.name,toolCallId:call.id,content:bounded({status:'not_run',reason:dispatchHold})});
      emit({type:'agent.tool_blocked',name:tool.name,reason:dispatchHold});
      continue;
@@ -1365,7 +1380,7 @@ export async function runAgent({
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
-   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:deliveredReceipts(),journal};}
    const pausesRunBudget=tool.pauseRunBudget===true;
    // A paused human wait uses its own registry-bounded timeout (up to five minutes),
    // not the much shorter ordinary tool timeout policy.
@@ -1385,7 +1400,7 @@ export async function runAgent({
    else if(prior?.status==='failed'&&prior.reconciliation?.status==='not_applied')await idempotency.update(key,startedRecord);
    else await idempotency.create(key,startedRecord);
    const controller=new AbortController(); let timer,abortListener;
-   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};}
    const executionStartedAt=now();
    let activeBudgetResumed=false;
    const resumeActiveBudget=()=>{
@@ -1435,7 +1450,7 @@ export async function runAgent({
       emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
      }
      emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
-     return {status:'awaiting_input',pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id,decision:output.decision??null},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:allReceipts,journal};
+     return {status:'awaiting_input',pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id,decision:output.decision??null},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:deliveredReceipts(),journal};
     }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
@@ -1506,7 +1521,7 @@ export async function runAgent({
      emit({type:'agent.integration_unavailable',provider:diagnosis.provider,reason:failureCode,toolName:tool.name});
      return {status:'blocked',reason:failureCode,integrationBlocker:{
       provider:diagnosis.provider,reason:failureCode,toolName:tool.name
-     },receipts:allReceipts,journal};
+     },receipts:deliveredReceipts(),journal};
     }
     if(['authentication_required','authorization_required','user_selection_required'].includes(diagnosis.category)) {
      const publicSourceAvailable=registry.get('github_inspect_public_source')?.availability===true;
@@ -1516,11 +1531,11 @@ export async function runAgent({
       emit({type:'agent.connection_required',provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name});
       return {status:'blocked',reason:failureCode,connectionHandoff:{
        provider:diagnosis.provider,action:diagnosis.action,reason:failureCode,toolName:tool.name
-      },receipts:allReceipts,journal};
+      },receipts:deliveredReceipts(),journal};
      }
     }
-    if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
-    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+    if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
+    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:deliveredReceipts(),journal};}
    }
    return null;
    };
@@ -1563,9 +1578,9 @@ export async function runAgent({
   }
   const failure=await persistContinuation(step);
   if(failure)return failure;
-  if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:allReceipts,journal,checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
+  if(dispatchHold)return {status:signal?.aborted?'cancelled':'blocked',reason:dispatchHold,receipts:deliveredReceipts(),journal,checkpointSaved:!checkpointDisabled&&checkpointVersion>0};
  }
- return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal,...(mission?{mission}:{})};
+ return {status:'blocked',reason:'STEP_BUDGET',receipts:deliveredReceipts(),journal,...(mission?{mission}:{})};
 }
 
 export function isSuccessfulPlanToolReceipt(receipt) {

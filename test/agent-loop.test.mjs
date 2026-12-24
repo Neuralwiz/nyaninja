@@ -245,6 +245,32 @@ test('mission intelligence reads same-run verification written directly to the j
   assert.equal(journal.entries.some(row => row.name === 'mission.task_completed'), true);
 });
 
+test('delivered receipts include same-run mission verification written to the journal', async () => {
+  const journal = new RunJournal({ runId: 'delivery-journal-verification', store: memoryJournalStore() });
+  const digest = 'd'.repeat(64);
+  let turns = 0;
+  const registry = new ToolRegistry().register({
+    name: 'record_verified_task', description: 'Record an already verified mission task', risk: 'read',
+    execute: async () => {
+      await journal.append({
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        input: { taskId: 'repair', projectId: 'a'.repeat(32), missionId: 'mission-1', planDigest: 'e'.repeat(64) },
+        output: { verification: 'passed', resultDigest: digest }
+      });
+      return { recorded: true };
+    }
+  });
+  const result = await runAgent({
+    runId: 'delivery-journal-verification', goal: 'Use verified mission evidence', journal, registry,
+    authorizeTool: allow, answerPolicy,
+    model: { complete: async () => ++turns === 1
+      ? { kind: 'tool_calls', calls: [{ id: 'record-1', name: 'record_verified_task', arguments: {} }] }
+      : { kind: 'final', text: 'The current revision has independent verification.' } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(result.receipts.some(row => row.name === 'mission.task_completed' && row.output?.verification === 'passed'), true);
+});
+
 test('an unknown write records a closed-loop reconcile decision and does not authorize a retry', async () => {
   const registry = new ToolRegistry().register({
     name: 'write_record', description: 'Write a project record', risk: 'write',
