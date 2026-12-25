@@ -11,6 +11,7 @@ export const REPOSITORY_PROJECTION_SCHEMA = 'nyaninja/repository-projection/v1';
 const ZERO_SHA = '0'.repeat(40);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const TELEMETRY_KEYS = new Set(['receivedAt', 'deliveryId', 'lastReceivedAt', 'lastDeliveryId']);
 
 function emptyProjection(repository) {
   return {
@@ -64,6 +65,29 @@ function sourceEarlier(prior, observation) {
     observation.sourceUpdatedAt < prior.sourceUpdatedAt;
 }
 
+function semanticValue(value) {
+  if (Array.isArray(value)) return value.map(semanticValue);
+  if (!isRecord(value)) return value;
+  const next = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (TELEMETRY_KEYS.has(key)) continue;
+    next[key] = semanticValue(item);
+  }
+  return next;
+}
+
+export function projectionSemanticDigest(projection) {
+  return digest({
+    repository: projection.repository,
+    mainRevision: projection.mainRevision,
+    branches: semanticValue(projection.branches),
+    pullRequests: semanticValue(projection.pullRequests),
+    checks: semanticValue(projection.checks),
+    deploymentRevision: projection.deploymentRevision,
+    ambiguities: projection.ambiguities
+  });
+}
+
 function branchRecord(observation, prior, sha, deleted) {
   return {
     sha,
@@ -89,9 +113,15 @@ function applyPush(projection, observation, name) {
     return;
   }
   if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
+  if (prior.deleted === true && !deleted && observation.afterSha && observation.afterSha !== ZERO_SHA &&
+      (observation.created === true || observation.beforeSha === ZERO_SHA || !observation.beforeSha)) {
+    projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
+    return;
+  }
   if (!deleted && observation.afterSha === prior.sha) {
     projection.branches[name] = {
       ...prior,
+      deleted: false,
       receivedAt: observation.receivedAt,
       seenShas: rememberShas(prior, observation.beforeSha, observation.afterSha)
     };
@@ -114,6 +144,48 @@ function applyPush(projection, observation, name) {
       ...prior,
       seenShas: rememberShas(prior, observation.beforeSha, observation.afterSha)
     };
+    return;
+  }
+  noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+}
+
+function applyCreate(projection, observation, name) {
+  const prior = projection.branches[name];
+  if (observation.deliveryId && prior?.deliveryId === observation.deliveryId) return;
+  if (!prior?.sha && !prior?.deleted) {
+    projection.branches[name] = branchRecord(observation, prior, observation.afterSha ?? prior?.sha ?? null, false);
+    return;
+  }
+  if (prior.deleted === true) {
+    if (observation.afterSha && observation.afterSha !== prior.sha) {
+      projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
+      return;
+    }
+    noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+    return;
+  }
+  if (!observation.afterSha || observation.afterSha === prior.sha) return;
+  if (rememberShas(prior, prior.sha).includes(observation.afterSha)) return;
+  noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+}
+
+function applyDelete(projection, observation, name) {
+  const prior = projection.branches[name];
+  if (!prior) {
+    projection.branches[name] = branchRecord(observation, prior, observation.afterSha ?? observation.beforeSha ?? null, true);
+    return;
+  }
+  if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
+  if (prior.deleted === true) return;
+  const deletedSha = observation.afterSha && observation.afterSha !== ZERO_SHA
+    ? observation.afterSha
+    : observation.beforeSha;
+  if (deletedSha && deletedSha === prior.sha) {
+    projection.branches[name] = { ...prior, deleted: true, receivedAt: observation.receivedAt };
+    if (name === projection.defaultBranch) projection.mainRevision = prior.sha;
+    return;
+  }
+  if (deletedSha && deletedSha !== prior.sha && rememberShas(prior, prior.sha).includes(deletedSha)) {
     return;
   }
   noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
@@ -169,6 +241,10 @@ function checkKind(observation) {
   return observation.event;
 }
 
+function checkRecordKey(kind, identity, deliveryId) {
+  return String(kind ?? 'check') + ':' + String(identity || deliveryId || 'unknown');
+}
+
 function checkRank(check) {
   if (!check) return 0;
   if (check.conclusion || check.status === 'completed') return 2;
@@ -195,7 +271,6 @@ function sameCheckEntity(prior, incoming) {
 
 function supersededCheckAttempt(prior, incoming) {
   if (prior?.kind !== incoming.kind) return false;
-  if (incoming.identity && prior.identity && incoming.identity < prior.identity) return true;
   return sameCheckEntity(prior, incoming) &&
     Number.isSafeInteger(incoming.runAttempt) && Number.isSafeInteger(prior.runAttempt) &&
     incoming.runAttempt < prior.runAttempt;
@@ -203,7 +278,6 @@ function supersededCheckAttempt(prior, incoming) {
 
 function newerCheckAttempt(prior, incoming) {
   if (prior?.kind !== incoming.kind) return false;
-  if (incoming.identity && prior.identity && incoming.identity > prior.identity) return true;
   return sameCheckEntity(prior, incoming) &&
     Number.isSafeInteger(incoming.runAttempt) && Number.isSafeInteger(prior.runAttempt) &&
     incoming.runAttempt > prior.runAttempt;
@@ -214,11 +288,49 @@ function conflictingCompletedConclusions(prior, incoming) {
     prior.conclusion && incoming.conclusion && prior.conclusion !== incoming.conclusion;
 }
 
+function classifyRollup(check) {
+  if (!check) return 'unknown';
+  if (['failure', 'timed_out', 'cancelled', 'action_required'].includes(check.conclusion)) return 'failed';
+  if (check.status === 'in_progress' || check.status === 'queued' || check.status === 'pending') return 'pending';
+  if (check.conclusion === 'success' || check.status === 'passed' || check.status === 'completed') return 'passed';
+  return 'unknown';
+}
+
+function rollupCheckItems(sha, items) {
+  const rows = Object.values(items ?? {});
+  const failed = rows.find(item => classifyRollup(item) === 'failed');
+  const pending = rows.find(item => classifyRollup(item) === 'pending');
+  const chosen = failed ?? pending ?? rows.at(-1) ?? null;
+  return {
+    sha,
+    status: chosen?.status ?? null,
+    conclusion: failed ? (failed.conclusion ?? 'failure') : (chosen?.conclusion ?? null),
+    checkRunId: chosen?.checkRunId ?? null,
+    checkSuiteId: chosen?.checkSuiteId ?? null,
+    workflowRunId: chosen?.workflowRunId ?? null,
+    runAttempt: chosen?.runAttempt ?? null,
+    kind: chosen?.kind ?? null,
+    identity: chosen?.identity ?? 0,
+    sourceUpdatedAt: chosen?.sourceUpdatedAt ?? null,
+    items
+  };
+}
+
+function existingCheckItems(prior) {
+  if (isRecord(prior?.items)) return { ...prior.items };
+  if (!prior) return {};
+  return {
+    [checkRecordKey(prior.kind, prior.identity, prior.deliveryId)]: prior
+  };
+}
+
 function applyCheck(projection, observation) {
-  const key = observation.afterSha;
-  const prior = projection.checks[key];
+  const sha = observation.afterSha;
+  const prior = projection.checks[sha];
+  const items = existingCheckItems(prior);
+  const key = checkRecordKey(checkKind(observation), checkIdentity(observation), observation.deliveryId);
   const incoming = {
-    sha: observation.afterSha,
+    sha,
     status: observation.status,
     conclusion: observation.conclusion,
     checkRunId: observation.checkRunId,
@@ -231,47 +343,69 @@ function applyCheck(projection, observation) {
     sourceUpdatedAt: observation.sourceUpdatedAt ?? null,
     deliveryId: observation.deliveryId
   };
-  if (!prior) {
-    projection.checks[key] = incoming;
-    return;
+  const existing = items[key];
+  if (existing) {
+    if (observation.deliveryId && observation.deliveryId === existing.deliveryId) {
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (supersededCheckAttempt(existing, incoming) || sourceEarlierCheck(existing, incoming)) {
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (checkRank(existing) > checkRank(incoming) && !sourceLaterCheck(existing, incoming)) {
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (newerCheckAttempt(existing, incoming) && !sourceEarlierCheck(existing, incoming)) {
+      items[key] = incoming;
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (conflictingCompletedConclusions(existing, incoming) && !sourceLaterCheck(existing, incoming)) {
+      noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', sha);
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (checkRank(incoming) > checkRank(existing) || sourceLaterCheck(existing, incoming) ||
+        (existing.conclusion ?? null) === (incoming.conclusion ?? null)) {
+      items[key] = incoming;
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
+    if (!sourceLaterCheck(existing, incoming) &&
+        ((existing.status ?? null) !== (incoming.status ?? null) ||
+         (existing.conclusion ?? null) !== (incoming.conclusion ?? null))) {
+      noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', sha);
+      projection.checks[sha] = rollupCheckItems(sha, items);
+      return;
+    }
   }
-  if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
-  if (supersededCheckAttempt(prior, incoming) || sourceEarlierCheck(prior, incoming)) return;
-  if (checkRank(prior) > checkRank(incoming) && !sourceLaterCheck(prior, incoming)) return;
-  if (newerCheckAttempt(prior, incoming) && !sourceEarlierCheck(prior, incoming)) {
-    projection.checks[key] = incoming;
-    return;
-  }
-  if (conflictingCompletedConclusions(prior, incoming) && !sourceLaterCheck(prior, incoming)) {
-    noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', key);
-    return;
-  }
-  if (checkRank(incoming) > checkRank(prior) || sourceLaterCheck(prior, incoming) ||
-      (prior.conclusion ?? null) === (incoming.conclusion ?? null)) {
-    projection.checks[key] = incoming;
-    return;
-  }
-  if (!sourceLaterCheck(prior, incoming) &&
-      ((prior.status ?? null) !== (incoming.status ?? null) ||
-       (prior.conclusion ?? null) !== (incoming.conclusion ?? null))) {
-    noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', key);
-    return;
-  }
-  projection.checks[key] = incoming;
+  items[key] = incoming;
+  projection.checks[sha] = rollupCheckItems(sha, items);
 }
 
 function applyGitHubState(projection, githubState) {
   if (!githubState || githubState.available !== true) return projection;
   const branches = isRecord(githubState.branches) ? githubState.branches : {};
   for (const [name, branch] of Object.entries(branches)) {
-    if (typeof branch?.sha !== 'string' || !branch.sha) continue;
     const prior = projection.branches[name] ?? {};
-    projection.branches[name] = {
-      ...prior,
-      sha: branch.sha,
-      deleted: branch.deleted === true,
-      seenShas: rememberShas(prior, prior.sha, branch.sha)
-    };
+    if (branch?.deleted === true) {
+      projection.branches[name] = {
+        ...prior,
+        deleted: true,
+        seenShas: rememberShas(prior, prior.sha)
+      };
+    } else if (typeof branch?.sha === 'string' && branch.sha) {
+      projection.branches[name] = {
+        ...prior,
+        sha: branch.sha,
+        deleted: false,
+        seenShas: rememberShas(prior, prior.sha, branch.sha)
+      };
+    } else {
+      continue;
+    }
     projection.ambiguities = projection.ambiguities.filter(item =>
       !(item.reason === 'BRANCH_ORDER_AMBIGUOUS' && item.entity === name));
   }
@@ -293,12 +427,21 @@ function applyGitHubState(projection, githubState) {
   for (const [sha, check] of Object.entries(checks)) {
     if (!check || typeof check !== 'object') continue;
     const prior = projection.checks[sha] ?? { sha };
-    projection.checks[sha] = {
-      ...prior,
-      sha,
-      status: check.status ?? prior.status ?? null,
-      conclusion: check.conclusion ?? prior.conclusion ?? null
-    };
+    const items = existingCheckItems(prior);
+    const keys = Object.keys(items);
+    if (keys.length === 1) {
+      items[keys[0]] = {
+        ...items[keys[0]],
+        status: check.status ?? items[keys[0]].status ?? null,
+        conclusion: check.conclusion ?? items[keys[0]].conclusion ?? null
+      };
+    }
+    const rolled = rollupCheckItems(sha, items);
+    if (keys.length !== 1 && ['failure', 'timed_out', 'cancelled', 'action_required'].includes(check.conclusion)) {
+      rolled.conclusion = check.conclusion;
+      rolled.status = check.status ?? rolled.status;
+    }
+    projection.checks[sha] = rolled;
     projection.ambiguities = projection.ambiguities.filter(item =>
       !(item.reason === 'CHECK_ORDER_AMBIGUOUS' && item.entity === sha));
   }
@@ -336,24 +479,8 @@ export function applyObservationToProjection(projection, observation) {
       next.mainRevision = next.branches[name].sha;
     }
   }
-  if (observation.event === 'create' && name) {
-    const prior = next.branches[name];
-    if (!prior?.sha || observation.afterSha === prior.sha || !prior.sha) {
-      next.branches[name] = branchRecord(observation, prior, observation.afterSha ?? prior?.sha ?? null, false);
-    } else if (observation.afterSha && observation.afterSha !== prior.sha) {
-      noteAmbiguity(next, 'BRANCH_ORDER_AMBIGUOUS', name);
-    }
-  }
-  if (observation.event === 'delete' && name && next.branches[name]) {
-    const prior = next.branches[name];
-    if (!observation.afterSha || observation.afterSha === ZERO_SHA || observation.afterSha === prior.sha ||
-        observation.beforeSha === prior.sha) {
-      next.branches[name] = { ...prior, deleted: true, receivedAt: observation.receivedAt };
-      if (name === next.defaultBranch) next.mainRevision = prior.sha;
-    } else {
-      noteAmbiguity(next, 'BRANCH_ORDER_AMBIGUOUS', name);
-    }
-  }
+  if (observation.event === 'create' && name) applyCreate(next, observation, name);
+  if (observation.event === 'delete' && name) applyDelete(next, observation, name);
   if (observation.event === 'pull_request' && observation.pullNumber) {
     applyPullRequest(next, observation);
   }
@@ -361,15 +488,7 @@ export function applyObservationToProjection(projection, observation) {
       observation.event === 'workflow_run') && observation.afterSha) {
     applyCheck(next, observation);
   }
-  next.projectionDigest = digest({
-    repository: next.repository,
-    mainRevision: next.mainRevision,
-    branches: next.branches,
-    pullRequests: next.pullRequests,
-    checks: next.checks,
-    deploymentRevision: next.deploymentRevision,
-    ambiguities: next.ambiguities
-  });
+  next.projectionDigest = projectionSemanticDigest(next);
   return next;
 }
 
@@ -383,15 +502,7 @@ export function rebuildRepositoryProjection({
   }
   if (githubState) projection = applyGitHubState(projection, githubState);
   if (typeof deploymentRevision === 'string') projection.deploymentRevision = deploymentRevision;
-  projection.projectionDigest = digest({
-    repository: projection.repository,
-    mainRevision: projection.mainRevision,
-    branches: projection.branches,
-    pullRequests: projection.pullRequests,
-    checks: projection.checks,
-    deploymentRevision: projection.deploymentRevision,
-    ambiguities: projection.ambiguities
-  });
+  projection.projectionDigest = projectionSemanticDigest(projection);
   return projection;
 }
 

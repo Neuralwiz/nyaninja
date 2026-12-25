@@ -14,6 +14,7 @@ async function readJson(fetchImpl, url) {
       'x-github-api-version': '2022-11-28'
     }
   });
+  if (response?.status === 404) return { missing: true };
   if (!response?.ok) return null;
   try { return await response.json(); }
   catch { return null; }
@@ -51,6 +52,10 @@ export async function reconcileRepositoryProjectionFromGitHub({
         fetchImpl,
         'https://api.github.com/repos/' + repository + '/branches/' + encodeURIComponent(name)
       );
+      if (body?.missing === true) {
+        branches[name] = { sha: null, deleted: true };
+        continue;
+      }
       const sha = typeof body?.commit?.sha === 'string' ? body.commit.sha.toLowerCase() : null;
       if (!sha) return { available: false, reason: 'GITHUB_STATE_UNAVAILABLE', reads };
       branches[name] = { sha, deleted: false };

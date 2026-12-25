@@ -409,9 +409,13 @@ export class RepairCoordinator extends DurableObject {
     const observations = this.githubEventAdmissionStore.list({ projectId: activeProjectId, limit: 200 })
       .map(record => record.observation);
     if (!observations.length) return { processed: 0, findings: 0, admitted: 0 };
+    const deploymentRevision = typeof this.env?.CF_VERSION_METADATA?.tag === 'string' &&
+      /^[a-f0-9]{40}$/.test(this.env.CF_VERSION_METADATA.tag)
+      ? this.env.CF_VERSION_METADATA.tag : null;
     let projection = rebuildRepositoryProjection({
       repository: observations[0].repository,
-      observations
+      observations,
+      deploymentRevision
     });
     if (projection.needsReconciliation === true) {
       const githubState = await reconcileRepositoryProjectionFromGitHub({
@@ -423,7 +427,8 @@ export class RepairCoordinator extends DurableObject {
         projection = rebuildRepositoryProjection({
           repository: observations[0].repository,
           observations,
-          githubState
+          githubState,
+          deploymentRevision
         });
       }
     }

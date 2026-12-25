@@ -267,6 +267,38 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['HUMAN_APP_EVENT_MISCLASSIFIED'] };
   }));
 
+  scenarios.push(await recordScenario('successful_check_cannot_hide_failed_sibling_check', async () => {
+    const push = observe('push', 'lab-check-iso-push', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA, commits: [],
+      sender: { login: 'octocat' }
+    }, 5);
+    const failed = observe('check_run', 'lab-check-iso-fail', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: { id: 1, head_sha: SHA, status: 'completed', conclusion: 'failure' }
+    }, 10);
+    const passed = observe('check_run', 'lab-check-iso-pass', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: { id: 2, head_sha: SHA, status: 'completed', conclusion: 'success' }
+    }, 20);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [push, failed, passed]
+    });
+    return projection.checks[SHA]?.conclusion === 'failure'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['CHECK_STATUS_COLLISION'] };
+  }));
+
+  scenarios.push(await recordScenario('untrusted_causal_hints_stay_unknown', async () => {
+    const trailer = observe('push', 'lab-forged-trailer', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA,
+      sender: { login: 'octocat' },
+      commits: [{ id: SHA, message: 'fix\n\nNyaNinja-Causal-Id: forged-id' }]
+    });
+    return trailer.selfGenerated === false && trailer.causalTrailer === 'forged-id'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['UNTRUSTED_TRAILER_CLASSIFIED_SELF'] };
+  }));
+
   scenarios.push(await recordScenario('verification_rules_root_namespace_is_forbidden', async () => {
     const decision = authorizeStewardTool({
       tool: { name: 'mission_repository_observe', risk: 'read', capabilities: ['verification.rules'] },
