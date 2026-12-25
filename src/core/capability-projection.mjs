@@ -3,6 +3,10 @@
  * This indexes static descriptors and precomputed lexical features. It never
  * grants permission, caches credentials, or stores request-specific closures.
  */
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
@@ -36,8 +40,22 @@ function descriptorOf(tool) {
     effects,
     approvalPolicy: tool.approvalPolicy ?? null,
     availability: tool.availability !== false,
+    nameTerms: terms(tool?.name),
     lexicalFeatures
   });
+}
+
+export function capabilityCatalogDigest(tools = []) {
+  return sha256(canonicalJson((Array.isArray(tools) ? tools : []).map(tool => ({
+    name: tool?.name ?? null,
+    version: tool?.version ?? null,
+    contractDigest: tool?.contractDigest ?? null,
+    capabilities: tool?.capabilities ?? [],
+    effects: tool?.effects ?? [],
+    description: tool?.description ?? '',
+    risk: tool?.risk ?? null,
+    availability: tool?.availability !== false
+  }))));
 }
 
 function indexBy(descriptors, key) {
@@ -113,14 +131,35 @@ export function projectToolCapabilities(tools = []) {
       .map(([name, score]) => Object.freeze({ name, score, descriptor: byName.get(name) }));
   };
 
-  return Object.freeze({
+  const catalogDigest = capabilityCatalogDigest(tools);
+  const body = {
     schema: 'nyaninja/capability-projection/v1',
+    catalogDigest,
+    size: descriptors.length
+  };
+  return Object.freeze({
+    ...body,
+    digest: sha256(canonicalJson(body)),
     descriptors,
     byName,
     byCapability,
     byEffect,
     retrieve
   });
+}
+
+export function createCapabilityProjectionCache() {
+  let digest = null;
+  let projection = null;
+  return {
+    get(tools) {
+      const next = capabilityCatalogDigest(tools);
+      if (projection && digest === next) return projection;
+      digest = next;
+      projection = projectToolCapabilities(tools);
+      return projection;
+    }
+  };
 }
 
 export function capabilityLexicalScore(descriptor, goalTerms, focusTerms = new Set()) {

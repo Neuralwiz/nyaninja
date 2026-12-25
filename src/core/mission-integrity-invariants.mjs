@@ -18,7 +18,7 @@ import { evaluateMissionExecutionGate } from './mission-requirement-control.mjs'
 import { authorizeWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { inspectBoundExecutionIdentity } from './execution-identity.mjs';
 import { critiqueEngineeringCandidate } from './engineering-invariant-critic.mjs';
-import { assertExpectedMissionFence } from '../runner/mission-fence.mjs';
+import { assertExpectedMissionFence } from './mission-fence.mjs';
 
 export const MISSION_INTEGRITY_INVARIANTS_SCHEMA = 'nyaninja/mission-integrity-invariants/v1';
 export const INVARIANT_STATUSES = Object.freeze(['passed', 'failed', 'unknown', 'not_run', 'needs_human']);

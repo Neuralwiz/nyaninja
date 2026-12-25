@@ -60,7 +60,8 @@
     "growth:proof": "node scripts/run-verified-intelligence-growth-proof.mjs",
     "agent:external": "node scripts/run-external-agent-mission.mjs",
     "singular:benchmark": "node scripts/run-singular-benchmark.mjs",
-    "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs"
+    "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs",
+    "adaptive:cognitive": "node scripts/run-adaptive-cognitive-benchmark.mjs"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",
