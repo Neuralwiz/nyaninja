@@ -17,6 +17,7 @@ The target is fewer independently authoritative concepts, not necessarily fewer 
 - `src/runner/worker.mjs` remains the Cloudflare Worker entrypoint.
 - `src/runner/worker-api.mjs` routes HTTP, admits live-run host chats, and re-exports the public contracts.
 - `src/runner/chat-runtime.mjs` owns chat composition, Operator tool registration, and `handleXaiChat`. Chat and durable continuation share that contract.
+- `src/runner/owner-project-http.mjs` owns owner finance, bot-registry, workspace-read and project-memory HTTP.
 - `src/core/agent-loop.mjs` remains the single Operator.
 
 ## Composition observed at historical baseline

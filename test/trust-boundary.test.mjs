@@ -19,6 +19,7 @@ test('write policy protects the verifier, policy, journal, evidence and runner t
     'src/runner/worker-api.mjs',
     'src/runner/chat-runtime.mjs',
     'src/runner/project-preview-http.mjs',
+    'src/runner/owner-project-http.mjs',
     'scripts/run-self-repair-proof.mjs',
     'scripts/verify-self-repair-proof.mjs',
     'scripts/promote-rollback-self-repair-proof.mjs',
