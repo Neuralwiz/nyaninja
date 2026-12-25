@@ -21,6 +21,8 @@ test('product source checkout uses a fixed isolated root and rejects unsafe targ
   assert.match(command, /reused=true/);
   assert.match(command, /dirty_checkout/);
   assert.match(command, /if \[ "\$DIRTY" != 0 \]/);
+  assert.match(command, /status=dirty_checkout/);
+  assert.match(command, /if \[ "\$DIRTY" != 0 \]; then\n  printf "status=dirty_checkout/);
   assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
   assert.doesNotMatch(command, /rm -rf \//);
 });
@@ -37,6 +39,8 @@ test('checkout and patch receipts require an exact commit and bounded patch path
   const patch = productSourcePatchCommand();
   assert.match(patch, /\/workspace\/\$PATH_OUT/);
   assert.match(patch, /262144/);
+  assert.match(patch, /ls-files --others --exclude-standard/);
+  assert.throws(() => parseProductSourcePatchOutput('status=untracked\nuntracked=1\n'), /PRODUCT_SOURCE_UNTRACKED_FILES/);
   const saved = parseProductSourcePatchOutput('status=dirty\ncommit=' + 'c'.repeat(40) + '\npath=self-repair/nyaninja-' + 'c'.repeat(12) + '.patch\nbytes=128\n');
   assert.equal(saved.status, 'dirty');
   assert.equal(saved.bytes, 128);

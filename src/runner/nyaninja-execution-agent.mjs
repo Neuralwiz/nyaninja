@@ -25,7 +25,7 @@ import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs"
 import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
 import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import {
-  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_ROOT
+  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_PATCH_READ_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_ROOT
 } from "./product-source-workspace.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
@@ -2199,6 +2199,18 @@ export class NyaNinjaExecutionAgent extends Agent {
       const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_APPLY_SCRIPT, { commitSha, edits }));
       if (guard) await guard.assertCurrent();
       return receipt;
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async readProductSourcePatch(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_PATCH_READ_SCRIPT, {}));
+      if (guard) await guard.assertCurrent();
+      return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
     } finally {
       guard?.close();
     }

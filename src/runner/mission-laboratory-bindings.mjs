@@ -8,11 +8,12 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { authorizeWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
+import { JSON_STAGING_MAX_FILES, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
 
 const SHA1 = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const DIGEST = SHA256;
-const MAX_EVALUATOR_FILES = 500;
+const MAX_EVALUATOR_FILES = JSON_STAGING_MAX_FILES;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -365,6 +366,9 @@ export function createLaboratoryMissionTools({
       }, getMissionFence());
       if (applied?.status !== 'applied') throw new Error(applied?.reason ?? 'LABORATORY_CONSTRUCT_FAILED');
       const inspected = await inspectCheckout(executionAgent, getMissionFence());
+      if (Array.isArray(inspected?.untrackedPaths) && inspected.untrackedPaths.length) {
+        throw new Error('PRODUCT_SOURCE_UNTRACKED_FILES');
+      }
       return {
         status: 'applied',
         commitSha,
@@ -390,19 +394,27 @@ export function createLaboratoryMissionTools({
       properties: {
         commitSha: { type: 'string', pattern: '^[a-f0-9]{40}$' },
         allowedWritePaths: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string' } },
-        candidateId: { type: 'string', minLength: 1, maxLength: 64 }
+        candidateId: { type: 'string', minLength: 1, maxLength: 64 },
+        acceptanceTests: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 240 } },
+        verificationScope: { type: 'string', enum: ['focused', 'affected', 'integration', 'full'] }
       },
-      required: ['commitSha', 'allowedWritePaths', 'candidateId'],
+      required: ['commitSha', 'allowedWritePaths', 'candidateId', 'acceptanceTests', 'verificationScope'],
       additionalProperties: false
     }),
-    execute: async ({ commitSha, allowedWritePaths, candidateId } = {}) => {
+    execute: async ({ commitSha, allowedWritePaths, candidateId, acceptanceTests, verificationScope } = {}) => {
       await assertMissionFence();
       const inspected = await inspectCheckout(executionAgent, getMissionFence());
       if (inspected?.status !== 'ok') throw new Error('LABORATORY_CHECKOUT_MISSING');
+      if (Array.isArray(inspected.untrackedPaths) && inspected.untrackedPaths.length) {
+        throw new Error('PRODUCT_SOURCE_UNTRACKED_FILES');
+      }
+      const tests = normalizeAcceptanceTests(acceptanceTests);
       let evaluation = { status: 'not_run', reason: 'LABORATORY_EVALUATOR_NOT_RUN' };
-      if (typeof evaluateCandidate === 'function' && Number.isSafeInteger(inspected.fileCount) &&
-          inspected.fileCount <= MAX_EVALUATOR_FILES) {
-        evaluation = await evaluateCandidate({ candidateId, inspected, commitSha, allowedWritePaths });
+      if (typeof evaluateCandidate === 'function') {
+        evaluation = await evaluateCandidate({
+          candidateId, inspected, commitSha, allowedWritePaths,
+          acceptanceTests: tests, verificationScope
+        });
       } else if (Number.isSafeInteger(inspected.fileCount) && inspected.fileCount > MAX_EVALUATOR_FILES) {
         evaluation = { status: 'not_run', reason: 'LABORATORY_CANDIDATE_EXCEEDS_EVALUATOR_LIMIT' };
       }
@@ -413,12 +425,18 @@ export function createLaboratoryMissionTools({
         commitSha: inspected.commitSha,
         expectedCommitSha: commitSha,
         changedPaths: inspected.changedPaths ?? [],
+        untrackedPaths: inspected.untrackedPaths ?? [],
         patchSha256: inspected.patchSha256 ?? null,
         acceptanceTestDigest: acceptanceDigest(inspected),
         fileCount: inspected.fileCount ?? null,
         allowedWritePaths,
+        acceptanceTests: tests,
+        verificationScope,
         evaluationStatus: evaluation?.status ?? 'not_run',
         evaluationReason: evaluation?.reason ?? null,
+        evaluationScope: evaluation?.verificationScope ?? verificationScope,
+        claimedFullVerification: evaluation?.claimedFullVerification === true,
+        reusedBaseExtract: evaluation?.reusedBaseExtract === true,
         constructorMayVerify: false
       };
     }
@@ -445,6 +463,7 @@ export function createLaboratoryMissionTools({
         command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true
       }, workspace, [], getMissionFence());
       if (result?.exitCode === 2) throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');
+      if (result?.exitCode === 4) throw new Error('PRODUCT_SOURCE_UNTRACKED_FILES');
       if (result?.success !== true) throw new Error('PRODUCT_SOURCE_PATCH_FAILED');
       const parsed = parseProductSourcePatchOutput(result.stdout);
       if (parsed.commitSha !== commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
@@ -500,6 +519,10 @@ export function createLaboratoryMissionTools({
       });
       if (prepared?.baseSha !== commitSha || prepared?.patchSha256 !== patchSha256) {
         throw new Error('GITHUB_WRITEBACK_IDENTITY_MISMATCH');
+      }
+      const inspected = await inspectCheckout(executionAgent, getMissionFence());
+      if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha || inspected.patchSha256 !== patchSha256) {
+        throw new Error('GITHUB_WRITEBACK_CANDIDATE_CHANGED');
       }
       return {
         ...prepared,
@@ -587,7 +610,8 @@ export function createLaboratoryMissionVerifierTools({
           return verdict(inspected ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0');
         }
         const changed = Array.isArray(inspected.changedPaths) ? inspected.changedPaths : [];
-        if (changed.some(path => !scopedWrite(path, allowedWritePaths).allowed)) {
+        const untracked = Array.isArray(inspected.untrackedPaths) ? inspected.untrackedPaths : [];
+        if (untracked.length || changed.some(path => !scopedWrite(path, allowedWritePaths).allowed)) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0');
         }
         for (const edit of edits) {
@@ -615,7 +639,12 @@ export function createLaboratoryMissionVerifierTools({
         const commitSha = requestedCommit(input.task);
         const allowedWritePaths = requestedWritePaths(input.task);
         const candidateId = input.task?.context?.toolArguments?.candidateId;
-        if (!commitSha || allowedWritePaths.length < 1 || typeof candidateId !== 'string') {
+        const verificationScope = input.task?.context?.toolArguments?.verificationScope;
+        let acceptanceTests;
+        try { acceptanceTests = normalizeAcceptanceTests(input.task?.context?.toolArguments?.acceptanceTests); }
+        catch { return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0'); }
+        if (!commitSha || allowedWritePaths.length < 1 || typeof candidateId !== 'string' ||
+            !['focused', 'affected', 'integration', 'full'].includes(verificationScope)) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         const inspected = await inspectCheckout(executionAgent);
@@ -629,27 +658,33 @@ export function createLaboratoryMissionVerifierTools({
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         const changed = Array.isArray(inspected.changedPaths) ? inspected.changedPaths : [];
-        if (changed.length < 1 || changed.some(path => !scopedWrite(path, allowedWritePaths).allowed)) {
+        const untracked = Array.isArray(inspected.untrackedPaths) ? inspected.untrackedPaths : [];
+        if (untracked.length || changed.length < 1 || changed.some(path => !scopedWrite(path, allowedWritePaths).allowed)) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         const currentTests = acceptanceDigest(inspected);
         if (!currentTests || input.result?.acceptanceTestDigest !== currentTests) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
-        if (!Number.isSafeInteger(inspected.fileCount) || inspected.fileCount > MAX_EVALUATOR_FILES) {
-          return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
+        if (input.result?.verificationScope !== verificationScope ||
+            (verificationScope !== 'full' && input.result?.claimedFullVerification === true)) {
+          return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         if (typeof evaluateCandidate !== 'function') {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         let evaluation;
         try {
-          evaluation = await evaluateCandidate({ candidateId, inspected, commitSha, allowedWritePaths });
+          evaluation = await evaluateCandidate({
+            candidateId, inspected, commitSha, allowedWritePaths, acceptanceTests, verificationScope
+          });
         } catch {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         if (evaluation?.status !== 'passed' || evaluation?.independent !== true ||
-            evaluation?.evaluatorId !== 'NyaNinjaRepairSandbox') {
+            evaluation?.evaluatorId !== 'NyaNinjaRepairSandbox' ||
+            evaluation?.verificationScope !== verificationScope ||
+            (verificationScope !== 'full' && evaluation?.claimedFullVerification === true)) {
           return verdict(evaluation?.status === 'failed' ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
         return verdict('passed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
@@ -683,8 +718,8 @@ export function createLaboratoryMissionVerifierTools({
           return verdict(file ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
         }
         const inspected = await inspectCheckout(executionAgent);
-        if (inspected?.patchSha256 && file.content && sha256(file.content) !== inspected.patchSha256 &&
-            input.result.sha256 !== file.sha256) {
+        if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha ||
+            inspected.patchSha256 !== input.result.sha256 || file.sha256 !== inspected.patchSha256) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
         }
         return verdict('passed', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
@@ -716,6 +751,10 @@ export function createLaboratoryMissionVerifierTools({
         }
         if (!record || record.baseSha !== commitSha || record.patchSha256 !== patchSha256 ||
             record.missionId !== input.missionId || record.status === 'published') {
+          return verdict('failed', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');
+        }
+        const inspected = await inspectCheckout(executionAgent);
+        if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha || inspected.patchSha256 !== patchSha256) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');
         }
         return verdict('passed', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');

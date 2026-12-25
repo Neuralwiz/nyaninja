@@ -129,6 +129,7 @@ import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemo
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
 import { createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools } from './mission-laboratory-bindings.mjs';
+import { createRevisionVerificationContract } from '../core/laboratory-revision-verification.mjs';
 import { prepareGitHubWriteback } from './github-writeback.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
@@ -5025,6 +5026,47 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
+      const bytesToBase64 = bytes => {
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 32_768) {
+          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
+        }
+        return btoa(binary);
+      };
+      const evaluateCandidate = async ({
+        candidateId, inspected, commitSha, allowedWritePaths, acceptanceTests, verificationScope
+      }) => {
+        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
+        if (!sandbox || typeof sandbox.evaluateRevisionCandidate !== 'function') {
+          return { status: 'not_run', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
+        }
+        if (typeof executionAgent.readProductSourcePatch !== 'function') {
+          return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
+        }
+        const publicProvider = createGitHubPublicRepositoryProvider();
+        const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
+        const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
+        if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
+          return { status: 'failed', reason: 'LABORATORY_PATCH_IDENTITY_MISMATCH', independent: true };
+        }
+        const contract = createRevisionVerificationContract({
+          candidateId,
+          repository: PRODUCT_REPOSITORY,
+          commitSha,
+          treeSha: archive.treeSha,
+          archiveSha256: archive.sha256,
+          patchSha256: patch.patchSha256,
+          allowedWritePaths,
+          acceptanceTests,
+          verificationScope,
+          missionId
+        });
+        return sandbox.evaluateRevisionCandidate({
+          contract,
+          archiveBase64: bytesToBase64(archive.bytes),
+          patchBase64: patch.patchBase64
+        });
+      };
       const prepareWriteback = async ({ accountId, repository, ref, patchPath }) => {
         if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
             typeof projectCoordinator.listProjectConnections !== 'function') {
@@ -5055,13 +5097,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         executionAgent,
         projectCoordinator,
         probeCommit,
+        evaluateCandidate,
         prepareWriteback,
         getMissionFence: currentMissionRunFence,
         assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
       })) registry.register(tool);
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
-        projectCoordinator
+        projectCoordinator,
+        evaluateCandidate
       })) registry.register(tool);
     }
   }
