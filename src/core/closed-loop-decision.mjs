@@ -305,6 +305,7 @@ export function composeMissionIntelligence({
   else if (composeChatCapabilityView({ receipts: evidence, goal }).environment.status === 'stale') nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('product_structure_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
+      observations.knowledgeGaps.includes('product_raster_missing') ||
       observations.knowledgeGaps.includes('product_visual_inputs_missing')) nextAction = 'observe';
   else if (isModelDeliveryRequest(goal) && observations.computer?.latestLinux &&
       observations.computer.latestLinux.blender !== true) nextAction = 'report_known_blocker';

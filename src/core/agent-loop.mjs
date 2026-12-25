@@ -16,6 +16,7 @@ import { predictCapabilityBlockers } from '../reality/predictive-capability-inte
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
 import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
+import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
@@ -722,14 +723,16 @@ export async function runAgent({
   emit({type:'agent.step_started',step});
   // Known stored-model preview work does not need another model round.
   if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal??'')))){
-   const state=constructionState(currentReceipts());
-   const preview= [...currentReceipts()].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
-   const previewFailed=currentReceipts().some(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status!=='ok'&&row.input?.candidateSha256===state.candidate?.sha256);
+   const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
+   const state=constructionState(constructionReceipts);
+   const preview= [...constructionReceipts].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
+   const previewFailed=constructionReceipts.some(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status!=='ok'&&(row.input?.candidateSha256===state.candidate?.sha256||row.output?.candidateSha256===state.candidate?.sha256));
    if(state.candidate&&state.inspection&&!state.render&&!previewFailed){
-    if(!preview&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
+    if(!preview&&!state.publishedRaster&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
      pendingDeterministicCalls.push({name:'chat_asset_render_preview',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,view:'three-quarter'}});
-    }else if(preview&&registry.get('chat_asset_render_evidence')&&toolsForModel().some(tool=>tool.name==='chat_asset_render_evidence')){
-     pendingDeterministicCalls.push({name:'chat_asset_render_evidence',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,viewIds:[preview.output.assetId]}});
+    }else if((preview||state.publishedRaster)&&registry.get('chat_asset_render_evidence')&&toolsForModel().some(tool=>tool.name==='chat_asset_render_evidence')){
+     const viewIds=preview?.output?.assetId?[preview.output.assetId]:(state.publishedViews??[]).map(view=>view.assetId).slice(0,6);
+     if(viewIds.length)pendingDeterministicCalls.push({name:'chat_asset_render_evidence',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,viewIds}});
     }
    }
   }
@@ -1300,6 +1303,39 @@ export async function runAgent({
      recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed. Violation '+String(validation.code||'SCHEMA')+' at '+String(validation.path||'$')+'.'
     })});
     emit({type:'agent.tool_blocked',name:tool.name,reason:'TOOL_ARGUMENTS_INVALID',violation:validation});
+    continue;
+   }
+   const prerequisiteReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
+   const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd):null;
+   const prerequisites=resolveCapabilityPrerequisites({
+    toolName:tool.name,arguments:call.arguments,receipts:prerequisiteReceipts,
+    availableTools:toolsForModel().filter(item=>item.availability!==false).map(item=>item.name),
+    remainingUsd:remainingNow
+   });
+   const receiptOnlyCandidateGap=['chat_asset_inspect','chat_asset_render_preview'].includes(tool.name)&&
+    prerequisites.missingPrerequisites.includes('candidate')&&prerequisites.classification==='missing_artifact';
+   if(prerequisites.mapped&&prerequisites.status==='blocked'&&prerequisites.classification!=='missing_knowledge'&&!receiptOnlyCandidateGap){
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
+     output:{
+      reason:'CAPABILITY_PREREQUISITE_MISSING',
+      classification:prerequisites.classification,
+      missingPrerequisites:prerequisites.missingPrerequisites,
+      producers:prerequisites.availableProducers,
+      nextProducer:prerequisites.nextProducer,
+      publishedViewIds:prerequisites.publishedViewIds
+     }
+    });
+    const recoveryHint=prerequisites.nextProducer
+     ? 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). Produce them with '+prerequisites.nextProducer+' before retrying. Do not repeat the unchanged verifier call. This is not authorization.'
+     : 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). No available producer can currently supply them. Report the blocker instead of repeating the same call.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',reason:'CAPABILITY_PREREQUISITE_MISSING',classification:prerequisites.classification,
+     missingPrerequisites:prerequisites.missingPrerequisites,nextProducer:prerequisites.nextProducer,
+     publishedViewIds:prerequisites.publishedViewIds,recoveryHint,receipt:receipt.id
+    })});
+    messages.push({role:'system',content:recoveryHint});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'CAPABILITY_PREREQUISITE_MISSING',classification:prerequisites.classification});
     continue;
    }
    const serializedArguments=canonicalJson(call.arguments);

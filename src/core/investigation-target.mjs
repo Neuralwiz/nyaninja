@@ -824,6 +824,9 @@ export function composeObservationWorkingSet({
   const product = constructionProductUnderstanding(rows);
   if (product?.inspection === 'not_run') knowledgeGaps.push('product_candidate_uninspected');
   if (product?.structuralStatus === 'failed') knowledgeGaps.push('product_structure_failed');
+  if (product?.inspection === 'observed' && product.publishedRaster === 'not_published') {
+    knowledgeGaps.push('product_raster_missing');
+  }
   if (product?.inspection === 'observed' && product.visualInputs === 'not_supplied') {
     knowledgeGaps.push('product_visual_inputs_missing');
   }
