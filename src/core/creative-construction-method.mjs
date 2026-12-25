@@ -2,7 +2,7 @@
  * Choose neural or deterministic construction from requirements, observed
  * quality, compatibility and authorized budget. Not a second planner.
  */
-import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
+import { discoverNeuralGeometryProviders, qualityRequirementsFromText, selectNeuralGeometryProvider } from './neural-geometry-provider.mjs';
 import { projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -45,7 +45,11 @@ export function selectCreativeConstructionMethod({
       recipeFallback: false
     });
   }
-  const hostedNeural = neural.providers.find(item => item.hosted === true && item.kind === 'neural_geometry' && item.authorized);
+  const hostedNeural = selectNeuralGeometryProvider({
+    providers: neural.providers,
+    remainingUsd,
+    qualityRequirements: qualityRequirementsFromText(text)
+  });
   const conceptAuthorized = neural.providers.some(item => item.id === 'xai.concept-image' && item.authorized);
   if (blenderAvailable && creativeComputeAvailable && hostedNeural && conceptAuthorized && (neuralRequired || wantsOrganic || wantsConcept)) {
     return Object.freeze({

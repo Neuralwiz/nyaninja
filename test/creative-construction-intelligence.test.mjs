@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { projectCreativeAcceptanceLevels } from '../src/core/creative-acceptance-levels.mjs';
 import { deriveCreativeIdentity, deriveCreativeRequirements, projectCreativeProductionIntent } from '../src/core/creative-identity.mjs';
 import { selectCreativeConstructionMethod, constructionMethodUsesRecipe } from '../src/core/creative-construction-method.mjs';
-import { discoverNeuralGeometryProviders } from '../src/core/neural-geometry-provider.mjs';
+import { discoverNeuralGeometryProviders, selectNeuralGeometryProvider } from '../src/core/neural-geometry-provider.mjs';
+import { composeCreativeProductionPreflight } from '../src/core/creative-production-preflight.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from '../src/core/creative-visual-repair.mjs';
 import { measureAnimationObservation, selectAdaptiveMotionFrames } from '../src/core/creative-animation-observation.mjs';
 import { compareVisualCandidates, measureRenderedView, observeCreativeVisuals } from '../src/core/creative-visual-observation.mjs';
@@ -111,6 +112,81 @@ test('construction method prefers targeted repair and never selects a recipe', (
   assert.equal(hybrid.primitiveFallback, false);
   assert.equal(hybrid.operatorPath.includes('game_asset_generate'), true);
   assert.equal(constructionMethodUsesRecipe(hybrid), false);
+  assert.equal(hybrid.selectedProvider, 'fal-ai/trellis-2');
+  const voyagerOnly = selectCreativeConstructionMethod({
+    requirements: 'original organic dark fantasy boss',
+    blenderAvailable: true,
+    creativeComputeAvailable: true,
+    voyagerConfigured: true,
+    imageProviderConfigured: true,
+    paidBudgetAuthorized: true,
+    remainingUsd: 2
+  });
+  assert.equal(voyagerOnly.method, 'hybrid_creative_compute_then_blender');
+  assert.equal(voyagerOnly.selectedProvider, 'trellis-turbo');
+  const tight = selectNeuralGeometryProvider({
+    providers: discoverNeuralGeometryProviders({
+      observation: { toolchain: [] },
+      falConfigured: true,
+      voyagerConfigured: true,
+      paidBudgetAuthorized: true,
+      remainingUsd: 0.1
+    }).providers,
+    remainingUsd: 0.1,
+    qualityRequirements: 'high'
+  });
+  assert.equal(tight.id, 'trellis-turbo');
+  const bothHigh = selectNeuralGeometryProvider({
+    providers: discoverNeuralGeometryProviders({
+      observation: { toolchain: [] },
+      falConfigured: true,
+      voyagerConfigured: true,
+      paidBudgetAuthorized: true,
+      remainingUsd: 2
+    }).providers,
+    remainingUsd: 2,
+    qualityRequirements: 'high'
+  });
+  assert.equal(bothHigh.id, 'fal-ai/trellis-2');
+  const voyagerHigh = selectCreativeConstructionMethod({
+    requirements: 'Create an original nonhumanoid dark-fantasy final boss with layered cinematic materials.',
+    blenderAvailable: true,
+    creativeComputeAvailable: true,
+    voyagerConfigured: true,
+    imageProviderConfigured: true,
+    paidBudgetAuthorized: true,
+    remainingUsd: 2
+  });
+  assert.equal(voyagerHigh.method, 'hybrid_creative_compute_then_blender');
+  assert.equal(voyagerHigh.selectedProvider, 'trellis-turbo');
+  const none = selectNeuralGeometryProvider({
+    providers: discoverNeuralGeometryProviders({
+      observation: { toolchain: [] },
+      falConfigured: false,
+      voyagerConfigured: false,
+      paidBudgetAuthorized: true,
+      remainingUsd: 2
+    }).providers,
+    remainingUsd: 2,
+    qualityRequirements: 'high'
+  });
+  assert.equal(none, null);
+  const preflight = composeCreativeProductionPreflight({
+    falConfigured: true,
+    voyagerConfigured: false,
+    remainingUsd: 2,
+    maxMissionUsd: 2,
+    ownerAuthorized: true,
+    paidBudgetAuthorized: true,
+    falPricingVerified: true,
+    trellisLicenseVerified: true
+  });
+  assert.equal(preflight.oneNeuralProviderSufficient, true);
+  assert.equal(preflight.secretValuesExposed, false);
+  assert.equal(preflight.selectedProvider, 'fal-ai/trellis-2');
+  assert.equal(preflight.status, 'needs_human');
+  assert.equal(JSON.stringify(preflight).includes('sk-'), false);
+  assert.equal(JSON.stringify(preflight).includes('fal-test'), false);
   const forbidden = discoverNeuralGeometryProviders({
     observation: { toolchain: [] },
     localGeometryModels: [{ id: 'tencent/hunyuan3d-2.1', available: true, paid: true }]

@@ -16,12 +16,40 @@ function toolchainHas(observation, name) {
   return tools.some(tool => tool?.name === name && tool.available === true);
 }
 
+const HOSTED_CAPABILITIES = Object.freeze({
+  'fal-ai/trellis-2': Object.freeze({
+    license: 'MIT',
+    licenseAllowed: true,
+    pricing: 'verified_usd',
+    refineResolutions: Object.freeze([1024, 1536]),
+    refineReservationUsd: FAL_TRELLIS2_COSTS_USD[1024],
+    compatible: true
+  }),
+  'trellis-turbo': Object.freeze({
+    license: 'MIT',
+    licenseAllowed: true,
+    pricing: 'credit_mapped_conservative',
+    refineResolutions: Object.freeze([]),
+    refineReservationUsd: null,
+    compatible: true
+  })
+});
+
 function hostedProvider({ id, available, reservationUsd, remainingUsd, paidBudgetAuthorized }) {
   const budgetKnown = Number.isFinite(remainingUsd);
   const budgetCovers = budgetKnown && remainingUsd >= reservationUsd;
   const authorized = available === true && paidBudgetAuthorized === true && budgetCovers;
+  const capability = HOSTED_CAPABILITIES[id] ?? Object.freeze({
+    license: null,
+    licenseAllowed: false,
+    pricing: 'unverified',
+    refineResolutions: Object.freeze([]),
+    refineReservationUsd: null,
+    compatible: false
+  });
   let reason = null;
   if (available !== true) reason = 'NEURAL_PROVIDER_UNCONFIGURED';
+  else if (capability.licenseAllowed !== true) reason = 'CREATIVE_MODEL_LICENSE_FORBIDDEN';
   else if (paidBudgetAuthorized !== true) reason = 'PAID_BUDGET_UNAUTHORIZED';
   else if (!budgetKnown) reason = 'PAID_BUDGET_UNOBSERVED';
   else if (!budgetCovers) reason = 'PAID_BUDGET_INSUFFICIENT';
@@ -33,8 +61,9 @@ function hostedProvider({ id, available, reservationUsd, remainingUsd, paidBudge
     available: available === true,
     paid: true,
     reservationUsd,
-    authorized,
-    reason
+    authorized: authorized && capability.licenseAllowed === true && capability.compatible === true,
+    reason,
+    ...capability
   });
 }
 
@@ -120,7 +149,12 @@ export function discoverNeuralGeometryProviders({
       reason: observedLocal ? null : 'NO_COMPATIBLE_NEURAL_GEOMETRY_PROVIDER'
     }));
   }
-  const selected = providers.find(item => item.kind === 'neural_geometry' && item.available && item.authorized)
+  const selectedGeometry = selectNeuralGeometryProvider({
+    providers,
+    remainingUsd,
+    qualityRequirements: ''
+  });
+  const selected = selectedGeometry
     ?? providers.find(item => item.kind === 'concept_image' && item.available && item.authorized)
     ?? null;
   return Object.freeze({
@@ -133,4 +167,52 @@ export function discoverNeuralGeometryProviders({
     materialGeneration: 'not_run',
     geometrySegmentation: 'not_run'
   });
+}
+
+export function qualityRequirementsFromText(requirements = '') {
+  const text = String(requirements ?? '');
+  if (/\b(?:cinematic|layered|intricate|professional|high[- ]detail|final boss)\b/i.test(text)) return 'high';
+  if (/\b(?:organic|creature|boss|anatomy|sculpt)\b/i.test(text)) return 'organic';
+  return 'standard';
+}
+
+function providerScore(item, { qualityRequirements, budget }) {
+  let score = 0;
+  if (item.compatible !== false && item.licenseAllowed !== false) score += 1;
+  if (item.hosted === true) score += 1;
+  if (item.pricing === 'verified_usd') score += 2;
+  const refineResolutions = Array.isArray(item.refineResolutions) ? item.refineResolutions : [];
+  if ((qualityRequirements === 'high' || qualityRequirements === 'organic') && refineResolutions.includes(1024)) {
+    const refineCost = Number.isFinite(item.refineReservationUsd) ? item.refineReservationUsd : 0;
+    const draftCost = Number.isFinite(item.reservationUsd) ? item.reservationUsd : 0;
+    if (budget === null || budget + 1e-9 >= draftCost + refineCost) score += 3;
+    else score += 1;
+  }
+  return score;
+}
+
+export function selectNeuralGeometryProvider({
+  providers = [],
+  remainingUsd = null,
+  maxUsd = 2,
+  qualityRequirements = 'standard'
+} = {}) {
+  const budget = Number.isFinite(remainingUsd) ? Math.min(remainingUsd, Number.isFinite(maxUsd) ? maxUsd : remainingUsd) : null;
+  const eligible = (Array.isArray(providers) ? providers : []).filter(item =>
+    item?.kind === 'neural_geometry' &&
+    item.available === true &&
+    item.authorized === true &&
+    item.licenseAllowed !== false &&
+    item.compatible !== false &&
+    (budget === null || !Number.isFinite(item.reservationUsd) || item.reservationUsd <= budget + 1e-9)
+  );
+  if (!eligible.length) return null;
+  return eligible.slice().sort((left, right) => {
+    const scoreDelta = providerScore(right, { qualityRequirements, budget }) - providerScore(left, { qualityRequirements, budget });
+    if (scoreDelta !== 0) return scoreDelta;
+    const leftCost = Number.isFinite(left.reservationUsd) ? left.reservationUsd : Number.POSITIVE_INFINITY;
+    const rightCost = Number.isFinite(right.reservationUsd) ? right.reservationUsd : Number.POSITIVE_INFINITY;
+    if (leftCost !== rightCost) return leftCost - rightCost;
+    return String(left.id).localeCompare(String(right.id));
+  })[0];
 }

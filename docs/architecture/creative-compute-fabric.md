@@ -44,7 +44,7 @@ Neural geometry (`nyaninja/neural-geometry-adapter/v1`):
 Implemented adapters:
 
 - Fal `fal-ai/trellis-2` queue API. Official price used as reservation: $0.25 / $0.30 / $0.35 for 512 / 1024 / 1536.
-- Voyager `trellis-turbo` jobs API. Credit-to-USD is unverified; reservation is a conservative $0.05 estimate.
+- Voyager `trellis-turbo` jobs API. Current published price is 1 credit per draft. Credit-to-USD depends on the plan; reservation stays a conservative $0.05 until a job credit mapping is observed.
 
 CPU Laboratory (`nyaninja/cpu-laboratory-adapter/v1`):
 
@@ -73,9 +73,9 @@ The disconnected `asset-vault.mjs` head protocol is not used.
 | Condition | `auto` | `neural` | `procedural` |
 |---|---|---|---|
 | Owner asked for procedural | factory | factory | factory |
-| No Fal/Voyager key | factory, unless the brief requires neural production | rejected | factory |
-| No stored concept image | factory, unless the brief requires neural production | rejected | factory |
-| Remaining budget below draft cost | factory, unless the brief requires neural production | rejected | factory |
+| No Fal/Voyager key | rejected when the brief requires neural production; otherwise factory | rejected | factory |
+| No stored concept image | rejected when the brief requires neural production; otherwise factory | rejected | factory |
+| Remaining budget below draft cost | rejected when the brief requires neural production; otherwise factory | rejected | factory |
 | Provider timeout still queued/running | return `queued`/`running` + request id | same | n/a |
 | Doctor fail or provider error | factory | rejected | n/a |
 | Hunyuan requested | rejected | rejected | n/a |

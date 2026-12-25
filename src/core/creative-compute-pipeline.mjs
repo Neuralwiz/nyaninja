@@ -16,6 +16,7 @@ import {
 } from './creative-compute-contract.mjs';
 import { inspectCreativeComputeGlb, selectCreativeCandidate } from './creative-compute-doctor.mjs';
 import { requiresNeuralCreativeProduction } from './creative-identity.mjs';
+import { discoverNeuralGeometryProviders, qualityRequirementsFromText, selectNeuralGeometryProvider } from './neural-geometry-provider.mjs';
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
@@ -154,7 +155,21 @@ export async function runCreativeComputeJob({
     });
   }
 
-  const adapter = neuralRegistry?.firstAvailable?.() ?? null;
+  const remaining = typeof remainingUsd === 'number' ? remainingUsd : maxUsd;
+  const discovered = discoverNeuralGeometryProviders({
+    observation: { toolchain: [] },
+    falConfigured: neuralRegistry?.get?.('fal-ai/trellis-2')?.available?.() === true,
+    voyagerConfigured: neuralRegistry?.get?.('trellis-turbo')?.available?.() === true,
+    paidBudgetAuthorized: typeof reserveSpend === 'function' && typeof settleSpend === 'function',
+    remainingUsd: remaining
+  });
+  const selectedProvider = selectNeuralGeometryProvider({
+    providers: discovered.providers,
+    remainingUsd: remaining,
+    maxUsd,
+    qualityRequirements: qualityRequirementsFromText(brief)
+  });
+  const adapter = selectedProvider ? neuralRegistry?.get?.(selectedProvider.id) ?? null : null;
   let concept = null;
   try {
     concept = await readConcept({
@@ -165,7 +180,6 @@ export async function runCreativeComputeJob({
   }
 
   const draftCost = adapter ? adapter.reservationUsd({ resolution: 512 }) : 0;
-  const remaining = typeof remainingUsd === 'number' ? remainingUsd : maxUsd;
   const selected = selectCreativePath({
     mode,
     neuralAvailable: Boolean(adapter),
