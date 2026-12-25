@@ -61,7 +61,10 @@ export function memoryIdempotencyStore() {
     typeof value.executionId==='string'&&value.executionId.trim();
    const recoveredRetry=prior.status==='failed'&&prior.reconciliation?.status==='not_applied'&&
     value.status==='started'&&typeof value.executionId==='string'&&value.executionId.trim();
-   if(!pendingHold&&!recoveredRetry&&(typeof prior.executionId!=='string'||prior.executionId!==value.executionId))throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
+   const readTimeoutRetry=prior.status==='unknown'&&prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&
+    (!Number.isSafeInteger(prior.readRetries)||prior.readRetries<1)&&
+    value.status==='started'&&typeof value.executionId==='string'&&value.executionId.trim();
+   if(!pendingHold&&!recoveredRetry&&!readTimeoutRetry&&(typeof prior.executionId!=='string'||prior.executionId!==value.executionId))throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
    const recoveryAlreadyApplied=prior.status==='unknown'&&value.status==='unknown';
    const evidence=value.reconciliation?.evidence;
    const evidenceBackedCompletion=prior.status==='unknown'&&value.status==='completed'&&
@@ -72,7 +75,7 @@ export function memoryIdempotencyStore() {
     Object.keys(evidence).length>0;
    const holdAgain=prior.status==='started'&&['pending_approval','pending_input'].includes(value.status)&&
     prior.executionId===value.executionId;
-   if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&!evidenceBackedAbsence&&!recoveredRetry&&
+   if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&!evidenceBackedAbsence&&!recoveredRetry&&!readTimeoutRetry&&
     (prior.status!=='started'||!['completed','unknown','failed','cancelled'].includes(value.status))) {
     throw new Error('IDEMPOTENCY_TRANSITION_DENIED');
    }
@@ -295,6 +298,24 @@ export async function runAgent({
    if(Array.isArray(skills)&&skills.length) {
     await journal.append({kind:'cognition',name:'skill.retrieval',status:'ok',input:{goalDigest},output:{skillIds:skills.map(item=>item.skillId),skillSha256s:skills.map(item=>item.skillSha256),authority:'reference_only'}});
     references.push({role:'system',content:skillPrefix+bounded(skills,4000)});
+    if(skills.length>=2&&typeof cognitiveSkillEngine.composeSkills==='function'){
+     const skillIds=skills.map(item=>item.skillId).filter(Boolean).slice(0,3);
+     const applicable=typeof cognitiveSkillEngine.evaluateApplicability!=='function'||
+      skills.slice(0,3).every(skill=>cognitiveSkillEngine.evaluateApplicability({skill,goal})?.applicable===true);
+     if(!applicable){
+      await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_PRECONDITION',authority:'reference_only',grantsPermission:false}});
+     } else try{
+      const composed=await cognitiveSkillEngine.composeSkills({skillIds});
+      if(composed?.authority==='reference_only'&&composed.grantsPermission!==true){
+       await journal.append({kind:'cognition',name:'skill.composition',status:'ok',input:{skillIds:composed.skillIds},output:{patternSystemId:composed.patternSystemId??null,authority:'reference_only',grantsPermission:false,inheritedPermission:false,inheritedVerification:false}});
+       references.push({role:'system',content:'COMPOSED SKILL REFERENCE (not permission and not proof; combined behavior is unverified): '+bounded({skillIds:composed.skillIds,patternSystemId:composed.patternSystemId,authority:'reference_only'},800)});
+      } else {
+       await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_AUTHORITY_REJECTED',authority:'reference_only',grantsPermission:false}});
+      }
+     }catch{
+      await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_UNAVAILABLE',authority:'reference_only'}});
+     }
+    }
    }
   } catch {
    await journal.append({kind:'cognition',name:'skill.retrieval',status:'unknown',input:{goalDigest},output:{reason:'COGNITIVE_SKILL_RETRIEVAL_UNAVAILABLE'}});
@@ -1332,8 +1353,12 @@ export async function runAgent({
    } else if (inputDigest !== null && prior?.status === 'completed') {
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
    }
+   const readTimeoutRetry=tool.risk==='read'&&prior?.status==='unknown'&&
+    prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&
+    (!Number.isSafeInteger(prior.readRetries)||prior.readRetries<1);
    if(prior&&!['pending_approval','pending_input'].includes(prior.status)&&
-      !(prior.status==='failed'&&prior.reconciliation?.status==='not_applied')) {
+      !(prior.status==='failed'&&prior.reconciliation?.status==='not_applied')&&
+      !readTimeoutRetry) {
     // Resolve the lease once, before contract checks. Never steal an active operation.
     if(prior.status==='started') {
      const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
@@ -1484,6 +1509,9 @@ export async function runAgent({
    };
    if(prior&&['pending_approval','pending_input'].includes(prior.status))await idempotency.update(key,startedRecord);
    else if(prior?.status==='failed'&&prior.reconciliation?.status==='not_applied')await idempotency.update(key,startedRecord);
+   else if(prior?.status==='unknown'&&prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&
+    (!Number.isSafeInteger(prior.readRetries)||prior.readRetries<1))
+    await idempotency.update(key,{...startedRecord,readRetries:1,recoveryReason:'READ_TIMEOUT_RETRYABLE'});
    else await idempotency.create(key,startedRecord);
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};}
@@ -1600,7 +1628,15 @@ export async function runAgent({
     const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk});
     const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
-    await idempotency.update(key,{runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
+    const priorRecord=await idempotency.get(key);
+    const readRetries=Number.isSafeInteger(priorRecord?.readRetries)?priorRecord.readRetries:0;
+    const retryableReadTimeout=tool.risk==='read'&&status==='unknown'&&
+      ['TOOL_TIMEOUT_UNKNOWN','RUN_TIME_BUDGET'].includes(failureCode)&&readRetries<1;
+    await idempotency.update(key,{
+      runId,status,executionId,operationId:key,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,
+      ...(retryableReadTimeout?{recoveryReason:'READ_TIMEOUT_RETRYABLE',readRetries}:{}),
+      ...(!retryableReadTimeout&&priorRecord?.recoveryReason==='READ_TIMEOUT_RETRYABLE'?{recoveryReason:'READ_TIMEOUT_RETRYABLE',readRetries}: {})
+    });
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);

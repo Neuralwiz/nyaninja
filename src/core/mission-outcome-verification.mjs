@@ -118,6 +118,10 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         (output.status == null || ['ok', 'passed', 'completed', 'commands_passed'].includes(output.status))) {
       return output.artifactDigest;
     }
+    if (entry.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored' &&
+        digestOrNull(output.chatAsset?.sha256 ?? output.sha256)) {
+      return output.chatAsset?.sha256 ?? output.sha256;
+    }
   }
   // A single shared task result digest can identify the delivered result.
   // Distinct task digests are not collapsed into the last verifier digest.

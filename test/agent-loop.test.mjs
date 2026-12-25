@@ -440,7 +440,7 @@ test('journal hydrates and verifies persisted hash chain',async()=>{
  assert.equal(resumed.entries.length,2);assert.equal(await resumed.verify(),true);
  await resumed.append({kind:'tool',name:'read',status:'ok'});assert.equal(await resumed.verify(),true);
 });
-test('tool timeout is recorded unknown and is not blindly retried',async()=>{
+test('tool timeout is recorded unknown and a safe read may retry once',async()=>{
  let executions=0;const registry=new ToolRegistry().register({name:'slow_read',description:'Slow read',risk:'read',execute:async()=>{
   executions++;await new Promise(resolve=>setTimeout(resolve,30));return {value:'late'};
  }});
@@ -448,7 +448,22 @@ test('tool timeout is recorded unknown and is not blindly retried',async()=>{
  const policy=runPolicy({maxSteps:1,toolTimeoutMs:5});
  await runAgent({runId:'run-timeout',goal:'Read slowly',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
  const second=await runAgent({runId:'run-timeout',goal:'Retry read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
- assert.equal(executions,1);assert.ok(second.receipts.some(x=>x.status==='unknown'));
+ const third=await runAgent({runId:'run-timeout',goal:'Retry read again',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ assert.equal(executions,2);
+ assert.ok(second.receipts.some(x=>x.status==='unknown'));
+ assert.ok(third.receipts.some(x=>x.name==='slow_read'&&x.status==='unknown'));
+});
+
+test('an unknown write timeout is not retried',async()=>{
+ let writes=0;
+ const registry=new ToolRegistry().register({name:'slow_write',description:'Slow write',risk:'write',execute:async()=>{
+  writes++;throw new Error('TOOL_TIMEOUT_UNKNOWN');
+ }});
+ const store=memoryIdempotencyStore(),model={complete:async()=>({kind:'tool_calls',calls:[{name:'slow_write',arguments:{id:'one'}}]})};
+ const policy=runPolicy({maxSteps:1,toolTimeoutMs:50});
+ await runAgent({runId:'run-write-timeout',goal:'Write slowly',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ await runAgent({runId:'run-write-timeout',goal:'Retry write',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ assert.equal(writes,1);
 });
 
 test('a resumed started tool call is durably marked unknown and never replayed',async()=>{
@@ -1940,6 +1955,6 @@ test('a timed-out identical call is not treated as a disproven strategy',async()
   authorizeTool:allow,answerPolicy,toolCapabilities:['workspace.read'],workspaceRevision:3
  });
  assert.equal(result.status,'completed');
- assert.equal(executions,1);
+ assert.equal(executions,2);
  assert.equal(result.receipts.some(receipt=>receipt.output?.reason==='NEGATIVE_STRATEGY_DISPROVEN'),false);
 });

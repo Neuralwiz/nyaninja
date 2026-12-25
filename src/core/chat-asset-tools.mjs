@@ -74,7 +74,7 @@ async function readWorkspaceFiles(projectCoordinator) {
   return [];
 }
 
-function readProjectAssetBytes(projectCoordinator, projectId, bucket) {
+export function readProjectAssetBytes(projectCoordinator, projectId, bucket) {
   if (typeof bucket?.get !== 'function') return undefined;
   return async asset => {
     const stored = asset?.objectKey ? asset : await projectCoordinator.getProjectAsset({ projectId, assetId: asset.assetId });

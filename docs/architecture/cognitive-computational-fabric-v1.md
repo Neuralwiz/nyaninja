@@ -29,7 +29,7 @@ Fitness numbers from Omega are not evidence of intelligence. Strategy ranking co
 | Counterfactual selection | `mission-evolution-cycle.mjs` | Acceptance requires measured independent checks before selection |
 | Invariants | Mission candidate review | Invariant critic can reject weakened tests before SubNinja review |
 
-Action Memory, Environment Genome and persistent laboratory worlds stay on their existing Operator, `project_build` and laboratory tool paths. This candidate does not duplicate them. `computer_observe` receipts keep the composed environment digest and rendering/physics flags so later reuse and construction routing can read that observation.
+Action Memory, Environment Genome and persistent laboratory worlds stay on their existing Operator, `project_build`, `terminal_exec` and laboratory tool paths. This candidate does not duplicate them. `computer_observe` receipts keep the composed environment digest and rendering/physics flags so later reuse and construction routing can read that observation. A later successful workspace mutation marks that observation stale until the computer is observed again. Ordinary chat compiles a compact capability view from those receipts. Exact `npm ci` and typecheck commands may reuse Action Memory only when environment identity, inputs and artifacts still match. Tests still re-run unless independently verified. Asset identity reread is evidence; missing independent acceptance stays `not_run`.
 
 ## Status
 

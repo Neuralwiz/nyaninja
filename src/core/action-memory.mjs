@@ -307,3 +307,25 @@ export function rejectExternalSideEffectReuse(kind) {
   if (ACTION_KINDS.includes(kind)) return false;
   return true;
 }
+
+/**
+ * Classify only exact, shell-free commands that Action Memory may consider.
+ * Unknown commands, pipelines and secret-bearing calls stay unclassified.
+ * Tests are classified so they can be recorded, but reuse still requires
+ * independent verification.
+ */
+export function classifyReusableTerminalCommand(command) {
+  if (typeof command !== 'string') return null;
+  const value = command.trim();
+  if (!value || /[;&|`$<>\n]/.test(value)) return null;
+  if (value === 'npm ci' || value === 'npm ci --no-audit --no-fund') {
+    return Object.freeze({ kind: 'install', command: value });
+  }
+  if (value === 'npm run typecheck' || value === 'npm run lint') {
+    return Object.freeze({ kind: 'typecheck', command: value });
+  }
+  if (value === 'npm test' || value === 'npm run test' || value === 'node --test') {
+    return Object.freeze({ kind: 'test', command: value });
+  }
+  return null;
+}
