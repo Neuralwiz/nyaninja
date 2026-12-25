@@ -45,7 +45,9 @@ const CONSTRUCTION_KEEP = new Set([
   'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_read_graph',
   'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
   'chat_asset_import_chunks', 'chat_asset_measure_revisions', 'chat_asset_compare_revisions',
-  'chat_asset_strategy_review', 'chat_asset_revision_brief'
+  'chat_asset_strategy_review', 'chat_asset_revision_brief',
+  'creative_capability_discover', 'neural_geometry_generate', 'neural_geometry_reconcile',
+  'laboratory_mesh_inspect', 'creative_asset_doctor', 'creative_asset_promote', 'creative_checkpoint_bind'
 ]);
 const isGameCreationGoal = goal =>
   /\b(?:skapa|bygg(?:a)?|gör|create|build|make|design|utveckla|develop)\b/i.test(String(goal ?? '')) &&

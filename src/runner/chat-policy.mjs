@@ -31,6 +31,10 @@ const TOOL_LABELS = Object.freeze({
   chat_asset_produce: 'Tar fram en 3D-modell', chat_asset_bind: 'Binder modellen till spelet',
   chat_asset_compile_graph: 'Konstruerar en 3D-modell', chat_asset_revise_graph: 'Förfinar 3D-modellen',
   chat_asset_inspect: 'Inspekterar 3D-modellen', chat_asset_render_evidence: 'Hämtar modellens renderade vyer',
+  creative_capability_discover: 'Kartlägger kreativa produktionsverktyg', neural_geometry_generate: 'Genererar neural geometri',
+  neural_geometry_reconcile: 'Stämmer av ett neuralt jobb', laboratory_mesh_inspect: 'Inspekterar meshen i laboratoriet',
+  creative_asset_doctor: 'Verifierar den genererade tillgången', creative_asset_promote: 'Levererar den verifierade tillgången',
+  creative_checkpoint_bind: 'Binder en återställningspunkt',
   github_connection_check: 'Kontrollerar GitHub-anslutningen', github_diagnose_source: 'Diagnostiserar källåtkomst', github_list_repositories: 'Listar GitHub-repon',
   github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
   product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
@@ -167,7 +171,7 @@ export { isEngineeringRepairRequest, isSourceInspectionRequest, isWorkspaceMissi
 export function isConstructionExecutionRequest(message = '') {
   const value = String(message ?? '');
   return /\b(?:konstruera|simulera|modellera|bygg|skapa|implementera|construct|simulate|build|create|implement|generate)\b/i.test(value) &&
-    /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*)\b/i.test(value);
+    /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*|creature|character|karaktär\w*|boss|varelse\w*)\b/i.test(value);
 }
 
 function isStandalonePublicResearch(message = '') {

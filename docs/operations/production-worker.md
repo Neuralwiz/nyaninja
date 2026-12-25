@@ -48,6 +48,7 @@ The Wrangler config is authoritative for resource bindings. The currently deploy
 - Rate limiters: `CHAT_RATE_LIMITER`, `API_RATE_LIMITER`.
 - Version metadata: `CF_VERSION_METADATA`.
 - Secrets (names only): `XAI_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `RUNNER_RECEIPT_SIGNING_KEY`, `CONNECTION_VAULT_ENCRYPTION_KEY`.
+- Optional creative secret (name only): `FAL_KEY`. It is forwarded through the HTTP-edge allowlist when present. The 2026-12-25 production inventory did not include this secret, so live hosted neural generation stays blocked until an owner configures it.
 - GitHub App OAuth also requires `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on this same script. Those values are not interchangeable with secrets on the separate `ninja` or `ngen` Workers.
 
 The connection vault key is read by the existing `RepairCoordinator` Durable Object from the Worker environment. It is intentionally omitted from the HTTP request-handler allowlist. GitHub App client credentials are forwarded to the HTTP handler because OAuth authorize, callback and token refresh run there.

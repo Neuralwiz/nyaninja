@@ -44,7 +44,7 @@ export function applyGraphReplacements(sourceGraph,changes) {
 export function chatAssetFromToolReceipts(receipts) {
   const rows = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft'].includes(receipt.name)) &&
+    (['chat_asset_produce', 'chat_asset_bind', 'chat_asset_import_candidate', 'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'creative_asset_promote'].includes(receipt.name)) &&
     receipt.output?.chatAsset && typeof receipt.output.chatAsset === 'object'
   );
   return rows.at(-1)?.output?.chatAsset ?? null;

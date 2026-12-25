@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { normalizeBotProfiles, resolveBotProfile } from './bot-profiles.mjs';
+import { validateCreativeTaskContext } from './creative-production-contract.mjs';
 
 const MAX_TASKS = 24;
 const MAX_PARALLELISM = 4;
@@ -142,6 +143,8 @@ export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [],
     const inputBindings = validateInputBindings(context.inputBindings, { dependsOn, toolArguments: context.toolArguments });
     if (inputBindings.length) context.inputBindings = inputBindings;
     else delete context.inputBindings;
+    const creative = validateCreativeTaskContext(context);
+    if (creative) context.creative = creative;
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
     const requirementIds = task.requirementIds === undefined ? [] : assertStringList(task.requirementIds, 'MISSION_TASK_REQUIREMENTS_INVALID', 24);
     if (requirementIds.some(id => !/^[a-z][a-z0-9._-]{1,63}$/.test(id))) fail('MISSION_TASK_REQUIREMENTS_INVALID');

@@ -17,6 +17,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     OLLAMA_BASE_URL: 'http://127.0.0.1:11434',
     OLLAMA_MODEL: 'qwen3.5:4b',
     XAI_API_KEY: 'xai-key',
+    FAL_KEY: 'fal-key',
     XAI_MANAGEMENT_KEY: 'management-key',
     XAI_TEAM_ID: 'team-id',
     GITHUB_APP_CLIENT_ID: 'client-id',
@@ -37,7 +38,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     'MISSION_BOT_PROFILES_JSON', 'MISSION_CAPABILITY_PROFILES_JSON', 'MISSION_RUNNER_CAPABILITY_BINDINGS_JSON',
     'MISSION_TASK_VERIFIER_BINDINGS_JSON', 'MISSION_TOOL_BINDINGS_JSON',
     'OPERATOR_API_TOKEN', 'RECEIPT_SIGNING_KEY_CONFIGURED', 'REPAIR_COORDINATOR',
-    'RUNNER_CREDENTIALS_JSON', 'VERIFIER_CREDENTIALS_JSON', 'XAI_API_KEY',
+    'RUNNER_CREDENTIALS_JSON', 'VERIFIER_CREDENTIALS_JSON', 'XAI_API_KEY', 'FAL_KEY',
     'XAI_MANAGEMENT_KEY', 'XAI_TEAM_ID'
   ].sort());
   assert.equal(exposed.ACCESS_TEAM_DOMAIN, 'blue-paper-daba.cloudflareaccess.com');
