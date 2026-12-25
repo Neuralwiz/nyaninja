@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createChatAssetTools } from '../src/core/chat-asset-tools.mjs';
 import { createMissionReplaySnapshot } from '../src/core/mission-replay-projection.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
@@ -184,6 +185,19 @@ test('preview delivery accepts the rendered files even when terminal redaction r
   assert.notEqual(redacted, JSON.stringify(manifest));
   assert.equal(parseGlbPreviewManifest(redacted + '\nBlender quit\n')?.sourceSha256, manifest.sourceSha256);
   assert.equal(acceptGlbPreviewDelivery({ candidateSha256, manifestFile: file(manifestBytes), encodedFile: null }).reason, 'GLB_PREVIEW_FILE_MISSING');
+});
+
+test('preview publication captures rendered files inside the same terminal execution', async () => {
+  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const agent = await readFile(new URL('../src/runner/nyaninja-execution-agent.mjs', import.meta.url), 'utf8');
+  assert.match(api, /capturePaths: \[previewRoot \+ 'manifest\.json', previewRoot \+ 'preview\.b64'\]/);
+  assert.match(api, /result\?\.capturedFiles/);
+  assert.doesNotMatch(api, /readContainerFileQueued/);
+  assert.match(agent, /validateCapturePaths\(input\?\.capturePaths\)/);
+  assert.match(agent, /capturedFiles\.push\(\{ \.\.\.captured, path \}\)/);
+  assert.match(agent, /capturePaths\.length \? \{ capturedFiles, captureError \}/);
+  assert.doesNotMatch(agent, /readContainerFileQueued/);
+  assert.match(api, /capturedFiles, captureError, \.\.\.publicResult/);
 });
 
 test('preview manifest parser ignores the Blender quit trailer', () => {

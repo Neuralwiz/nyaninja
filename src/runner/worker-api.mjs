@@ -2356,7 +2356,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceSyncComplete: sync.complete,
           workspacePersistence: result.workspacePersistence
         });
-        const { workspaceFiles, workspaceRejectedPaths, ...publicResult } = result;
+        const { workspaceFiles, workspaceRejectedPaths, capturedFiles, captureError, ...publicResult } = result;
         const finalResult = { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision,
           ...(workspaceCheck(input) ? { checkInputsDigest: checkInputsDigest(snapshot.files) } : {}) };
         return injectedSecretValues.length > 0 ? scrubSecretPayload(finalResult, injectedSecretValues) : finalResult;
@@ -4118,19 +4118,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             }
             const command = 'blender --background --factory-startup --python-exit-code 1 --python /usr/local/bin/glb-preview.py -- --glb /workspace/' +
               candidate.path + ' --sha256 ' + candidateSha256 + ' --output /workspace/assets/preview/' + candidateSha256 + ' --view ' + view;
-            const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: false }, snapshot, binaryAssets, currentMissionRunFence());
+            const previewRoot = '/workspace/assets/preview/' + candidateSha256 + '/';
+            const result = await executionAgent.executeTerminal({
+              command, cwd: '/workspace', timeoutSeconds: 120, session: false,
+              capturePaths: [previewRoot + 'manifest.json', previewRoot + 'preview.b64']
+            }, snapshot, binaryAssets, currentMissionRunFence());
             if (result?.timedOut === true || result?.exitCode === 124) return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT' };
             if (result?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400) };
-            if (typeof executionAgent.readContainerFileQueued !== 'function') return { status: 'failed', reason: 'GLB_PREVIEW_EXECUTION_UNAVAILABLE' };
-            await assertCurrentMissionRunFence();
-            const previewRoot = '/workspace/assets/preview/' + candidateSha256 + '/';
-            let manifestFile, encodedFile;
-            try {
-              manifestFile = await executionAgent.readContainerFileQueued({ path: previewRoot + 'manifest.json', maxBytes: 16_384 });
-              encodedFile = await executionAgent.readContainerFileQueued({ path: previewRoot + 'preview.b64', maxBytes: 262_144 });
-            } catch (error) {
-              const code = String(error?.message ?? '');
-              return { status: 'failed', reason: code === 'CONTAINER_FILE_NOT_FOUND' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID' };
+            const captured = Array.isArray(result?.capturedFiles) ? result.capturedFiles : [];
+            const manifestFile = captured.find(file => file?.path === previewRoot + 'manifest.json') ?? null;
+            const encodedFile = captured.find(file => file?.path === previewRoot + 'preview.b64') ?? null;
+            if (!manifestFile || !encodedFile) {
+              return { status: 'failed', reason: result?.captureError === 'CONTAINER_FILE_NOT_FOUND' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID' };
             }
             return acceptGlbPreviewDelivery({ candidateSha256, manifestFile, encodedFile });
           } : null
