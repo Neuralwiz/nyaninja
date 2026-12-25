@@ -70,7 +70,7 @@ Severity reflects impact on autonomous coding of real repositories, including Ny
 | P1 | Mission DAG / independent task verifier / Runner bindings absent from production Wrangler vars | `wrangler.jsonc`; `mission-core-integration-map.md` | Leave dark until one #59 acceptance needs them; do not invent a third planner |
 | P1 | Alarm does not wake the agent loop after interrupt | issue #134; `chat-live-run.mjs` | Grant-bound alarm continuation on existing host |
 | P1 | Cross-run causal lessons hydrate only the current run journal | `causal-learning.mjs`, `journal.mjs` | Persist admitted lessons via existing project-memory `lesson` kind |
-| P2 | `worker-api.mjs` still owns chat composition | ~8.8k lines | Extract factories per `mission-core-integration-map.md`; no second runtime |
+| P2 | Chat composition moved out of the Worker entrypoint | `chat-runtime.mjs` owns `runNyaNinjaChat`; `worker-api.mjs` routes and re-exports | Keep one Operator and one `handleXaiChat` contract; continue extracting remaining route handlers without a second runtime |
 
 ## Immediate execution order
 
