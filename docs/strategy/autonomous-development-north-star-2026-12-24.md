@@ -1,9 +1,9 @@
 # Autonomous development north star
 
 Status: dated strategy and gap analysis. North star only. Not a new work queue, runtime, or live capability claim.  
-Inspected: 2026-12-24 (Europe/Stockholm)  
-Source of truth: GitHub `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f` and GitHub `main` `653917ed89291c7e573424d677d6f04d63ede70a`. Cited files were re-read on that `development` revision. The same named modules are also present on `main`.  
-Live `GET https://nyaninja.cryptchat.chat/health`: `ok: true`, tag `edb1dbc1c2f575776ed03007fee29f3f33d9ad47`. That tag lags current `main`. This document does not treat `main` as live.
+Inspected: 2026-12-24 (Europe/Stockholm). The branch, merge, and live-identity facts below are that original snapshot. Later reconciliations supersede them.  
+Source of truth at that inspection: GitHub `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f` and GitHub `main` `653917ed89291c7e573424d677d6f04d63ede70a`. Cited files were re-read on that `development` revision. The same named modules were also present on `main`.  
+Live `GET https://nyaninja.cryptchat.chat/health` at that inspection: `ok: true`, tag `edb1dbc1c2f575776ed03007fee29f3f33d9ad47`. That tag lagged the then-current `main`. This document does not treat `main` as live.
 
 This note records an owner vision as a long-term direction. It does not lift the 2026-12-21 pause in [Engineering core focus](engineering-core-focus-2026-12-21.md) or AGENTS.md rule 13. It does not authorize Project Prometheus, Living Worlds, 3D, robotics, or new specialist engines. Active work remains the general autonomous engineering core: Operator, Linux execution, observation and computational reuse, and a proven Mission chain.
 
@@ -54,9 +54,9 @@ flowchart TD
 |---|---|
 | `origin/development` | `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f` |
 | `origin/main` | `653917ed89291c7e573424d677d6f04d63ede70a` |
-| Live `/health` | tag `edb1dbc1c2f575776ed03007fee29f3f33d9ad47` |
+| Live `/health` | tag `edb1dbc1c2f575776ed03007fee29f3f33d9ad47` at the original inspection |
 
-Open pull requests at inspection, none of them merged:
+Open pull requests at the original inspection, none of them merged:
 
 | PR | Role for this note |
 |---|---|
@@ -202,4 +202,4 @@ On 2026-12-25 (Europe/Stockholm), before the documentation recovery that closed 
 
 The earlier notes remain historical snapshots.
 
-On 2026-12-25 afternoon (Europe/Stockholm), `origin/main` is `d220ab820b821abaf84a912fe2aae2c39332528d` and live `/health` reports the same tag. `origin/development` is `5a403c327e945da470cc9cd6e8ea377c6988f715`. Those branches have diverged; this note does not treat either SHA as the other. `computer_observe` is registered on current `main` in [src/runner/worker-api.mjs](../../src/runner/worker-api.mjs). #608 closed without merge after the north-star note was recovered onto `development`. #610 is merged. No pull requests are open at this inspection. This north star still does not lift the 2026-12-21 pause, start Prometheus, or replace the engineering-core queue. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`. Source presence of `computer_observe` is not live Mission proof.
+On 2026-12-25 afternoon (Europe/Stockholm), `origin/main` is `d220ab820b821abaf84a912fe2aae2c39332528d` and live `/health` reports the same tag. `origin/development` is `5a403c327e945da470cc9cd6e8ea377c6988f715`. Those branches have diverged; this note does not treat either SHA as the other. `computer_observe` is registered on current `main` in [src/runner/worker-api.mjs](../../src/runner/worker-api.mjs). #608 closed without merge after the north-star note was recovered onto `development`. #610 is merged. At this inspection, before the closeout documentation pull request, no pull requests were open. This north star still does not lift the 2026-12-21 pause, start Prometheus, or replace the engineering-core queue. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`. Source presence of `computer_observe` is not live Mission proof.
