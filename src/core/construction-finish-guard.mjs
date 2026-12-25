@@ -8,7 +8,13 @@ export function isModelDeliveryRequest(goal = '') {
   // A how-to question is not a request to produce the artifact in this turn.
   if (/\b(?:hur skapar|how (?:do|does|can|to)|what is|vad är)\b/i.test(value)) return false;
   return /\b(?:skapa|bygg|konstruera|modellera|generate|create|construct|build|make)\b/i.test(value) &&
-    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh|animation(?:en|er)?|animering(?:en|ar)?|sprite(?:n|s)?|asset(?:s|et)?)\b/i.test(value);
+    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh|animation(?:en|er)?|animering(?:en|ar)?|sprite(?:n|s)?|asset(?:s|et)?|boss|creature|character|morphology|anatomy)\b/i.test(value);
+}
+export function isCreativeRevisionRequest(goal = '') {
+  const value = String(goal ?? '');
+  if (/\b(?:hur skapar|how (?:do|does|can|to)|what is|vad är)\b/i.test(value)) return false;
+  return /\b(?:make|improve|refine|revise|ändra|förbättra|gör)\b/i.test(value) &&
+    /\b(?:silhouette|limb|animation|material|surface|organic|attack|anatomy|morphology|silhuett)\b/i.test(value);
 }
 // Explicit visual ambitions require actual pixels, not just structural validity.
 export function requiresVisualReview(goal = '') {
@@ -92,10 +98,29 @@ export function formatConstructionProductUnderstanding(product) {
     '. Next: ' + product.next +
     '. Structural validity is not visual quality or physical plausibility.';
 }
+function packagedApplicationDelivery(rows = []) {
+  for (let index = (Array.isArray(rows) ? rows : []).length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
+    const packaged = row.output?.packaged ?? row.output?.delivery;
+    if (packaged?.manifestPath && packaged?.manifestSha256) return packaged;
+  }
+  return null;
+}
+
 export function constructionFinishGuard(rows = [], {goal = '', available = false, implementationId = PREVIEW_IMPLEMENTATION_ID, environmentDigest = null} = {}) {
-  if (!isModelDeliveryRequest(goal) && !requiresVisualReview(goal) && !/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''))) return null;
+  if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !requiresVisualReview(goal) && !/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''))) return null;
   const state = constructionState(rows);
   if (state.candidate) {
+    if (isCreativeRevisionRequest(goal)) {
+      const visual = rows.filter(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok').at(-1);
+      const revised = rows.filter(row => row?.kind === 'tool' && row.status === 'ok' &&
+        ['chat_asset_revise_graph', 'chat_asset_import_engine_manifest', 'application_invoke'].includes(row.name) &&
+        (row.output?.status === 'candidate_stored' || row.output?.status === 'ok')).at(-1);
+      if (!visual) return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'Revise the existing stored asset. Observe the current revision with application_visual_observe or chat_asset_render_preview before claiming the requested improvement.'};
+      if (!revised || rows.indexOf(revised) < rows.indexOf(visual))
+        return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'The owner asked to improve the existing asset. Apply a targeted revision to that same asset and store the new revision. Do not replace it with a new identity unless asked.'};
+    }
     if (/\b(?:inspektera|inspect|granska|analyze|analyse|analysera)\b/i.test(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'A candidate is stored. Inspect its exact asset ID with chat_asset_inspect before concluding; prior revision evidence does not apply. Report any remaining visual or physical verification gaps.'};
     if (requiresVisualReview(goal) && !state.inspection)
@@ -115,6 +140,10 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     }
     return null;
   }
+  const packaged = packagedApplicationDelivery(rows);
+  if (packaged) {
+    return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'A Blender GLB is packaged at ' + packaged.manifestPath + '. Import that exact manifest with chat_asset_import_engine_manifest so Studio can inspect, rotate and play the stored asset. Packaging is not Studio delivery.'};
+  }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
     ? 'The owner requested an actual stored model, animation or asset, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a deliverable exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
@@ -122,7 +151,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
 
 /** Bounded feedback for the existing Operator loop, not a second planner. */
 export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null } = {}) {
-  if (!isModelDeliveryRequest(goal)) return null;
+  if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal)) return null;
   const state = constructionState(rows);
   const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
   const candidate = state.candidate;
@@ -160,8 +189,10 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
         ? ['chat_asset_repair_draft',failure.tool,'chat_asset_compile_graph']
         : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
-    : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect']
+    : !candidate && packagedApplicationDelivery(rows) ? ['chat_asset_import_engine_manifest','application_visual_observe']
+    : !candidate ? ['application_discover','application_invoke','chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
+    : isCreativeRevisionRequest(goal) ? ['application_visual_observe','application_invoke','chat_asset_import_engine_manifest','chat_asset_inspect']
+    : !state.inspection ? ['chat_asset_inspect','application_visual_observe']
     : !hasSuppliedViews && (state.publishedRaster || state.render?.inputEvidence === 'verified')
       ? ['chat_asset_render_evidence']
     : !hasSuppliedViews && (requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(goal))

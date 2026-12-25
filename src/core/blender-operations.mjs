@@ -15,7 +15,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
   'front', 'side', 'three-quarter', 'back', 'rear', 'closeup', 'material',
-  'silhouette', 'wireframe', 'skeleton', 'contact_sheet'
+  'silhouette', 'wireframe', 'skeleton', 'contact_sheet', 'neutral', 'inspection'
 ]);
 
 const OPS = new Set(BLENDER_BRIDGE_OPS);

@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isolateApplicationWorkspaceFiles, isApplicationPersistPath } from '../src/core/application-workspace.mjs';
+import { projectApplicationState, applyApplicationCognitiveDelta } from '../src/core/application-state.mjs';
+import { assessCreativeVisualsIndependently } from '../src/core/creative-visual-critic.mjs';
+import { formulateCreativeRepairHypothesis, judgeCreativeRevision, projectRejectedCreativeRepair } from '../src/core/creative-revision-loop.mjs';
+import { creativeRealityFeedback } from '../src/core/creative-reality-feedback.mjs';
+import { groundVisualDefects } from '../src/core/creative-visual-repair.mjs';
+import { measureAnimationObservation } from '../src/core/creative-animation-observation.mjs';
+import { projectCreativeMemory, reuseVerifiedCreativeTechnique } from '../src/core/creative-memory.mjs';
+import { constructionFinishGuard, constructionFeedback, isCreativeRevisionRequest, isModelDeliveryRequest } from '../src/core/construction-finish-guard.mjs';
+import { proposeCreativeTechnique } from '../src/core/application-learning.mjs';
+
+test('application persistence stays inside the application and package prefixes', () => {
+  const isolated = isolateApplicationWorkspaceFiles([
+    { path: 'assets/application/scene.blend', content: 'blend' },
+    { path: 'assets/construction/' + 'a'.repeat(64) + '/manifest.json', content: '{}' },
+    { path: 'src/core/agent-loop.mjs', content: 'nope' },
+    { path: 'README.md', content: 'nope' }
+  ]);
+  assert.equal(isolated.files.length, 2);
+  assert.deepEqual(isolated.rejected, ['src/core/agent-loop.mjs', 'README.md']);
+  assert.equal(isApplicationPersistPath('assets/application/../secret'), false);
+});
+
+test('application observations bind workspace revision and invalidate stale evidence', () => {
+  const first = projectApplicationState({
+    applicationId: 'blender',
+    sceneDigest: 'a'.repeat(64),
+    objects: [{ name: 'Body', type: 'MESH' }],
+    workspaceRevision: 4
+  });
+  const later = projectApplicationState({
+    applicationId: 'blender',
+    sceneDigest: 'a'.repeat(64),
+    objects: [{ name: 'Body', type: 'MESH' }],
+    workspaceRevision: 5
+  });
+  const delta = applyApplicationCognitiveDelta({
+    previous: first,
+    next: later,
+    observations: [{ id: 'obs-1', contentDigest: first.contentDigest, workspaceRevision: 4 }]
+  });
+  assert.deepEqual(delta.invalidated, ['obs-1']);
+  const stale = creativeRealityFeedback([{
+    kind: 'tool',
+    name: 'application_visual_observe',
+    status: 'ok',
+    output: { workspaceRevision: 4, visual: { defects: [] }, independentVisualAssessment: 'not_run' }
+  }], 5);
+  assert.equal(stale.reason, 'STALE_WORKSPACE_REVISION');
+  assert.equal(stale.visualQuality, 'not_run');
+});
+
+test('independent visual assessment fails closed without a separate assessor', () => {
+  const missing = assessCreativeVisualsIndependently({
+    renders: [{ sha256: 'b'.repeat(64) }],
+    sceneDigest: 'c'.repeat(64)
+  });
+  assert.equal(missing.independentVisualAssessment, 'not_run');
+  assert.equal(missing.reason, 'INDEPENDENT_ASSESSOR_UNAVAILABLE');
+  const self = assessCreativeVisualsIndependently({
+    renders: [{ sha256: 'b'.repeat(64) }],
+    sceneDigest: 'c'.repeat(64),
+    assessment: { visualQuality: 'passed', dimensions: {} },
+    assessorId: 'generator',
+    generatorId: 'generator'
+  });
+  assert.equal(self.reason, 'GENERATOR_CANNOT_ATTEST_AESTHETICS');
+  assert.equal(self.visualQuality, 'not_run');
+});
+
+test('visual grounding does not invent a default mesh or bone', () => {
+  const grounded = groundVisualDefects({
+    defects: [{ kind: 'weak_silhouette', view: 'front' }],
+    observation: {
+      sceneDigest: 'd'.repeat(64),
+      objects: [
+        { name: 'Core', type: 'MESH', materials: ['Hide'], modifiers: ['SUBSURF'], vertexGroups: ['core'] },
+        { name: 'Plate', type: 'MESH', materials: ['Crystal'] },
+        { name: 'Rig', type: 'ARMATURE', bones: [{ name: 'spokeA' }] }
+      ],
+      lights: ['Sun'],
+      actions: [{ name: 'Pulse', channels: [{ dataPath: 'pose.bones["spokeA"].rotation_euler', arrayIndex: 0 }] }]
+    },
+    workspaceRevision: 3
+  });
+  assert.equal(grounded.defects[0].object, null);
+  assert.equal(grounded.defects[0].bone, null);
+  assert.equal(grounded.workspaceRevision, 3);
+});
+
+test('revision judgment does not treat measured defects as visual quality', () => {
+  const hypothesis = formulateCreativeRepairHypothesis({
+    defect: { kind: 'faceted_surface', object: 'Body' },
+    repair: { operations: [{ op: 'shade_smooth', args: { name: 'Body' } }] }
+  });
+  assert.equal(hypothesis.preserveUnaffected, true);
+  const measured = judgeCreativeRevision({
+    before: { defects: [{ kind: 'faceted_surface' }] },
+    after: { defects: [] }
+  });
+  assert.equal(measured.accepted, true);
+  assert.equal(measured.visualQuality, 'not_run');
+  const rejected = judgeCreativeRevision({
+    before: { defects: [] },
+    after: { defects: [{ kind: 'weak_silhouette' }] },
+    remainingUsd: 0
+  });
+  assert.equal(rejected.reason, 'AUTHORIZED_BUDGET_EXHAUSTED');
+  const negative = projectRejectedCreativeRepair({
+    hypothesis,
+    judgment: { accepted: false, reason: 'REVISION_DID_NOT_REDUCE_DEFECTS' }
+  });
+  assert.equal(negative.retrySameIntervention, false);
+});
+
+test('animation measurements stay anatomy-agnostic and do not claim quality', () => {
+  const measured = measureAnimationObservation({
+    clipPresent: true,
+    samples: [
+      { frame: 1, root: [0, 0, 0], meshBounds: { height: 1 }, bones: [{ name: 'core', head: [0, 0, 0.4], tail: [0, 0, 0.8] }] },
+      { frame: 12, root: [0, 0, 0.1], meshBounds: { height: 1.1 }, bones: [{ name: 'core', head: [0, 0, 0.5], tail: [0, 0, 0.9] }] },
+      { frame: 24, root: [0, 0, 0], meshBounds: { height: 1 }, bones: [{ name: 'core', head: [0, 0, 0.4], tail: [0, 0, 0.8] }] }
+    ],
+    contacts: [{ frame: 1, bone: 'core', contact: true, sliding: false, head: [0, 0, 0.4] }]
+  });
+  assert.equal(measured.assumedHumanoid, false);
+  assert.equal(measured.animationQuality, 'not_run');
+  assert.equal(measured.loopContinuityDelta, 0);
+  assert.equal(measured.rootMotion > 0, true);
+});
+
+test('creative memory invalidates only changed domains and never grants permission', () => {
+  const first = projectCreativeMemory({
+    identity: { digest: 'e'.repeat(64) },
+    observation: {
+      sceneDigest: 'f'.repeat(64),
+      objects: [{ name: 'Body', type: 'MESH', materials: ['Hide'] }, { name: 'Rig', type: 'ARMATURE' }],
+      actions: [{ name: 'Pulse' }]
+    }
+  });
+  const changed = projectCreativeMemory({
+    identity: { digest: 'e'.repeat(64) },
+    observation: {
+      sceneDigest: '1'.repeat(64),
+      objects: [{ name: 'Body', type: 'MESH', materials: ['Hide'] }, { name: 'Rig', type: 'ARMATURE' }],
+      actions: [{ name: 'Pulse' }]
+    },
+    previous: first
+  });
+  assert.equal(changed.invalidated.includes('geometry'), true);
+  assert.equal(changed.preserved.includes('materials'), true);
+  const technique = proposeCreativeTechnique({ kind: 'material_development', evidenceDigests: ['a'.repeat(64)] });
+  const reuse = reuseVerifiedCreativeTechnique(technique, changed);
+  assert.equal(reuse.grantsPermission, false);
+  assert.equal(reuse.reusable, true);
+});
+
+test('studio delivery requires importing a packaged Blender GLB and revising the same asset', () => {
+  const boss = 'Create an original dark-fantasy final boss with a distinctive nonhumanoid anatomy, sophisticated organic surfaces, cinematic materials and a powerful combat animation.';
+  const revise = 'Make its silhouette more intimidating, improve the organic transitions around its articulated limbs, and make its attack animation feel heavier and more powerful.';
+  assert.equal(isModelDeliveryRequest(boss), true);
+  assert.equal(isCreativeRevisionRequest(revise), true);
+  const packaged = {
+    kind: 'tool', name: 'application_invoke', status: 'ok',
+    output: { status: 'ok', packaged: { status: 'packaged', manifestPath: 'assets/construction/' + 'a'.repeat(64) + '/manifest.json', manifestSha256: 'b'.repeat(64) } }
+  };
+  assert.match(constructionFinishGuard([packaged], { goal: boss, available: true }).message, /chat_asset_import_engine_manifest/);
+  const stored = { kind: 'tool', name: 'chat_asset_import_engine_manifest', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'boss-1', sha256: 'c'.repeat(64) } } };
+  assert.equal(constructionFinishGuard([stored], { goal: revise, available: true }).reason, 'MODEL_VISUAL_EVIDENCE_INCOMPLETE');
+  const hints = constructionFeedback([packaged], boss, ['chat_asset_import_engine_manifest', 'application_visual_observe']);
+  assert.deepEqual(hints.toolHints, ['chat_asset_import_engine_manifest', 'application_visual_observe']);
+});

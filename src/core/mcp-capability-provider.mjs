@@ -62,12 +62,29 @@ export function validateMcpToolDescriptor(tool) {
   return { ok: true, name: tool.name, inputSchema: schema, description: String(tool.description ?? '').slice(0, 240) };
 }
 
-export function admitMcpTools({ server, tools = [], enabled = false } = {}) {
+export function classifyMcpToolClaims(tools = []) {
+  return Object.freeze((Array.isArray(tools) ? tools : []).slice(0, 32).map(tool => Object.freeze({
+    name: typeof tool?.name === 'string' ? tool.name.slice(0, 64) : null,
+    source: 'caller_claim',
+    admitted: false,
+    reason: 'MCP_TOOL_CLAIM_UNVERIFIED'
+  })));
+}
+
+export function admitMcpTools({ server, tools = [], enabled = false, observed = false } = {}) {
   if (enabled !== true) {
     return Object.freeze({ status: 'not_run', reason: 'MCP_DISABLED', tools: Object.freeze([]) });
   }
   if (!server || !Array.isArray(server.allow) || server.allow.length === 0) {
     return Object.freeze({ status: 'failed', reason: 'MCP_ALLOWLIST_REQUIRED', tools: Object.freeze([]) });
+  }
+  if (observed !== true) {
+    return Object.freeze({
+      status: 'not_run',
+      reason: 'MCP_TOOLS_NOT_OBSERVED',
+      tools: Object.freeze([]),
+      claims: classifyMcpToolClaims(tools)
+    });
   }
   const admitted = [];
   for (const tool of tools.slice(0, 32)) {

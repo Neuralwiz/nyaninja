@@ -1,6 +1,7 @@
 /**
- * Bind rendered defects to Blender objects, materials, bones and animation
- * channels, then propose targeted operations that preserve unaffected work.
+ * Bind rendered defects to Blender objects, mesh regions, materials, modifiers,
+ * bones, weights, animation channels, lights and cameras, then propose targeted
+ * operations that preserve unaffected work.
  */
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -18,37 +19,64 @@ const REPAIRABLE = Object.freeze({
   frozen_motion: 'animation'
 });
 
+function namedMesh(meshes, defect) {
+  if (typeof defect.object === 'string') {
+    const match = meshes.find(item => item.name === defect.object);
+    if (match) return match;
+  }
+  if (Array.isArray(defect.objects)) {
+    for (const name of defect.objects) {
+      const match = meshes.find(item => item.name === name);
+      if (match) return match;
+    }
+  }
+  return meshes.length === 1 ? meshes[0] : null;
+}
+
 export function groundVisualDefects({
   defects = [],
   observation = null,
   sceneDigest = null,
-  renders = []
+  renders = [],
+  workspaceRevision = null
 } = {}) {
   const objects = Array.isArray(observation?.objects) ? observation.objects : [];
   const meshes = objects.filter(item => item?.type === 'MESH');
   const armatures = objects.filter(item => item?.type === 'ARMATURE');
   const bones = armatures.flatMap(item => Array.isArray(item.bones) ? item.bones : []);
+  const lights = Array.isArray(observation?.lights) ? observation.lights : [];
+  const actions = Array.isArray(observation?.actions) ? observation.actions : [];
   const grounded = [];
   for (const defect of Array.isArray(defects) ? defects.slice(0, 16) : []) {
     if (!isRecord(defect) || typeof defect.kind !== 'string') continue;
-    const targetMesh = defect.object && meshes.find(item => item.name === defect.object)
-      ? defect.object
-      : meshes[0]?.name ?? null;
+    const mesh = namedMesh(meshes, defect);
+    const bone = typeof defect.bone === 'string' && bones.some(item => item.name === defect.bone)
+      ? defect.bone
+      : null;
     grounded.push(Object.freeze({
       kind: defect.kind,
       repairClass: REPAIRABLE[defect.kind] ?? 'inspect',
       sceneDigest: sceneDigest ?? observation?.sceneDigest ?? null,
+      workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       view: defect.view ?? null,
-      object: targetMesh,
-      material: meshes.find(item => item.name === targetMesh)?.materials?.[0] ?? null,
-      bone: defect.bone && bones.some(item => item.name === defect.bone) ? defect.bone : (bones[0]?.name ?? null),
+      object: mesh?.name ?? null,
+      meshRegion: mesh?.name ?? null,
+      material: typeof defect.material === 'string' ? defect.material : (mesh?.materials?.[0] ?? null),
+      materialSlots: Object.freeze(Array.isArray(mesh?.materials) ? mesh.materials.slice(0, 8) : []),
+      modifiers: Object.freeze(Array.isArray(mesh?.modifiers) ? mesh.modifiers.slice(0, 8) : []),
+      vertexGroups: Object.freeze(Array.isArray(mesh?.vertexGroups) ? mesh.vertexGroups.slice(0, 16) : []),
+      weightSummary: Object.freeze(Array.isArray(mesh?.weightSummary) ? mesh.weightSummary.slice(0, 16) : []),
+      bone,
+      animationChannels: Object.freeze(actions.flatMap(item => Array.isArray(item.channels) ? item.channels : []).slice(0, 16)),
+      lights: Object.freeze(lights.slice(0, 8)),
       camera: renders.find(item => item.view === defect.view)?.camera ?? observation?.activeCamera ?? null,
-      preservedObjects: meshes.filter(item => item.name !== targetMesh).map(item => item.name).slice(0, 16)
+      preservedObjects: meshes.filter(item => item.name !== mesh?.name).map(item => item.name).slice(0, 16)
     }));
   }
   return Object.freeze({
     schema: 'nyaninja/creative-grounded-defects/v1',
     sceneDigest: sceneDigest ?? observation?.sceneDigest ?? null,
+    workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
     defects: Object.freeze(grounded)
   });
 }
@@ -74,7 +102,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
           args: { name: mesh.name, scale: scale.map(value => Number((value * factor).toFixed(4))) }
         });
       }
-      if (defect.kind !== 'empty_silhouette') {
+      if (defect.kind !== 'empty_silhouette' && defect.object) {
         operations.push({ op: 'shade_smooth', args: { name: defect.object } });
       }
       continue;
@@ -98,10 +126,12 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       continue;
     }
     if ((defect.kind === 'foot_sliding' || defect.kind === 'frozen_motion') && defect.bone) {
+      const armature = observation?.objects?.find(item => item.type === 'ARMATURE')?.name;
+      if (!armature) continue;
       operations.push({
         op: 'add_action',
         args: {
-          armature: observation?.objects?.find(item => item.type === 'ARMATURE')?.name,
+          armature,
           name: 'RepairMotion',
           keyframes: [
             { bone: defect.bone, frame: 1, location: [0, 0, 0] },

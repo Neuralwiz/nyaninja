@@ -176,8 +176,8 @@ export { isEngineeringRepairRequest, isSourceInspectionRequest, isWorkspaceMissi
 // Construction and executable experiments must not be reduced to public research.
 export function isConstructionExecutionRequest(message = '') {
   const value = String(message ?? '');
-  return /\b(?:konstruera|simulera|modellera|bygg|skapa|implementera|construct|simulate|build|create|implement|generate)\b/i.test(value) &&
-    /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*)\b/i.test(value);
+  return /\b(?:konstruera|simulera|modellera|bygg|skapa|implementera|construct|simulate|build|create|implement|generate|make|improve|refine|revise)\b/i.test(value) &&
+    /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*|boss|creature|character|silhouette|morphology|anatomy)\b/i.test(value);
 }
 
 const FILE_LIKE_HOST = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;

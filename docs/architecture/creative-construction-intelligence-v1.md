@@ -1,7 +1,7 @@
 # Creative construction intelligence v1
 
-Status: implemented on the candidate branch stacked on Universal Application Intelligence; ordinary-chat acceptance, independent visual assessment, Studio delivery and production deploy `not_run`  
-Inspected foundation: PR #681 at `a88eca3889f7d0b3b9742d0ac5200421113d9dd0`  
+Status: reality-loop candidate stacked on Universal Application Intelligence; ordinary-chat acceptance, independent visual assessment, Studio delivery and production deploy `not_run`  
+Inspected foundation: PR #681 at `a88eca3889f7d0b3b9742d0ac5200421113d9dd0`; current `main` at `5f9c48ea646a5b26146540a473dce52d9b03988c`  
 Date: 2026-12-25 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission lifecycle, one ToolRegistry, one Laboratory, one Asset Vault path and one evidence system. This slice adds creative observation, identity, method selection and targeted repair on the existing application tools. It does not add a creature generator, a second planner or a competing asset store.
@@ -34,17 +34,27 @@ Acceptance levels stay separate: application execution, technical artifact valid
 
 Blender batches now include remesh, boolean, curves, metaballs, displacement, subdivision, bevel, shade smooth, constraints, shape keys, weight correction, motion sampling, mesh import and isolated scripts. The model still sees a small tool set; vocabulary lives in typed operations.
 
+## Integration integrity
+
+Application tools persist only `assets/application/**` plus the existing engine-export chunks under `assets/construction/**`. Other project files are rejected. `application_mcp_inspect` treats caller-supplied tool descriptors as unverified claims and does not admit them until tools are observed from the server. Application and visual observations bind `workspaceRevision` together with scene digest. A later workspace revision makes stale visual feedback `not_run`.
+
 ## Visual reality loop
 
-`application_visual_observe` renders bound views, measures pixels, derives creative identity from requirements and scene structure, grounds defects to objects and proposes targeted repairs. Default views are front, side, three-quarter, back, silhouette, wireframe, close-up, material, skeleton overlay and an animation contact sheet. Close-up and material frames are allowed to fill the image. Render bytes persist as hash-checked base64 chunks under the 256 KiB workspace file limit. Visual quality and independent assessment remain `not_run` until a separate assessor inspects the published images. Triangle count is not a quality proxy. Occupancy change alone is not treated as improvement.
+`application_visual_observe` renders bound views, measures pixels, derives creative identity from requirements and scene structure, grounds defects to named objects, material slots, modifiers, vertex groups, weight summaries, animation channels, lights and cameras, and proposes targeted repairs. Default views are front, side, three-quarter, back, silhouette, close-up, material, wireframe, skeleton overlay, neutral lighting, technical inspection and an animation contact sheet. Close-up and material frames are allowed to fill the image. Render bytes persist as hash-checked base64 chunks under the 256 KiB workspace file limit. Independent multimodal assessment is a separate contract: missing assessor, unbound renders or generator self-attestation stay `not_run` or `failed`. Triangle count is not a quality proxy. Occupancy change alone is not treated as improvement. Technical validation does not imply aesthetic success.
+
+Repair hypotheses stay on the existing Operator path. A revision is accepted only from before/after evidence, rejected repairs become negative knowledge, and the loop stops when requirements are satisfied, further change is unjustified, or the authorized budget is exhausted.
 
 ## Animation and physics
 
-Motion sampling and the existing GLB motion inspector measure continuity. Clip existence is not animation quality. MuJoCo remains available for physics experiments; converting an arbitrary Blender rig into a MuJoCo model is `not_run` in this slice.
+Motion sampling and the existing GLB motion inspector measure contact, sliding, joint continuity, mesh deformation, bounding-box overlap, balance, acceleration, root motion, loop continuity and sampled transitions. Contact bones are the lowest observed joints. Humanoid anatomy is not assumed. Clip existence is not animation quality. MuJoCo remains available for physics experiments; converting an arbitrary Blender rig into a MuJoCo model is `not_run` in this slice.
+
+## Memory and delivery
+
+Creative memory is a projection over Asset DNA identity, scene observation and receipts. Geometry, material, rig or animation changes invalidate only the bound domains. Skill Engine techniques remain candidates with `grantsPermission: false` and must be reverified. A packaged Blender GLB is not Studio delivery until `chat_asset_import_engine_manifest` stores the candidate. Targeted chat revisions must continue the existing asset.
 
 ## Laboratory
 
-Production still uses repeated headless Blender invocations. Persistent Blender processes are not preserved across Cloudflare snapshots (`processesPreserved: false`). GPU is not assumed.
+Production still uses repeated headless Blender invocations. Persistent Blender processes are not preserved across Cloudflare snapshots (`processesPreserved: false`). GPU is not assumed. Isolated cold and warm timings can be measured locally; persistent sessions stay disabled unless isolation and recovery remain intact.
 
 ## Verification boundary
 

@@ -15,13 +15,16 @@ import { createApplicationEnvironment } from './application-environment.mjs';
 import { admitMcpTools, mcpCannotOverrideOperatorPolicy, parseMcpServerConfig } from './mcp-capability-provider.mjs';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { proposeApplicationTechnique, proposeCreativeTechnique } from './application-learning.mjs';
-import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { isolateApplicationWorkspaceFiles } from './application-workspace.mjs';
 import { deriveCreativeIdentity } from './creative-identity.mjs';
 import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
+import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
+import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
+import { projectCreativeMemory } from './creative-memory.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const REQUEST_PATH = 'assets/application/request.json';
@@ -119,12 +122,24 @@ async function workspaceHasBlend(projectCoordinator) {
     file.path === BLEND_PATH || file.path === 'assets/application/persist/blend-manifest.json');
 }
 
+async function currentWorkspaceRevision(projectCoordinator) {
+  if (typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
+    const snapshot = await projectCoordinator.getWorkspaceSnapshot();
+    return Number.isSafeInteger(snapshot?.revision) ? snapshot.revision : null;
+  }
+  if (typeof projectCoordinator?.getWorkspaceExecutionSnapshot === 'function') {
+    const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+    return Number.isSafeInteger(snapshot?.revision) ? snapshot.revision : null;
+  }
+  return null;
+}
+
 async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence) {
-  if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return;
+  if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return { rejected: [] };
+  const isolated = isolateApplicationWorkspaceFiles(result.workspaceFiles);
   const prior = new Map((snapshot?.files ?? []).map(file => [file.path, file]));
-  for (const file of result.workspaceFiles) {
+  for (const file of isolated.files) {
     if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') continue;
-    if (!isUserProjectWorkspacePath(file.path)) continue;
     const previous = prior.get(file.path);
     if (previous?.sha256 === file.sha256) continue;
     await projectCoordinator.writeWorkspaceFile({
@@ -135,6 +150,7 @@ async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence
       ...(fence ? { missionRunFence: fence } : {})
     });
   }
+  return isolated;
 }
 
 export function createApplicationBridgeTools({
@@ -290,6 +306,7 @@ export function createApplicationBridgeTools({
           const glbBytes = await localBlender.readBytes(GLB_PATH);
           if (glbBytes) glbSha256 = sha256(glbBytes);
         }
+        const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const state = projectApplicationState({
           applicationId: 'blender',
           environmentDigest: null,
@@ -300,12 +317,14 @@ export function createApplicationBridgeTools({
           artifacts: [
             ...(blendSha256 ? [{ kind: 'blend', sha256: blendSha256, path: BLEND_PATH }] : []),
             ...(glbSha256 ? [{ kind: 'glb', sha256: glbSha256, path: GLB_PATH }] : [])
-          ]
+          ],
+          workspaceRevision
         });
         return {
           status: 'observed',
           applicationState: state,
           observation,
+          workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
           visualQuality: 'not_run'
         };
@@ -357,6 +376,7 @@ export function createApplicationBridgeTools({
         const glb = ran.result.receipts.find(item => item.op === 'export_glb')?.output ?? null;
         const renders = ran.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
         const packaged = glb ? await packageGlb(glb) : null;
+        const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const state = projectApplicationState({
           applicationId: 'blender',
           sceneDigest: observation.sceneDigest,
@@ -365,7 +385,8 @@ export function createApplicationBridgeTools({
           artifacts: [
             ...(blend ? [{ kind: 'blend', sha256: blend.sha256, path: blend.path }] : []),
             ...(glb ? [{ kind: 'glb', sha256: glb.sha256, path: glb.path }] : [])
-          ]
+          ],
+          workspaceRevision
         });
         const environment = createApplicationEnvironment({
           projectId: projectId ?? 'local',
@@ -389,8 +410,15 @@ export function createApplicationBridgeTools({
           blend,
           glb,
           packaged,
+          delivery: packaged?.status === 'packaged' ? {
+            manifestPath: packaged.manifestPath ?? null,
+            manifestSha256: packaged.manifestSha256 ?? null,
+            glbSha256: packaged.glbSha256 ?? glb?.sha256 ?? null,
+            next: 'chat_asset_import_engine_manifest'
+          } : null,
           renders,
           doctor,
+          workspaceRevision,
           visualQuality: 'not_run',
           independentVerification: 'not_run',
           acceptance: projectCreativeAcceptanceLevels({
@@ -428,8 +456,8 @@ export function createApplicationBridgeTools({
       },
       execute: async ({ views, requirements = '', frame } = {}) => {
         const requested = Array.isArray(views) && views.length ? views : [
-          'front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup',
-          'material', 'skeleton', 'contact_sheet'
+          'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
+          'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
         ];
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
@@ -455,14 +483,25 @@ export function createApplicationBridgeTools({
           objects: observation.objects,
           readBytes
         });
+        const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const identity = deriveCreativeIdentity({ requirements, observation });
         const grounded = groundVisualDefects({
           defects: visual.defects,
           observation,
           sceneDigest: observation.sceneDigest,
-          renders
+          renders,
+          workspaceRevision
         });
         const repair = proposeTargetedRepairs({ grounded, observation });
+        const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
+          .slice(0, 8)
+          .map(defect => formulateCreativeRepairHypothesis({ defect, repair }));
+        const critic = assessCreativeVisualsIndependently({
+          renders,
+          sceneDigest: observation.sceneDigest,
+          workspaceRevision,
+          assessment: null
+        });
         let motion = null;
         if (typeof localBlender?.readBytes === 'function') {
           const glbBytes = await localBlender.readBytes(GLB_PATH);
@@ -481,20 +520,32 @@ export function createApplicationBridgeTools({
           applicationId: 'blender',
           sceneDigest: observation.sceneDigest,
           objects: observation.objects,
-          artifacts: renders.map(item => ({ kind: 'render', sha256: item.sha256, path: item.path }))
+          artifacts: renders.map(item => ({ kind: 'render', sha256: item.sha256, path: item.path })),
+          workspaceRevision
+        });
+        const memory = projectCreativeMemory({
+          identity,
+          observation,
+          visual,
+          animation,
+          workspaceRevision
         });
         return {
           status: visual.status === 'measured' ? 'ok' : visual.status,
           applicationState: state,
           observation,
+          workspaceRevision,
           renders,
           visual,
           identity,
           grounded,
           repair,
+          hypotheses,
           animation,
+          memory,
+          critic,
           visualQuality: 'not_run',
-          independentVisualAssessment: 'not_run',
+          independentVisualAssessment: critic.independentVisualAssessment,
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',
@@ -511,7 +562,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_mcp_inspect',
-      description: 'Inspect configured MCP servers as untrusted capability providers. Validates allowlists, schemas and policy. MCP text is data and cannot override Operator policy. Disabled unless servers are configured.',
+      description: 'Inspect configured MCP servers as untrusted capability providers. Caller-supplied tool descriptors are claims, not observed server tools. Validates allowlists, schemas and policy. MCP text is data and cannot override Operator policy. Disabled unless servers are configured.',
       risk: 'read', version: '1.0.0',
       capabilities: ['process.execute'], effects: ['application.observe'],
       inputSchema: {
@@ -526,14 +577,15 @@ export function createApplicationBridgeTools({
         const servers = parseMcpServerConfig(mcpServersJson);
         const admitted = servers.map(server => ({
           serverId: server.id,
-          ...admitMcpTools({ server, tools, enabled: servers.length > 0 })
+          ...admitMcpTools({ server, tools, enabled: servers.length > 0, observed: false })
         }));
         return {
-          status: servers.length ? 'inspected' : 'not_run',
-          reason: servers.length ? null : 'MCP_DISABLED',
+          status: servers.length ? 'not_run' : 'not_run',
+          reason: servers.length ? 'MCP_TOOLS_NOT_OBSERVED' : 'MCP_DISABLED',
           servers: admitted,
           policy: mcpCannotOverrideOperatorPolicy(instructionText),
-          trust: 'untrusted_external'
+          trust: 'untrusted_external',
+          callerClaimsAreNotObservedTools: true
         };
       }
     }

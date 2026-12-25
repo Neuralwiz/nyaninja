@@ -17,7 +17,8 @@ import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, resolveBuildHtmlEntrypoint } from './artifact-browser-contract.mjs';
 import { createAssetPackTool } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { creativeRealityFeedback } from '../core/creative-reality-feedback.mjs';
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
@@ -6227,7 +6228,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         } catch {}
       }
       const current = observation ?? base?.observationChain ?? null;
-      const constructionGoal = isModelDeliveryRequest(policyMessage) ? policyMessage : (isModelDeliveryRequest(ownerGoal) ? ownerGoal : policyMessage);
+      const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ? policyMessage
+        : (isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal) ? ownerGoal : policyMessage);
+      const creative = creativeRealityFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], revision);
       const construction = constructionFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], constructionGoal, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
@@ -6235,10 +6238,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
         'application_discover','application_observe','application_invoke','application_visual_observe'
       ].filter(name => registry.get(name)), { remainingUsd });
-      if (!base && !current && !construction) return null;
-      if (!current && !construction) return base;
+      if (!base && !current && !construction && !creative) return null;
+      if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}) };
+      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}), ...(creative ? { creative } : {}) };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
@@ -6263,8 +6266,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // Storage confirmation is not a visual quality assessment.
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
-    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')), implementationId: PREVIEW_IMPLEMENTATION_ID });
+    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) ? null : async (rows, context) => {
+      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;

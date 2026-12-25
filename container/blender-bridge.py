@@ -64,6 +64,14 @@ def workspace_path(workspace, value, *, must_exist=False, suffix=None):
     return path
 
 
+def application_write_path(workspace, value, *, suffix=None):
+    path = workspace_path(workspace, value, suffix=suffix)
+    relative = path.relative_to(workspace).as_posix()
+    if not relative.startswith("assets/application/"):
+        fail("BLENDER_PATH_INVALID")
+    return path
+
+
 def vec3(value, fallback=(0.0, 0.0, 0.0)):
     if value is None:
         return Vector(fallback)
@@ -161,9 +169,26 @@ def scene_observation():
             item["materials"] = [slot.material.name for slot in obj.material_slots if slot.material]
             item["uvLayers"] = [layer.name for layer in mesh.uv_layers]
             item["vertexGroups"] = [group.name for group in obj.vertex_groups]
+            item["materialSlots"] = [slot.name for slot in obj.material_slots]
             item["modifiers"] = [mod.type for mod in obj.modifiers]
             item["shadeSmooth"] = any(poly.use_smooth for poly in mesh.polygons) if mesh.polygons else False
             item["shapeKeys"] = [key.name for key in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
+            sampled = list(mesh.vertices)[:256]
+            summary = []
+            for group in list(obj.vertex_groups)[:16]:
+                assigned = 0
+                total = 0.0
+                for vertex in sampled:
+                    for membership in vertex.groups:
+                        if membership.group == group.index:
+                            assigned += 1
+                            total += float(membership.weight)
+                summary.append({
+                    "group": group.name,
+                    "sampledVertices": assigned,
+                    "meanWeight": round(total / assigned, 4) if assigned else 0.0
+                })
+            item["weightSummary"] = summary
         if obj.type == "ARMATURE" and obj.data:
             item["bones"] = [
                 {
@@ -183,7 +208,15 @@ def scene_observation():
     actions = []
     for action in list(bpy.data.actions)[:32]:
         frame_range = [int(action.frame_range[0]), int(action.frame_range[1])]
-        actions.append({"name": action.name, "frameRange": frame_range, "fcurves": len(action.fcurves)})
+        actions.append({
+            "name": action.name,
+            "frameRange": frame_range,
+            "fcurves": len(action.fcurves),
+            "channels": [
+                {"dataPath": curve.data_path, "arrayIndex": int(curve.array_index)}
+                for curve in list(action.fcurves)[:32]
+            ]
+        })
     cameras = [obj.name for obj in bpy.context.scene.objects if obj.type == "CAMERA"]
     lights = [obj.name for obj in bpy.context.scene.objects if obj.type == "LIGHT"]
     payload = {
@@ -282,7 +315,7 @@ def op_open_blend(args, workspace):
 
 
 def op_save_blend(args, workspace):
-    path = workspace_path(workspace, args.get("path") or "assets/application/scene.blend", suffix=".blend")
+    path = application_write_path(workspace, args.get("path") or "assets/application/scene.blend", suffix=".blend")
     path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     persist = persist_blend_chunks(workspace, path)
@@ -560,7 +593,7 @@ def ensure_preview_stage():
 
 
 def op_render_views(args, workspace):
-    output = workspace_path(workspace, args.get("output") or "assets/application/renders")
+    output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
     views = args.get("views") or ["front", "side", "three-quarter"]
     if not isinstance(views, list) or not views or len(views) > MAX_RENDER_VIEWS:
@@ -584,6 +617,8 @@ def op_render_views(args, workspace):
         "rear": Vector((0.0, distance, radius * 0.35)),
         "closeup": Vector((distance * 0.62, -distance * 0.62, radius * 0.32)),
         "material": Vector((distance * 0.66, -distance * 0.42, radius * 0.28)),
+        "neutral": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
+        "inspection": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
     }
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -612,18 +647,21 @@ def op_render_views(args, workspace):
                 if view == "silhouette":
                     apply_silhouette_mode()
                     key = "front"
-                elif view == "wireframe":
+                elif view == "wireframe" or view == "inspection":
                     apply_wireframe_mode()
                     key = "three-quarter"
                 elif view == "skeleton":
                     overlays.extend(apply_skeleton_mode())
                     key = "three-quarter"
+                elif view == "neutral":
+                    apply_neutral_mode()
+                    key = "neutral"
                 camera.location = center + offsets[key]
                 look_at(camera, center)
                 path = output / (view + ".png")
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
-                if view in {"silhouette", "wireframe", "skeleton"}:
+                if view in {"silhouette", "wireframe", "skeleton", "neutral", "inspection"}:
                     clear_skeleton_overlays(overlays)
                     restore_render_mode(previous)
             if not path.is_file() or path.stat().st_size == 0:
@@ -637,7 +675,7 @@ def op_render_views(args, workspace):
                 "width": sheet["width"] if sheet else width,
                 "height": sheet["height"] if sheet else height,
                 "frame": frame,
-                "mode": mode if view not in {"silhouette", "wireframe", "skeleton", "contact_sheet"} else view,
+                "mode": mode if view not in {"silhouette", "wireframe", "skeleton", "contact_sheet", "neutral", "inspection"} else view,
                 "camera": {
                     "location": [round(v, 6) for v in camera.location],
                     "lens": float(camera.data.lens),
@@ -760,6 +798,22 @@ def apply_silhouette_mode():
             obj.data.materials[0] = material
         else:
             obj.data.materials.append(material)
+
+
+def apply_neutral_mode():
+    world = bpy.context.scene.world
+    if world and world.use_nodes:
+        background = world.node_tree.nodes.get("Background")
+        if background:
+            background.inputs[0].default_value = (0.5, 0.5, 0.5, 1.0)
+            background.inputs[1].default_value = 1.0
+    for obj in bpy.context.scene.objects:
+        if obj.type != "LIGHT":
+            continue
+        if hasattr(obj.data, "energy"):
+            obj.data.energy = 80.0 if obj.data.type == "SUN" else 250.0
+        if hasattr(obj.data, "color"):
+            obj.data.color = (1.0, 1.0, 1.0)
 
 
 def apply_wireframe_mode():
@@ -908,7 +962,7 @@ def render_contact_sheet(path, camera, center, offsets, width, height):
 
 
 def op_export_glb(args, workspace):
-    path = workspace_path(workspace, args.get("path") or "assets/application/export.glb", suffix=".glb")
+    path = application_write_path(workspace, args.get("path") or "assets/application/export.glb", suffix=".glb")
     path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", export_animations=True)
     if not path.is_file() or path.stat().st_size < 12:
@@ -1075,13 +1129,29 @@ def op_correct_weights(args):
     return {"mesh": mesh.name, "vertexGroups": [group.name for group in mesh.vertex_groups]}
 
 
+def mesh_bounds_payload():
+    bounds = bounds_payload()
+    return bounds if isinstance(bounds, dict) else None
+
+
 def pose_sample(armature, frame):
     bpy.context.scene.frame_set(frame)
     bones = []
     for bone in list(armature.pose.bones)[:MAX_BONES]:
         head = armature.matrix_world @ bone.head
-        bones.append({"name": bone.name, "head": [round(head.x, 6), round(head.y, 6), round(head.z, 6)]})
-    return {"frame": frame, "bones": bones}
+        tail = armature.matrix_world @ bone.tail
+        bones.append({
+            "name": bone.name,
+            "head": [round(head.x, 6), round(head.y, 6), round(head.z, 6)],
+            "tail": [round(tail.x, 6), round(tail.y, 6), round(tail.z, 6)]
+        })
+    root = armature.matrix_world.translation
+    return {
+        "frame": frame,
+        "bones": bones,
+        "root": [round(root.x, 6), round(root.y, 6), round(root.z, 6)],
+        "meshBounds": mesh_bounds_payload()
+    }
 
 
 def bone_step(previous, current):
@@ -1160,12 +1230,34 @@ def op_sample_motion(args):
                 "sliding": sliding
             })
             previous = {"contact": contact, "head": lowest["head"]}
+    loop_delta = 0.0
+    if len(samples) > 1:
+        loop_delta = bone_step(samples[0], samples[-1])
+    interpenetration = "not_run"
+    meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and not obj.hide_get()]
+    if len(meshes) > 1:
+        boxes = []
+        for mesh in meshes[:16]:
+            corners = [mesh.matrix_world @ Vector(corner) for corner in mesh.bound_box]
+            xs = [corner.x for corner in corners]
+            ys = [corner.y for corner in corners]
+            zs = [corner.z for corner in corners]
+            boxes.append((min(xs), max(xs), min(ys), max(ys), min(zs), max(zs), mesh.name))
+        overlaps = []
+        for index, left in enumerate(boxes):
+            for right in boxes[index + 1:]:
+                if left[0] <= right[1] and right[0] <= left[1] and left[2] <= right[3] and right[2] <= left[3] and left[4] <= right[5] and right[4] <= left[5]:
+                    overlaps.append({"a": left[6], "b": right[6]})
+        interpenetration = {"status": "measured", "overlaps": overlaps[:8], "assumedHumanoid": False}
     return {
         "status": "measured",
         "armature": armature.name,
         "samples": samples,
         "contacts": contacts,
         "adaptiveFrames": [sample["frame"] for sample in samples],
+        "loopDelta": round(loop_delta, 6),
+        "interpenetration": interpenetration,
+        "assumedHumanoid": False,
         "animationQuality": "not_run"
     }
 

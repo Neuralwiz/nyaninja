@@ -17,7 +17,8 @@ export function projectApplicationState({
   sceneDigest = null,
   blendSha256 = null,
   objects = [],
-  artifacts = []
+  artifacts = [],
+  workspaceRevision = null
 } = {}) {
   if (typeof applicationId !== 'string' || !applicationId) throw new Error('APPLICATION_STATE_ID_INVALID');
   const objectRows = (Array.isArray(objects) ? objects : []).slice(0, 256).map(item => Object.freeze({
@@ -42,6 +43,7 @@ export function projectApplicationState({
     ...content,
     environmentDigest: SHA256.test(environmentDigest ?? '') ? environmentDigest : null,
     processGeneration: Number.isSafeInteger(processGeneration) ? processGeneration : 0,
+    workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
     contentDigest: digest(content)
   };
   return Object.freeze({ ...body, digest: digest(body) });
@@ -49,7 +51,12 @@ export function projectApplicationState({
 
 export function applicationObservationIdentity(state) {
   if (!isRecord(state) || state.schema !== APPLICATION_STATE_SCHEMA) throw new Error('APPLICATION_STATE_INVALID');
-  return [state.applicationId, state.contentDigest, state.environmentDigest ?? 'unpinned'].join('@');
+  return [
+    state.applicationId,
+    state.contentDigest,
+    state.environmentDigest ?? 'unpinned',
+    Number.isSafeInteger(state.workspaceRevision) ? state.workspaceRevision : 'unpinned'
+  ].join('@');
 }
 
 export function applyApplicationCognitiveDelta({ previous = null, next = null, observations = [] } = {}) {
@@ -66,8 +73,11 @@ export function applyApplicationCognitiveDelta({ previous = null, next = null, o
     const id = typeof observation?.id === 'string' ? observation.id : null;
     if (!id) continue;
     const bound = observation.contentDigest === (previous?.contentDigest ?? next.contentDigest);
-    if (!contentChanged && bound) preserved.push(id);
-    else if (restartOnly && bound) preserved.push(id);
+    const revisionBound = !Number.isSafeInteger(observation.workspaceRevision) ||
+      !Number.isSafeInteger(next.workspaceRevision) ||
+      observation.workspaceRevision === next.workspaceRevision;
+    if (!contentChanged && bound && revisionBound) preserved.push(id);
+    else if (restartOnly && bound && revisionBound) preserved.push(id);
     else invalidated.push(id);
   }
   return Object.freeze({
@@ -100,6 +110,7 @@ export function composeApplicationObservationsFromReceipts({ receipts = [] } = {
       contentDigest: state.contentDigest,
       sceneDigest: state.sceneDigest,
       processGeneration: state.processGeneration,
+      workspaceRevision: Number.isSafeInteger(state.workspaceRevision) ? state.workspaceRevision : null,
       status: entry.status === 'ok' ? 'observed' : 'incomplete',
       invalidation: 'A later content digest invalidates this observation. A process restart with the same content does not.'
     }));

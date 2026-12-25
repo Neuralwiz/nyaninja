@@ -1,0 +1,119 @@
+/**
+ * Evidence-driven creative revision on the existing Operator path.
+ * Not a second planner. Stops when requirements are satisfied, improvement
+ * is unjustified, or the authorized budget is exhausted.
+ */
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+export function formulateCreativeRepairHypothesis({ defect = null, repair = null } = {}) {
+  if (!isRecord(defect) || typeof defect.kind !== 'string') {
+    return Object.freeze({ status: 'not_run', reason: 'DEFECT_MISSING' });
+  }
+  const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
+  return Object.freeze({
+    schema: 'nyaninja/creative-repair-hypothesis/v1',
+    id: digest({ kind: defect.kind, object: defect.object ?? null, view: defect.view ?? null }).slice(0, 16),
+    defect: defect.kind,
+    object: defect.object ?? null,
+    hypothesis: 'A targeted ' + (operation?.op ?? 'inspect') + ' on ' + (defect.object ?? 'the bound object') +
+      ' should reduce ' + defect.kind + ' without regenerating unaffected work.',
+    intervention: operation,
+    preserveUnaffected: true,
+    falsifiers: Object.freeze([
+      'Independent before/after comparison shows no defect reduction',
+      'Unaffected objects change',
+      'Scene digest is unbound'
+    ]),
+    status: 'open'
+  });
+}
+
+export function judgeCreativeRevision({
+  before = null,
+  after = null,
+  independentBefore = null,
+  independentAfter = null,
+  remainingUsd = null,
+  revisionCount = 0,
+  maxRevisions = 4
+} = {}) {
+  if (Number.isFinite(remainingUsd) && remainingUsd <= 0) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: 'stop',
+      reason: 'AUTHORIZED_BUDGET_EXHAUSTED',
+      accepted: false
+    });
+  }
+  if (revisionCount >= maxRevisions) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: 'stop',
+      reason: 'REVISION_BUDGET_EXHAUSTED',
+      accepted: false
+    });
+  }
+  if (!isRecord(before) || !isRecord(after)) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: 'not_run',
+      reason: 'REVISION_EVIDENCE_INCOMPLETE',
+      accepted: false
+    });
+  }
+  const beforeDefects = Array.isArray(before.defects) ? before.defects.length : null;
+  const afterDefects = Array.isArray(after.defects) ? after.defects.length : null;
+  const measuredImproved = Number.isInteger(beforeDefects) && Number.isInteger(afterDefects) && afterDefects < beforeDefects;
+  const independentReady = independentBefore?.independentVisualAssessment === 'passed' ||
+    independentBefore?.independentVisualAssessment === 'failed' ||
+    independentAfter?.independentVisualAssessment === 'passed' ||
+    independentAfter?.independentVisualAssessment === 'failed';
+  if (independentReady) {
+    const improved = independentAfter?.visualQuality === 'passed' && independentBefore?.visualQuality !== 'passed';
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: improved ? 'accept' : 'reject',
+      reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
+      accepted: improved,
+      visualQuality: independentAfter?.visualQuality ?? 'not_run',
+      measuredDefectsAreNotVisualQuality: true
+    });
+  }
+  if (measuredImproved) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: 'accept_measured_only',
+      reason: 'MEASURED_DEFECTS_REDUCED_VISUAL_QUALITY_NOT_RUN',
+      accepted: true,
+      visualQuality: 'not_run',
+      measuredDefectsAreNotVisualQuality: true
+    });
+  }
+  return Object.freeze({
+    schema: 'nyaninja/creative-revision-judgment/v1',
+    decision: afterDefects === 0 ? 'stop' : 'reject',
+    reason: afterDefects === 0 ? 'NO_MEASURED_DEFECTS_REMAINING' : 'REVISION_DID_NOT_REDUCE_DEFECTS',
+    accepted: false,
+    visualQuality: 'not_run',
+    measuredDefectsAreNotVisualQuality: true
+  });
+}
+
+export function projectRejectedCreativeRepair({ hypothesis = null, judgment = null } = {}) {
+  if (!isRecord(hypothesis) || judgment?.accepted === true) {
+    return Object.freeze({ status: 'not_run', reason: 'NO_REJECTED_REPAIR' });
+  }
+  return Object.freeze({
+    schema: 'nyaninja/creative-negative-knowledge/v1',
+    status: 'recorded',
+    hypothesisId: hypothesis.id ?? null,
+    defect: hypothesis.defect ?? null,
+    intervention: hypothesis.intervention ?? null,
+    reason: judgment?.reason ?? 'REVISION_REJECTED',
+    retrySameIntervention: false
+  });
+}

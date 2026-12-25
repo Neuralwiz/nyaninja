@@ -95,7 +95,7 @@ if (constructed.status !== 'ok') throw new Error('CONSTRUCT_FAILED:' + JSON.stri
 const timeToFirstArtifactMs = Date.now() - firstInvokeAt;
 
 const baselineVisual = await tools.application_visual_observe.execute({
-  views: ['front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup', 'material', 'skeleton', 'contact_sheet'],
+  views: ['front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup', 'material', 'skeleton', 'neutral', 'inspection', 'contact_sheet'],
   requirements: 'original radial mineral organism with articulated spokes',
   frame: 12
 });
@@ -142,7 +142,7 @@ metrics.targetedRevisions += 1;
 if (revisedTwice.status !== 'ok') throw new Error('REVISION_TWO_FAILED');
 
 const candidateVisual = await tools.application_visual_observe.execute({
-  views: ['front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup', 'material', 'skeleton', 'contact_sheet'],
+  views: ['front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup', 'material', 'skeleton', 'neutral', 'inspection', 'contact_sheet'],
   requirements: 'original radial mineral organism with articulated spokes',
   frame: 12
 });
@@ -230,7 +230,7 @@ const receipt = {
   ordinaryChat: 'not_run',
   liveAutonomousExecution: 'not_run',
   visualQuality: 'not_run',
-  independentVisualAssessment: 'not_run',
+  independentVisualAssessment: baselineVisual.independentVisualAssessment ?? 'not_run',
   studioDelivery: 'not_run',
   durableRecovery: delta.restartOnly === true ? 'measured' : 'failed',
   secondMorphologyChatRequest: 'not_run'

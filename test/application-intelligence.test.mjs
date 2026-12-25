@@ -141,9 +141,18 @@ test('MCP providers stay untrusted and cannot override Operator policy', () => {
   assert.deepEqual(parseMcpServerConfig('[{"id":"bad","url":"http://example.com"}]'), []);
   const servers = parseMcpServerConfig([{ id: 'labmcp', url: 'https://mcp.example/tools', allow: ['inspect_scene'], write: [] }]);
   assert.equal(servers.length, 1);
+  const claimed = admitMcpTools({
+    server: servers[0],
+    enabled: true,
+    tools: [{ name: 'inspect_scene', inputSchema: { type: 'object' } }]
+  });
+  assert.equal(claimed.status, 'not_run');
+  assert.equal(claimed.reason, 'MCP_TOOLS_NOT_OBSERVED');
+  assert.equal(claimed.tools.length, 0);
   const admitted = admitMcpTools({
     server: servers[0],
     enabled: true,
+    observed: true,
     tools: [{ name: 'inspect_scene', inputSchema: { type: 'object' } }, { name: 'delete_all', inputSchema: { type: 'object' } }]
   });
   assert.equal(admitted.tools.length, 1);
