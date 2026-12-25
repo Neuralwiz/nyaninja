@@ -14,7 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Keep the graphics dependency layer separate from the general Linux toolchain.
-RUN apt-get update && apt-get install -y --no-install-recommends blender \
+# Blender's glTF importer needs NumPy. The Blender package recommends it, but
+# --no-install-recommends leaves GLB import failing with ModuleNotFoundError.
+RUN apt-get update && apt-get install -y --no-install-recommends blender python3-numpy \
     && rm -rf /var/lib/apt/lists/*
 
 RUN blender --background --factory-startup --version

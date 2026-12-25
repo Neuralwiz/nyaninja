@@ -9,7 +9,12 @@ import json
 from pathlib import Path
 
 import bpy
+import numpy as np
 from mathutils import Vector
+
+# Debian Blender 3.4 still uses the removed NumPy alias np.bool.
+if not hasattr(np, "bool"):
+    np.bool = bool
 
 
 MAX_PNG_BYTES = 180_000
@@ -110,6 +115,10 @@ def main():
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
     scene.cycles.samples = 8
+    # Debian's Blender package is built without OpenImageDenoiser.
+    scene.cycles.use_denoising = False
+    if hasattr(bpy.context.view_layer, "cycles"):
+        bpy.context.view_layer.cycles.use_denoising = False
     scene.render.resolution_x = args.width
     scene.render.resolution_y = args.height
     scene.render.resolution_percentage = 100
