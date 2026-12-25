@@ -19,6 +19,7 @@ import { resolveProductionMissionBindings } from '../src/runner/mission-producti
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const COMMIT = 'a'.repeat(40);
+const FIXTURE_PATCH = 'diff --git a/src/core/example.mjs b/src/core/example.mjs\n';
 
 function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null } = {}) {
   const files = new Map([
@@ -28,7 +29,7 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
     commitSha: COMMIT,
     dirtyFiles,
     changedPaths: dirtyFiles ? ['src/core/example.mjs'] : [],
-    patchSha256: sha256(dirtyFiles ? 'dirty' : ''),
+    patchSha256: sha256(dirtyFiles ? FIXTURE_PATCH : ''),
     fileCount,
     acceptanceTestDigest: 'b'.repeat(64),
     remote: 'https://github.com/Neuralwiz/nyaninja.git'
@@ -46,7 +47,7 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
             stdout: `reused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
           };
         }
-        const patch = 'diff --git a/src/core/example.mjs b/src/core/example.mjs\n';
+        const patch = FIXTURE_PATCH;
         workspace.set('self-repair/nyaninja-' + COMMIT.slice(0, 12) + '.patch', {
           path: 'self-repair/nyaninja-' + COMMIT.slice(0, 12) + '.patch',
           content: patch
@@ -58,7 +59,7 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
         };
       },
       async inspectProductSource() {
-        return { status: 'ok', ...state, independent: true };
+        return { status: 'ok', ...state, untrackedPaths: state.untrackedPaths ?? [], independent: true };
       },
       async readProductSourceFile({ path, offset = 0, maxChars = 12000 }) {
         const file = files.get(path);
@@ -82,7 +83,7 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
         }
         state.dirtyFiles = applied.length;
         state.changedPaths = applied.map(item => item.path);
-        state.patchSha256 = sha256('patched');
+        state.patchSha256 = sha256(FIXTURE_PATCH);
         return { status: 'applied', commitSha, files: applied };
       }
     },
@@ -260,7 +261,9 @@ test('laboratory verify does not unlock dependents when evaluator capacity is ex
           toolArguments: {
             commitSha: COMMIT,
             allowedWritePaths: ['src/core'],
-            candidateId: 'candidate-1'
+            candidateId: 'candidate-1',
+            acceptanceTests: ['test/example.test.mjs'],
+            verificationScope: 'focused'
           }
         },
         resultSchema: 'nyaninja/mission-task-result/v1'
@@ -299,7 +302,10 @@ test('independent laboratory verify rejects a substituted patch digest', async (
   const fixture = laboratoryFixture({
     dirtyFiles: 1,
     fileCount: 12,
-    evaluation: async () => ({ status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox' })
+    evaluation: async () => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox',
+      verificationScope: 'focused', claimedFullVerification: false
+    })
   });
   const verifier = createLaboratoryMissionVerifierTools({
     executionAgent: fixture.executionAgent,
@@ -317,15 +323,22 @@ test('independent laboratory verify rejects a substituted patch digest', async (
     acceptanceTestDigest: fixture.state.acceptanceTestDigest,
     fileCount: 12,
     allowedWritePaths: ['src/core'],
+    acceptanceTests: ['test/example.test.mjs'],
+    verificationScope: 'focused',
     evaluationStatus: 'passed',
     evaluationReason: null,
+    evaluationScope: 'focused',
+    claimedFullVerification: false,
     constructorMayVerify: false
   };
   const verdict = await verifier.execute({
     task: {
       id: 'verify',
       goal: 'Independently verify the candidate.',
-      context: { toolArguments: { commitSha: COMMIT, allowedWritePaths: ['src/core'], candidateId: 'candidate-1' } }
+      context: { toolArguments: {
+        commitSha: COMMIT, allowedWritePaths: ['src/core'], candidateId: 'candidate-1',
+        acceptanceTests: ['test/example.test.mjs'], verificationScope: 'focused'
+      } }
     },
     result,
     resultDigest: digest(result),
@@ -365,4 +378,120 @@ test('writeback prepare stays unpublished and binds the stored record', async ()
     planDigest: 'f'.repeat(64)
   });
   assert.equal(verdict.status, 'passed');
+});
+
+test('revision evaluator can accept a candidate larger than JSON staging without claiming full verification', async () => {
+  const fixture = laboratoryFixture({
+    dirtyFiles: 1,
+    fileCount: 1237,
+    evaluation: async ({ verificationScope }) => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox',
+      verificationScope, claimedFullVerification: false
+    })
+  });
+  const verifier = createLaboratoryMissionVerifierTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator,
+    evaluateCandidate: fixture.evaluateCandidate
+  }).find(item => item.name === 'mission_verify_laboratory_verify');
+  const result = {
+    status: 'inspected',
+    candidateId: 'candidate-1',
+    repository: 'Neuralwiz/nyaninja',
+    commitSha: COMMIT,
+    expectedCommitSha: COMMIT,
+    changedPaths: ['src/core/example.mjs'],
+    patchSha256: fixture.state.patchSha256,
+    acceptanceTestDigest: fixture.state.acceptanceTestDigest,
+    fileCount: 1237,
+    allowedWritePaths: ['src/core'],
+    acceptanceTests: ['test/example.test.mjs'],
+    verificationScope: 'focused',
+    evaluationStatus: 'passed',
+    claimedFullVerification: false,
+    constructorMayVerify: false
+  };
+  const verdict = await verifier.execute({
+    task: {
+      id: 'verify',
+      context: { toolArguments: {
+        commitSha: COMMIT, allowedWritePaths: ['src/core'], candidateId: 'candidate-1',
+        acceptanceTests: ['test/example.test.mjs'], verificationScope: 'focused'
+      } }
+    },
+    result,
+    resultDigest: digest(result),
+    missionId: 'mission-lab',
+    projectId: 'a'.repeat(32),
+    planDigest: 'f'.repeat(64)
+  });
+  assert.equal(verdict.status, 'passed');
+});
+
+test('focused verification cannot claim full repository verification', async () => {
+  const fixture = laboratoryFixture({
+    dirtyFiles: 1,
+    fileCount: 1237,
+    evaluation: async () => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox',
+      verificationScope: 'focused', claimedFullVerification: true
+    })
+  });
+  const verifier = createLaboratoryMissionVerifierTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator,
+    evaluateCandidate: fixture.evaluateCandidate
+  }).find(item => item.name === 'mission_verify_laboratory_verify');
+  const result = {
+    status: 'inspected', candidateId: 'candidate-1', repository: 'Neuralwiz/nyaninja',
+    commitSha: COMMIT, patchSha256: fixture.state.patchSha256,
+    acceptanceTestDigest: fixture.state.acceptanceTestDigest,
+    changedPaths: ['src/core/example.mjs'], verificationScope: 'focused',
+    claimedFullVerification: true, constructorMayVerify: false
+  };
+  const verdict = await verifier.execute({
+    task: {
+      id: 'verify',
+      context: { toolArguments: {
+        commitSha: COMMIT, allowedWritePaths: ['src/core'], candidateId: 'candidate-1',
+        acceptanceTests: ['test/example.test.mjs'], verificationScope: 'focused'
+      } }
+    },
+    result,
+    resultDigest: digest(result),
+    missionId: 'mission-lab',
+    projectId: 'a'.repeat(32),
+    planDigest: 'f'.repeat(64)
+  });
+  assert.equal(verdict.status, 'failed');
+});
+
+test('untracked candidate files fail closed', async () => {
+  const fixture = laboratoryFixture({ dirtyFiles: 1, fileCount: 12 });
+  fixture.state.untrackedPaths = ['src/core/extra.mjs'];
+  const tool = createLaboratoryMissionTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator
+  }).find(item => item.name === 'mission_laboratory_verify');
+  await assert.rejects(() => tool.execute({
+    commitSha: COMMIT,
+    allowedWritePaths: ['src/core'],
+    candidateId: 'candidate-1',
+    acceptanceTests: ['test/example.test.mjs'],
+    verificationScope: 'focused'
+  }), /PRODUCT_SOURCE_UNTRACKED_FILES/);
+});
+
+test('writeback prepare rejects a candidate that changed after export', async () => {
+  const fixture = laboratoryFixture({ dirtyFiles: 1 });
+  const registry = new ToolRegistry();
+  registerLaboratory(registry, fixture);
+  const exported = await registry.get('mission_laboratory_export').execute({ commitSha: COMMIT });
+  fixture.state.patchSha256 = sha256('changed-after-export');
+  await assert.rejects(() => registry.get('mission_laboratory_writeback_prepare').execute({
+    accountId: '12345',
+    commitSha: COMMIT,
+    patchPath: exported.path,
+    patchSha256: exported.sha256
+  }), /GITHUB_WRITEBACK_CANDIDATE_CHANGED/);
 });

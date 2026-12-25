@@ -12,6 +12,7 @@ const MAX_FILES = 1_000;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PATH_BYTES = 512;
 const MAX_INSPECT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
 function fail(code) { throw new Error(code); }
 function validRepository(value) {
@@ -385,6 +386,39 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     return Object.freeze({ repository: metadataProbe.full_name, private: false });
   }
 
+  async function fetchPublicArchive({ repository, commitSha } = {}) {
+    if (publicAccess !== true) fail('GITHUB_PUBLIC_PROBE_UNAVAILABLE');
+    if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    if (typeof commitSha !== 'string' || !/^[a-f0-9]{40}$/i.test(commitSha)) fail('GITHUB_REPOSITORY_COMMIT_INVALID');
+    const probe = await probePublicRepository({ repository, ref: commitSha });
+    if (probe.commitSha !== commitSha.toLowerCase()) fail('GITHUB_REPOSITORY_COMMIT_INVALID');
+    const [owner, name] = probe.repository.split('/');
+    const headers = {
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': GITHUB_API_USER_AGENT
+    };
+    const response = await fetchImpl(API + '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name) +
+      '/tarball/' + encodeURIComponent(probe.commitSha), { method: 'GET', headers, redirect: 'follow' });
+    if (response.status === 429) fail('GITHUB_RATE_LIMITED');
+    if (response.status === 403) {
+      if (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.get('retry-after') != null) fail('GITHUB_RATE_LIMITED');
+      fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+    }
+    if (response.status === 404) fail('GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE');
+    if (!response.ok) fail('GITHUB_API_REQUEST_FAILED');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength < 32 || bytes.byteLength > MAX_ARCHIVE_BYTES) fail('GITHUB_REPOSITORY_ARCHIVE_SIZE_INVALID');
+    return Object.freeze({
+      repository: probe.repository,
+      commitSha: probe.commitSha,
+      bytes,
+      byteLength: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      encoding: 'gzip'
+    });
+  }
+
   async function probePublicRepository({ repository, ref } = {}) {
     if (publicAccess !== true) fail('GITHUB_PUBLIC_PROBE_UNAVAILABLE');
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
@@ -519,7 +553,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
   }
 
   if (publicAccess === true) {
-    return Object.freeze({ probePublicRepository, createSnapshot, createInspectIndex, readSnapshotFile });
+    return Object.freeze({ probePublicRepository, createSnapshot, createInspectIndex, readSnapshotFile, fetchPublicArchive });
   }
   return Object.freeze({
     verifyConnection, listAccessibleRepositories, createSnapshot, createInspectIndex, readSnapshotFile, materializeSnapshot,

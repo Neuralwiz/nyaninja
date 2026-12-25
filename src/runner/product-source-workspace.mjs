@@ -30,14 +30,10 @@ export function productSourceCheckoutCommand({ repository = PRODUCT_REPOSITORY, 
     'CURRENT_HEAD="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"',
     'DIRTY="$(git -C "$ROOT" status --porcelain | wc -l | tr -d " ")"',
     'if [ "$DIRTY" != 0 ]; then',
-    '  if [ "$CURRENT_HEAD" = "$REF" ] && printf "%s" "$CURRENT_REMOTE" | grep -F "$REPO" >/dev/null; then',
-    '    printf "reused=true\\n"',
-    '  else',
-    '    printf "status=dirty_checkout\\n"',
-    '    printf "commit=%s\\n" "$CURRENT_HEAD"',
-    '    printf "dirty=%s\\n" "$DIRTY"',
-    '    exit 3',
-    '  fi',
+    '  printf "status=dirty_checkout\\n"',
+    '  printf "commit=%s\\n" "$CURRENT_HEAD"',
+    '  printf "dirty=%s\\n" "$DIRTY"',
+    '  exit 3',
     'elif [ "$CURRENT_HEAD" = "$REF" ] && printf "%s" "$CURRENT_REMOTE" | grep -F "$REPO" >/dev/null; then',
     '  printf "reused=true\\n"',
     'else',
@@ -64,6 +60,8 @@ export function productSourcePatchCommand() {
     'COMMIT="$(git -C "$ROOT" rev-parse HEAD)"',
     'mkdir -p /workspace/self-repair',
     'PATH_OUT="self-repair/nyaninja-${COMMIT:0:12}.patch"',
+    'UNTRACKED="$(git -C "$ROOT" ls-files --others --exclude-standard | wc -l | tr -d " ")"',
+    'if [ "$UNTRACKED" != 0 ]; then printf "status=untracked\\n"; printf "untracked=%s\\n" "$UNTRACKED"; exit 4; fi',
     'git -C "$ROOT" diff --binary --no-ext-diff > "/workspace/$PATH_OUT"',
     'BYTES="$(wc -c < "/workspace/$PATH_OUT" | tr -d " ")"',
     'if [ "$BYTES" -eq 0 ]; then rm -f "/workspace/$PATH_OUT"; printf "status=clean\\n";',
@@ -77,6 +75,7 @@ export function productSourcePatchCommand() {
 
 export function parseProductSourcePatchOutput(stdout = '') {
   const text = String(stdout ?? '');
+  if (/^status=untracked$/m.test(text)) fail('PRODUCT_SOURCE_UNTRACKED_FILES');
   const status = /^status=(clean|dirty|too_large)$/m.exec(text)?.[1] ?? null;
   const commitSha = /^commit=([a-f0-9]{40})$/m.exec(text)?.[1] ?? null;
   const path = /^path=(self-repair\/nyaninja-[a-f0-9]{12}\.patch)$/m.exec(text)?.[1] ?? null;
@@ -116,12 +115,16 @@ export const PRODUCT_SOURCE_INSPECT_SCRIPT = [
   '  remote = git("remote", "get-url", "origin").strip()',
   '  porcelain = git("status", "--porcelain")',
   '  changed = []',
+  '  untracked = []',
   '  for line in porcelain.splitlines():',
   '    path = line[3:].strip()',
   '    if " -> " in path: path = path.split(" -> ", 1)[1]',
-  '    if path: changed.append(path)',
+  '    if not path: continue',
+  '    if line.startswith("??"): untracked.append(path)',
+  '    else: changed.append(path)',
   '  changed = sorted(set(changed))',
-  '  if len(changed) > 40: raise RuntimeError("PRODUCT_SOURCE_CHANGED_PATH_LIMIT")',
+  '  untracked = sorted(set(untracked))',
+  '  if len(changed) > 40 or len(untracked) > 40: raise RuntimeError("PRODUCT_SOURCE_CHANGED_PATH_LIMIT")',
   '  patch = subprocess.check_output(["git", "-C", str(root), "diff", "--binary", "--no-ext-diff"])',
   '  test_rows = []',
   '  tracked = git("ls-files").splitlines()',
@@ -135,7 +138,8 @@ export const PRODUCT_SOURCE_INSPECT_SCRIPT = [
   '  test_digest = hashlib.sha256(json.dumps(test_rows, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()',
   '  print(json.dumps({',
   '    "status": "ok", "root": str(root), "commitSha": commit, "remote": remote,',
-  '    "dirtyFiles": len(changed), "changedPaths": changed, "patchSha256": hashlib.sha256(patch).hexdigest(),',
+  '    "dirtyFiles": len(changed) + len(untracked), "changedPaths": changed, "untrackedPaths": untracked,',
+  '    "patchSha256": hashlib.sha256(patch).hexdigest(),',
   '    "patchBytes": len(patch), "acceptanceTestDigest": test_digest, "acceptanceTestCount": len(test_rows),',
   '    "fileCount": len(tracked)',
   '  }, separators=(",", ":")))',
@@ -200,6 +204,27 @@ export const PRODUCT_SOURCE_APPLY_SCRIPT = [
   '    path.write_bytes(encoded)',
   '    applied.append({"path": rel, "oldSha256": current, "newSha256": hashlib.sha256(encoded).hexdigest()})',
   '  print(json.dumps({"status": "applied", "commitSha": commit, "files": applied}, separators=(",", ":")))',
+  'except Exception as error:',
+  '  print(json.dumps({"status": "failed", "reason": str(error)[:80]}))'
+].join('\n');
+
+export const PRODUCT_SOURCE_PATCH_READ_SCRIPT = [
+  'import base64, hashlib, json, pathlib, subprocess',
+  'root = pathlib.Path("/opt/nyaninja-source")',
+  'try:',
+  '  if not (root / ".git").is_dir():',
+  '    print(json.dumps({"status": "missing"})); raise SystemExit(0)',
+  '  untracked = subprocess.check_output(["git", "-C", str(root), "ls-files", "--others", "--exclude-standard"], text=True).splitlines()',
+  '  untracked = [path for path in untracked if path.strip()]',
+  '  if untracked: raise RuntimeError("PRODUCT_SOURCE_UNTRACKED_FILES")',
+  '  patch = subprocess.check_output(["git", "-C", str(root), "diff", "--binary", "--no-ext-diff"])',
+  '  if len(patch) > 262144: raise RuntimeError("PRODUCT_SOURCE_PATCH_TOO_LARGE")',
+  '  commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()',
+  '  print(json.dumps({',
+  '    "status": "ok" if patch else "clean", "commitSha": commit,',
+  '    "patchSha256": hashlib.sha256(patch).hexdigest(), "patchBytes": len(patch),',
+  '    "patchBase64": base64.b64encode(patch).decode("ascii")',
+  '  }, separators=(",", ":")))',
   'except Exception as error:',
   '  print(json.dumps({"status": "failed", "reason": str(error)[:80]}))'
 ].join('\n');
