@@ -1237,7 +1237,7 @@ export async function runAgent({
    if(typeof tool.normalizeArguments==='function') {
     try {
      const normalized=tool.normalizeArguments(call.arguments);
-     if(isPlainObject(normalized)) call={...call,arguments:normalized};
+     if(isPlainObject(normalized)) call.arguments=normalized;
     } catch {}
    }
    const validation=validateToolArguments(tool.inputSchema,call.arguments);
