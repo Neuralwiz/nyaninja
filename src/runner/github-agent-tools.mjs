@@ -307,9 +307,11 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
 export function createGitHubSourceDiagnoseTool({
   coordinator = null,
   projectId = null,
-  providerFactory = createGitHubPublicRepositoryProvider
+  providerFactory = createGitHubPublicRepositoryProvider,
+  resolveProvider = null
 } = {}) {
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
+  if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   return Object.freeze({
     name: 'github_diagnose_source',
     description: 'Read-only preflight for repository work. Reports product repository identity, whether the named GitHub repository is confirmed public, whether a project GitHub connection exists, and whether writeback tools are available. Publishing still requires contents write and owner approval. Call this before searching the web for NyaNinja’s own source or treating a missing connection as a missing codebase.',
@@ -321,16 +323,57 @@ export function createGitHubSourceDiagnoseTool({
       additionalProperties: false
     },
     execute: async ({ repository = 'Neuralwiz/nyaninja' } = {}) => {
-      const provider = providerFactory();
+      let authorized = null;
+      if (typeof resolveProvider === 'function') {
+        try { authorized = await resolveProvider(); } catch (error) {
+          if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') {
+            return {
+              status: 'denied',
+              repository,
+              visibility: 'unknown',
+              commitSha: null,
+              publicError: 'PROJECT_ACCESS_POLICY_DENIED',
+              connection: 'policy_denied',
+              publicRead: false,
+              privateRead: false,
+              privateReadVerification: 'unavailable',
+              sourceReadiness: 'not_confirmed',
+              authenticatedRead: false,
+              workspaceImport: 'separate_and_limited',
+              gitHubWrite: false,
+              pullRequest: false,
+              writebackTools: 'unavailable',
+              failureCode: 'PROJECT_ACCESS_POLICY_DENIED',
+              next: 'Project access policy denies GitHub for this project. Do not fall back to unauthenticated public GitHub reads. Exact error: PROJECT_ACCESS_POLICY_DENIED.'
+            };
+          }
+          authorized = null;
+        }
+      }
+      const publicProvider = providerFactory();
       let visibility = 'unknown';
       let commitSha = null;
       let publicError = null;
+      let authenticated = false;
+      const probeWith = async provider => {
+        if (typeof provider?.confirmPublicRepository === 'function') {
+          const confirmed = await provider.confirmPublicRepository({ repository });
+          const snapshot = await provider.createSnapshot({ repository: confirmed.repository });
+          return {
+            repository: confirmed.repository,
+            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha ?? null
+          };
+        }
+        if (typeof provider?.probePublicRepository === 'function') {
+          return provider.probePublicRepository({ repository });
+        }
+        return provider.createSnapshot({ repository });
+      };
       try {
-        const probe = typeof provider.probePublicRepository === 'function'
-          ? await provider.probePublicRepository({ repository })
-          : await provider.createSnapshot({ repository });
+        const probe = authorized ? await probeWith(authorized) : await probeWith(publicProvider);
         visibility = 'public';
         commitSha = probe?.commitSha ?? probe?.manifest?.resolvedCommitSha ?? null;
+        authenticated = Boolean(authorized);
       } catch (error) {
         publicError = String(error?.message ?? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE').slice(0, 120);
         visibility = publicError === 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' ? 'unavailable' : 'unknown';
@@ -343,12 +386,15 @@ export function createGitHubSourceDiagnoseTool({
           else {
             const stored = (await coordinator.listProjectConnections({ projectId }))
               .filter(item => item?.provider === 'github');
-            connection = stored.length ? 'connected' : 'missing';
+            connection = stored.length || authenticated ? 'connected' : 'missing';
           }
         } catch {
-          connection = 'unknown';
+          connection = authenticated ? 'connected' : 'unknown';
         }
+      } else if (authenticated) {
+        connection = 'connected';
       }
+      const rateLimited = publicError === 'GITHUB_RATE_LIMITED';
       return {
         status: 'ok',
         repository,
@@ -356,19 +402,21 @@ export function createGitHubSourceDiagnoseTool({
         commitSha,
         publicError,
         connection,
-        publicRead: visibility === 'public',
+        publicRead: visibility === 'public' ? true : (rateLimited ? null : false),
         privateRead: false,
         privateReadVerification: connection === 'connected' ? 'not_run' : 'unavailable',
         sourceReadiness: visibility === 'public' ? 'public_repository_confirmed' : 'not_confirmed',
+        authenticatedRead: authenticated,
         workspaceImport: 'separate_and_limited',
         gitHubWrite: false,
         pullRequest: false,
         writebackTools: typeof coordinator?.putGitHubWriteback === 'function' &&
           typeof coordinator?.getGitHubWriteback === 'function' ? 'available' : 'unavailable',
-        next: publicError === 'GITHUB_RATE_LIMITED'
-          ? (connection === 'connected'
-            ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized project installation identity. Do not bypass the rate limit or invent credentials.'
-            : 'Unauthenticated public GitHub reads are rate-limited and no project installation identity is connected. Do not retry the same unauthenticated call, do not treat a missing private connection as a public-read substitute, and do not bypass the rate limit. Wait for backoff or ask the owner to connect an authorized GitHub identity.')
+        failureCode: publicError,
+        next: rateLimited
+          ? (connection === 'connected' || authenticated
+            ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized GitHub identity. Do not bypass the rate limit or invent credentials. Exact error: GITHUB_RATE_LIMITED.'
+            : 'Unauthenticated public GitHub reads are rate-limited and no authorized GitHub identity is available. Do not retry the same unauthenticated call, do not treat a missing private connection as a public-read substitute, and do not bypass the rate limit. Wait for backoff or ask the owner to connect an authorized GitHub identity. Exact error: GITHUB_RATE_LIMITED.')
           : visibility === 'public'
           ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Save edits with product_source_save_patch, then use github_writeback_prepare. Publishing requires a connected grant with contents write and owner approval.'
           : 'Public source is unavailable. Private access requires a verified project GitHub connection and repository grant.'
@@ -398,7 +446,8 @@ export function createGitHubPublicInspectTool({
     if (!resolveProvider) return publicProvider;
     try {
       return await resolveProvider() ?? publicProvider;
-    } catch {
+    } catch (error) {
+      if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') throw error;
       return publicProvider;
     }
   };

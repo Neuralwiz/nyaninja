@@ -37,6 +37,7 @@ export const MISSION_STATES = Object.freeze([
 export const MISSION_TERMINAL_STATES = Object.freeze([...TERMINAL]);
 export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.accepted', 'mission.understanding_started', 'mission.plan_committed',
+  'mission.plan_extended',
   'mission.execution_started', 'mission.verification_started', 'mission.completed',
   'mission.input_required', 'mission.input_satisfied', 'mission.approval_required', 'mission.approval_granted',
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
@@ -219,6 +220,43 @@ export function reduceMission(current, event) {
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       state = 'planned';
+      break;
+    }
+    case 'mission.plan_extended': {
+      if (!['planned', 'executing'].includes(state)) fail('MISSION_TRANSITION_DENIED');
+      if (typeof payload.previousPlanDigest !== 'string' || payload.previousPlanDigest !== planDigest) {
+        fail('MISSION_PLAN_DIGEST_MISMATCH');
+      }
+      if (!verifyCompiledMissionPlan(payload.compiledPlan, {
+        missionId: event.missionId,
+        projectId: event.projectId
+      })) fail('MISSION_COMPILED_PLAN_INVALID');
+      if (!compiledPlan || !Array.isArray(compiledPlan.tasks) ||
+          payload.compiledPlan.tasks.length <= compiledPlan.tasks.length) {
+        fail('MISSION_PLAN_EXTEND_INVALID');
+      }
+      const nextById = new Map(payload.compiledPlan.tasks.map(task => [task.id, task]));
+      for (const task of compiledPlan.tasks) {
+        const next = nextById.get(task.id);
+        if (!next || canonicalJson(next) !== canonicalJson(task)) fail('MISSION_PLAN_EXTEND_INVALID');
+      }
+      const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      if (requirementContract) {
+        const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
+        if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+        // Existing tasks are immutable on extend. Unmapped objectives stay uncovered
+        // rather than being attached to a newly added unrelated task.
+      } else if (mappedRequirements.length > 0) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+      }
+      if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
+      compiledPlan = payload.compiledPlan;
+      planDigest = payload.planDigest;
+      if (typeof payload.capabilityProfileDigest === 'string') capabilityProfileDigest = payload.capabilityProfileDigest;
+      if (payload.botProfileDigest !== undefined) botProfileDigest = payload.botProfileDigest ?? null;
+      if (payload.missionExecutionBindingDigest !== undefined) {
+        missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      }
       break;
     }
     case 'mission.execution_started':

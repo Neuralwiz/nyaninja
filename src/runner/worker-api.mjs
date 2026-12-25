@@ -1,4 +1,6 @@
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
+import { persistOwnerGitHubConnection } from './owner-connections.mjs';
+import { readProjectAccessPolicy } from './project-access-policy.mjs';
 import { handleGitHubWebhookRequest } from './github-webhook-http.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -386,7 +388,7 @@ async function handleGitHubOAuthCallback(request, env) {
       throw new Error('GITHUB_PROFILE_RESPONSE_INVALID');
     }
     const project = coordinator(env, state.projectId);
-    await project.putProjectConnectionCredential({
+    const credentialRecord = {
       projectId: state.projectId, provider: 'github', accountId: String(profile.id),
       credentials: {
         accessToken: token.accessToken,
@@ -395,7 +397,13 @@ async function handleGitHubOAuthCallback(request, env) {
         ...(token.expiresAt !== undefined ? { expiresAt: token.expiresAt } : {})
       },
       scopes: token.scopes, subject: profile.login
-    });
+    };
+    await project.putProjectConnectionCredential(credentialRecord);
+    try {
+      await persistOwnerGitHubConnection(env, credentialRecord);
+    } catch {
+      // Project connection remains authoritative even if owner-level persistence is unavailable.
+    }
     return githubRedirect(url.origin, state.projectId, 'connected');
   } catch (error) {
     const reason = String(error?.message ?? '').startsWith('GITHUB_')
@@ -471,6 +479,41 @@ export async function handleRepairControlRequest(request, env) {
         projection,
         metrics
       });
+    }
+    if (parts[3] === 'access-policy' && parts.length === 4 && ['GET', 'PUT'].includes(request.method)) {
+      if (request.headers.get('x-nyaninja-agent-grant')) {
+        return response(403, { ok: false, error: 'DELEGATED_AGENT_GRANT_ACCESS_POLICY_FORBIDDEN' });
+      }
+      const origin = request.headers.get('origin');
+      if (request.method === 'PUT' && origin && origin !== url.origin) {
+        return response(403, { ok: false, error: 'PROJECT_ACCESS_POLICY_ORIGIN_REJECTED' });
+      }
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const project = access.project;
+      if (typeof project.getProjectAccessPolicy !== 'function' || typeof project.putProjectAccessPolicy !== 'function') {
+        return response(503, { ok: false, error: 'PROJECT_ACCESS_POLICY_UNAVAILABLE' });
+      }
+      if (request.method === 'GET') {
+        const policy = await readProjectAccessPolicy(project, projectId);
+        return response(200, { ok: true, policy });
+      }
+      let body;
+      try { body = await readJson(request); }
+      catch (error) { return response(400, { ok: false, error: error.message || 'INVALID_JSON' }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['github', 'cloudflare'].includes(key)) ||
+          (body.github !== undefined && typeof body.github !== 'boolean') ||
+          (body.cloudflare !== undefined && typeof body.cloudflare !== 'boolean')) {
+        return response(400, { ok: false, error: 'PROJECT_ACCESS_POLICY_INVALID' });
+      }
+      const current = await readProjectAccessPolicy(project, projectId);
+      const policy = await project.putProjectAccessPolicy({
+        projectId,
+        github: body.github ?? current.github,
+        cloudflare: body.cloudflare ?? current.cloudflare
+      });
+      return response(200, { ok: true, policy });
     }
     if (parts[3] === 'secrets') {
       if (request.headers.get('x-nyaninja-agent-grant')) {

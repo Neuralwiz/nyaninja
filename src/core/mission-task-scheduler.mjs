@@ -573,6 +573,19 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       });
       return { expired, pendingScan: rows.length >= limit, nextLeaseExpiresAt };
     },
+    async migratePlanDigest({ projectId, missionId, fromPlanDigest, toPlanDigest } = {}) {
+      const fromPrefix = identityPrefix({ projectId, missionId, planDigest: fromPlanDigest });
+      const toPrefix = identityPrefix({ projectId, missionId, planDigest: toPlanDigest });
+      let copied = 0;
+      storage.transactionSync(() => {
+        for (const [, row] of storage.kv.list({ prefix: fromPrefix })) {
+          if (!row || typeof row.taskId !== 'string') continue;
+          storage.kv.put(toPrefix + safePart(row.taskId, 64), clone(row));
+          copied += 1;
+        }
+      });
+      return { copied };
+    },
     /** Owner erasure: every task row of one Mission, for every plan it ever committed. */
     async eraseMission({ projectId, missionId } = {}) {
       const missionPrefix = prefix + safePart(projectId) + ':' + safePart(missionId) + ':';
@@ -597,7 +610,10 @@ export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) 
       async recheckTask(input) { return coordinator.recheckMissionTask(input); }
     } : {}),
     async settleTask(input) { return coordinator.settleMissionTask(input); },
-    async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); }
+    async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); },
+    ...(typeof coordinator.migrateMissionTaskPlanDigest === 'function' ? {
+      async migratePlanDigest(input) { return coordinator.migrateMissionTaskPlanDigest(input); }
+    } : {})
   });
 }
 
@@ -647,6 +663,16 @@ export function createMemoryMissionTaskStore() {
     async recheckTask(input) {
       const key = keyOf(input);
       rows.set(key, applyRecheck(rows.get(key), input));
+    },
+    async migratePlanDigest({ projectId, missionId, fromPlanDigest, toPlanDigest } = {}) {
+      let copied = 0;
+      const fromPrefix = [projectId, missionId, fromPlanDigest].join(':') + ':';
+      for (const [key, row] of [...rows.entries()]) {
+        if (!key.startsWith(fromPrefix)) continue;
+        rows.set([projectId, missionId, toPlanDigest, row.taskId].join(':'), clone(row));
+        copied += 1;
+      }
+      return { copied };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));
