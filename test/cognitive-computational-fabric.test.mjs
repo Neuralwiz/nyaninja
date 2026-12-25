@@ -179,6 +179,10 @@ test('receipt cognitive delta preserves an unrelated file observation after a na
   assert.match(formatMissionIntelligence(snapshot), /COGNITIVE DELTA/);
   assert.equal(snapshot.execute.nextAction, 'verify');
   assert.equal(snapshot.authority.claimsSuccess, false);
+  assert.equal(snapshot.observations.retained.some(item => item.receiptId === 'obs-other'), true);
+  assert.equal(snapshot.observations.retained.some(item => item.receiptId === 'obs-runtime'), false);
+  assert.equal(snapshot.observationBatch.files.some(item => item.receiptId === 'obs-other'), true);
+  assert.equal(snapshot.observationBatch.files.some(item => item.receiptId === 'obs-runtime'), false);
   const afterCheck = composeMissionIntelligence({
     receipts: [
       { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0, workspaceRevision: 1 } },

@@ -5,6 +5,9 @@
  * scripts inside the isolated Linux container; nothing here touches Worker secrets.
  */
 import { redactSensitiveText } from '../core/secret-redaction.mjs';
+import { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM } from '../core/mission-concurrency-budget.mjs';
+
+export { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM };
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -14,10 +17,8 @@ export const MAX_TERMINAL_TIMEOUT_SECONDS = 900;
 export const TERMINAL_HEAD_CHARS = 2_000;
 const TERMINAL_TAIL_CHARS = MAX_TERMINAL_OUTPUT_CHARS - TERMINAL_HEAD_CHARS;
 export const MAX_JOB_WAIT_SECONDS = 300;
-export const MAX_RUNNING_JOBS = 6;
 // A diagnostic wave may contain six tasks; the executor schedules at most four at once.
 export const MAX_TERMINAL_BATCH_COMMANDS = 6;
-export const MAX_TERMINAL_BATCH_PARALLELISM = 4;
 export const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 1024 * 1024;
 export const RESERVED_PREVIEW_PORTS = new Set([22]);

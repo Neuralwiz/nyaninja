@@ -32,12 +32,18 @@ function boundedRecord(value, code) {
   return JSON.parse(encoded);
 }
 
+function verificationRetryDelayMs(state) {
+  const retries = state?.verificationRetries ?? 0;
+  const awaitingMissionVerification = state?.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION';
+  return awaitingMissionVerification && retries === 0 && !state?.lastRecheckAt ? 0 : 30000 * 2 ** retries;
+}
+
 function retryable(state, at) {
   const retries = state?.verificationRetries ?? 0;
   const previous = Date.parse(state?.lastRecheckAt ?? state?.completedAt);
   const awaitingMissionVerification = state?.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION';
   const transient = ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state?.verification?.reason);
-  const delayMs = awaitingMissionVerification && retries === 0 && !state?.lastRecheckAt ? 0 : 30000 * 2 ** retries;
+  const delayMs = verificationRetryDelayMs(state);
   if (!Number.isInteger(retries) || retries < 0 || !Number.isFinite(previous) ||
       !Number.isFinite(at) || at - previous < delayMs) return false;
   return state?.status === 'completed' && state.verification?.status === 'not_run' &&
@@ -168,10 +174,7 @@ export async function runMissionTaskGraph({
     }
     if (unverified) {
       const state = states[unverified.taskId];
-      const awaitingFirstRecheck = state.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION' &&
-        !(state.verificationRetries) && !state.lastRecheckAt;
-      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) +
-        (awaitingFirstRecheck ? 0 : 30000 * 2 ** (state.verificationRetries ?? 0));
+      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + verificationRetryDelayMs(state);
       const canRecheck = typeof store.recheckTask === 'function' && retryable(state, next);
       return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness,
         ...(canRecheck ? { verificationTaskId: unverified.taskId, recheckEligibleAt: next } : {}) };

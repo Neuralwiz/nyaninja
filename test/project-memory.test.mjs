@@ -179,7 +179,7 @@ test('the owner API lists, adds, pins and forgets memory with the project key on
 });
 
 test('the chat loads curated memory on its own, gives the agent the tool and shows memory updates as steps', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const chatHttp = await readFile(new URL('../src/runner/chat-http-handler.mjs', import.meta.url), 'utf8');
   assert.match(source, /projectMemoryRecords = newGameCreation \? \[\] : selectProjectMemoryForMission\(/);
   assert.match(source, /content: renderProjectMemoryRecords\(projectMemoryRecords, \{ missionId \}\)/);

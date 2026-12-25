@@ -85,12 +85,12 @@ test('handoff ids reject malformed caller-supplied values', () => {
 });
 
 test('portal discovery search preserves the owner-supplied service and domain constraints', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.ok(source.includes('constrainPortalSearchQuery(query, body.message)'));
 });
 
 test('browser handoff refuses to open Live View without a resumable durable Mission', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /BROWSER_HANDOFF_RESUME_UNAVAILABLE/);
   assert.match(source, /BROWSER_HANDOFF_MISSION_STATE_UNAVAILABLE/);
   assert.match(source, /waiting: true, missionId/);
@@ -98,7 +98,7 @@ test('browser handoff refuses to open Live View without a resumable durable Miss
 });
 
 test('browser_handoff exposes and reuses the stable retry id in its tool contract', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.ok(source.includes("handoffId: { type: 'string', pattern: '^handoff_[a-f0-9]{32}$', maxLength: 40 }"));
   assert.ok(source.includes("handoffId: requestedHandoffId"));
   assert.match(source, /status: 'still_waiting', handoffId,/);

@@ -78,7 +78,7 @@ test('resuming each project keeps its own goal and never mixes siblings', () => 
 
 test('worker source isolates history, ownerGoal and unfinished-game Klar for new games', async () => {
   const { readFile } = await import('node:fs/promises');
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /NEW GAME IDENTITY/);
   assert.match(source, /!newGameCreation && missionContext\.ownerGoal !== body\.message/);
   assert.match(source, /Brand-new creative games must not inherit prior-mission chat turns/);

@@ -52,6 +52,8 @@ test('engineering verification binds results to the exact source and artifact re
 
 test('engineering guidance does not bypass existing authority or create a parallel executor', () => {
   const guidance = engineeringProductionGuidance();
+  assert.ok(guidance.includes('mission_commit_plan'));
+  assert.ok(guidance.includes('mission_execute_committed'));
   assert.ok(guidance.includes('existing Mission task graph limits'));
   assert.ok(guidance.includes('Do not inflate task counts or concurrency to bypass policy'));
   assert.ok(guidance.includes('existing checkpoint/mission mechanisms'));

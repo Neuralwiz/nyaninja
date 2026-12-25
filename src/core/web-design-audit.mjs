@@ -71,6 +71,14 @@ export const WEB_DESIGN_AUDIT_EXPRESSION = `JSON.stringify((() => {
   const all = [...document.body.querySelectorAll('*')].slice(0, 4000);
   const textEls = all.filter(el => !/^(SCRIPT|STYLE|NOSCRIPT|SVG|PATH|TEMPLATE)$/i.test(el.tagName) && [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1) && visible(el));
   const contrastFails = [];
+  const observations = [];
+  const rectOf = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; };
+  const cssOf = cs => ({ color: cs.color, backgroundColor: cs.backgroundColor, fontSize: cs.fontSize, fontFamily: cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(), fontWeight: cs.fontWeight, display: cs.display, width: cs.width, height: cs.height });
+  const observe = (code, el, extra) => {
+    if (observations.length >= 24) return;
+    const cs = getComputedStyle(el);
+    observations.push({ code, elementId: el.id || null, selector: el.id ? '#' + el.id : el.tagName.toLowerCase(), component: el.getAttribute('data-component') || el.tagName.toLowerCase(), text: label(el), rect: rectOf(el), css: cssOf(cs), ...extra });
+  };
   let checked = 0, unknownBg = 0, minFont = Infinity;
   const families = new Map(), sizes = new Map();
   for (const el of textEls.slice(0, 1500)) {
@@ -81,12 +89,16 @@ export const WEB_DESIGN_AUDIT_EXPRESSION = `JSON.stringify((() => {
     sizes.set(Math.round(size), (sizes.get(Math.round(size)) || 0) + 1);
     const fg = parse(cs.color), bg = bgOf(el);
     if (!fg) continue;
-    if (!bg) { unknownBg++; continue; }
+    if (!bg) { unknownBg++; if (unknownBg <= 3) observe('DESIGN_CONTRAST_UNMEASURED', el, { reason: 'BACKGROUND_NOT_SOLID' }); continue; }
     checked++;
     const r = ratio(fg[3] < 1 ? over(fg, bg) : fg, bg);
     const large = size >= 24 || (size >= 18.66 && weight >= 700);
     const need = large ? 3 : 4.5;
-    if (r + 0.01 < need) contrastFails.push({ text: label(el), ratio: Math.round(r * 100) / 100, need, size: Math.round(size) });
+    if (r + 0.01 < need) {
+      const fail = { text: label(el), ratio: Math.round(r * 100) / 100, need, size: Math.round(size) };
+      contrastFails.push(fail);
+      observe('DESIGN_CONTRAST_LOW', el, fail);
+    }
   }
   const paragraphs = [...document.querySelectorAll('p, li')].filter(visible).filter(p => (p.textContent || '').trim().length > 80);
   const bodySizes = paragraphs.map(p => parseFloat(getComputedStyle(p).fontSize)).sort((a, b) => a - b);
@@ -103,9 +115,15 @@ export const WEB_DESIGN_AUDIT_EXPRESSION = `JSON.stringify((() => {
     const r = el.getBoundingClientRect();
     const inlineLink = el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement && /^(P|LI|SPAN|TD|DD)$/.test(el.parentElement.tagName);
     if (inlineLink) continue;
-    if (Math.min(r.width, r.height) < 43.5) smallTargets.push({ text: label(el), width: Math.round(r.width), height: Math.round(r.height) });
+    if (Math.min(r.width, r.height) < 43.5) {
+      const small = { text: label(el), width: Math.round(r.width), height: Math.round(r.height) };
+      smallTargets.push(small);
+      observe('DESIGN_TOUCH_TARGET_SMALL', el, small);
+    }
   }
-  const offRight = all.filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1 && getComputedStyle(el).position !== 'fixed'; }).length;
+  const overflowing = all.filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > vw + 1 && getComputedStyle(el).position !== 'fixed'; });
+  const offRight = overflowing.length;
+  for (const el of overflowing.slice(0, 6)) observe('DESIGN_HORIZONTAL_OVERFLOW', el, { right: Math.round(el.getBoundingClientRect().right), viewport: vw });
   const imgs = [...document.images].filter(visible);
   const text = (document.body.innerText || '').slice(0, 200000);
   const placeholders = (text.match(/lorem ipsum|dolor sit amet|placeholder|your (?:company|title|text) here|TODO|TBD|\\bxxx\\b/gi) || []).length;
@@ -113,7 +131,8 @@ export const WEB_DESIGN_AUDIT_EXPRESSION = `JSON.stringify((() => {
   const perf = window.__nyaPerf || {};
   return {
     viewport: { width: vw, height: vh },
-    contrast: { checked, unknownBackground: unknownBg, failures: contrastFails.length, worst: contrastFails.sort((a, b) => a.ratio - b.ratio).slice(0, 6) },
+    contrast: { checked, unknownBackground: unknownBg, unmeasured: unknownBg, failures: contrastFails.length, worst: contrastFails.sort((a, b) => a.ratio - b.ratio).slice(0, 6) },
+    observations,
     touch: { interactive: interactive.length, small: smallTargets.length, examples: smallTargets.slice(0, 6) },
     type: { minFontPx: Number.isFinite(minFont) ? Math.round(minFont * 10) / 10 : null, bodyFontPx: bodyFont, families: [...families.keys()].slice(0, 8), familyCount: families.size, sizeCount: sizes.size, maxLineChars, h1Count: document.querySelectorAll('h1').length },
     layout: { horizontalOverflow: document.documentElement.scrollWidth > vw + 1, offRightElements: offRight },
@@ -139,6 +158,8 @@ export function webDesignFindings(audits, rules = WEB_DESIGN_RULES) {
     const v = profile || (phone ? 'mobile' : 'desktop');
     if (d.contrast?.failures > 0) add('DESIGN_CONTRAST_LOW', v, d.contrast.failures + ' text element(s) below WCAG AA, worst ' + (d.contrast.worst?.[0] ? '"' + d.contrast.worst[0].text + '" ' + d.contrast.worst[0].ratio + ':1 (needs ' + d.contrast.worst[0].need + ')' : ''),
       'Raise text contrast: use the ink / ink-muted tokens on surfaces (ink-subtle only for large text), or darken/lighten the background behind the failing text.');
+    if (d.contrast && d.contrast.checked === 0) add('DESIGN_CONTRAST_UNMEASURED', v, (d.contrast.unknownBackground ?? d.contrast.unmeasured ?? 0) + ' text element(s) whose background could not be measured',
+      'Contrast against a gradient or image stays unknown until a solid background is measured. Do not treat unmeasured contrast as a pass.');
     if (phone && d.touch?.small > 0) add('DESIGN_TOUCH_TARGET_SMALL', v, d.touch.small + ' control(s) under 44 px, e.g. ' + (d.touch.examples || []).slice(0, 3).map(e => '"' + e.text + '" ' + e.width + '×' + e.height).join(', '),
       'Give every button, link-button and input at least 44 × 44 px on phones (min-h-11 / padding), spacing them so they do not overlap.');
     if (d.type?.minFontPx != null && d.type.minFontPx < rules.minFontPx) add('DESIGN_TEXT_TOO_SMALL', v, 'smallest text ' + d.type.minFontPx + ' px', 'Nothing readable below ' + rules.minFontPx + ' px; use text-xs (12 px) as the floor and 16 px body text.');

@@ -232,6 +232,8 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   const { page, context, errors } = await open('live', { mission: 'm-ashen' });
   await page.waitForSelector('#creditsStop:not([hidden])', { timeout: 10000 });
   check('following a live run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
+  // Stoppa can appear as soon as the live follow starts. The cost arrives with the live status event, so wait for it.
+  await page.waitForFunction(() => /\$0,20/.test(document.querySelector('#creditsRun')?.textContent || ''), null, { timeout: 10000 });
   const view = await page.evaluate(() => ({ stop: document.querySelector('#creditsStop').textContent.trim(), mode: document.querySelector('#commandForm').dataset.mode, run: document.querySelector('#creditsRun').textContent }));
   check('a visible Stoppa is in the header while it runs', view.stop === 'Stoppa' && view.mode === 'stop', JSON.stringify(view));
   check('what the run has cost so far sits next to the balance', /\$0,20/.test(view.run), view.run);

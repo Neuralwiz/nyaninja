@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
+import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
@@ -313,7 +314,20 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       const findings = webDesignFindings(audits);
       return { status: findings.ok ? 'passed' : 'issues_found', summary: findings.summary, issues: findings.issues.slice(0, 12), fixes: findings.fixes.slice(0, 10),
         metrics: audits.map(({ profile, design }) => ({ profile, contrastChecked: design.contrast?.checked ?? 0, contrastFailures: design.contrast?.failures ?? 0, smallTouchTargets: design.touch?.small ?? 0,
-          minFontPx: design.type?.minFontPx ?? null, bodyFontPx: design.type?.bodyFontPx ?? null, fontFamilies: design.type?.families ?? [], fontSizes: design.type?.sizeCount ?? 0, lcpMs: design.perf?.lcpMs ?? null, cls: design.perf?.cls ?? null })) };
+          minFontPx: design.type?.minFontPx ?? null, bodyFontPx: design.type?.bodyFontPx ?? null, fontFamilies: design.type?.families ?? [], fontSizes: design.type?.sizeCount ?? 0, lcpMs: design.perf?.lcpMs ?? null, cls: design.perf?.cls ?? null,
+          contrastUnknown: design.contrast?.unknownBackground ?? design.contrast?.unmeasured ?? 0, observationCount: Array.isArray(design.observations) ? design.observations.length : 0 })) };
+    })(),
+    designQuality: (() => {
+      const audits = (Array.isArray(inspection.viewportAudits) ? inspection.viewportAudits : []).filter(item => item?.design && typeof item.design === 'object').map(item => ({ profile: item.profile, design: item.design }));
+      const screenshotDigest = screenshotCaptured
+        ? createHash('sha256').update(screenshot.mediaType + ':' + screenshot.data).digest('hex')
+        : null;
+      return evaluateDesignQuality({
+        files: [],
+        renderedAudits: audits,
+        screenshotDigest,
+        artifactDigest
+      });
     })(),
     responsiveProbe: inspection.responsiveProbe && typeof inspection.responsiveProbe === 'object' ? {
       source: inspection.responsiveProbe.source === 'rendered-stylesheet-media-queries' ? inspection.responsiveProbe.source : 'unknown',

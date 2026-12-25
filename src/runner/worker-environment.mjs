@@ -17,6 +17,8 @@ export function publicRepairControlEnvironment(env) {
     OLLAMA_BASE_URL: env.OLLAMA_BASE_URL,
     OLLAMA_MODEL: env.OLLAMA_MODEL,
     XAI_API_KEY: env.XAI_API_KEY,
+    FAL_KEY: env.FAL_KEY,
+    VOYAGER_API_KEY: env.VOYAGER_API_KEY,
     XAI_MANAGEMENT_KEY: env.XAI_MANAGEMENT_KEY,
     XAI_TEAM_ID: env.XAI_TEAM_ID,
     GITHUB_APP_CLIENT_ID: env.GITHUB_APP_CLIENT_ID,

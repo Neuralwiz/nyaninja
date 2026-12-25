@@ -15,6 +15,7 @@
     "experiment:001": "node scripts/run-experiment-001.mjs",
     "repair:acceptance": "node scripts/run-closed-repair-loop.mjs",
     "mission:acceptance": "node scripts/run-adaptive-mission-acceptance.mjs",
+    "reliability:laboratory": "node scripts/run-reliability-laboratory.mjs",
     "mission:working-set": "node scripts/run-observation-working-set-mission.mjs",
     "mission:hypothesis": "node scripts/run-causal-hypothesis-mission.mjs",
     "mission:cognitive-fabric": "node scripts/run-cognitive-fabric-acceptance.mjs",
@@ -59,7 +60,8 @@
     "growth:proof": "node scripts/run-verified-intelligence-growth-proof.mjs",
     "agent:external": "node scripts/run-external-agent-mission.mjs",
     "singular:benchmark": "node scripts/run-singular-benchmark.mjs",
-    "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs"
+    "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs",
+    "adaptive:cognitive": "node scripts/run-adaptive-cognitive-benchmark.mjs"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",

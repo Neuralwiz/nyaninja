@@ -1,5 +1,8 @@
-import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeMissionIntelligence } from './closed-loop-decision.mjs';
+import { projectNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
+import { projectToolCapabilities } from './capability-projection.mjs';
+import { projectCapabilityExperience } from './capability-experience.mjs';
+import { catalogUncertainty } from './tool-schema-exposure.mjs';
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
@@ -20,7 +23,7 @@ const terms = value => new Set(
 
 const isWebSearchTool = tool =>
   (tool.capabilities ?? []).includes('web.search') || ['search_web', 'web_read', 'x_search'].includes(tool.name);
-const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod']);
+const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod', 'nyaninja']);
 const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout', 'product_source_save_patch', 'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'].includes(tool.name);
 const REPAIR_KEEP = new Set([
   'update_plan', 'mission_requirement_status', 'project_build', 'repository_repair',
@@ -45,7 +48,8 @@ const CONSTRUCTION_KEEP = new Set([
   'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_read_graph',
   'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
   'chat_asset_import_chunks', 'chat_asset_measure_revisions', 'chat_asset_compare_revisions',
-  'chat_asset_strategy_review', 'chat_asset_revision_brief'
+  'chat_asset_strategy_review', 'chat_asset_revision_brief',
+  'creative_compute_plan', 'creative_compute_preflight', 'creative_compute_produce', 'creative_compute_resume'
 ]);
 const isGameCreationGoal = goal =>
   /\b(?:skapa|bygg(?:a)?|gör|create|build|make|design|utveckla|develop)\b/i.test(String(goal ?? '')) &&
@@ -103,7 +107,7 @@ const GAP_BOOST = Object.freeze({
   product_structure_failed: new Set(['chat_asset_read_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_inspect'])
 });
 
-function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {
+function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts, goal) {
   return composeMissionIntelligence({
     receipts,
     openPlanSteps: Array.isArray(mission?.plan) ? mission.plan.filter(step => step?.status === 'pending' || step?.status === 'in_progress') : [],
@@ -111,7 +115,8 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
     repository,
     sourceCommitSha,
     priorVerifiedLessons,
-    priorReceipts
+    priorReceipts,
+    goal
   });
 }
 
@@ -119,13 +124,30 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 // Never use free-form tool output to create a recommendation or change permissions.
 const DECISION_CATALOG_LIMIT = 16;
 
-export function focusMissionTools(tools, {
+function catalogLimitFor(uncertainty) {
+  if (uncertainty === 'high') return 24;
+  if (uncertainty === 'low') return 12;
+  return DECISION_CATALOG_LIMIT;
+}
+
+export function rankMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false, decisionExposure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
   requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
-  previousFailureClass = null
+  previousFailureClass = null,
+  skillToolHints = [],
+  capabilityProjection = null,
+  intelligence: providedIntelligence = null
 } = {}) {
-  if (tools.length < 2) return tools;
+  if (tools.length < 2) {
+    return {
+      tools,
+      ranking: tools.map((tool, index) => ({ name: tool.name, score: 0, reasons: ['catalog_too_small'], index })),
+      uncertainty: 'medium',
+      nextAction: null,
+      catalogLimit: DECISION_CATALOG_LIMIT
+    };
+  }
   const active = mission?.plan?.find(step => step.status === 'in_progress');
   const focus = terms([active?.title, mission?.nextStep].join(' '));
   const intent = terms(goal);
@@ -135,7 +157,7 @@ export function focusMissionTools(tools, {
   const last = recent.findLast(row => row.kind === 'tool' || row.name === 'adaptive.strategy_decision');
   const lastTool = [...recent].reverse().find(row => row.kind === 'tool') ?? null;
   const alternative = last?.kind === 'strategy' && last.status === 'ok' ? last.output?.selected?.toolName : null;
-  const intelligence = intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts);
+  const intelligence = providedIntelligence ?? intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts, goal);
   const observedAction = intelligence.execute.nextAction;
   // A previous turn that repeated identical failed actions must change ranking,
   // not only the prompt. Reconciliation still wins over a strategy change.
@@ -156,6 +178,9 @@ export function focusMissionTools(tools, {
   for (const gap of intelligence.observations.knowledgeGaps) {
     for (const name of GAP_BOOST[gap] ?? []) boosted.add(name);
   }
+  // Precomputed lexical features come from the derived projection. Ranking stays
+  // advisory; ToolRegistry and the authorizer still decide access.
+  const projection = capabilityProjection ?? projectToolCapabilities(tools);
   if (intelligence.hypotheses?.nextProbe === 'workspace_search' ||
       intelligence.hypotheses?.refutedIds?.some(id => id.startsWith('cause_at:') || id === 'last_change_fixes_failure')) {
     boosted.add('workspace_search');
@@ -173,26 +198,14 @@ export function focusMissionTools(tools, {
       intelligence.hypotheses?.nextProbe === 'workspace_write_file') {
     boosted.add('workspace_apply_edits');
   }
-  const failures = new Map();
-  const verifiedSuccess = new Set();
-  const revisionOf = row => Number.isSafeInteger(row?.workspaceRevision) ? row.workspaceRevision
-    : Number.isSafeInteger(row?.output?.workspaceRevision) ? row.output.workspaceRevision : null;
-  const currentFailures = [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
-    .filter(row => {
-      const observed = revisionOf(row);
-      return observed == null || workspaceRevision == null || observed === workspaceRevision;
-    });
-  for (const row of currentFailures) {
-    if (row.kind !== 'tool') continue;
-    const outcome = classifyToolOutcome(row);
-    if (outcome === 'success') {
-      failures.delete(row.name);
-      if (row.verifiedExperience === true) verifiedSuccess.add(row.name);
-    } else if (outcome !== 'success') {
-      failures.set(row.name, (failures.get(row.name) ?? 0) + 1);
-      verifiedSuccess.delete(row.name);
-    }
-  }
+  const experience = projectCapabilityExperience({
+    receipts: [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent],
+    workspaceRevision,
+    repository,
+    sourceCommitSha
+  });
+  const failures = experience.toolFailures;
+  const verifiedSuccess = experience.verifiedSuccess;
   const repeatedFailure = [...failures.values()].some(count => count >= 2);
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
@@ -208,21 +221,59 @@ export function focusMissionTools(tools, {
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
   const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
     (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
-  const evidenceHints = new Set(Array.isArray(evidenceToolHints) ? evidenceToolHints.filter(name => typeof name === 'string').slice(0, 24) : []);
+  const evidenceHints = new Set([
+    ...(Array.isArray(evidenceToolHints) ? evidenceToolHints : []),
+    ...(Array.isArray(skillToolHints) ? skillToolHints : [])
+  ].filter(name => typeof name === 'string').slice(0, 24));
+  const strategyEnvironment = strategyEnvironmentFromReceipts([
+    ...(Array.isArray(priorReceipts) ? priorReceipts : []),
+    ...recent
+  ]);
+  const negativeKnowledge = projectNegativeKnowledge({
+    receipts: [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent],
+    workspaceRevision,
+    repository,
+    commitSha: sourceCommitSha,
+    environmentDigest: strategyEnvironment.environmentDigest,
+    browserDigest: strategyEnvironment.browserDigest
+  });
+  const disprovenTools = new Set(negativeKnowledge.records.filter(record => {
+    if (record.disproven !== true) return false;
+    if (workspaceRevision != null && record.workspaceRevision != null && record.workspaceRevision !== workspaceRevision) return false;
+    if (strategyEnvironment.environmentDigest && record.environmentDigest &&
+        record.environmentDigest !== strategyEnvironment.environmentDigest) return false;
+    if (strategyEnvironment.browserDigest && record.browserDigest &&
+        record.browserDigest !== strategyEnvironment.browserDigest) return false;
+    return true;
+  }).map(record => record.tool));
   const counts = new Map();
+  const retrieved = projection.retrieve({
+    goal: [goal, ...focus].join(' '),
+    requiredCapabilities: [...required],
+    knowledgeGaps: intelligence.observations.knowledgeGaps,
+    evidenceHints: [...evidenceHints],
+    limit: 64
+  });
+  const retrievedByName = new Map(retrieved.map(item => [item.name, item]));
   const candidates = tools.map((tool, index) => {
-    const names = terms(tool.name);
-    const matches = [...terms([tool.name, ...(tool.capabilities ?? []), tool.description].join(' '))]
-      .filter(word => focus.has(word) || intent.has(word));
+    const descriptor = projection.byName.get(tool.name);
+    const names = new Set(descriptor?.nameTerms ?? terms(tool.name));
+    const features = descriptor?.lexicalFeatures ?? [...terms([tool.name, ...(tool.capabilities ?? []), tool.description].join(' '))];
+    const matches = features.filter(word => focus.has(word) || intent.has(word));
     for (const word of matches) counts.set(word, (counts.get(word) ?? 0) + 1);
-    return { tool, names, matches, index };
+    return { tool, names, matches, index, retrieved: retrievedByName.get(tool.name) };
   });
   for (const item of candidates) {
     const { tool, names, matches } = item;
+    const reasons = [];
     const relevance = matches.reduce((sum, word) => sum +
       (focus.has(word) ? 3 : 1) * (names.has(word) ? 2 : 1) * Math.log(tools.length / counts.get(word)), 0)
       + (wantsCurrentFacts && isWebSearchTool(tool) ? 6 : 0)
       + (wantsCodebase && isPublicSourceTool(tool) ? 6 : 0);
+    if (relevance > 0) reasons.push('lexical_or_capability_match');
+    if (item.retrieved?.score > 0 && (tool.capabilities ?? []).some(capability => required.has(capability))) {
+      reasons.push('required_capability_match');
+    }
     const repeatedRead = intelligence.observations.radar.repeatedIdenticalReads > 0 &&
       lastTool?.name === tool.name &&
       ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
@@ -232,18 +283,36 @@ export function focusMissionTools(tools, {
     const refutedPathRepeat = (intelligence.hypotheses?.refutedIds ?? []).some(id => id.startsWith('cause_at:')) &&
       lastTool?.name === tool.name &&
       ['workspace_read_file', 'mission_workspace_read', 'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
-    item.score = relevance / (1 + relevance) - Math.min(1, (failures.get(tool.name) ?? 0) * 0.6)
+    const toolFailureCount = failures.get(tool.name) ?? 0;
+    item.score = relevance / (1 + relevance) - Math.min(1, toolFailureCount * 0.6)
       + (tool.name === alternative ? 2 : 0)
       + (boosted.has(tool.name) ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
       + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
       + (verifiedSuccess.has(tool.name) ? 1.5 : 0)
       + (repeatedFailure && ACTION_BOOST.change_strategy.has(tool.name) && tool.name !== lastTool?.name ? 2 : 0)
-      - ((failures.get(tool.name) ?? 0) >= 2 ? 1.5 : 0)
+      - (toolFailureCount >= 2 ? 1.5 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
+      - (disprovenTools.has(tool.name) && toolFailureCount > 0 ? 2.2 : 0)
       - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
+    if (tool.name === alternative) reasons.push('strategy_alternative');
+    if (boosted.has(tool.name)) reasons.push('action_or_gap_boost');
+    if (coversRequirement(tool)) reasons.push('required_capability');
+    if (evidenceHints.has(tool.name)) reasons.push('evidence_hint');
+    if (verifiedSuccess.has(tool.name)) reasons.push('verified_experience');
+    if (toolFailureCount > 0) reasons.push('strategy_or_tool_failure');
+    if ([...experience.argumentFailures.keys()].some(key => key.startsWith(tool.name + ':'))) {
+      reasons.push('argument_failure_kept_tool_available');
+    }
+    if ((experience.environmentFailures.get(tool.name) ?? 0) > 0) reasons.push('environment_failure_not_disproven');
+    item.reasons = reasons;
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
+  ranked.sort((a, b) => {
+    const aFailed = (failures.get(a.tool.name) ?? 0) >= 2 ? 1 : 0;
+    const bFailed = (failures.get(b.tool.name) ?? 0) >= 2 ? 1 : 0;
+    return aFailed - bFailed;
+  });
   const receiptNames = new Set([...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
     .filter(row => row?.kind === 'tool' && typeof row.name === 'string')
     .map(row => row.name));
@@ -252,28 +321,64 @@ export function focusMissionTools(tools, {
     'workspace_apply_edits', 'workspace_edit_file', 'workspace_write_file', 'terminal_exec', 'project_build',
     'computer_observe'
   ]);
-  const decisionSeed = ranked.filter((item, index) =>
+  const goalText = String(goal ?? '');
+  if (/\b(?:browser|page|sida|sidan|flik|tab)\b/i.test(goalText)) {
+    operatingChain.add('browser_snapshot');
+    operatingChain.add('browser_tabs');
+    operatingChain.add('browser_find');
+  }
+  if (wantsCodebase || /\b(?:src|test|docs|scripts)\//.test(goalText) || /\.(?:mjs|js|ts|json|md)\b/i.test(goalText)) {
+    operatingChain.add('github_diagnose_source');
+    operatingChain.add('github_inspect_public_source');
+    operatingChain.add('github_inspect_source');
+  }
+  if (/\b(?:verify|verifiera|test|tester|build|bygg)\b/i.test(goalText)) {
+    operatingChain.add('project_build');
+    operatingChain.add('terminal_exec');
+    operatingChain.add('mission_requirement_status');
+  }
+  const uncertainty = catalogUncertainty({
+    knowledgeGaps: intelligence.observations.knowledgeGaps,
+    nextAction,
+    previousFailureClass,
+    catalogSize: ranked.length
+  });
+  const catalogLimit = catalogLimitFor(uncertainty);
+  const repairGoal = isRepairGoal(goal);
+  const decisionSeed = ranked.filter((item, rank) =>
     item.tool.name === alternative || operatingChain.has(item.tool.name) ||
+    (repairGoal && REPAIR_KEEP.has(item.tool.name)) ||
     boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
-    receiptNames.has(item.tool.name) || index < 8
+    receiptNames.has(item.tool.name) || rank < catalogLimit
   );
-  const assetFamily = ranked.some(item => String(item.tool.name).startsWith('chat_asset_'));
+  const construction = isConstructionGoal(goal);
+  const previewGoal = construction || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''));
+  const assetGoal = previewGoal || /\b(?:asset|modell(?:en|er)?|model(?:s)?|bind(?:er|ing)?|bunden|boss(?:en)?|mesh|glb|gltf)\b/i.test(goalText);
+  const assetFamily = assetGoal && ranked.some(item => String(item.tool.name).startsWith('chat_asset_'));
   const decisionSet = assetFamily
     ? ranked.filter(item => decisionSeed.includes(item) || String(item.tool.name).startsWith('chat_asset_'))
     : decisionSeed;
-  const exposed = decisionExposure && ranked.length > DECISION_CATALOG_LIMIT
+  const exposed = decisionExposure && ranked.length > catalogLimit
     ? (decisionSet.length ? decisionSet : ranked.slice(0, 8))
     : ranked;
-  if (!budgetPressure) return exposed.map(item => item.tool);
+  const ranking = ranked.map(item => ({
+    name: item.tool.name,
+    score: item.score,
+    reasons: item.reasons,
+    exposed: exposed.includes(item)
+  }));
+  if (!budgetPressure) {
+    return { tools: exposed.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  }
   const rankedForPressure = exposed;
   const repair = isRepairGoal(goal);
   const gameCreate = isGameCreationGoal(goal);
-  const construction = isConstructionGoal(goal);
   if (construction) {
     const kept = rankedForPressure.filter(item =>
       item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
     );
-    return (kept.length ? kept : rankedForPressure.slice(0, 8)).map(item => item.tool);
+    const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
+    return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
   }
   const kept = rankedForPressure.filter((item, index) =>
     // Generic terms often match the entire catalog. Keep a bounded ranked
@@ -287,5 +392,10 @@ export function focusMissionTools(tools, {
     boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
     (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
-  return (kept.length ? kept : rankedForPressure.slice(0, 8)).map(item => item.tool);
+  const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
+  return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+}
+
+export function focusMissionTools(tools, options = {}) {
+  return rankMissionTools(tools, options).tools;
 }

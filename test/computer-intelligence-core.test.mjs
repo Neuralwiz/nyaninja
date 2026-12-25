@@ -89,7 +89,7 @@ test('a released handoff receipt keeps verification so Mission Core can clear th
 });
 
 test('interrupted handoff resume reuses a waiting checkpoint id instead of minting a new one', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /getBrowserTakeover/);
   assert.match(source, /clearBrowserTakeover/);
   assert.match(source, /persistedTakeover\?\.status === 'waiting'/);

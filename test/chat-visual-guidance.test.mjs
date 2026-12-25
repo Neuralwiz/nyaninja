@@ -14,7 +14,7 @@ test('conversation guidance asks for senior-level analysis and editorial answer 
 });
 
 test('image discovery is registered inside the existing web research capability boundary', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /import \{ createWebImageSearchTool \} from '\.\.\/core\/web-image-search-tool\.mjs'/);
   assert.match(source, /registry\.register\(createWebImageSearchTool\(\)\)/);
   assert.match(source, /capabilities: \[\s*["']web\.search["']\s*\]/);

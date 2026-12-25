@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 test('chat Operator authorizes registered GitHub, repair and product-inspection tools', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /'product\.experience\.inspect'/);
   assert.match(source, /'repair\.execute'/);
   assert.match(source, /const GITHUB_READ_CAPABILITIES = Object\.freeze\(\['github\.connection\.read', 'github\.repositories\.read', 'github\.snapshot\.read'\]\)/);
@@ -11,7 +12,7 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /github\.snapshot\.write/);
   assert.match(source, /authorizeGitHubWorkspaceMaterialize/);
   const githubRoutes = await readFile(new URL('../src/runner/github-project-routes.mjs', import.meta.url), 'utf8');
-  assert.match(source, /handleGitHubProjectRoutes\(request, env, url, parts, projectId, \{ authorizeProjectPreview, response, readJson \}\)/);
+  assert.match(api, /handleGitHubProjectRoutes\(request, env, url, parts, projectId, \{ authorizeProjectPreview, response, readJson \}\)/);
   assert.match(githubRoutes, /runStoredGitHubWorkspaceMaterialization/);
   assert.match(source, /isPublicResearchRequest\(policyMessage, \{ ownerGoal \}\)/);
   assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);

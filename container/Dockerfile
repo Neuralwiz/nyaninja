@@ -42,6 +42,13 @@ RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
 COPY glb-preview.py /usr/local/bin/glb-preview.py
 RUN python3 -m py_compile /usr/local/bin/glb-preview.py
 
+COPY creative-cpu-probe.py /usr/local/bin/creative-cpu-probe.py
+COPY creative-cpu-postprocess.py /usr/local/bin/creative-cpu-postprocess.py
+COPY godot-headless-smoke.py /usr/local/bin/godot-headless-smoke.py
+RUN python3 -m py_compile /usr/local/bin/creative-cpu-probe.py \
+    /usr/local/bin/creative-cpu-postprocess.py \
+    /usr/local/bin/godot-headless-smoke.py
+
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

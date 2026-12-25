@@ -27,7 +27,7 @@ NyaNinja keeps one Operator, one Mission DAG, one scheduler, one journal, the ex
 | `src/core/agent-loop.mjs` / runtime `runAgent` | One Operator loop | tool authority |
 | `src/runner/nyaninja-execution-agent.mjs` | Linux laboratory and candidate worlds | Mission fence |
 | `src/runner/repair-sandbox-agent.mjs` | Independent frozen-test evaluation | separate computer |
-| `src/runner/worker-api.mjs` | Registers Operator tools | request-scoped registry |
+| `src/runner/chat-runtime.mjs` | Registers Operator tools | request-scoped registry |
 | `src/core/product-genome.mjs` | Revision-aware product snapshot | read-only projection |
 
 Descriptive contracts are not executable integration. The capability graph still does not execute tools.

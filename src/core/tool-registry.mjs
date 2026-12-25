@@ -173,6 +173,14 @@ export class ToolRegistry {
    }));
  }
  names() { return [...this.#tools.keys()].sort(); }
+ listDescriptors() {
+  return [...this.#tools.values()].map(({
+   name,version,contractDigest,description,risk,capabilities,effects,approvalPolicy,availability,availabilityReason
+  })=>({
+   name,version,contractDigest,description,risk,capabilities,effects,approvalPolicy,availability,
+   ...(availabilityReason?{availabilityReason}:{})
+  }));
+ }
 }
 function deepFreeze(value){if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const child of Object.values(value))deepFreeze(child);Object.freeze(value);}return value;}
 export function isPlainObject(value) {
