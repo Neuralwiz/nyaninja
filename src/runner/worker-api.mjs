@@ -32,8 +32,8 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
-import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
+import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 
@@ -59,7 +59,7 @@ import { createResearchRoleProtocolTool } from '../core/mission-research-role-pr
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
 import { createCapabilityAcquisitionTool, createCapabilityRevocationTool } from '../core/capability-acquisition-tool.mjs';
-import { compileMissionCapabilities } from '../core/mission-capability-compile.mjs';
+import { compileMissionCapabilities, composeChatCapabilityView, environmentGenomeFromReceipts } from '../core/mission-capability-compile.mjs';
 import {
   FRICTION_OBSERVATION_SCHEMA,
   createMirrorPacket,
@@ -5191,10 +5191,31 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               ? await projectCoordinator.getMission({ projectId, missionId })
               : null;
             if (current?.compiledPlan) {
+              const receipts = typeof projectCoordinator.listMissionEvents === 'function'
+                ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => [])
+                : [];
+              const environmentGenome = environmentGenomeFromReceipts(receipts);
               capabilityCompile = compileMissionCapabilities({
                 compiledPlan: current.compiledPlan,
-                capabilityGraph: runtime.getCapabilityGraph()
+                capabilityGraph: runtime.getCapabilityGraph(),
+                environmentGenome
               });
+              const chatView = composeChatCapabilityView({
+                receipts, compiledPlan: current.compiledPlan, capabilityGraph: runtime.getCapabilityGraph(),
+                projectId, missionId, goal: body.message
+              });
+              capabilityCompile = {
+                ...capabilityCompile,
+                chatView: {
+                  schema: chatView.schema,
+                  environment: chatView.environment,
+                  actionReuse: chatView.actionReuse,
+                  product: chatView.product,
+                  skills: chatView.skills,
+                  requiredTools: chatView.requiredTools,
+                  digest: chatView.digest
+                }
+              };
             }
           } catch {
             capabilityCompile = { status: 'not_run', reason: 'CAPABILITY_COMPILE_UNAVAILABLE' };
@@ -6202,6 +6223,42 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     } catch (error) {
       activityPersistError = String(error?.message ?? 'MISSION_ARTIFACT_EVIDENCE_PERSIST_FAILED').slice(0, 120);
       liveEmit({ type: 'mission.audit_persist_failed', event: 'artifact_evidence_recorded', reason: activityPersistError });
+    }
+  }
+  if (projectCoordinator && typeof projectId === 'string' && env.GAME_ASSETS) {
+    try {
+      const candidate = constructionProductUnderstanding(result.receipts ?? []);
+      if (candidate?.assetId && candidate.sha256) {
+        const asset = await projectCoordinator.getProjectAsset({ projectId, assetId: candidate.assetId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, env.GAME_ASSETS);
+        let status = 'not_run';
+        let observed = null;
+        if (asset && read && asset.sha256 === candidate.sha256) {
+          const bytes = await read(asset);
+          observed = createHash('sha256').update(bytes).digest('hex');
+          status = observed === candidate.sha256 ? 'passed' : 'failed';
+        }
+        const verification = {
+          kind: 'verification',
+          name: 'chat_asset_identity',
+          status,
+          projectId,
+          missionId,
+          output: {
+            status,
+            resultDigest: candidate.sha256,
+            assetId: candidate.assetId,
+            observedSha256: observed,
+            verifier: 'project_asset_store_reread',
+            visualQuality: 'not_verified',
+            physicalValidity: 'not_verified'
+          }
+        };
+        if (runtime?.journal?.append) await runtime.journal.append(verification);
+        result = { ...result, receipts: [...(result.receipts ?? []), verification] };
+      }
+    } catch (error) {
+      emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'CHAT_ASSET_IDENTITY_VERIFY_FAILED').slice(0, 120) });
     }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({

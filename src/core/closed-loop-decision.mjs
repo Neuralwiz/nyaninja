@@ -9,7 +9,8 @@ import { composeObservationEfficiency, composeObservationFeedback, formatObserva
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
-import { constructionProductUnderstanding, formatConstructionProductUnderstanding } from './construction-finish-guard.mjs';
+import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isModelDeliveryRequest } from './construction-finish-guard.mjs';
+import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -304,6 +305,8 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('product_structure_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
       observations.knowledgeGaps.includes('product_visual_inputs_missing')) nextAction = 'observe';
+  else if (isModelDeliveryRequest(goal) && observations.computer?.latestLinux &&
+      observations.computer.latestLinux.blender !== true) nextAction = 'report_known_blocker';
   else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
   else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||
@@ -322,6 +325,9 @@ export function composeMissionIntelligence({
   });
   const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
   const product = constructionProductUnderstanding(evidence);
+  const capabilityView = composeChatCapabilityView({
+    receipts: evidence, projectId, missionId, goal
+  });
   const trajectory = analyzeMissionTrajectory({
     receipts: evidence, verificationStatus: verification.status, claimedComplete: false
   });
@@ -365,6 +371,16 @@ export function composeMissionIntelligence({
     negativeKnowledge,
     cognitiveDelta,
     product,
+    capabilityView: Object.freeze({
+      schema: capabilityView.schema,
+      environment: capabilityView.environment,
+      actionReuse: capabilityView.actionReuse,
+      product: capabilityView.product,
+      skills: capabilityView.skills,
+      requiredTools: capabilityView.requiredTools,
+      digest: capabilityView.digest,
+      authority: capabilityView.authority
+    }),
     trajectory,
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -449,6 +465,7 @@ export function formatMissionIntelligence(snapshot) {
     formatNegativeKnowledge(snapshot.negativeKnowledge),
     formatCognitiveDelta(snapshot.cognitiveDelta),
     formatConstructionProductUnderstanding(snapshot.product),
+    formatChatCapabilityView(snapshot.capabilityView),
     formatMissionTrajectory(snapshot.trajectory),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',

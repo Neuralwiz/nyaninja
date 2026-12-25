@@ -48,6 +48,8 @@ test('requires compare-and-swap when replacing an asset and preserves prior obje
   assert.equal(next.version,2);
   assert.equal(bucket.objects.size,2);
   assert.equal((await store.getAsset({assetId:'iron-warden'})).sha256,next.sha256);
+  assert.equal((await store.getAssetRevision({assetId:'iron-warden',version:1})).sha256,first.sha256);
+  assert.equal((await store.getAssetRevision({assetId:'iron-warden',version:2})).sha256,next.sha256);
 });
 
 test('rejects MIME spoofing, unsafe paths and unsupported binary formats', async () => {

@@ -87,7 +87,11 @@ export function createDurableObjectAgentIdempotencyStore({
         const recoveredRetry = current.value.status === 'failed' &&
           current.value.reconciliation?.status === 'not_applied' &&
           value.status === 'started' && typeof value.executionId === 'string' && value.executionId.trim();
-        if (!pendingHold && !recoveredRetry && (typeof current.value.executionId !== 'string' ||
+        const readTimeoutRetry = current.value.status === 'unknown' &&
+          current.value.recoveryReason === 'READ_TIMEOUT_RETRYABLE' &&
+          (!Number.isSafeInteger(current.value.readRetries) || current.value.readRetries < 1) &&
+          value.status === 'started' && typeof value.executionId === 'string' && value.executionId.trim();
+        if (!pendingHold && !recoveredRetry && !readTimeoutRetry && (typeof current.value.executionId !== 'string' ||
             current.value.executionId !== value.executionId)) {
           throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
         }
@@ -103,7 +107,7 @@ export function createDurableObjectAgentIdempotencyStore({
           ['pending_approval', 'pending_input'].includes(value.status) &&
           current.value.executionId === value.executionId;
         if (!pendingHold && !holdAgain && !recoveryAlreadyApplied && !evidenceBackedCompletion &&
-            !evidenceBackedAbsence && !recoveredRetry &&
+            !evidenceBackedAbsence && !recoveredRetry && !readTimeoutRetry &&
             (current.value.status !== 'started' ||
              !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
