@@ -41,6 +41,7 @@ The following distinctions are important when evaluating the repository:
 | Chat / WebAgent | Worker-backed chat and research/browser tool paths exist in code. Live provider use depends on configured credentials, limits and deployment. |
 | Durable project state | Durable Object-backed workspace, Mission and journal adapters exist; some paths intentionally fall back or remain unavailable without trusted bindings. |
 | Mission and task execution | Core state, plan and scheduler contracts exist. Full production dispatch, recovery, verifier and runner provisioning are not universal. |
+| Repository observation | Signed GitHub webhooks can become durable observations. Stewardship defaults to read-only; observation-derived Mission admission stays disabled until owner policy raises the stage. |
 | Build and repair | Controlled build and repair proof paths exist. They do not imply unrestricted autonomous modification of arbitrary repositories. |
 | Browser/game verification | Browser and game proof workflows exist for defined paths and fixtures. A preview or screenshot alone is not independent verification. |
 | Security approvals | Write-scope and signature-verification primitives exist. They are not a complete sandbox, key-management service or universally wired production promotion gate. |

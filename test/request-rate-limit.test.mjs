@@ -7,6 +7,7 @@ const req = (method, path, ip = '203.0.113.7') => new Request('https://nyaninja.
 test('only state-changing chat and project API requests are rate limited', () => {
   assert.equal(rateLimitClass(req('POST', '/api/chat')), 'chat');
   assert.equal(rateLimitClass(req('POST', '/v1/projects/abc/runs')), 'api');
+  assert.equal(rateLimitClass(req('POST', '/api/github/webhook')), 'api');
   assert.equal(rateLimitClass(req('GET', '/health')), null);
   assert.equal(rateLimitClass(req('GET', '/v1/projects/abc/preview')), null);
 });

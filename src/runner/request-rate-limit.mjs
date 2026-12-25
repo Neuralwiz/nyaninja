@@ -7,7 +7,7 @@ export function rateLimitClass(request) {
   const { pathname } = new URL(request.url);
   if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return null;
   if (pathname === '/api/chat') return 'chat';
-  if (pathname.startsWith('/v1/')) return 'api';
+  if (pathname === '/api/github/webhook' || pathname.startsWith('/v1/')) return 'api';
   return null;
 }
 

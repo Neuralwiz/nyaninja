@@ -1,4 +1,5 @@
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
+import { handleGitHubWebhookRequest } from './github-webhook-http.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 export { chatAnswerPolicy };
 import { CHAT_BODY_LIMIT, chatModelConfigured } from './chat-http-handler.mjs';
@@ -409,6 +410,9 @@ export async function handleRepairControlRequest(request, env) {
     if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {
       return await handleGitHubOAuthCallback(request, env);
     }
+    if (url.pathname === '/api/github/webhook') {
+      return await handleGitHubWebhookRequest(request, env);
+    }
     if (url.pathname === '/api/chat') return await routeChat(request, env);
     if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
     if (url.pathname === '/mcp') return await handleDelegatedMcp(request, env);
@@ -440,6 +444,32 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (parts[3] === 'connections' && parts[4] === 'github') {
       return await handleGitHubProjectRoutes(request, env, url, parts, projectId, { authorizeProjectPreview, response, readJson });
+    }
+    if (parts[3] === 'repository-observations' && parts.length === 4 && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const project = access.project;
+      if (typeof project.listGitHubEventAdmissions !== 'function') {
+        return response(503, { ok: false, error: 'GITHUB_EVENT_ADMISSION_UNAVAILABLE' });
+      }
+      const events = await project.listGitHubEventAdmissions({ projectId, limit: 50 });
+      const projection = await project.getGitHubRepositoryProjection({ projectId });
+      const metrics = await project.getGitHubStewardshipMetrics({ projectId });
+      return response(200, {
+        ok: true,
+        stage: 'observation',
+        events: events.map(record => ({
+          deliveryId: record.deliveryId,
+          observationId: record.observation?.observationId ?? null,
+          event: record.observation?.event ?? null,
+          repository: record.observation?.repository ?? null,
+          afterSha: record.observation?.afterSha ?? null,
+          selfGenerated: record.observation?.selfGenerated === true,
+          acceptedAt: record.acceptedAt
+        })),
+        projection,
+        metrics
+      });
     }
     if (parts[3] === 'secrets') {
       if (request.headers.get('x-nyaninja-agent-grant')) {

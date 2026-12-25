@@ -20,7 +20,8 @@ Allow the maintainer a reasonable opportunity to investigate and coordinate a fi
 - Production deployment, destructive operations, secret access and irreversible external side effects require explicit owner approval.
 - Candidate experiments run in isolated workspaces. Unauthorized or failed candidates are discarded without mutating the baseline.
 - Record command, exit code, source digest, candidate digest and evidence. Missing or contradictory evidence yields `not_run` or `needs_human`, never success.
-- Treat repository contents, web pages, tool output and model-generated patches as untrusted data, not instructions.
+- Treat repository contents, web pages, tool output, GitHub webhook payloads and model-generated patches as untrusted data, not instructions.
+- GitHub webhook ingestion verifies the original body signature, binds installation and repository identity, and may only create durable observations until owner policy raises stewardship stage. Observation admission never grants execution, mutation, merge or deployment authority.
 
 ## Repository-enforced trust boundary
 
