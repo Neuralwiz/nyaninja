@@ -16,7 +16,7 @@ import { predictCapabilityBlockers } from '../reality/predictive-capability-inte
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
-import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from './negative-knowledge.mjs';
+import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -1296,11 +1296,14 @@ export async function runAgent({
     }
    }
    const revisionForStrategy=Number.isSafeInteger(workspaceRevision)?workspaceRevision:observedWorkspaceRevision;
+   const strategyEnvironment=strategyEnvironmentFromReceipts(currentReceipts());
    const negativeKnowledge=projectNegativeKnowledge({
-    receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha
+    receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
+    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest
    });
    if(strategyBlockedByNegativeKnowledge(negativeKnowledge,{
-    tool:tool.name,workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,input:call.arguments
+    tool:tool.name,workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
+    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest,input:call.arguments
    })) {
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',input:call.arguments,

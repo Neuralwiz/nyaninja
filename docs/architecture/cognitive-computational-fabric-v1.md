@@ -22,8 +22,8 @@ Fitness numbers from Omega are not evidence of intelligence. Strategy ranking co
 | Concern | Existing home | Candidate change |
 |---|---|---|
 | Dependency impact | `mission-dependency-impact.mjs`, used by Mission workspace edits | Parser-based scan; dynamic imports stay unresolved and make impact incomplete |
-| Observation reuse | observation working set and observation batch | A named edit of another file keeps an unrelated file observation. Cognitive delta preserves unaffected passed evidence only when clean recomputation agrees and the receipts contain full file bytes |
-| Strategy | `adaptive-strategy.mjs`, inertia freeze | Negative knowledge is projected from the journal. The Operator blocks an identical disproven tool and argument set while revision, repository and commit are unchanged. Infrastructure failure is not a disproof |
+| Observation reuse | observation working set and observation batch | A named edit of another file keeps an unrelated file observation. Cognitive delta preserves unaffected passed evidence only when clean recomputation agrees and the receipts contain full file bytes. After a passing check, invalidated delta evidence asks the Operator to observe again |
+| Strategy | `adaptive-strategy.mjs`, inertia freeze | Negative knowledge is projected from the journal. The Operator blocks an identical disproven tool and argument set while revision, repository, commit, computer observation and browser identity are unchanged. A later computer or browser observation reopens the strategy. Transient HTTP and session failures are not a disproof |
 | Trajectory | closed-loop intelligence, observation working set | Verified progress, repeated reads, oscillation and invalid completion can request `change_strategy` |
 | Counterfactual selection | `mission-evolution-cycle.mjs` | Acceptance requires measured independent checks before selection |
 | Invariants | Mission candidate review | Invariant critic can reject weakened tests before SubNinja review |

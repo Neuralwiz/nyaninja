@@ -2,7 +2,7 @@ import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
-import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
+import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
@@ -241,7 +241,8 @@ export function missionBrief(memory, receipts, {
       receipts: evidence, workspaceRevision, repository, sourceCommitSha
     })),
     formatNegativeKnowledge(projectNegativeKnowledge({
-      receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
+      receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha,
+      ...strategyEnvironmentFromReceipts(evidence)
     })),
     formatCognitiveDelta(composeCognitiveDeltaFromReceipts({ receipts: evidence })),
     formatMissionTrajectory(analyzeMissionTrajectory({ receipts: evidence }))

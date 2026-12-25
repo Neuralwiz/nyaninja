@@ -6,7 +6,7 @@ import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
-import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
+import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
 
@@ -311,8 +311,10 @@ export function composeMissionIntelligence({
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
 
+  const strategyEnvironment = strategyEnvironmentFromReceipts(evidence);
   const negativeKnowledge = projectNegativeKnowledge({
-    receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha,
+    environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
   const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
   const trajectory = analyzeMissionTrajectory({
@@ -322,6 +324,11 @@ export function composeMissionIntelligence({
       (trajectory.nextAction === 'change_strategy' || trajectory.nextAction === 'reuse_observations' || trajectory.nextAction === 'diagnose') &&
       ['observe', 'advance_plan', 'review'].includes(nextAction)) {
     nextAction = trajectory.nextAction;
+  }
+  if (!unknownWrite && nextAction !== 'reconcile' && cognitiveDelta.status === 'computed' &&
+      Array.isArray(cognitiveDelta.invalidated) && cognitiveDelta.invalidated.length &&
+      ['reuse_observations', 'advance_plan', 'review'].includes(nextAction)) {
+    nextAction = 'observe';
   }
 
   const body = {
