@@ -109,11 +109,18 @@ export function blenderApplicationCapability() {
       op('render_views', 'script', 'write', {
         type: 'object',
         properties: {
-          views: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string' } },
+          views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
           frame: { type: 'integer', minimum: 0, maximum: 240 }
         },
         additionalProperties: false
       }, { verification: 'render_file_hash' }),
+      op('visual_observe', 'script', 'read', {
+        type: 'object',
+        properties: {
+          views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } }
+        },
+        additionalProperties: false
+      }, { verification: 'render_hash_and_pixel_measurement' }),
       op('export_glb', 'script', 'write', {
         type: 'object',
         properties: { path: { type: 'string', minLength: 1, maxLength: 240 } },

@@ -38,7 +38,41 @@ export function proposeApplicationTechnique({
     ]).slice(0, 8)),
     grantsPermission: false,
     inheritsVerification: false,
-    creativeOutcome: null
+    creativeOutcome: null,
+    techniqueKind: typeof scope === 'string' ? scope.slice(0, 64) : 'application.construct'
+  });
+}
+
+export function proposeCreativeTechnique({
+  kind = 'visual_defect_diagnosis',
+  applicationId = 'blender',
+  evidenceDigests = [],
+  toolchainVersion = null,
+  prerequisites = []
+} = {}) {
+  const scopes = new Set([
+    'organic_geometry',
+    'material_development',
+    'anatomy_aware_rigging',
+    'animation_repair',
+    'rendering',
+    'visual_defect_diagnosis',
+    'targeted_refinement'
+  ]);
+  if (!scopes.has(kind)) throw new Error('CREATIVE_TECHNIQUE_KIND_INVALID');
+  return proposeApplicationTechnique({
+    applicationId,
+    operationId: kind,
+    prerequisites,
+    evidenceDigests,
+    toolchainVersion,
+    scope: 'creative.' + kind,
+    falsifiers: [
+      'Independent visual measurement fails',
+      'Scene digest mismatch',
+      'Repair regenerated unaffected objects',
+      'Toolchain version differs'
+    ]
   });
 }
 

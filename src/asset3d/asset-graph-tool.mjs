@@ -2,6 +2,7 @@ import {buildAssetRevision} from './asset-revision.ts';
 import {verifyAssetRevision} from './asset-verifier.mjs';
 import {deriveAssetDNA} from './asset-dna.mjs';
 import {inspectMotion} from './motion-inspector.mjs';
+import {deriveCreativeIdentity, extendAssetDnaWithCreativeIdentity} from '../core/creative-identity.mjs';
 // Storage and validation are trusted host bindings, never model-provided arguments.
 export function createAssetGraphTool({projectId,store,validateBytes}){
  if(!projectId||typeof store?.readHead!=='function'||typeof store?.commitRevision!=='function')throw Error('ASSET_HOST_BINDINGS_REQUIRED');
@@ -17,7 +18,11 @@ export function createAssetGraphTool({projectId,store,validateBytes}){
   const candidate=await buildAssetRevision({projectId,assetId,graph,parent,expectedParent});
   const format=await verifyAssetRevision(candidate,validateBytes);
   if(format.status!=='passed')return {status:format.status,revision:candidate.revision,format,persistence:'not_run',visual:'not_run'};
-  const dna=await deriveAssetDNA(candidate);
+  const derived=await deriveAssetDNA(candidate);
+  const dna=extendAssetDnaWithCreativeIdentity(derived, deriveCreativeIdentity({
+    requirements:typeof graph?.name==='string'?graph.name:'',
+    artifact:{joints:derived.joints.map(joint=>joint.name)}
+  }));
   let motion;
   try{motion={...inspectMotion(candidate.bytes),revision:{...candidate.revision}};}catch(error){return {status:'not_run',revision:candidate.revision,format,motion:{status:'not_run',reason:String(error?.message||error).slice(0,160)},persistence:'not_run',visual:'not_run'};}
   const result=await store.commitRevision({projectId,assetId,expectedParent,candidate,format,dna,motion});

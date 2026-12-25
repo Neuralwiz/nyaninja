@@ -157,6 +157,8 @@ test('unknown Blender operations fail closed', () => {
   assert.throws(() => validateBlenderOperations([{ op: 'run_python', args: { code: 'print(1)' } }]), /BLENDER_OPERATION_UNKNOWN/);
   const ops = validateBlenderOperations([{ op: 'add_primitive', args: { kind: 'cube', name: 'Body' } }]);
   assert.equal(ops[0].op, 'add_primitive');
+  assert.equal(validateBlenderOperations([{ op: 'remesh', args: { name: 'Body' } }])[0].op, 'remesh');
+  assert.throws(() => validateBlenderOperations([{ op: 'run_isolated_script', args: { path: '/tmp/x.py' } }]), /BLENDER_SCRIPT_PATH_INVALID/);
 });
 
 test('application tools register on the existing ToolRegistry', () => {
@@ -167,6 +169,7 @@ test('application tools register on the existing ToolRegistry', () => {
   assert.equal(registry.get('application_discover').risk, 'read');
   assert.equal(registry.get('application_invoke').risk, 'write');
   assert.equal(registry.get('application_invoke').idempotency, 'per_call');
+  assert.equal(registry.get('application_visual_observe').risk, 'write');
 });
 
 test('typed observations keep application state distinct from terminal output', () => {

@@ -14,8 +14,15 @@ import {
 import { createApplicationEnvironment } from './application-environment.mjs';
 import { admitMcpTools, mcpCannotOverrideOperatorPolicy, parseMcpServerConfig } from './mcp-capability-provider.mjs';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
-import { proposeApplicationTechnique } from './application-learning.mjs';
+import { proposeApplicationTechnique, proposeCreativeTechnique } from './application-learning.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { deriveCreativeIdentity } from './creative-identity.mjs';
+import { observeCreativeVisuals } from './creative-visual-observation.mjs';
+import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
+import { measureAnimationObservation } from './creative-animation-observation.mjs';
+import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
+import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
+import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
@@ -54,6 +61,55 @@ function capturedJson(result, path) {
     return null;
   }
   return null;
+}
+
+async function readWorkspaceText(projectCoordinator, path) {
+  if (typeof projectCoordinator?.readWorkspaceFile !== 'function') return null;
+  let offset = 0;
+  let content = '';
+  let sha256 = null;
+  for (;;) {
+    const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+    if (!file || typeof file.content !== 'string') return content.length ? content : null;
+    if (sha256 && file.sha256 !== sha256) return null;
+    sha256 = file.sha256;
+    content += file.content;
+    if (file.nextOffset == null) return content;
+    offset = file.nextOffset;
+  }
+}
+
+async function readPersistedRender(projectCoordinator, relativePath, localBlender) {
+  if (typeof localBlender?.readBytes === 'function') {
+    const png = await localBlender.readBytes(relativePath);
+    if (png) return png;
+    const manifestBytes = await localBlender.readBytes(relativePath + '.b64.manifest.json');
+    if (manifestBytes) {
+      const manifest = JSON.parse(manifestBytes.toString('utf8'));
+      const parts = [];
+      for (const chunk of Array.isArray(manifest?.chunks) ? manifest.chunks : []) {
+        const encoded = await localBlender.readBytes(chunk.path);
+        if (!encoded) return null;
+        parts.push(encoded.toString('utf8'));
+      }
+      if (parts.length) return Buffer.from(parts.join(''), 'base64');
+    }
+    const encoded = await localBlender.readBytes(relativePath + '.b64.txt');
+    if (encoded) return Buffer.from(encoded.toString('utf8'), 'base64');
+  }
+  const manifestText = await readWorkspaceText(projectCoordinator, relativePath + '.b64.manifest.json');
+  if (manifestText) {
+    const manifest = JSON.parse(manifestText);
+    const parts = [];
+    for (const chunk of Array.isArray(manifest?.chunks) ? manifest.chunks : []) {
+      const encoded = await readWorkspaceText(projectCoordinator, chunk.path);
+      if (!encoded) return null;
+      parts.push(encoded);
+    }
+    if (parts.length) return Buffer.from(parts.join(''), 'base64');
+  }
+  const encoded = await readWorkspaceText(projectCoordinator, relativePath + '.b64.txt');
+  return encoded ? Buffer.from(encoded, 'base64') : null;
 }
 
 async function workspaceHasBlend(projectCoordinator) {
@@ -178,10 +234,15 @@ export function createApplicationBridgeTools({
           mcpServers: parseMcpServerConfig(mcpServersJson)
         });
         const blender = discovery.applications.find(item => item.applicationId === 'blender');
+        const construction = selectCreativeConstructionMethod({
+          blenderAvailable: blender?.available === true,
+          observation
+        });
         return {
           ...discovery,
           blenderCapability: blender?.available ? blenderApplicationCapability() : null,
-          method: blender ? selectApplicationMethod({ application: blender }) : null
+          method: blender ? selectApplicationMethod({ application: blender }) : null,
+          construction
         };
       }
     },
@@ -317,12 +378,118 @@ export function createApplicationBridgeTools({
           doctor,
           visualQuality: 'not_run',
           independentVerification: 'not_run',
+          acceptance: projectCreativeAcceptanceLevels({
+            applicationExecution: 'passed',
+            technicalArtifactValidity: doctor?.status === 'passed' ? 'passed' : (glb ? 'failed' : 'not_run'),
+            autonomousConstruction: 'not_run',
+            visualQuality: 'not_run',
+            animationQuality: 'not_run'
+          }),
           technique: proposeApplicationTechnique({
             applicationId: 'blender',
             operationId: 'construct_batch',
             prerequisites: ['blender.available', 'headless.script'],
             evidenceDigests: [state.contentDigest, blend?.sha256].filter(Boolean),
             toolchainVersion: ran.result.blenderVersion
+          })
+        };
+      }
+    },
+    {
+      name: 'application_visual_observe',
+      description: 'Render bound Blender views and measure the actual pixels. Binds observations to scene digest, camera and object identities. Does not attest aesthetic success. Independent visual assessment stays not_run until a separate assessor inspects the published images.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
+      effects: ['process', 'workspace.write', 'application.observe'],
+      timeoutMs: 180000,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
+          requirements: { type: 'string', maxLength: 4000 },
+          frame: { type: 'integer', minimum: 0, maximum: 240 }
+        },
+        additionalProperties: false
+      },
+      execute: async ({ views, requirements = '', frame } = {}) => {
+        const requested = Array.isArray(views) && views.length ? views : [
+          'front', 'side', 'three-quarter', 'back', 'silhouette', 'wireframe', 'closeup',
+          'material', 'skeleton', 'contact_sheet'
+        ];
+        const invoked = await (async () => {
+          const shouldResume = typeof localBlender?.blendExists === 'function'
+            ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
+          const ran = await runBlender({
+            schema: 'nyaninja/blender-bridge-request/v1',
+            ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
+            operations: [
+              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'sample_motion', args: {} },
+              { op: 'inspect', args: {} }
+            ]
+          });
+          return ran;
+        })();
+        if (invoked.status !== 'ok') return invoked;
+        const observation = invoked.result.observation;
+        const renders = invoked.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
+        const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
+        const visual = await observeCreativeVisuals({
+          renders,
+          sceneDigest: observation.sceneDigest,
+          objects: observation.objects,
+          readBytes
+        });
+        const identity = deriveCreativeIdentity({ requirements, observation });
+        const grounded = groundVisualDefects({
+          defects: visual.defects,
+          observation,
+          sceneDigest: observation.sceneDigest,
+          renders
+        });
+        const repair = proposeTargetedRepairs({ grounded, observation });
+        let motion = null;
+        if (typeof localBlender?.readBytes === 'function') {
+          const glbBytes = await localBlender.readBytes(GLB_PATH);
+          if (glbBytes) {
+            try { motion = inspectMotion(glbBytes); } catch { motion = { status: 'not_run' }; }
+          }
+        }
+        const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
+        const animation = measureAnimationObservation({
+          motion,
+          samples: sampled?.samples ?? [],
+          contacts: sampled?.contacts ?? [],
+          clipPresent: Array.isArray(observation.actions) && observation.actions.length > 0
+        });
+        const state = projectApplicationState({
+          applicationId: 'blender',
+          sceneDigest: observation.sceneDigest,
+          objects: observation.objects,
+          artifacts: renders.map(item => ({ kind: 'render', sha256: item.sha256, path: item.path }))
+        });
+        return {
+          status: visual.status === 'measured' ? 'ok' : visual.status,
+          applicationState: state,
+          observation,
+          renders,
+          visual,
+          identity,
+          grounded,
+          repair,
+          animation,
+          visualQuality: 'not_run',
+          independentVisualAssessment: 'not_run',
+          acceptance: projectCreativeAcceptanceLevels({
+            applicationExecution: 'passed',
+            technicalArtifactValidity: 'not_run',
+            visualQuality: 'not_run',
+            animationQuality: animation.status === 'measured' ? 'measured' : 'not_run'
+          }),
+          technique: proposeCreativeTechnique({
+            kind: 'visual_defect_diagnosis',
+            evidenceDigests: [state.contentDigest, ...renders.map(item => item.sha256)].filter(Boolean).slice(0, 12),
+            prerequisites: ['blender.available', 'render.hashes']
           })
         };
       }

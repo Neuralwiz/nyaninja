@@ -17,7 +17,13 @@ from mathutils import Euler, Vector
 MAX_OPS = 64
 MAX_OBJECTS = 256
 MAX_BONES = 96
-MAX_RENDER_VIEWS = 6
+MAX_RENDER_VIEWS = 12
+MAX_SCRIPT_BYTES = 24000
+BLOCKED_SCRIPT = (
+    "import os", "import sys", "import subprocess", "import socket", "import urllib",
+    "from os", "from sys", "from subprocess", "from socket", "__import__",
+    "eval(", "exec(", "open(", "compile(", "breakpoint(",
+)
 PRIMITIVES = {
     "cube": "primitive_cube_add",
     "uv_sphere": "primitive_uv_sphere_add",
@@ -114,6 +120,28 @@ def look_at(camera, target):
     camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
+def bounds_payload():
+    center, radius = mesh_bounds()
+    points = []
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        for corner in obj.bound_box:
+            points.append(obj.matrix_world @ Vector(corner))
+    if not points:
+        return {"center": [0.0, 0.0, 0.0], "width": 0.0, "depth": 0.0, "height": 0.0, "radius": radius}
+    minimum = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    maximum = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    size = maximum - minimum
+    return {
+        "center": [round(center.x, 6), round(center.y, 6), round(center.z, 6)],
+        "width": round(size.x, 6),
+        "depth": round(size.y, 6),
+        "height": round(size.z, 6),
+        "radius": round(radius, 6),
+    }
+
+
 def scene_observation():
     objects = []
     for obj in list(bpy.context.scene.objects)[:MAX_OBJECTS]:
@@ -134,6 +162,8 @@ def scene_observation():
             item["uvLayers"] = [layer.name for layer in mesh.uv_layers]
             item["vertexGroups"] = [group.name for group in obj.vertex_groups]
             item["modifiers"] = [mod.type for mod in obj.modifiers]
+            item["shadeSmooth"] = any(poly.use_smooth for poly in mesh.polygons) if mesh.polygons else False
+            item["shapeKeys"] = [key.name for key in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
         if obj.type == "ARMATURE" and obj.data:
             item["bones"] = [
                 {
@@ -144,6 +174,11 @@ def scene_observation():
                 }
                 for bone in list(obj.data.bones)[:MAX_BONES]
             ]
+            item["constraints"] = [
+                {"bone": bone.name, "type": constraint.type}
+                for bone in obj.pose.bones
+                for constraint in bone.constraints
+            ][:32]
         objects.append(item)
     actions = []
     for action in list(bpy.data.actions)[:32]:
@@ -161,6 +196,12 @@ def scene_observation():
         "frameEnd": int(bpy.context.scene.frame_end),
         "activeCamera": bpy.context.scene.camera.name if bpy.context.scene.camera else None,
         "blendFile": bpy.data.filepath or None,
+        "bounds": bounds_payload(),
+        "constraints": [
+            constraint
+            for item in objects
+            for constraint in item.get("constraints", [])
+        ][:32],
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["sceneDigest"] = digest_bytes(encoded)
@@ -524,6 +565,7 @@ def op_render_views(args, workspace):
     views = args.get("views") or ["front", "side", "three-quarter"]
     if not isinstance(views, list) or not views or len(views) > MAX_RENDER_VIEWS:
         fail("BLENDER_VIEWS_INVALID")
+    mode = args.get("mode") or "studio"
     width = int(args.get("width", 384))
     height = int(args.get("height", 384))
     if not 64 <= width <= 640 or not 64 <= height <= 640:
@@ -539,6 +581,9 @@ def op_render_views(args, workspace):
         "side": Vector((distance, 0.0, radius * 0.35)),
         "three-quarter": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
         "back": Vector((0.0, distance, radius * 0.35)),
+        "rear": Vector((0.0, distance, radius * 0.35)),
+        "closeup": Vector((distance * 0.62, -distance * 0.62, radius * 0.32)),
+        "material": Vector((distance * 0.66, -distance * 0.42, radius * 0.28)),
     }
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
@@ -551,27 +596,315 @@ def op_render_views(args, workspace):
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.render.film_transparent = False
+    previous = prepare_render_mode(mode)
     renders = []
-    for view in views:
-        if view not in offsets:
-            fail("BLENDER_VIEW_INVALID")
-        camera.location = center + offsets[view]
-        look_at(camera, center)
-        path = output / (view + ".png")
-        scene.render.filepath = str(path)
-        bpy.ops.render.render(write_still=True)
-        if not path.is_file() or path.stat().st_size == 0:
-            fail("BLENDER_RENDER_MISSING")
-        renders.append({
-            "view": view,
-            "path": path.relative_to(workspace).as_posix(),
-            "sha256": digest_path(path),
-            "bytes": path.stat().st_size,
-            "width": width,
-            "height": height,
-            "frame": frame,
-        })
+    overlays = []
+    try:
+        for view in views:
+            if view == "contact_sheet":
+                path = output / "contact_sheet.png"
+                sheet = render_contact_sheet(path, camera, center, offsets, width, height)
+            else:
+                sheet = None
+                if view not in offsets and view not in {"silhouette", "wireframe", "skeleton"}:
+                    fail("BLENDER_VIEW_INVALID")
+                key = view if view in offsets else "three-quarter"
+                if view == "silhouette":
+                    apply_silhouette_mode()
+                    key = "front"
+                elif view == "wireframe":
+                    apply_wireframe_mode()
+                    key = "three-quarter"
+                elif view == "skeleton":
+                    overlays.extend(apply_skeleton_mode())
+                    key = "three-quarter"
+                camera.location = center + offsets[key]
+                look_at(camera, center)
+                path = output / (view + ".png")
+                scene.render.filepath = str(path)
+                bpy.ops.render.render(write_still=True)
+                if view in {"silhouette", "wireframe", "skeleton"}:
+                    clear_skeleton_overlays(overlays)
+                    restore_render_mode(previous)
+            if not path.is_file() or path.stat().st_size == 0:
+                fail("BLENDER_RENDER_MISSING")
+            persist = persist_render_b64(workspace, path)
+            renders.append({
+                "view": view,
+                "path": path.relative_to(workspace).as_posix(),
+                "sha256": digest_path(path),
+                "bytes": path.stat().st_size,
+                "width": sheet["width"] if sheet else width,
+                "height": sheet["height"] if sheet else height,
+                "frame": frame,
+                "mode": mode if view not in {"silhouette", "wireframe", "skeleton", "contact_sheet"} else view,
+                "camera": {
+                    "location": [round(v, 6) for v in camera.location],
+                    "lens": float(camera.data.lens),
+                },
+                "persist": persist,
+            })
+    finally:
+        clear_skeleton_overlays(overlays)
+        restore_render_mode(previous)
     return {"renders": renders, "visualQuality": "not_run"}
+
+
+RENDER_CHUNK_BYTES = 180000
+
+
+def persist_render_b64(workspace, path):
+    encoded = base64.b64encode(path.read_bytes())
+    persist = workspace / "assets/application/renders"
+    persist.mkdir(parents=True, exist_ok=True)
+    chunk_dir = persist / (path.name + ".b64")
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    for stale in chunk_dir.glob("chunk-*.txt"):
+        stale.unlink()
+    chunks = []
+    for index, offset in enumerate(range(0, max(len(encoded), 1), RENDER_CHUNK_BYTES)):
+        piece = encoded[offset:offset + RENDER_CHUNK_BYTES]
+        name = "chunk-%03d.txt" % index
+        (chunk_dir / name).write_bytes(piece)
+        chunks.append({
+            "path": (chunk_dir / name).relative_to(workspace).as_posix(),
+            "sha256": digest_bytes(piece),
+        })
+    manifest = {
+        "schema": "nyaninja/application-render-persist/v1",
+        "renderPath": path.relative_to(workspace).as_posix(),
+        "renderSha256": digest_path(path),
+        "chunks": chunks,
+    }
+    manifest_path = persist / (path.name + ".b64.manifest.json")
+    encoded_manifest = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    manifest_path.write_bytes(encoded_manifest)
+    legacy = persist / (path.name + ".b64.txt")
+    if legacy.exists():
+        legacy.unlink()
+    return {
+        "path": manifest_path.relative_to(workspace).as_posix(),
+        "sha256": digest_bytes(encoded_manifest),
+        "chunkCount": len(chunks),
+        "renderSha256": manifest["renderSha256"],
+    }
+
+
+def prepare_render_mode(mode):
+    state = {
+        "film": bpy.context.scene.render.film_transparent,
+        "world": None,
+        "hide": {obj.name: obj.hide_render for obj in bpy.context.scene.objects},
+        "materials": {
+            obj.name: [slot.material for slot in obj.material_slots]
+            for obj in bpy.context.scene.objects if obj.type == "MESH"
+        },
+    }
+    world = bpy.context.scene.world
+    if world and world.use_nodes:
+        background = world.node_tree.nodes.get("Background")
+        if background:
+            state["world"] = list(background.inputs[0].default_value)
+    return state
+
+
+def restore_render_mode(state):
+    if not isinstance(state, dict):
+        return
+    bpy.context.scene.render.film_transparent = bool(state.get("film"))
+    world = bpy.context.scene.world
+    if world and world.use_nodes and state.get("world"):
+        background = world.node_tree.nodes.get("Background")
+        if background:
+            background.inputs[0].default_value = state["world"]
+    for name, hidden in (state.get("hide") or {}).items():
+        obj = bpy.data.objects.get(name)
+        if obj:
+            obj.hide_render = hidden
+    for name, materials in (state.get("materials") or {}).items():
+        obj = bpy.data.objects.get(name)
+        if not obj or obj.type != "MESH":
+            continue
+        obj.data.materials.clear()
+        for material in materials:
+            if material:
+                obj.data.materials.append(material)
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH":
+            obj.show_wire = False
+            obj.show_all_edges = False
+        if obj.type == "ARMATURE":
+            obj.show_in_front = False
+
+
+def apply_silhouette_mode():
+    world = bpy.context.scene.world
+    if world and world.use_nodes:
+        background = world.node_tree.nodes.get("Background")
+        if background:
+            background.inputs[0].default_value = (0.0, 0.0, 0.0, 1.0)
+            background.inputs[1].default_value = 1.0
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        material = bpy.data.materials.get("SilhouetteWhite") or bpy.data.materials.new("SilhouetteWhite")
+        material.use_nodes = True
+        principled = material.node_tree.nodes.get("Principled BSDF")
+        if principled and "Base Color" in principled.inputs:
+            principled.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+            if "Emission" in principled.inputs:
+                principled.inputs["Emission"].default_value = (1.0, 1.0, 1.0, 1.0)
+            if "Emission Strength" in principled.inputs:
+                principled.inputs["Emission Strength"].default_value = 1.0
+        if obj.data.materials:
+            obj.data.materials[0] = material
+        else:
+            obj.data.materials.append(material)
+
+
+def apply_wireframe_mode():
+    world = bpy.context.scene.world
+    if world and world.use_nodes:
+        background = world.node_tree.nodes.get("Background")
+        if background:
+            background.inputs[0].default_value = (0.015, 0.016, 0.02, 1.0)
+    material = bpy.data.materials.get("InspectionWire") or bpy.data.materials.new("InspectionWire")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    nodes.clear()
+    output = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    wire = nodes.new("ShaderNodeWireframe")
+    wire.use_pixel_size = True
+    wire.inputs[0].default_value = 1.0
+    mix = nodes.new("ShaderNodeMixRGB")
+    mix.inputs["Color1"].default_value = (0.008, 0.009, 0.012, 1.0)
+    mix.inputs["Color2"].default_value = (0.92, 0.96, 1.0, 1.0)
+    links.new(wire.outputs[0], mix.inputs["Fac"])
+    links.new(mix.outputs["Color"], emission.inputs["Color"])
+    links.new(emission.outputs[0], output.inputs["Surface"])
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        obj.data.materials.clear()
+        obj.data.materials.append(material)
+
+
+def inspection_emission(name, color, strength):
+    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    nodes.clear()
+    output = nodes.new("ShaderNodeOutputMaterial")
+    emission = nodes.new("ShaderNodeEmission")
+    emission.inputs["Color"].default_value = color
+    emission.inputs["Strength"].default_value = strength
+    links.new(emission.outputs[0], output.inputs["Surface"])
+    return material
+
+
+def apply_skeleton_mode():
+    created = []
+    glass = bpy.data.materials.get("InspectionSkeletonGlass") or bpy.data.materials.new("InspectionSkeletonGlass")
+    glass.use_nodes = True
+    principled = glass.node_tree.nodes.get("Principled BSDF")
+    if principled:
+        if "Base Color" in principled.inputs:
+            principled.inputs["Base Color"].default_value = (0.18, 0.2, 0.24, 1.0)
+        if "Alpha" in principled.inputs:
+            principled.inputs["Alpha"].default_value = 0.22
+        if "Roughness" in principled.inputs:
+            principled.inputs["Roughness"].default_value = 0.35
+    if hasattr(glass, "blend_method"):
+        glass.blend_method = "BLEND"
+    bone_material = inspection_emission("InspectionSkeletonBone", (1.0, 0.42, 0.12, 1.0), 6.0)
+    for obj in bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        obj.data.materials.clear()
+        obj.data.materials.append(glass)
+    for obj in list(bpy.context.scene.objects):
+        if obj.type != "ARMATURE" or not obj.data:
+            continue
+        matrix = obj.matrix_world
+        for bone in list(obj.data.bones)[:MAX_BONES]:
+            head = matrix @ bone.head_local
+            tail = matrix @ bone.tail_local
+            direction = tail - head
+            length = direction.length
+            if length < 1e-5:
+                continue
+            radius = max(0.008, min(0.028, length * 0.07))
+            bpy.ops.mesh.primitive_cylinder_add(
+                vertices=8, radius=radius, depth=length, location=(head + tail) * 0.5
+            )
+            cylinder = bpy.context.object
+            cylinder.name = ("SkelOverlay_" + obj.name + "_" + bone.name)[:63]
+            cylinder.rotation_mode = "QUATERNION"
+            cylinder.rotation_quaternion = direction.to_track_quat("Z", "Y")
+            cylinder.data.materials.clear()
+            cylinder.data.materials.append(bone_material)
+            created.append(cylinder.name)
+    return created
+
+
+def clear_skeleton_overlays(names):
+    for name in list(names or []):
+        obj = bpy.data.objects.get(name)
+        if obj:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    if isinstance(names, list):
+        names.clear()
+
+
+def image_pixels(path):
+    image = bpy.data.images.load(str(path))
+    width, height = int(image.size[0]), int(image.size[1])
+    pixels = list(image.pixels)
+    bpy.data.images.remove(image)
+    return width, height, pixels
+
+
+def render_contact_sheet(path, camera, center, offsets, width, height):
+    scene = bpy.context.scene
+    start = int(scene.frame_start)
+    end = int(scene.frame_end)
+    frames = [start, start + max(1, (end - start) // 2), end]
+    camera.location = center + offsets["three-quarter"]
+    look_at(camera, center)
+    tiles = []
+    tmp_paths = []
+    try:
+        for index, frame in enumerate(frames):
+            tmp = path.parent / ("_contact_tile_" + str(index) + ".png")
+            scene.frame_set(frame)
+            scene.render.filepath = str(tmp)
+            bpy.ops.render.render(write_still=True)
+            tiles.append(image_pixels(tmp))
+            tmp_paths.append(tmp)
+        sheet_width = width * len(tiles)
+        sheet = bpy.data.images.new("NinjaContactSheet", width=sheet_width, height=height, alpha=True)
+        composed = [0.0] * (sheet_width * height * 4)
+        for tile_index, (tile_width, tile_height, pixels) in enumerate(tiles):
+            copy_width = min(width, tile_width)
+            copy_height = min(height, tile_height)
+            for y in range(copy_height):
+                for x in range(copy_width):
+                    src = (y * tile_width + x) * 4
+                    dst = (y * sheet_width + tile_index * width + x) * 4
+                    composed[dst:dst + 4] = pixels[src:src + 4]
+        sheet.pixels = composed
+        sheet.filepath_raw = str(path)
+        sheet.file_format = "PNG"
+        sheet.save()
+        bpy.data.images.remove(sheet)
+    finally:
+        for tmp in tmp_paths:
+            if tmp.exists():
+                tmp.unlink()
+    return {"width": width * max(1, len(frames)), "height": height, "frames": frames}
 
 
 def op_export_glb(args, workspace):
@@ -584,6 +917,275 @@ def op_export_glb(args, workspace):
     if data[:4] != b"glTF":
         fail("BLENDER_GLB_INVALID")
     return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data)}
+
+
+def mesh_required(name):
+    obj = object_by_name(name)
+    if obj.type != "MESH":
+        fail("BLENDER_MESH_REQUIRED")
+    return obj
+
+
+def op_shade_smooth(args):
+    obj = mesh_required(args.get("name"))
+    select_only(obj)
+    bpy.ops.object.shade_smooth()
+    return {"name": obj.name, "shadeSmooth": True}
+
+
+def op_subdivision_surface(args):
+    obj = mesh_required(args.get("name"))
+    levels = args.get("levels", 1)
+    if not isinstance(levels, int) or levels < 1 or levels > 3:
+        fail("BLENDER_SUBSURF_INVALID")
+    modifier = obj.modifiers.new(args.get("modifier") or "Subdivision", "SUBSURF")
+    modifier.levels = levels
+    modifier.render_levels = levels
+    return {"name": obj.name, "modifier": modifier.name, "levels": levels}
+
+
+def op_remesh(args):
+    obj = mesh_required(args.get("name"))
+    modifier = obj.modifiers.new(args.get("modifier") or "Remesh", "REMESH")
+    modifier.mode = "VOXEL"
+    voxel = float(args.get("voxelSize", 0.08))
+    if not 0.01 <= voxel <= 0.5:
+        fail("BLENDER_REMESH_INVALID")
+    modifier.voxel_size = voxel
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    return {"name": obj.name, "vertices": len(obj.data.vertices)}
+
+
+def op_boolean(args):
+    target = mesh_required(args.get("name"))
+    cutter = mesh_required(args.get("cutter"))
+    operation = args.get("operation") or "UNION"
+    if operation not in {"UNION", "DIFFERENCE", "INTERSECT"}:
+        fail("BLENDER_BOOLEAN_INVALID")
+    modifier = target.modifiers.new(args.get("modifier") or "Boolean", "BOOLEAN")
+    modifier.operation = operation
+    modifier.object = cutter
+    bpy.context.view_layer.objects.active = target
+    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    if args.get("keepCutter") is not True:
+        cutter.hide_set(True)
+        cutter.hide_render = True
+    return {"name": target.name, "operation": operation, "cutterHidden": args.get("keepCutter") is not True}
+
+
+def op_bevel(args):
+    obj = mesh_required(args.get("name"))
+    modifier = obj.modifiers.new(args.get("modifier") or "Bevel", "BEVEL")
+    width = float(args.get("width", 0.02))
+    if not 0.001 <= width <= 0.2:
+        fail("BLENDER_BEVEL_INVALID")
+    modifier.width = width
+    modifier.segments = int(args.get("segments", 2))
+    return {"name": obj.name, "modifier": modifier.name}
+
+
+def op_displace(args):
+    obj = mesh_required(args.get("name"))
+    modifier = obj.modifiers.new(args.get("modifier") or "Displace", "DISPLACE")
+    strength = float(args.get("strength", 0.05))
+    if not -0.5 <= strength <= 0.5:
+        fail("BLENDER_DISPLACE_INVALID")
+    modifier.strength = strength
+    texture = bpy.data.textures.new(obj.name + "Displace", "CLOUDS")
+    modifier.texture = texture
+    return {"name": obj.name, "modifier": modifier.name}
+
+
+def op_add_curve(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    bpy.ops.curve.primitive_bezier_curve_add(location=vec3(args.get("location")))
+    obj = bpy.context.active_object
+    obj.name = name
+    ensure_object_budget()
+    return {"name": obj.name, "type": obj.type}
+
+
+def op_add_metaball(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    bpy.ops.object.metaball_add(type="BALL", location=vec3(args.get("location")))
+    obj = bpy.context.active_object
+    obj.name = name
+    radius = float(args.get("radius", 0.6))
+    if obj.data.elements:
+        obj.data.elements[0].radius = max(0.05, min(4.0, radius))
+    ensure_object_budget()
+    return {"name": obj.name, "type": obj.type}
+
+
+def op_import_mesh(args, workspace):
+    rel = args.get("path")
+    suffix = Path(rel).suffix.lower() if isinstance(rel, str) else ""
+    if suffix not in {".glb", ".gltf", ".obj"}:
+        fail("BLENDER_IMPORT_INVALID")
+    path = workspace_path(workspace, rel, must_exist=True, suffix=suffix)
+    if suffix == ".obj":
+        bpy.ops.wm.obj_import(filepath=str(path))
+    else:
+        bpy.ops.import_scene.gltf(filepath=str(path))
+    imported = [obj.name for obj in bpy.context.selected_objects]
+    ensure_object_budget()
+    return {"imported": imported, "path": rel}
+
+
+def op_add_constraint(args):
+    armature = object_by_name(args.get("armature"))
+    if armature.type != "ARMATURE":
+        fail("BLENDER_ARMATURE_REQUIRED")
+    bone = armature.pose.bones.get(args.get("bone"))
+    if bone is None:
+        fail("BLENDER_BONE_MISSING")
+    kind = args.get("kind") or "IK"
+    if kind not in {"IK", "COPY_ROTATION", "LIMIT_ROTATION", "TRACK_TO"}:
+        fail("BLENDER_CONSTRAINT_INVALID")
+    constraint = bone.constraints.new(kind)
+    if kind == "IK":
+        constraint.chain_count = int(args.get("chainCount", 2))
+    return {"armature": armature.name, "bone": bone.name, "kind": kind}
+
+
+def op_add_shape_key(args):
+    obj = mesh_required(args.get("name"))
+    key_name = args.get("key") or "Key"
+    if obj.data.shape_keys is None:
+        obj.shape_key_add(name="Basis")
+    block = obj.shape_key_add(name=key_name)
+    value = float(args.get("value", 0.0))
+    block.value = max(0.0, min(1.0, value))
+    return {"name": obj.name, "key": block.name, "value": block.value}
+
+
+def op_correct_weights(args):
+    mesh = mesh_required(args.get("mesh"))
+    if not mesh.vertex_groups:
+        fail("BLENDER_WEIGHTS_MISSING")
+    select_only(mesh)
+    bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+    bpy.ops.object.vertex_group_smooth(group_select_mode="ALL", factor=0.5, repeat=2)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return {"mesh": mesh.name, "vertexGroups": [group.name for group in mesh.vertex_groups]}
+
+
+def pose_sample(armature, frame):
+    bpy.context.scene.frame_set(frame)
+    bones = []
+    for bone in list(armature.pose.bones)[:MAX_BONES]:
+        head = armature.matrix_world @ bone.head
+        bones.append({"name": bone.name, "head": [round(head.x, 6), round(head.y, 6), round(head.z, 6)]})
+    return {"frame": frame, "bones": bones}
+
+
+def bone_step(previous, current):
+    peak = 0.0
+    count = min(len(previous.get("bones") or []), len(current.get("bones") or []))
+    for index in range(count):
+        a = previous["bones"][index]["head"]
+        b = current["bones"][index]["head"]
+        peak = max(peak, math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2))
+    return peak
+
+
+def op_sample_motion(args):
+    requested = args.get("armature")
+    if requested:
+        armature = object_by_name(requested)
+    else:
+        armature = next((obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"), None)
+    if armature is None:
+        return {"status": "not_run", "reason": "ARMATURE_MISSING", "samples": [], "contacts": [], "animationQuality": "not_run"}
+    if armature.type != "ARMATURE":
+        fail("BLENDER_ARMATURE_REQUIRED")
+    scene = bpy.context.scene
+    if "frameStart" in args:
+        start = int(args.get("frameStart"))
+    elif bpy.data.actions:
+        start = int(min(action.frame_range[0] for action in bpy.data.actions))
+    else:
+        start = int(scene.frame_start)
+    if "frameEnd" in args:
+        end = int(args.get("frameEnd"))
+    elif bpy.data.actions:
+        end = int(max(action.frame_range[1] for action in bpy.data.actions))
+    else:
+        end = int(scene.frame_end)
+    if end < start:
+        fail("BLENDER_MOTION_RANGE_INVALID")
+    if end - start > 48:
+        end = start + 48
+    span = max(1, end - start)
+    step = max(1, round(span / 6))
+    frames = list(range(start, end + 1, step))
+    if frames[-1] != end:
+        frames.append(end)
+    samples = [pose_sample(armature, frame) for frame in frames]
+    suspicious = []
+    for index in range(1, len(samples)):
+        if bone_step(samples[index - 1], samples[index]) > 0.04:
+            suspicious.append(samples[index]["frame"])
+    extra = []
+    known = set(frames)
+    for frame in suspicious:
+        for neighbor in (frame - 1, frame, frame + 1):
+            if start <= neighbor <= end and neighbor not in known:
+                extra.append(neighbor)
+                known.add(neighbor)
+    samples.extend(pose_sample(armature, frame) for frame in extra[:12])
+    samples.sort(key=lambda item: item["frame"])
+    contacts = []
+    if samples and samples[0]["bones"]:
+        min_z = min(bone["head"][2] for sample in samples for bone in sample["bones"])
+        previous = None
+        for sample in samples:
+            lowest = min(sample["bones"], key=lambda bone: bone["head"][2])
+            contact = lowest["head"][2] <= min_z + 0.03
+            sliding = False
+            if previous and contact and previous["contact"]:
+                sliding = math.hypot(
+                    lowest["head"][0] - previous["head"][0],
+                    lowest["head"][1] - previous["head"][1]
+                ) > 0.015
+            contacts.append({
+                "frame": sample["frame"],
+                "bone": lowest["name"],
+                "contact": contact,
+                "sliding": sliding
+            })
+            previous = {"contact": contact, "head": lowest["head"]}
+    return {
+        "status": "measured",
+        "armature": armature.name,
+        "samples": samples,
+        "contacts": contacts,
+        "adaptiveFrames": [sample["frame"] for sample in samples],
+        "animationQuality": "not_run"
+    }
+
+
+def op_run_isolated_script(args, workspace):
+    rel = args.get("path")
+    if not isinstance(rel, str) or not rel.startswith("assets/application/scripts/") or not rel.endswith(".py"):
+        fail("BLENDER_SCRIPT_PATH_INVALID")
+    path = workspace_path(workspace, rel, must_exist=True, suffix=".py")
+    source = path.read_text(encoding="utf-8")
+    if len(source.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        fail("BLENDER_SCRIPT_TOO_LARGE")
+    lowered = source.replace(" ", "")
+    for token in BLOCKED_SCRIPT:
+        if token.replace(" ", "") in lowered:
+            fail("BLENDER_SCRIPT_FORBIDDEN")
+    allowed = {"bpy": bpy, "math": math, "Vector": Vector, "Euler": Euler}
+    exec(compile(source, str(path), "exec"), {"__builtins__": {"range": range, "len": len, "min": min, "max": max, "float": float, "int": int, "str": str, "list": list, "dict": dict}}, allowed)
+    ensure_object_budget()
+    return {"path": rel, "isolated": True}
 
 
 OPS = {
@@ -606,6 +1208,20 @@ OPS = {
     "render_views": op_render_views,
     "export_glb": op_export_glb,
     "inspect": lambda args, workspace: scene_observation(),
+    "shade_smooth": lambda args, workspace: op_shade_smooth(args),
+    "subdivision_surface": lambda args, workspace: op_subdivision_surface(args),
+    "remesh": lambda args, workspace: op_remesh(args),
+    "boolean": lambda args, workspace: op_boolean(args),
+    "bevel": lambda args, workspace: op_bevel(args),
+    "displace": lambda args, workspace: op_displace(args),
+    "add_curve": lambda args, workspace: op_add_curve(args),
+    "add_metaball": lambda args, workspace: op_add_metaball(args),
+    "import_mesh": op_import_mesh,
+    "add_constraint": lambda args, workspace: op_add_constraint(args),
+    "add_shape_key": lambda args, workspace: op_add_shape_key(args),
+    "correct_weights": lambda args, workspace: op_correct_weights(args),
+    "sample_motion": lambda args, workspace: op_sample_motion(args),
+    "run_isolated_script": op_run_isolated_script,
 }
 
 

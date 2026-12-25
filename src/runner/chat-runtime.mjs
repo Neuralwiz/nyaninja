@@ -6226,7 +6226,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief',
         'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
-        'application_discover','application_observe','application_invoke'
+        'application_discover','application_observe','application_invoke','application_visual_observe'
       ].filter(name => registry.get(name)), { remainingUsd });
       if (!base && !current && !construction) return null;
       if (!current && !construction) return base;

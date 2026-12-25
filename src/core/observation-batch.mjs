@@ -450,7 +450,7 @@ function terminalTypedObservation(entry) {
 }
 
 function applicationTypedObservation(entry) {
-  if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke'].includes(entry.name)) return null;
+  if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke', 'application_visual_observe'].includes(entry.name)) return null;
   const output = isRecord(entry.output) ? entry.output : {};
   const state = isRecord(output.applicationState) ? output.applicationState : {};
   const contentDigest = SHA256.test(state.contentDigest ?? '') ? state.contentDigest : null;

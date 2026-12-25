@@ -83,7 +83,7 @@ export function applyApplicationCognitiveDelta({ previous = null, next = null, o
 export function composeApplicationObservationsFromReceipts({ receipts = [] } = {}) {
   const observations = [];
   for (const entry of Array.isArray(receipts) ? receipts : []) {
-    if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke'].includes(entry.name)) continue;
+    if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke', 'application_visual_observe'].includes(entry.name)) continue;
     const output = isRecord(entry.output) ? entry.output : {};
     const state = isRecord(output.applicationState) ? output.applicationState : null;
     if (!state || state.schema !== APPLICATION_STATE_SCHEMA) {

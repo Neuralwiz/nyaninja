@@ -49,7 +49,7 @@ const CONSTRUCTION_KEEP = new Set([
   'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
   'chat_asset_import_chunks', 'chat_asset_measure_revisions', 'chat_asset_compare_revisions',
   'chat_asset_strategy_review', 'chat_asset_revision_brief',
-  'application_discover', 'application_observe', 'application_invoke', 'application_mcp_inspect',
+  'application_discover', 'application_observe', 'application_invoke', 'application_visual_observe', 'application_mcp_inspect',
   'creative_compute_plan', 'creative_compute_preflight', 'creative_compute_produce', 'creative_compute_resume'
 ]);
 const isGameCreationGoal = goal =>
