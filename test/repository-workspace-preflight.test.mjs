@@ -40,7 +40,25 @@ test("repository workspace preflight accepts a bounded, ordinary source manifest
   });
   assert.equal(result.status, "ready");
   assert.equal(result.ready, true);
+  assert.equal(result.recommendedPath, "studio_workspace");
   assert.deepEqual(result.blockers, []);
+});
+
+test("a repository larger than the Studio workspace is routed to laboratory checkout", () => {
+  const files = Array.from({ length: 1332 }, (_, index) => ({
+    path: "src/file-" + index + ".mjs",
+    sha: "a".repeat(40),
+    size: 12
+  }));
+  const result = assessRepositoryWorkspaceManifest({
+    ...agentManifest,
+    complete: true,
+    fileCount: files.length,
+    files
+  });
+  assert.equal(result.ready, false);
+  assert.equal(result.laboratoryEligible, true);
+  assert.equal(result.recommendedPath, "laboratory_checkout");
 });
 
 test("runner import rejects a protected file instead of silently omitting it", () => {

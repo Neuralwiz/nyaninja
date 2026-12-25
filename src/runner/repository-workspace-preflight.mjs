@@ -54,12 +54,16 @@ export function assessRepositoryWorkspaceManifest(manifest) {
   if (manifest.fileCount !== manifest.files.length) {
     blockers.push({ code: "REPOSITORY_FILE_COUNT_MISMATCH", declared: manifest.fileCount, observed: manifest.files.length });
   }
+  const laboratoryEligible = manifest.complete === true &&
+    manifest.files.length >= 1 && manifest.files.length <= 20_000;
   return {
     status: blockers.length ? "blocked" : "ready",
     ready: blockers.length === 0,
     fileCount: manifest.files.length,
     totalBytes,
     limits: REPOSITORY_WORKSPACE_LIMITS,
+    laboratoryEligible,
+    recommendedPath: blockers.length === 0 ? "studio_workspace" : laboratoryEligible ? "laboratory_checkout" : "blocked",
     blockers
   };
 }

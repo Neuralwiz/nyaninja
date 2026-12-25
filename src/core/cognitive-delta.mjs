@@ -50,11 +50,16 @@ function sliceDigest(path, hashes, graph) {
 export function projectEvidenceState({ files = [], evidence = [] } = {}) {
   const hashes = fileHashes(files);
   const graph = buildMissionDependencyGraph(files);
-  const records = evidence.map(evidenceIdentity).map(record => Object.freeze({
-    ...record,
-    sliceDigest: hashes.has(record.path) ? sliceDigest(record.path, hashes, graph) : null,
-    present: hashes.has(record.path) && hashes.get(record.path) === record.contentSha256
-  }));
+  const records = evidence.map(evidenceIdentity).map(record => {
+    const present = hashes.has(record.path) && hashes.get(record.path) === record.contentSha256;
+    return Object.freeze({
+      ...record,
+      sliceDigest: hashes.has(record.path) ? sliceDigest(record.path, hashes, graph) : null,
+      present,
+      // A prior passed status cannot survive a content-hash mismatch.
+      verificationStatus: present ? record.verificationStatus : 'not_run'
+    });
+  });
   const body = {
     schema: COGNITIVE_DELTA_SCHEMA,
     graphDigest: graph.digest,
@@ -85,10 +90,7 @@ export function applyCognitiveDelta({ files = [], edits = [], evidence = [] } = 
   }
   const clean = projectEvidenceState({
     files: nextFiles,
-    evidence: evidence.map(record => {
-      const current = nextFiles.find(file => file.path === record.path);
-      return current ? { ...record, contentSha256: sha256(current.content) } : record;
-    })
+    evidence
   });
   // Incremental preservation may keep a prior passed record only when the clean
   // recomputation still sees the same path hash and dependency slice.
@@ -260,6 +262,39 @@ export function applyCognitiveDeltaToWorkingSet(workingSet, delta) {
   });
 }
 
+function receiptMatchesInvalidated(receiptId, invalidated) {
+  return Array.isArray(invalidated) && invalidated.some(id => receiptMatchesDeltaId(receiptId, id));
+}
+
+/**
+ * Invalidate hypotheses whose supporting receipts were invalidated by a
+ * cognitive delta. Unaffected hypotheses stay intact.
+ */
+export function applyCognitiveDeltaToHypotheses(hypothesisSet, delta) {
+  if (!hypothesisSet || delta?.status !== 'computed' || !Array.isArray(delta.invalidated) || !delta.invalidated.length) {
+    return hypothesisSet;
+  }
+  const hypotheses = (hypothesisSet.hypotheses ?? []).map(item => {
+    const ids = Array.isArray(item?.receiptIds) ? item.receiptIds : [];
+    if (!ids.some(id => receiptMatchesInvalidated(id, delta.invalidated))) return item;
+    if (!['supported', 'confirmed', 'investigating', 'open'].includes(item.status)) return item;
+    return Object.freeze({
+      ...item,
+      status: 'invalidated',
+      nextProbe: 'workspace_read_file'
+    });
+  });
+  if (hypotheses.every((item, index) => item === hypothesisSet.hypotheses[index])) return hypothesisSet;
+  return Object.freeze({
+    ...hypothesisSet,
+    hypotheses: Object.freeze(hypotheses),
+    refutedIds: Object.freeze([
+      ...(hypothesisSet.refutedIds ?? []),
+      ...hypotheses.filter(item => item.status === 'invalidated').map(item => item.id)
+    ].filter((id, index, all) => all.indexOf(id) === index))
+  });
+}
+
 export function applyCognitiveDeltaToObservationBatch(batch, delta) {
   if (!batch || delta?.status !== 'computed' || !Array.isArray(delta.invalidated) || !delta.invalidated.length) {
     return batch;
@@ -295,8 +330,10 @@ export function proveIncrementalAgainstClean(delta) {
   }
   const preservedStillValid = delta.preserved.every(id =>
     delta.clean.records.some(record => record.id === id && record.present === true && record.verificationStatus === 'passed'));
+  const changedContentKeptPassed = delta.clean.records.some(record =>
+    record.present !== true && record.verificationStatus === 'passed');
   return Object.freeze({
-    status: preservedStillValid ? 'matched' : 'mismatch',
+    status: preservedStillValid && !changedContentKeptPassed ? 'matched' : 'mismatch',
     preservedCount: delta.preserved.length,
     invalidatedCount: delta.invalidated.length,
     cleanDigest: delta.cleanDigest

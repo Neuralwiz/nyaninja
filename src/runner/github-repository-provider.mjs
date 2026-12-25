@@ -9,6 +9,7 @@ const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const MAX_REPOSITORIES = 500;
 const MAX_TREE_ENTRIES = 12_000;
 const MAX_FILES = 1_000;
+const MAX_PINNED_FILES = 12_000;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PATH_BYTES = 512;
 const MAX_INSPECT_FILE_BYTES = 2 * 1024 * 1024;
@@ -229,7 +230,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
         manifest.provider !== 'github' || !validRepository(manifest.repository) ||
         !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
         !Array.isArray(manifest.unsupportedPaths) || !Array.isArray(manifest.files) ||
-        manifest.files.length > (snapshot?.inspect === true ? MAX_TREE_ENTRIES : MAX_FILES)) {
+        manifest.files.length > (snapshot?.inspect === true ? MAX_TREE_ENTRIES : MAX_PINNED_FILES)) {
       fail('GITHUB_REPOSITORY_SNAPSHOT_INVALID');
     }
     const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
@@ -334,7 +335,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
         continue;
       }
       files.push({ path: entry.path, sha: entry.sha, size: entry.size, mode: entry.mode ?? '100644' });
-      if (inspect !== true && files.length > MAX_FILES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
+      if (inspect !== true && files.length > MAX_PINNED_FILES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
       if (files.length > MAX_TREE_ENTRIES) fail('GITHUB_REPOSITORY_FILE_LIMIT_EXCEEDED');
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
