@@ -215,6 +215,71 @@ export function composeCognitiveDeltaFromReceipts({ receipts = [] } = {}) {
   }
 }
 
+function receiptMatchesDeltaId(receiptId, deltaId) {
+  if (typeof receiptId !== 'string' || typeof deltaId !== 'string' || !receiptId || !deltaId) return false;
+  return receiptId === deltaId || deltaId.startsWith(receiptId) || receiptId.startsWith(deltaId);
+}
+
+/**
+ * Apply a computed cognitive delta to an already composed working set.
+ * Invalidation is receipt-scoped: unrelated retained observations stay reusable.
+ * This never resurrects an observation the working set already marked stale.
+ */
+export function applyCognitiveDeltaToWorkingSet(workingSet, delta) {
+  if (!workingSet || delta?.status !== 'computed' || !Array.isArray(delta.invalidated) || !delta.invalidated.length) {
+    return workingSet;
+  }
+  const retained = [];
+  const newlyInvalidated = [];
+  for (const item of workingSet.retained ?? []) {
+    if (delta.invalidated.some(id => receiptMatchesDeltaId(item?.receiptId, id))) {
+      newlyInvalidated.push({
+        path: item.path ?? null,
+        tool: item.tool ?? null,
+        receiptId: item.receiptId ?? null,
+        staleReason: 'cognitive_delta_invalidated'
+      });
+    } else {
+      retained.push(item);
+    }
+  }
+  if (!newlyInvalidated.length) return workingSet;
+  const invalidated = [...(workingSet.invalidated ?? []), ...newlyInvalidated];
+  const knowledgeGaps = [...(workingSet.knowledgeGaps ?? [])];
+  if (!knowledgeGaps.includes('stale_observations_need_reread')) knowledgeGaps.push('stale_observations_need_reread');
+  return Object.freeze({
+    ...workingSet,
+    retained: Object.freeze(retained),
+    invalidated: Object.freeze(invalidated),
+    knowledgeGaps: Object.freeze(knowledgeGaps),
+    radar: Object.freeze({
+      ...(workingSet.radar ?? {}),
+      retainedCount: retained.length,
+      invalidatedCount: invalidated.length
+    })
+  });
+}
+
+export function applyCognitiveDeltaToObservationBatch(batch, delta) {
+  if (!batch || delta?.status !== 'computed' || !Array.isArray(delta.invalidated) || !delta.invalidated.length) {
+    return batch;
+  }
+  const files = (batch.files ?? []).filter(item =>
+    !delta.invalidated.some(id => receiptMatchesDeltaId(item?.receiptId, id)));
+  if (files.length === (batch.files ?? []).length) return batch;
+  const remainingComplete = files.length > 0 && files.every(item => item.status === 'observed' || item.status === 'manifest_listed');
+  return Object.freeze({
+    ...batch,
+    files: Object.freeze(files),
+    status: files.length === 0 ? 'empty' : remainingComplete && batch.status === 'complete' ? 'complete' : batch.status,
+    collectedObservationCount: files.filter(item => item.status === 'observed').length,
+    provenance: Object.freeze({
+      ...(batch.provenance ?? {}),
+      receiptIds: Object.freeze(files.map(item => item.receiptId).filter(Boolean))
+    })
+  });
+}
+
 export function formatCognitiveDelta(delta) {
   if (!delta || delta.status === 'not_run') return null;
   if (delta.status !== 'computed') return 'COGNITIVE DELTA: ' + (delta.status ?? 'unknown') + '. Do not reuse invalidated evidence.';

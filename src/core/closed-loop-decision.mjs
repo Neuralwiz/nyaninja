@@ -8,7 +8,7 @@ import { composeObservationBatch, composeTypedObservations, formatObservationBat
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
-import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
+import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch } from './cognitive-delta.mjs';
 import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isModelDeliveryRequest } from './construction-finish-guard.mjs';
 import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
 
@@ -236,9 +236,10 @@ export function composeMissionIntelligence({
   })) : [];
   const engineeringNext = text(engineering?.next, 40);
   const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
-  const observations = composeObservationWorkingSet({
+  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
+  const observations = applyCognitiveDeltaToWorkingSet(composeObservationWorkingSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
-  });
+  }), cognitiveDelta);
   const hypotheses = composeCausalHypothesisSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
@@ -251,9 +252,9 @@ export function composeMissionIntelligence({
     classifyToolOutcome(lastToolFailure) === 'failure' &&
     classifyToolOutcome(previousToolFailure) === 'failure'
   );
-  const observationBatch = composeObservationBatch({
+  const observationBatch = applyCognitiveDeltaToObservationBatch(composeObservationBatch({
     receipts: evidence, projectId, missionId, runId, repository, commitSha: sourceCommitSha
-  });
+  }), cognitiveDelta);
   const typedObservations = composeTypedObservations({ receipts: evidence });
   const observationFeedback = composeObservationFeedback({
     goal, receipts: evidence, repository, sourceCommitSha, workspaceRevision, projectId, missionId, runId
@@ -326,7 +327,6 @@ export function composeMissionIntelligence({
     receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha,
     environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
-  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
   const product = constructionProductUnderstanding(evidence);
   const capabilityView = composeChatCapabilityView({
     receipts: evidence, projectId, missionId, goal

@@ -22,7 +22,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -201,6 +201,7 @@ import { canonicalJson, RunJournal } from '../core/journal.mjs';
 import { createMissionReplaySnapshot } from '../core/mission-replay-projection.mjs';
 import { collectMissionEvidenceEntries, projectRequirementCoverage, workspaceTaskEvidenceCurrent } from '../core/requirement-coverage.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
+import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
@@ -6323,7 +6324,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
       if (engineering) {
-        return finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
+        const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
+        if (engineeringNudge) return engineeringNudge;
+        const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
+          (isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
+            isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
+        if (!substantialRepair) return null;
+        try {
+          return requirementProofFinishGuard(await readMissionRequirementControl({
+            coordinator: projectCoordinator, projectId, missionId
+          }));
+        } catch {
+          return requirementProofFinishGuard(null);
+        }
       }
       if (executionAgent && projectCoordinator) {
         return createProjectFinishGuard({

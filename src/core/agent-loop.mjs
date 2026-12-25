@@ -295,11 +295,13 @@ export async function runAgent({
   baseMessages=baseMessages.filter(keepMessage);
  }
  const references=[];
+ let retrievedSkills=[];
  if(cognitiveSkillEngine?.retrieveSkills){
   try {
    await cognitiveSkillEngine.hydrate?.();
    const skills=await cognitiveSkillEngine.retrieveSkills({query:goal,limit:3});
    if(Array.isArray(skills)&&skills.length) {
+    retrievedSkills=skills.filter(skill=>skill?.authority==='reference_only'&&skill.grantsPermission!==true);
     await journal.append({kind:'cognition',name:'skill.retrieval',status:'ok',input:{goalDigest},output:{skillIds:skills.map(item=>item.skillId),skillSha256s:skills.map(item=>item.skillSha256),authority:'reference_only'}});
     references.push({role:'system',content:skillPrefix+bounded(skills,4000)});
     if(skills.length>=2&&typeof cognitiveSkillEngine.composeSkills==='function'){
@@ -784,7 +786,9 @@ export async function runAgent({
      // Recompute from the journal before ranking; hints never grant authority.
      const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
      const catalog=toolsForModel();
-     const requestTools=syncRuntimeToolMap(focusMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
+     const catalogNames=catalog.map(tool=>tool.name);
+     const skillToolHints=[...new Set(retrievedSkills.flatMap(skill=>[...(skill.primitives??[]),...(skill.preconditions??[]),...(skill.observableEffects??[])].flatMap(text=>String(text).match(/[a-z][a-z0-9_]{2,64}/g)??[])).filter(name=>catalogNames.includes(name)))].slice(0,12);
+     const requestTools=syncRuntimeToolMap(focusMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,skillToolHints,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
