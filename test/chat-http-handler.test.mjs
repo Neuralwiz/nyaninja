@@ -70,7 +70,7 @@ test('chat delivery text stays the same for live SSE and a later Studio restore'
   assert.match(composeChatDeliveryAnswer({
     status: 'blocked', reason: 'COST_CEILING_EXCEEDED',
     budgetDetails: { remainingMicroUsd: 120_000, requestedMicroUsd: 250_000 }
-  }), /Återstående budget: 0\.1200 USD\. Nästa reservation: 0\.2500 USD/);
+  }), /Återstående tillgänglig budget: 0\.1200 USD\. Nästa reservation: 0\.2500 USD/);
   assert.match(composeChatDeliveryAnswer({
     status: 'blocked', reason: 'MODEL_TIMEOUT', checkpointSaved: true
   }), /Skriv fortsätt i samma uppdrag/);

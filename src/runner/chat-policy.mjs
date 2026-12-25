@@ -375,7 +375,7 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
-    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact',
+    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),
     omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect' || resourcePlan.toolScope === 'compact',
     // Keep working while the plan is open. The stall stop remains the no-progress brake.
     maxOpenPlanContinuations: directKnowledge ? 2 : 6

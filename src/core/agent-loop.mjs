@@ -871,10 +871,12 @@ export async function runAgent({
    }
   }
   if(modelError) {
-   const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
    const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
+   // A budget denial is the authoritative terminal state even if the owner also
+   // cancelled while the denied reservation was being reported.
+   const cancelled=!budgetExhausted&&(modelError.message==='AGENT_ABORTED'||signal?.aborted);
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{
     error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,inputBytes:Number.isSafeInteger(modelError.inputBytes)?modelError.inputBytes:null,toolCount:Number.isSafeInteger(modelError.toolCount)?modelError.toolCount:null,requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,

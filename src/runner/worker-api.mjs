@@ -6329,8 +6329,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       costUsd: accruedRunCostUsd(result)
     })
     : null;
+  let missionBudget = null;
+  if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
+    try { missionBudget = await projectCoordinator.getMissionModelCostBudget({ missionId }); } catch { missionBudget = null; }
+  }
   return {
     ...result,
+    missionBudget,
     projectOutcome,
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
     routingMeasurement,
@@ -8447,12 +8452,17 @@ export async function handleRepairControlRequest(request, env) {
       const activity = activityFilter
         ? projectChatActivityFromEvents(events, 120, activityFilter)
         : [];
+      let budget = null;
+      if (typeof access.project.getMissionModelCostBudget === 'function') {
+        try { budget = await access.project.getMissionModelCostBudget({ missionId }); } catch { budget = null; }
+      }
       return response(200, {
         ok: true,
         mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },
         messages,
         activity,
-        pendingRun
+        pendingRun,
+        budget
       });
     }
 

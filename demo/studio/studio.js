@@ -975,17 +975,17 @@ function groupSummary(work){
 /* ── Förlopp ─────────────────────────────────────────────────────────────────
  * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
  * screens the plan is shown only here; smaller screens keep it inside the working step group). */
-const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,sources:[],browserSteps:[]};
+const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,reservedUsd:0,remainingUsd:null,sources:[],browserSteps:[]};
 const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",github:"GitHub-källkod",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
 function noteStepUsed(li){
  const kind=STEP_KINDS.find(([,match])=>match(li));
  if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
 }
-function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
+function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.reservedUsd=0;progress.remainingUsd=null;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
 function renderProgressPanel(){
  const panel=$("#progressPanel");if(!panel)return;
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
- const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0;
+ const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0||progress.reservedUsd>0||Number.isFinite(progress.remainingUsd);
  panel.hidden=!hasPlan&&!used.length&&!hasLive&&!hasBrowser&&!hasSources&&!hasCost;
  workspacePanel.setProgressAvailable(!panel.hidden);
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
@@ -996,7 +996,7 @@ function renderProgressPanel(){
  $("#progressLiveSection").hidden=!hasLive;
  if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
  else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
- const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?"Kostnad hittills: $"+progress.costUsd.toFixed(2):"";
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Förbrukat: $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat: $"+progress.reservedUsd.toFixed(4):null,Number.isFinite(progress.remainingUsd)?"kvar: $"+progress.remainingUsd.toFixed(4):null].filter(Boolean).join(" · "):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -2273,6 +2273,12 @@ function reportCost(event,payload,missionId,epoch){
  if(event==="status"&&payload.telemetry&&Number.isFinite(payload.telemetry.costUsd)){costUsd=payload.telemetry.costUsd;kind="model";estimated=payload.telemetry.costSource!=="provider";}
  else if(event==="activity"&&payload.kind==="workspace.asset_budget_updated"&&Number.isFinite(payload.details?.costUsd)){costUsd=payload.details.costUsd;kind="image";estimated=payload.details.costSource!=="provider";}
  if(Number.isFinite(payload?.runCostUsd)&&payload.runCostUsd>=0){progress.costUsd=payload.runCostUsd;renderProgressPanel();}
+ if(payload?.missionBudget&&typeof payload.missionBudget==="object"){
+  if(Number.isSafeInteger(payload.missionBudget.spentMicroUsd))progress.costUsd=payload.missionBudget.spentMicroUsd/1e6;
+  if(Number.isSafeInteger(payload.missionBudget.reservedMicroUsd))progress.reservedUsd=payload.missionBudget.reservedMicroUsd/1e6;
+  if(Number.isSafeInteger(payload.missionBudget.remainingMicroUsd))progress.remainingUsd=payload.missionBudget.remainingMicroUsd/1e6;
+  renderProgressPanel();
+ }
  else if(costUsd!==null){progress.costUsd=Math.round((progress.costUsd+costUsd)*10000)/10000;renderProgressPanel();}
  if(costUsd===null||!Number.isSafeInteger(payload.seq))return;
  window.dispatchEvent(new CustomEvent("nyaninja:cost",{detail:{missionId,epoch:epoch||"direct",seq:payload.seq,costUsd,kind,estimated}}));
@@ -3122,6 +3128,12 @@ async function restoreChatSession({showError=false}={}){
   if(response.status===404||response.status===401||response.status===403||!response.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages)){if(showError)toast("Historiken innehöll inget giltigt chattunderlag.");return false;}
   if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
+  if(payload.budget&&typeof payload.budget==="object"){
+   if(Number.isSafeInteger(payload.budget.spentMicroUsd))progress.costUsd=payload.budget.spentMicroUsd/1e6;
+   if(Number.isSafeInteger(payload.budget.reservedMicroUsd))progress.reservedUsd=payload.budget.reservedMicroUsd/1e6;
+   if(Number.isSafeInteger(payload.budget.remainingMicroUsd))progress.remainingUsd=payload.budget.remainingMicroUsd/1e6;
+   renderProgressPanel();
+  }
   // Hydration is a replacement, never an append: repeated restores cannot duplicate a transcript.
   const log=$("#chatLog");log.replaceChildren();log.classList.remove("active");chatHistory.length=0;
   log.dataset.missionId=restoringMissionId;
