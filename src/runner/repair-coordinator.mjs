@@ -423,7 +423,7 @@ export class RepairCoordinator extends DurableObject {
     const identities = this.githubEventAdmissionStore.listAdmissionIds({ projectId: activeProjectId });
     for (const finding of findings) {
       const relevant = [...observations].reverse().filter(item => item.repository === finding.repository);
-      const observation = (
+      const chosen = (
         (finding.kind === 'main_check_failed' || finding.kind === 'pull_request_check_failed')
           ? relevant.find(item =>
             (item.event === 'check_run' || item.event === 'workflow_run') &&
@@ -433,6 +433,15 @@ export class RepairCoordinator extends DurableObject {
         ? relevant.find(item => item.event === 'pull_request' && item.pullNumber === finding.pullNumber)
         : null
       ) ?? relevant[0] ?? observations.at(-1);
+      const correlatedSelfGenerated = observations.some(item =>
+        item.repository === finding.repository && item.selfGenerated === true && (
+          (typeof finding.revision === 'string' && item.afterSha === finding.revision) ||
+          (finding.pullNumber != null && item.pullNumber === finding.pullNumber) ||
+          (typeof finding.branch === 'string' && finding.branch && item.branch === finding.branch)
+        ));
+      const observation = correlatedSelfGenerated && chosen
+        ? Object.freeze({ ...chosen, selfGenerated: true })
+        : chosen;
       const decision = decideObservationMissionAdmission({
         projectId: activeProjectId,
         observation,

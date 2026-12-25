@@ -389,6 +389,23 @@ test('a cancelled chat lease does not authorize host continuation or rewrite a c
   }
 });
 
+test('the dead chat-replay /continue route is gone', async () => {
+  const { env, coordinator } = await harness();
+  const live = createHost({ coordinator, env, missionId: 'mission-host-continue-removed' });
+  const response = await live.host.fetch(new Request('https://live-run/continue', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      url: 'https://repair.example/api/chat',
+      headers: {},
+      body: { projectId, missionId: 'mission-host-continue-removed', message: 'replay chat' },
+      handoff: { token: 'unused' }
+    })
+  }));
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error, 'NOT_FOUND');
+});
+
 test('public chat still requires the project key when no continuation grant is present', async () => {
   const { env } = await harness();
   const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {

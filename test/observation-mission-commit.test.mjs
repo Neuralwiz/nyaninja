@@ -60,12 +60,58 @@ function pushObservation(deliveryId = 'delivery-main-commit') {
   });
 }
 
-function failedCheck(deliveryId = 'delivery-check-commit', sender = 'octocat') {
+function failedCheck(deliveryId = 'delivery-check-commit', sender = 'octocat', extras = {}) {
   return observeGitHubWebhook({
     event: 'check_run', deliveryId, receivedAt: 20,
     payload: {
       action: 'completed',
-      check_run: { id: 9, head_sha: commitSha, status: 'completed', conclusion: 'failure' },
+      check_run: {
+        id: 9, head_sha: commitSha, status: 'completed', conclusion: 'failure',
+        ...(extras.headBranch ? { check_suite: { head_branch: extras.headBranch } } : {})
+      },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: sender }
+    }
+  });
+}
+
+function failedWorkflow(deliveryId = 'delivery-workflow-commit', sender = 'octocat', extras = {}) {
+  return observeGitHubWebhook({
+    event: 'workflow_run', deliveryId, receivedAt: 30,
+    payload: {
+      action: 'completed',
+      workflow_run: {
+        id: 21, head_sha: extras.headSha ?? commitSha, status: 'completed', conclusion: 'failure',
+        ...(extras.headBranch ? { head_branch: extras.headBranch } : {})
+      },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: sender }
+    }
+  });
+}
+
+function stewardPush(deliveryId, sender = 'nyaninja[bot]') {
+  return observeGitHubWebhook({
+    event: 'push', deliveryId, receivedAt: 10,
+    payload: {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: commitSha, commits: [],
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: sender }
+    }
+  });
+}
+
+function stewardPull(deliveryId, sender = 'nyaninja[bot]') {
+  return observeGitHubWebhook({
+    event: 'pull_request', deliveryId, receivedAt: 10,
+    payload: {
+      action: 'opened',
+      number: 1,
+      pull_request: {
+        number: 1,
+        head: { sha: commitSha, ref: 'nyaninja/repair-1' },
+        base: { sha: 'a'.repeat(40), ref: 'main' }
+      },
       repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
       installation: { id: 7 }, sender: { login: sender }
     }
@@ -84,6 +130,14 @@ test('steward capability cannot change autonomy policy, verification rules or cr
     tool: { name: 'mission_repository_observe', risk: 'read', capabilities: ['mission.repository.observe'] },
     autonomyLevel: 1
   }).allowed, true);
+  assert.equal(authorizeStewardTool({
+    tool: { name: 'verification_rules_write', risk: 'write', capabilities: ['verification.rules.write'] },
+    autonomyLevel: 2
+  }).allowed, false);
+  assert.equal(authorizeStewardTool({
+    tool: { name: 'verification_rules_write', risk: 'write', capabilities: ['verification.rules.write'] },
+    autonomyLevel: 2
+  }).reason, 'STEWARD_CAPABILITY_FORBIDDEN');
 });
 
 test('engineering admission commits a read-only observation Mission through the existing Commander path', async () => {
@@ -111,6 +165,74 @@ test('engineering admission commits a read-only observation Mission through the 
     });
     assert.equal(authorization.enabled, true);
     assert.equal(authorization.planDigest, mission.planDigest);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('nyaninja[bot] push plus a github-actions check_run never admits a Mission', async () => {
+  const coordinator = await harness();
+  await coordinator.admitGitHubEvent({
+    projectId, deliveryId: 'delivery-bot-push', observation: stewardPush('delivery-bot-push')
+  });
+  await coordinator.admitGitHubEvent({
+    projectId,
+    deliveryId: 'delivery-actions-check',
+    observation: failedCheck('delivery-actions-check', 'github-actions[bot]')
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => githubFetch(url);
+  try {
+    const result = await coordinator.processGitHubEventAdmissions({ projectId });
+    assert.equal(result.admitted, 0, JSON.stringify(result));
+    assert.equal(coordinator.githubEventAdmissionStore.listAdmissionIds({ projectId }).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('nyaninja[bot] repair PR plus a github-actions workflow_run never admits a Mission', async () => {
+  const coordinator = await harness();
+  await coordinator.admitGitHubEvent({
+    projectId, deliveryId: 'delivery-bot-pr', observation: stewardPull('delivery-bot-pr')
+  });
+  await coordinator.admitGitHubEvent({
+    projectId,
+    deliveryId: 'delivery-actions-workflow',
+    observation: failedWorkflow('delivery-actions-workflow', 'github-actions[bot]')
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => githubFetch(url);
+  try {
+    const result = await coordinator.processGitHubEventAdmissions({ projectId });
+    assert.equal(result.admitted, 0, JSON.stringify(result));
+    assert.equal(coordinator.githubEventAdmissionStore.listAdmissionIds({ projectId }).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('a later workflow_run for the same failed check still admits only one Mission', async () => {
+  const coordinator = await harness();
+  await coordinator.admitGitHubEvent({
+    projectId, deliveryId: 'delivery-main-dup', observation: pushObservation('delivery-main-dup')
+  });
+  await coordinator.admitGitHubEvent({
+    projectId, deliveryId: 'delivery-check-dup', observation: failedCheck('delivery-check-dup')
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async url => githubFetch(url);
+  try {
+    const first = await coordinator.processGitHubEventAdmissions({ projectId });
+    assert.equal(first.admitted, 1, JSON.stringify(first));
+    await coordinator.admitGitHubEvent({
+      projectId,
+      deliveryId: 'delivery-workflow-dup',
+      observation: failedWorkflow('delivery-workflow-dup', 'octocat', { headBranch: 'main' })
+    });
+    const second = await coordinator.processGitHubEventAdmissions({ projectId });
+    assert.equal(second.admitted, 0, JSON.stringify(second));
+    assert.equal(coordinator.githubEventAdmissionStore.listAdmissionIds({ projectId }).length, 1);
   } finally {
     globalThis.fetch = originalFetch;
   }

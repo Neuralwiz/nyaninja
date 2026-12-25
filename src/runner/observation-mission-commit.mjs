@@ -113,8 +113,11 @@ export async function commitAndExecuteObservationMission({
       env, coordinator, projectId, missionId, runId, attemptId,
       generation: lease.generation, autonomyLevel: 1
     });
+    const executionStatus = executed?.status ?? 'unknown';
     await settleContinuationLease(coordinator, {
-      missionId, runId, attemptId, generation: lease.generation, status: 'completed'
+      missionId, runId, attemptId, generation: lease.generation,
+      status: executionStatus === 'completed' ? 'completed'
+        : executionStatus === 'failed' ? 'failed' : 'unknown'
     });
     const now = Date.now();
     await coordinator.authorizeMissionContinuation({
@@ -125,21 +128,21 @@ export async function commitAndExecuteObservationMission({
       maxWakeups: 14, maxRunMs: 120_000, maxToolCalls: 20,
       maxModelCostMicroUsd: 0, now
     });
-    if (executed?.status !== 'completed' && typeof coordinator.enqueueMissionContinuationWake === 'function') {
+    if (executionStatus !== 'completed' && typeof coordinator.enqueueMissionContinuationWake === 'function') {
       await coordinator.enqueueMissionContinuationWake({ projectId, missionId });
     }
     return {
       committed: true,
       missionId,
       planDigest: committed.planDigest,
-      executionStatus: executed?.status ?? 'unknown',
-      verification: executed?.status === 'completed' ? 'passed' : 'not_run'
+      executionStatus,
+      verification: 'not_run'
     };
   } catch (error) {
     const current = await coordinator.getMission({ projectId, missionId }).catch(() => null);
     await settleContinuationLease(coordinator, {
       missionId, runId, attemptId, generation: lease.generation,
-      status: current?.planDigest ? 'completed' : 'unknown'
+      status: 'unknown'
     });
     if (current?.planDigest && typeof coordinator.enqueueMissionContinuationWake === 'function') {
       try { await coordinator.enqueueMissionContinuationWake({ projectId, missionId }); } catch {}

@@ -59,7 +59,8 @@ export function authorizeStewardTool({ tool, autonomyLevel = 0 } = {}) {
   if (capabilities.some(capability =>
     typeof capability === 'string' && (
       capability.startsWith('credentials.') || capability.startsWith('secrets.') ||
-      capability.startsWith('autonomy.') || capability.includes('writeback.publish')
+      capability.startsWith('autonomy.') || capability.startsWith('verification.rules') ||
+      capability.includes('writeback.publish')
     ))) {
     return { allowed: false, approved: false, reason: 'STEWARD_CAPABILITY_FORBIDDEN' };
   }

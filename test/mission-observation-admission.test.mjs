@@ -61,6 +61,39 @@ test('self-generated observations never reach Mission admission', () => {
   assert.equal(decision.grantsExecution, false);
 });
 
+test('admission identity stays bound to the finding across later webhook deliveries', () => {
+  const { observation, projection, finding } = fixtures();
+  const first = decideObservationMissionAdmission({
+    projectId, observation, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  const later = observeGitHubWebhook({
+    event: 'workflow_run', deliveryId: 'delivery-workflow-1', receivedAt: 30,
+    payload: {
+      action: 'completed',
+      workflow_run: {
+        id: 21, head_sha: 'b'.repeat(40), head_branch: 'main',
+        status: 'completed', conclusion: 'failure'
+      },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: 'octocat' }
+    }
+  });
+  const second = decideObservationMissionAdmission({
+    projectId, observation: later, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  assert.equal(first.decision, 'admit');
+  assert.equal(second.decision, 'admit');
+  assert.equal(second.admissionId, first.admissionId);
+  const duplicate = decideObservationMissionAdmission({
+    projectId, observation: later, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true },
+    admittedIdentities: [first.admissionId]
+  });
+  assert.equal(duplicate.decision, 'duplicate');
+});
+
 test('engineering admission creates an ordinary Mission proposal without execution authority', () => {
   const { observation, projection, finding } = fixtures();
   const decision = decideObservationMissionAdmission({
