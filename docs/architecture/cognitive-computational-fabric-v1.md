@@ -1,7 +1,8 @@
 # Cognitive computational fabric v1
 
-Status: implemented and connected on the candidate branch. Not live.  
-Baseline: `main` `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`
+Status: implemented. Negative knowledge, trajectory and observation reuse are connected on the Operator path. Cognitive delta is reconstructed from journal receipts when file bytes and named mutations are present. Not live-verified.  
+Baseline inspected: `main` `51344ca02367d808e4dcaf93d769877ac7ea3b61`  
+Dated connection note: 2026-12-25 (Europe/Stockholm). The earlier candidate-branch wording is historical.
 
 This is a connection of existing Operator, journal, dependency, strategy and verification paths. It is not a second agent loop, scheduler, journal or memory store.
 
@@ -21,8 +22,8 @@ Fitness numbers from Omega are not evidence of intelligence. Strategy ranking co
 | Concern | Existing home | Candidate change |
 |---|---|---|
 | Dependency impact | `mission-dependency-impact.mjs`, used by Mission workspace edits | Parser-based scan; dynamic imports stay unresolved and make impact incomplete |
-| Observation reuse | observation working set and observation batch | Cognitive delta preserves unaffected passed evidence only when clean recomputation agrees |
-| Strategy | `adaptive-strategy.mjs`, inertia freeze | Negative knowledge is projected from the journal and shown to the Operator; unchanged disproven conditions block reuse |
+| Observation reuse | observation working set and observation batch | A named edit of another file keeps an unrelated file observation. Cognitive delta preserves unaffected passed evidence only when clean recomputation agrees and the receipts contain full file bytes |
+| Strategy | `adaptive-strategy.mjs`, inertia freeze | Negative knowledge is projected from the journal. The Operator blocks an identical disproven tool and argument set while revision, repository and commit are unchanged. Infrastructure failure is not a disproof |
 | Trajectory | closed-loop intelligence, observation working set | Verified progress, repeated reads, oscillation and invalid completion can request `change_strategy` |
 | Counterfactual selection | `mission-evolution-cycle.mjs` | Acceptance requires measured independent checks before selection |
 | Invariants | Mission candidate review | Invariant critic can reject weakened tests before SubNinja review |
@@ -34,7 +35,7 @@ Action Memory, Environment Genome and persistent laboratory worlds remain on the
 | Surface | State |
 |---|---|
 | Parser dependency scan, delta, negative knowledge, trajectory, critic | Implemented |
-| Operator mission intelligence, compacted mission brief, candidate review | Connected |
+| Operator mission intelligence, compacted mission brief, identical-strategy block, candidate review | Connected in source; live Operator Mission `not_run` |
 | Unit tests and fixture acceptance | Tested when those commands pass |
 | Production Worker, live Operator Mission, interruption recovery | Live verified: `not_run` |
 

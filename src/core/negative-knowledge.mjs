@@ -16,8 +16,16 @@ function failureClass(entry) {
     .filter(value => typeof value === 'string').join(' ');
   if (entry?.status === 'unknown' || entry?.output?.status === 'unknown' || entry?.status === 'timed_out') return 'infrastructure';
   if (INFRA.test(text)) return 'infrastructure';
+  if (entry?.output?.effectState === 'not_applied' || entry?.output?.recoveryReason === 'EFFECT_NOT_APPLIED') return null;
+  if (entry?.output?.reason === 'NEGATIVE_STRATEGY_DISPROVEN') return null;
   if (classifyToolOutcome(entry) === 'failure') return 'strategy';
   return null;
+}
+
+function receiptRevision(entry, fallback) {
+  if (Number.isSafeInteger(entry?.output?.workspaceRevision)) return entry.output.workspaceRevision;
+  if (Number.isSafeInteger(entry?.input?.workspaceRevision)) return entry.input.workspaceRevision;
+  return Number.isSafeInteger(fallback) ? fallback : null;
 }
 
 function applicability(entry, context) {
@@ -38,13 +46,14 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
     if (entry?.kind !== 'tool' || typeof entry.name !== 'string') continue;
     const klass = failureClass(entry);
     if (!klass) continue;
+    const recordedRevision = receiptRevision(entry, workspaceRevision);
     records.push(Object.freeze({
       tool: entry.name,
       receiptId: typeof entry.id === 'string' ? entry.id : null,
       failureClass: klass,
       disproven: klass === 'strategy',
-      applicabilityDigest: applicability(entry, context),
-      workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null
+      applicabilityDigest: applicability(entry, { ...context, workspaceRevision: recordedRevision }),
+      workspaceRevision: recordedRevision
     }));
   }
   const body = {

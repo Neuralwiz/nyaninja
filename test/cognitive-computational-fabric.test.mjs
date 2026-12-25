@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { scanSourceDependencies } from '../src/core/source-dependency-scan.mjs';
 import { analyzeMissionDependencyImpact, buildMissionDependencyGraph } from '../src/core/mission-dependency-impact.mjs';
-import { applyCognitiveDelta, proveIncrementalAgainstClean } from '../src/core/cognitive-delta.mjs';
+import { applyCognitiveDelta, proveIncrementalAgainstClean, composeCognitiveDeltaFromReceipts } from '../src/core/cognitive-delta.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from '../src/core/negative-knowledge.mjs';
 import { analyzeMissionTrajectory } from '../src/core/mission-trajectory.mjs';
 import { critiqueEngineeringCandidate } from '../src/core/engineering-invariant-critic.mjs';
@@ -73,6 +73,18 @@ test('infrastructure failure is not negative strategy knowledge', () => {
   assert.equal(strategyBlockedByNegativeKnowledge(knowledge, {
     tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
   }), false);
+  const receiptBound = projectNegativeKnowledge({
+    receipts: [
+      { id: 'r3', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION', workspaceRevision: 3 } }
+    ],
+    workspaceRevision: 4
+  });
+  assert.equal(strategyBlockedByNegativeKnowledge(receiptBound, {
+    tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
+  }), false);
+  assert.equal(strategyBlockedByNegativeKnowledge(receiptBound, {
+    tool: 'workspace_write_file', workspaceRevision: 3, input: { path: 'a.mjs' }
+  }), true);
 });
 
 test('trajectory prefers verified progress over tool activity', () => {
@@ -104,6 +116,32 @@ test('invariant critic rejects weakened tests and cannot promote', () => {
   assert.ok(critic.reasons.some(reason => reason.startsWith('ASSERTIONS_WEAKENED')));
   assert.ok(critic.reasons.some(reason => reason.startsWith('TEST_SKIPPED')));
   assert.equal(critic.authority.promotesChanges, false);
+});
+
+test('receipt cognitive delta preserves an unrelated file observation after a named edit', () => {
+  const runtime = 'export const run = () => true;';
+  const other = 'export const other = 1;';
+  const delta = composeCognitiveDeltaFromReceipts({
+    receipts: [
+      { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0 } },
+      { id: 'obs-other', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0 } },
+      { id: 'edit-runtime', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'lib/runtime.mjs', content: 'export const run = () => false;' }, output: { path: 'lib/runtime.mjs' } }
+    ]
+  });
+  assert.equal(delta.status, 'computed');
+  assert.deepEqual(delta.preserved, ['obs-other']);
+  assert.ok(delta.invalidated.includes('obs-runtime'));
+  const snapshot = composeMissionIntelligence({
+    receipts: [
+      { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0, workspaceRevision: 1 } },
+      { id: 'obs-other', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0, workspaceRevision: 1 } },
+      { id: 'edit-runtime', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'lib/runtime.mjs', content: 'export const run = () => false;' }, output: { path: 'lib/runtime.mjs' } }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(snapshot.cognitiveDelta.status, 'computed');
+  assert.match(formatMissionIntelligence(snapshot), /COGNITIVE DELTA/);
+  assert.equal(snapshot.authority.claimsSuccess, false);
 });
 
 test('mission intelligence carries trajectory and negative knowledge without granting authority', () => {

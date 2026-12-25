@@ -1608,13 +1608,10 @@ test('failed checks trigger advice and freeze inside a batch without inventing p
   model:{complete:async()=>({kind:'tool_calls',calls:Array.from({length:5},()=>({name:'lint',arguments:{}}))})},
   onEvent:event=>events.push(event)
  });
- assert.equal(runs,3);
+ assert.equal(runs,1);
  const checks=result.receipts.filter(r=>r.name==='lint');
- assert.deepEqual(checks.slice(3).map(r=>r.output.reason),Array(2).fill('MISSION_STRATEGY_FROZEN'));
- assert.equal(result.receipts.find(r=>r.name==='inertia_freeze').causal.parentReceiptId,checks[2].id);
- const probeIndex=events.findIndex(e=>e.type==='agent.inertia_decision'&&e.directive==='ALTERNATIVE_PROBE');
- const freezeIndex=events.findIndex(e=>e.type==='agent.inertia_decision'&&e.directive==='HOLD_AND_ESCALATE');
- assert.ok(probeIndex>=0&&freezeIndex>probeIndex,'alternative probe precedes strategy freeze');
+ assert.equal(checks[0].status,'ok');
+ assert.deepEqual(checks.slice(1).map(r=>r.output.reason),Array(4).fill('NEGATIVE_STRATEGY_DISPROVEN'));
  assert.equal(result.receipts.find(r=>r.name==='adaptive.strategy_decision').output.selected.toolName,'inspect');
  assert.equal(events.find(e=>e.type==='agent.progress').progressed,false);
  assert.equal(await result.journal.verify(),true);
@@ -1902,4 +1899,47 @@ test('independent parallel reads overlap while a later write stays serial',async
  assert.equal(result.status,'completed');
  assert.equal(maxInFlight,2);
  assert.equal(writeStartedWhileReading,false);
+});
+
+test('an identical disproven strategy is blocked until the workspace revision changes',async()=>{
+ let executions=0,calls=0;
+ const registry=new ToolRegistry().register({
+  name:'workspace_write_file',description:'Write one workspace file',risk:'write',
+  capabilities:['workspace.write'],
+  execute:async()=>{executions++;throw new Error('ASSERTION');}
+ });
+ const model={complete:async()=>{
+  calls++;
+  if(calls===1)return {kind:'tool_calls',calls:[{id:'write-1',name:'workspace_write_file',arguments:{path:'src/a.mjs',content:'broken'}}]};
+  if(calls===2)return {kind:'tool_calls',calls:[{id:'write-2',name:'workspace_write_file',arguments:{path:'src/a.mjs',content:'broken'}}]};
+  return {kind:'final',text:'The identical failed write was not repeated.'};
+ }};
+ const result=await runAgent({
+  runId:'negative-strategy-block',goal:'Repair the file',model,registry,
+  authorizeTool:allow,answerPolicy,toolCapabilities:['workspace.write'],workspaceRevision:3
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions,1);
+ assert.equal(result.receipts.filter(receipt=>receipt.name==='workspace_write_file').at(-1).output.reason,'NEGATIVE_STRATEGY_DISPROVEN');
+});
+
+test('a timed-out identical call is not treated as a disproven strategy',async()=>{
+ let executions=0,calls=0;
+ const registry=new ToolRegistry().register({
+  name:'workspace_read_file',description:'Read one workspace file',risk:'read',
+  capabilities:['workspace.read'],
+  execute:async()=>{executions++;throw new Error('TOOL_TIMEOUT_UNKNOWN');}
+ });
+ const model={complete:async()=>{
+  calls++;
+  if(calls<=2)return {kind:'tool_calls',calls:[{id:'read-'+calls,name:'workspace_read_file',arguments:{path:'src/a.mjs'}}]};
+  return {kind:'final',text:'The read timed out twice; infrastructure failure is not a disproof.'};
+ }};
+ const result=await runAgent({
+  runId:'negative-strategy-timeout',goal:'Read the file',model,registry,
+  authorizeTool:allow,answerPolicy,toolCapabilities:['workspace.read'],workspaceRevision:3
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions,1);
+ assert.equal(result.receipts.some(receipt=>receipt.output?.reason==='NEGATIVE_STRATEGY_DISPROVEN'),false);
 });

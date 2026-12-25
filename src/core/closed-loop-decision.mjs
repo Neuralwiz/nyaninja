@@ -8,6 +8,7 @@ import { composeObservationBatch, formatObservationBatch, observationBatchRemain
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
+import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -313,6 +314,7 @@ export function composeMissionIntelligence({
   const negativeKnowledge = projectNegativeKnowledge({
     receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
   });
+  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
   const trajectory = analyzeMissionTrajectory({
     receipts: evidence, verificationStatus: verification.status, claimedComplete: false
   });
@@ -349,6 +351,7 @@ export function composeMissionIntelligence({
     observationEfficiency,
     hypotheses,
     negativeKnowledge,
+    cognitiveDelta,
     trajectory,
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -431,6 +434,7 @@ export function formatMissionIntelligence(snapshot) {
     formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
     formatNegativeKnowledge(snapshot.negativeKnowledge),
+    formatCognitiveDelta(snapshot.cognitiveDelta),
     formatMissionTrajectory(snapshot.trajectory),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',
