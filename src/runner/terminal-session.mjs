@@ -269,7 +269,7 @@ print(json.dumps(result, separators=(',', ':')))
 `;
 /** Bounded Linux computer observation for the Operator working set. No process command lines. */
 export const COMPUTER_OBSERVE_SCRIPT = String.raw`
-import json, os, platform, re, shutil, subprocess, sys
+import hashlib, json, os, platform, re, shutil, subprocess, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
@@ -394,11 +394,22 @@ if not toolchain_reused:
         probe('blender', ['blender', '--version']),
         probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
     ]
+def file_digest(path):
+    try:
+        hashed = hashlib.sha256()
+        with open(path, 'rb') as stream:
+            for chunk in iter(lambda: stream.read(65536), b''):
+                hashed.update(chunk)
+        return hashed.hexdigest()
+    except Exception:
+        return None
 result = {
     'schema': 'nyaninja/linux-computer-observation/v1',
     'toolchainReused': toolchain_reused,
     'os': (platform.system() + ' ' + platform.release()).strip()[:80],
     'arch': platform.machine()[:40],
+    'hostname': (platform.node() or '')[:80] or None,
+    'previewScriptSha256': file_digest('/usr/local/bin/glb-preview.py'),
     'cpuSlots': cpu_count,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,

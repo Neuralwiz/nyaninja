@@ -3,6 +3,7 @@ import {
   browserComputerObservation,
   browserObservationStaleReason,
   composeComputerKnowledge,
+  isLinuxComputerMutation,
   linuxComputerObservation,
   linuxObservationStaleReason
 } from './computer-working-set.mjs';
@@ -16,7 +17,8 @@ const FUNCTION = /^([A-Za-z_$][\w$]{2,79})\s*\(/;
 const SOURCE_QUERY = /^[^\u0000-\u001f\u007f]{3,80}$/;
 const SOURCE_TOOLS = new Set([
   'github_inspect_public_source',
-  'github_inspect_source'
+  'github_inspect_source',
+  'mission_repository_observe'
 ]);
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -732,9 +734,7 @@ export function composeObservationWorkingSet({
     } else if (observation.kind === 'browser_state') {
       staleReason = browserObservationStaleReason(observation, computer.latestBrowser);
     } else if (observation.kind === 'linux_computer' || observation.kind === 'linux_toolchain' || observation.kind === 'linux_job') {
-      const laterMutation = rows.slice(index + 1).some(later =>
-        (later?.kind === 'tool' && ['terminal_exec', 'project_build'].includes(later.name)) ||
-        (later?.kind === 'tool' && later.name === 'terminal_job' && ['start', 'stop'].includes(later.input?.action ?? later.input?.op)));
+      const laterMutation = rows.slice(index + 1).some(later => isLinuxComputerMutation(later));
       staleReason = linuxObservationStaleReason(observation, {
         laterMutation,
         latestDigest: computer.latestLinux?.digest ?? null

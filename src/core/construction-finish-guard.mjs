@@ -1,4 +1,6 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
+import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
+import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
 export function isModelDeliveryRequest(goal = '') {
   const value = String(goal ?? '');
@@ -90,16 +92,27 @@ export function formatConstructionProductUnderstanding(product) {
     '. Next: ' + product.next +
     '. Structural validity is not visual quality or physical plausibility.';
 }
-export function constructionFinishGuard(rows = [], {goal = '', available = false} = {}) {
-  if (!isModelDeliveryRequest(goal)) return null;
+export function constructionFinishGuard(rows = [], {goal = '', available = false, implementationId = PREVIEW_IMPLEMENTATION_ID, environmentDigest = null} = {}) {
+  if (!isModelDeliveryRequest(goal) && !requiresVisualReview(goal) && !/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''))) return null;
   const state = constructionState(rows);
   if (state.candidate) {
     if (/\b(?:inspektera|inspect|granska|analyze|analyse|analysera)\b/i.test(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'A candidate is stored. Inspect its exact asset ID with chat_asset_inspect before concluding; prior revision evidence does not apply. Report any remaining visual or physical verification gaps.'};
     if (requiresVisualReview(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
-    if (requiresVisualReview(goal) && !suppliedVisualInputs(state))
+    if (requiresVisualReview(goal) && !suppliedVisualInputs(state)) {
+      if (previewFailureStillApplies(rows, { candidateSha256: state.candidate.sha256, implementationId, environmentDigest })) {
+        const failure = lastPreviewFailure(rows, state.candidate.sha256);
+        return {
+          reason: 'MODEL_PREVIEW_BLOCKED',
+          blocked: true,
+          message: 'Preview of the stored candidate failed under unchanged execution conditions (' +
+            (failure?.reason ?? 'GLB_PREVIEW_FAILED') +
+            '). Publication, visual quality and independent verification remain incomplete. Do not regenerate the model or spend another model round describing the same blocker.'
+        };
+      }
       return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'The requested visual ambition requires rendered pixels of the current candidate. Render the stored revision with chat_asset_render_preview, then verify those exact views with chat_asset_render_evidence. If unavailable or over budget, report the candidate as visually unverified. Do not claim AAA quality from geometry statistics.'};
+    }
     return null;
   }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available

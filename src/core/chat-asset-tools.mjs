@@ -816,7 +816,13 @@ export function createChatAssetTools({
         const bytes = await read(candidate);
         if (createHash('sha256').update(bytes).digest('hex') !== candidateSha256) fail('CHAT_ASSET_HASH_MISMATCH');
         const rendered = await renderStoredGlbPreview({ candidate, candidateSha256, view });
-        if (!rendered || rendered.status !== 'rendered') fail(rendered?.reason || 'GLB_PREVIEW_FAILED');
+        if (!rendered || rendered.status !== 'rendered') {
+          const error = new Error(rendered?.reason || 'GLB_PREVIEW_FAILED');
+          error.implementationId = typeof rendered?.implementationId === 'string' ? rendered.implementationId : 'glb-preview-png-capture-v1';
+          error.environmentDigest = typeof rendered?.environmentDigest === 'string' ? rendered.environmentDigest : null;
+          error.candidateSha256 = candidateSha256;
+          throw error;
+        }
         const imageBytes = Buffer.from(rendered.imageBase64, 'base64');
         if (imageBytes.length < 32 || imageBytes.length > 262144 || createHash('sha256').update(imageBytes).digest('hex') !== rendered.imageSha256) fail('RENDER_BYTES_INVALID');
         if (!imageBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) fail('RENDER_FORMAT_INVALID');
@@ -839,7 +845,14 @@ export function createChatAssetTools({
           candidateId, candidateSha256, view, frame: rendered.frame ?? 1,
           camera: rendered.camera ?? null, renderEngine: rendered.renderEngine ?? 'CYCLES',
           blenderVersion: rendered.blenderVersion ?? null, width: rendered.width ?? null, height: rendered.height ?? null,
-          renderingProvenance: 'blender_glb_import', visualQuality: 'not_run', candidateUnchanged: true
+          renderingProvenance: 'blender_glb_import', visualQuality: 'not_run', candidateUnchanged: true,
+          implementationId: rendered.implementationId ?? 'glb-preview-png-capture-v1',
+          environmentDigest: rendered.environmentDigest ?? null,
+          executionIdentity: rendered.executionIdentity ?? null,
+          captureManifest: rendered.captureManifest ?? null,
+          artifactProduction: 'captured',
+          publication: 'published',
+          independentVerification: 'not_run'
         };
       }
     },

@@ -1155,11 +1155,21 @@ test('finish guard sends the model back to work a bounded number of times',async
  let guardCalls=0;
  const finishGuard=()=>{guardCalls++;return {reason:'GAME_NEVER_BUILT',message:'Build first.'};};
  const result=await runAgent({runId:'finish-guard',goal:'Make a game',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,finishGuard,maxFinishGuardContinuations:2,onEvent:event=>events.push(event)});
- assert.equal(result.status,'completed');
+ assert.equal(result.status,'blocked');
  assert.equal(guardCalls,2);
- assert.equal(turn,3);
+ assert.equal(turn,2);
  assert.equal(events.filter(event=>event.type==='agent.finish_guard').length,2);
  assert.ok(result.receipts.some(receipt=>receipt.kind==='finish_guard'||receipt.name==='finish_guard'));
+ assert.equal(result.receipts.find(receipt=>receipt.name==='finish_guard'&&receipt.status==='blocked')?.output?.repeatedWithoutEvidence,true);
+});
+
+test('an unchanged finish-guard blocker does not spend another model call',async()=>{
+ let turn=0;
+ const model={complete:async()=>{turn++;return {kind:'final',text:'Done '+turn};}};
+ const finishGuard=()=>({reason:'GAME_NEVER_BUILT',message:'Build first.'});
+ const result=await runAgent({runId:'finish-guard-repeat',goal:'Make a game',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,finishGuard,maxFinishGuardContinuations:2,policy:runPolicy({maxSteps:4})});
+ assert.equal(result.status,'blocked');
+ assert.equal(turn,2);
 });
 
 test('too many tool calls in one step is recovered instead of ending the run',async()=>{

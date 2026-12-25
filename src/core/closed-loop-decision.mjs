@@ -4,7 +4,7 @@ import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
-import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
+import { composeObservationBatch, composeTypedObservations, formatObservationBatch, formatTypedObservations, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
@@ -254,6 +254,7 @@ export function composeMissionIntelligence({
   const observationBatch = composeObservationBatch({
     receipts: evidence, projectId, missionId, runId, repository, commitSha: sourceCommitSha
   });
+  const typedObservations = composeTypedObservations({ receipts: evidence });
   const observationFeedback = composeObservationFeedback({
     goal, receipts: evidence, repository, sourceCommitSha, workspaceRevision, projectId, missionId, runId
   });
@@ -367,6 +368,7 @@ export function composeMissionIntelligence({
     },
     observations,
     observationBatch,
+    typedObservations,
     observationFeedback,
     observationEfficiency,
     hypotheses,
@@ -462,6 +464,7 @@ export function formatMissionIntelligence(snapshot) {
       : null,
     formatObservationWorkingSet(snapshot.observations),
     formatObservationBatch(snapshot.observationBatch),
+    formatTypedObservations(snapshot.typedObservations),
     formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
     formatNegativeKnowledge(snapshot.negativeKnowledge),

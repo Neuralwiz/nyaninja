@@ -33,7 +33,9 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
+import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -127,9 +129,9 @@ import {
 import { chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
-import { createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
+import { createMissionRepositoryObserveTool, createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools } from './mission-laboratory-bindings.mjs';
-import { createRevisionVerificationContract } from '../core/laboratory-revision-verification.mjs';
+import { createRevisionVerificationContract, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
 import { prepareGitHubWriteback } from './github-writeback.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
@@ -1883,9 +1885,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         os: output?.os ?? null,
         arch: output?.arch ?? null,
         imageIdentity: output?.imageIdentity ?? null,
+        toolchainIdentity: output?.toolchainIdentity ?? output?.imageIdentity ?? null,
         toolchainReused: output?.toolchainReused === true,
         restoredFromSnapshot: output?.restoredFromSnapshot === true,
         processesPreserved: output?.processesPreserved === true,
+        workerRevision: output?.workerRevision ?? null,
+        workerVersionId: output?.workerVersionId ?? null,
+        containerImageDigest: output?.containerImageDigest ?? null,
+        containerImageDigestSource: output?.containerImageDigestSource ?? null,
+        containerInstanceId: output?.containerInstanceId ?? null,
+        containerStartedWorkerRevision: output?.containerStartedWorkerRevision ?? null,
+        laboratoryWorldId: output?.laboratoryWorldId ?? null,
+        previewScriptSha256: output?.previewScriptSha256 ?? null,
+        workspaceRevision: output?.workspaceRevision ?? null,
+        blenderAvailable: output?.blenderAvailable === true,
+        executionIdentity: output?.executionIdentity ?? null,
+        compatibility: output?.compatibility ?? null,
+        replacement: output?.replacement ?? null,
         capabilitySnapshot: output?.capabilitySnapshot?.schema === 'nyaninja/runtime-capability-snapshot/v1'
           ? {
               schema: output.capabilitySnapshot.schema,
@@ -1901,10 +1917,67 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
+  const laboratorySourceRevision = snapshot => createHash('sha256').update(canonicalJson(
+    (snapshot?.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 }))
+  )).digest('hex');
+  const bytesToBase64 = bytes => {
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 32_768) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
+      }
+      return btoa(binary);
+    };
+    const evaluateRevisionLaboratoryCandidate = async ({
+      candidateId, inspected, commitSha, allowedWritePaths, acceptanceTests, verificationScope = 'focused'
+    }) => {
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
+      if (!sandbox || typeof sandbox.evaluateRevisionCandidate !== 'function') {
+        return { status: 'not_run', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
+      }
+      if (typeof executionAgent.readProductSourcePatch !== 'function') {
+        return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
+      }
+      const publicProvider = createGitHubPublicRepositoryProvider();
+      const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
+      const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
+      if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
+        return { status: 'failed', reason: 'LABORATORY_PATCH_IDENTITY_MISMATCH', independent: true };
+      }
+      await assertCurrentMissionRunFence();
+      const observation = await executionAgent.observeComputer(currentMissionRunFence());
+      const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+      const genome = composeEnvironmentGenome({
+        observation,
+        workspaceDigest: laboratorySourceRevision(snapshot),
+        snapshotId: observation.snapshotId,
+        securityProfile: 'repair_egress_denied'
+      });
+      const contract = createRevisionVerificationContract({
+        candidateId,
+        repository: PRODUCT_REPOSITORY,
+        commitSha,
+        treeSha: archive.treeSha,
+        archiveSha256: archive.sha256,
+        patchSha256: patch.patchSha256,
+        allowedWritePaths,
+        acceptanceTests,
+        verificationScope,
+        missionId
+      });
+      const evaluated = await sandbox.evaluateRevisionCandidate({
+        contract,
+        archiveBase64: bytesToBase64(archive.bytes),
+        patchBase64: patch.patchBase64
+      });
+      return {
+        ...evaluated,
+        executionIdentity: observation?.executionIdentity ?? null,
+        environmentDigest: genome.digest,
+        contractDigest: contract.digest
+      };
+    };
+
   if (executionAgent && projectCoordinator) {
-    const laboratorySourceRevision = snapshot => createHash('sha256').update(canonicalJson(
-      (snapshot?.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 }))
-    )).digest('hex');
     registry.register({
       name: 'laboratory_world',
       description: 'Establish or inspect a named project world on the existing Linux execution computer. Worlds are filesystem identities bound to source revision, environment genome, parent revision, snapshot reference, artifacts, wake recipe and verification evidence. Snapshot expiration does not erase world identity. Filesystem snapshots are never process or memory checkpoints. Action continuity inspects retained worlds, action memory and adaptive shell capacity after restore.',
@@ -2025,7 +2098,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'laboratory_verify',
-      description: 'Independently evaluate the current candidate on the repair computer. The execution computer constructs; the repair sandbox evaluates frozen acceptance tests offline. Stale, mismatched or incomplete evidence is rejected. The constructor cannot modify independent acceptance tests.',
+      description: 'Independently evaluate the current candidate on the repair computer. Eligible product-source candidates are reconstructed from a revision-pinned archive and independently hashed patch. Small isolated worlds keep bounded JSON staging. The execution computer constructs; the repair sandbox evaluates frozen acceptance tests offline. Stale, mismatched or incomplete evidence is rejected. The constructor cannot modify independent acceptance tests.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read'],
       effects: ['process'],
@@ -2042,13 +2115,57 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ candidateId, artifactDigest, candidateWorld = null } = {}) => {
         await assertCurrentMissionRunFence();
         const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName(requestedProjectId);
-        if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+        if (!sandbox || (typeof sandbox.evaluateLaboratoryCandidate !== 'function' &&
+            typeof sandbox.evaluateRevisionCandidate !== 'function')) {
           return { status: 'failed', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
         }
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         const inspected = await executionAgent.inspectProjectWorld({ name: 'baseline' });
         const frozen = inspected.frozenAcceptance ?? [];
         if (!frozen.length) return { status: 'failed', reason: 'LABORATORY_ACCEPTANCE_TESTS_MISSING' };
+        if (!candidateWorld && typeof executionAgent.inspectProductSource === 'function') {
+          let source = null;
+          try { source = await executionAgent.inspectProductSource(currentMissionRunFence()); }
+          catch { source = null; }
+          const revisionEligible = source?.status === 'ok' &&
+            typeof source.commitSha === 'string' && /^[a-f0-9]{40}$/.test(source.commitSha) &&
+            typeof source.patchSha256 === 'string' && /^[a-f0-9]{64}$/.test(source.patchSha256) &&
+            Array.isArray(source.changedPaths) && source.changedPaths.length > 0;
+          if (revisionEligible) {
+            let acceptanceTests;
+            try { acceptanceTests = normalizeAcceptanceTests(frozen.map(file => file.path)); }
+            catch { return { status: 'failed', reason: 'LABORATORY_ACCEPTANCE_TESTS_INVALID' }; }
+            if (artifactDigest !== source.patchSha256) {
+              return { status: 'failed', reason: 'LABORATORY_ARTIFACT_DIGEST_MISMATCH' };
+            }
+            const evaluated = await evaluateRevisionLaboratoryCandidate({
+              candidateId,
+              inspected: source,
+              commitSha: source.commitSha,
+              allowedWritePaths: source.changedPaths,
+              acceptanceTests,
+              verificationScope: 'focused'
+            });
+            return {
+              status: evaluated?.status === 'passed' || evaluated?.testPassed === true ? 'ok' : (evaluated?.status ?? 'failed'),
+              contractDigest: evaluated?.contractDigest ?? null,
+              evaluation: evaluated,
+              verification: {
+                status: evaluated?.status === 'passed' || evaluated?.testPassed === true ? 'accepted' : (evaluated?.status ?? 'failed'),
+                independent: true,
+                patchSha256: source.patchSha256,
+                commitSha: source.commitSha
+              },
+              baselineWorldId: inspected.worlds?.find(world => world.kind === 'baseline')?.worldId ?? null
+            };
+          }
+          if (source?.status === 'ok' && Number.isSafeInteger(source.fileCount) && source.fileCount > 500) {
+            return { status: 'not_run', reason: 'LABORATORY_CANDIDATE_EXCEEDS_EVALUATOR_LIMIT' };
+          }
+        }
+        if (typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+          return { status: 'failed', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
+        }
         const observation = await executionAgent.observeComputer(currentMissionRunFence());
         const genome = composeEnvironmentGenome({
           observation,
@@ -3229,6 +3346,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           repairAgent,
           artifactStatus: artifactCapture.status,
           artifactManifest: artifactCapture.manifest ?? null,
+          executionIdentity: artifactCapture.executionIdentity ?? result.executionIdentity ?? computerObservation?.executionIdentity ?? null,
           artifactCaptureReason: artifactCapture.reason ?? null,
           artifactPreview: artifactPreview
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
@@ -4143,22 +4261,59 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (!binaryAssets.some(asset => asset.path === candidate.path && asset.sha256 === candidateSha256)) {
               return { status: 'failed', reason: 'GLB_PREVIEW_SOURCE_NOT_HYDRATED' };
             }
+            const observation = await executionAgent.observeComputer(currentMissionRunFence());
+            const previewCompatibility = observation?.executionIdentity
+              ? inspectExecutionCompatibility(observation.executionIdentity, { requiredExecutables: ['blender', 'glb-preview.py'] })
+              : observation?.compatibility;
+            if (previewCompatibility?.compatible !== true) {
+              return {
+                status: 'failed',
+                reason: previewCompatibility?.reason === 'EXECUTION_CAPABILITY_MISSING' ? 'GLB_PREVIEW_CAPABILITY_MISSING' : 'GLB_PREVIEW_ENVIRONMENT_INCOMPATIBLE',
+                executionIdentity: observation?.executionIdentity ?? null,
+                implementationId: PREVIEW_IMPLEMENTATION_ID,
+                environmentDigest: observation?.digest ?? null
+              };
+            }
             const command = 'blender --background --factory-startup --python-exit-code 1 --python /usr/local/bin/glb-preview.py -- --glb /workspace/' +
               candidate.path + ' --sha256 ' + candidateSha256 + ' --output /workspace/assets/preview/' + candidateSha256 + ' --view ' + view;
             const previewRoot = '/workspace/assets/preview/' + candidateSha256 + '/';
+            const capturePaths = [previewRoot + 'manifest.json', previewRoot + 'preview.png'];
             const result = await executionAgent.executeTerminal({
               command, cwd: '/workspace', timeoutSeconds: 120, session: false,
-              capturePaths: [previewRoot + 'manifest.json', previewRoot + 'preview.b64']
+              capturePaths
             }, snapshot, binaryAssets, currentMissionRunFence());
-            if (result?.timedOut === true || result?.exitCode === 124) return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT' };
-            if (result?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400) };
+            if (result?.timedOut === true || result?.exitCode === 124) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT', executionIdentity: result?.executionIdentity ?? observation.executionIdentity, implementationId: PREVIEW_IMPLEMENTATION_ID, environmentDigest: observation.digest ?? null };
+            }
+            if (result?.exitCode !== 0) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400), executionIdentity: result?.executionIdentity ?? observation.executionIdentity, implementationId: PREVIEW_IMPLEMENTATION_ID, environmentDigest: observation.digest ?? null };
+            }
             const captured = Array.isArray(result?.capturedFiles) ? result.capturedFiles : [];
             const manifestFile = captured.find(file => file?.path === previewRoot + 'manifest.json') ?? null;
-            const encodedFile = captured.find(file => file?.path === previewRoot + 'preview.b64') ?? null;
-            if (!manifestFile || !encodedFile) {
-              return { status: 'failed', reason: result?.captureError === 'CONTAINER_FILE_NOT_FOUND' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID' };
+            const imageFile = captured.find(file => file?.path === previewRoot + 'preview.png') ?? null;
+            const captureCheck = verifyDeclaredOutputCapture(result?.captureManifest, { requiredPaths: capturePaths });
+            if (!manifestFile || !imageFile || captureCheck.ok !== true) {
+              return {
+                status: 'failed',
+                reason: result?.captureError === 'CONTAINER_FILE_NOT_FOUND' || captureCheck.reason === 'DECLARED_OUTPUT_MISSING' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID',
+                executionIdentity: result?.executionIdentity ?? observation.executionIdentity,
+                implementationId: PREVIEW_IMPLEMENTATION_ID,
+                environmentDigest: observation.digest ?? null,
+                captureManifest: result?.captureManifest ?? null
+              };
             }
-            return acceptGlbPreviewDelivery({ candidateSha256, manifestFile, encodedFile });
+            const delivered = acceptGlbPreviewDelivery({ candidateSha256, manifestFile, imageFile });
+            return {
+              ...delivered,
+              executionIdentity: result?.executionIdentity ?? observation.executionIdentity,
+              implementationId: PREVIEW_IMPLEMENTATION_ID,
+              environmentDigest: observation.digest ?? null,
+              captureManifest: result?.captureManifest ?? null,
+              artifactProduction: delivered.status === 'rendered' ? 'captured' : 'failed',
+              publication: 'not_run',
+              visualQuality: 'not_run',
+              independentVerification: 'not_run'
+            };
           } : null
         })) registry.register(tool);
       }
@@ -5013,11 +5168,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
     const productionBindingsForTools = resolveProductionMissionBindings(env);
+    const missionRepositoryObserve = createMissionRepositoryObserveTool({
+      inspect: registry.get('github_inspect_public_source')
+    });
+    if (missionRepositoryObserve) registry.register(missionRepositoryObserve);
     if (productionBindingsForTools.runnerCapabilityBindings?.length) {
       registry.register(createMissionRunnerDispatchTool());
     }
     for (const tool of createProductionMissionVerifierTools({
       coordinator: projectCoordinator,
+      registry,
       runnerCapabilityBindings: productionBindingsForTools.runnerCapabilityBindings ?? []
     })) registry.register(tool);
     if (executionAgent && projectCoordinator) {
@@ -5026,47 +5186,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
-      const bytesToBase64 = bytes => {
-        let binary = '';
-        for (let offset = 0; offset < bytes.length; offset += 32_768) {
-          binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
-        }
-        return btoa(binary);
-      };
-      const evaluateCandidate = async ({
-        candidateId, inspected, commitSha, allowedWritePaths, acceptanceTests, verificationScope
-      }) => {
-        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
-        if (!sandbox || typeof sandbox.evaluateRevisionCandidate !== 'function') {
-          return { status: 'not_run', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' };
-        }
-        if (typeof executionAgent.readProductSourcePatch !== 'function') {
-          return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
-        }
-        const publicProvider = createGitHubPublicRepositoryProvider();
-        const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
-        const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
-        if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
-          return { status: 'failed', reason: 'LABORATORY_PATCH_IDENTITY_MISMATCH', independent: true };
-        }
-        const contract = createRevisionVerificationContract({
-          candidateId,
-          repository: PRODUCT_REPOSITORY,
-          commitSha,
-          treeSha: archive.treeSha,
-          archiveSha256: archive.sha256,
-          patchSha256: patch.patchSha256,
-          allowedWritePaths,
-          acceptanceTests,
-          verificationScope,
-          missionId
-        });
-        return sandbox.evaluateRevisionCandidate({
-          contract,
-          archiveBase64: bytesToBase64(archive.bytes),
-          patchBase64: patch.patchBase64
-        });
-      };
+      const evaluateCandidate = evaluateRevisionLaboratoryCandidate;
       const prepareWriteback = async ({ accountId, repository, ref, patchPath }) => {
         if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
             typeof projectCoordinator.listProjectConnections !== 'function') {
@@ -6198,7 +6318,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')) });
+      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')), implementationId: PREVIEW_IMPLEMENTATION_ID });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;

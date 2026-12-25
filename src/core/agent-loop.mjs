@@ -16,6 +16,8 @@ import { predictCapabilityBlockers } from '../reality/predictive-capability-inte
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
 import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
+import { previewFailureStillApplies } from './preview-failure-scope.mjs';
+import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
@@ -726,7 +728,8 @@ export async function runAgent({
    const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
    const state=constructionState(constructionReceipts);
    const preview= [...constructionReceipts].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
-   const previewFailed=constructionReceipts.some(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status!=='ok'&&(row.input?.candidateSha256===state.candidate?.sha256||row.output?.candidateSha256===state.candidate?.sha256));
+   const previewEnvironment=strategyEnvironmentFromReceipts(constructionReceipts);
+   const previewFailed=previewFailureStillApplies(constructionReceipts,{candidateSha256:state.candidate?.sha256,implementationId:PREVIEW_IMPLEMENTATION_ID,environmentDigest:previewEnvironment.environmentDigest});
    if(state.candidate&&state.inspection&&!state.render&&!previewFailed){
     if(!preview&&!state.publishedRaster&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
      pendingDeterministicCalls.push({name:'chat_asset_render_preview',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,view:'three-quarter'}});
@@ -1023,6 +1026,16 @@ export async function runAgent({
    if(response.kind==='final'&&!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
     let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{nudge=null;}
     if(nudge&&typeof nudge.message==='string'&&nudge.message.trim()) {
+     const lastGuard=[...allReceipts].reverse().find(receipt=>receipt.kind==='mission'&&receipt.name==='finish_guard');
+     const toolsAfterGuard=lastGuard?allReceipts.slice(allReceipts.indexOf(lastGuard)+1).filter(receipt=>receipt.kind==='tool'):[];
+     const guardReason=String(nudge.reason||'FINISH_GUARD').slice(0,80);
+     const classificationGuard=/^SOURCE_(?:INCOMPLETE|NOT_READ|HASH_CONFLICT)$/.test(guardReason);
+     const repeatedWithoutEvidence=Boolean(!classificationGuard&&lastGuard&&lastGuard.output?.reason===guardReason&&toolsAfterGuard.length===0);
+     if(nudge.blocked===true||repeatedWithoutEvidence) {
+      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),blocked:true,repeatedWithoutEvidence}});
+      emit({type:'agent.finish_guard',step,reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),blocked:true});
+      return {status:'blocked',reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),answer:nudge.message.slice(0,2000),receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd,progress:progressReport()};
+     }
      finishGuardContinuations++;
      await record({kind:'mission',name:'finish_guard',status:'ok',input:{step},output:{reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),continuation:finishGuardContinuations}});
      emit({type:'agent.finish_guard',step,reason:String(nudge.reason||'FINISH_GUARD').slice(0,80)});
@@ -1692,7 +1705,7 @@ export async function runAgent({
       ...(!retryableReadTimeout&&priorRecord?.recoveryReason==='READ_TIMEOUT_RETRYABLE'?{recoveryReason:'READ_TIMEOUT_RETRYABLE',readRetries}: {})
     });
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{}),...(typeof error?.implementationId==='string'?{implementationId:error.implementationId}:{}),...(/^[a-f0-9]{64}$/.test(error?.environmentDigest??'')?{environmentDigest:error.environmentDigest}:{}),...(typeof error?.candidateSha256==='string'?{candidateSha256:error.candidateSha256}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',

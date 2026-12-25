@@ -15,6 +15,7 @@ import {
   createLaboratoryMissionVerifierTools
 } from '../src/runner/mission-laboratory-bindings.mjs';
 import { resolveProductionMissionBindings } from '../src/runner/mission-production-bindings.mjs';
+import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -480,6 +481,35 @@ test('untracked candidate files fail closed', async () => {
     acceptanceTests: ['test/example.test.mjs'],
     verificationScope: 'focused'
   }), /PRODUCT_SOURCE_UNTRACKED_FILES/);
+});
+
+test('committed laboratory execution requires task and claim identity', async () => {
+  const fixture = laboratoryFixture();
+  fixture.executionAgent.observeComputer = async () => ({
+    digest: 'a'.repeat(64),
+    executionIdentity: composeExecutionIdentity({
+      workerRevision: 'b'.repeat(40),
+      containerInstanceId: 'c'.repeat(64),
+      toolchainIdentity: 'd'.repeat(64),
+      previewScriptSha256: 'e'.repeat(64),
+      blenderAvailable: true
+    })
+  });
+  const tool = createLaboratoryMissionTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator,
+    getMissionFence: () => ({
+      projectId: 'a'.repeat(32), missionId: 'mission-lab', runId: 'run-1', attemptId: 'attempt-1', generation: 2
+    })
+  }).find(item => item.name === 'mission_laboratory_checkout');
+  await assert.rejects(() => tool.execute({ commitSha: COMMIT }), /LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED/);
+  const result = await tool.execute({ commitSha: COMMIT }, {
+    missionId: 'mission-lab', taskId: 'checkout', claimId: 'claim-1234567890123456'
+  });
+  assert.equal(result.boundExecutionIdentity.taskId, 'checkout');
+  assert.equal(result.boundExecutionIdentity.claimId, 'claim-1234567890123456');
+  assert.equal(result.boundExecutionIdentity.missionId, 'mission-lab');
+  assert.equal(result.boundExecutionIdentity.leaseGeneration, 2);
 });
 
 test('writeback prepare rejects a candidate that changed after export', async () => {

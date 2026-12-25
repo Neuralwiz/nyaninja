@@ -121,6 +121,18 @@ test('high visual ambition requires exact revision inspection and supplied pixel
  assert.equal(constructionFinishGuard(rows,opts).reason,'MODEL_VISUAL_EVIDENCE_INCOMPLETE');
 });
 
+test('unchanged preview failure blocks another visual-evidence model round',()=>{
+ const sha='a'.repeat(64);
+ const rows=[
+  {kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'candidate_stored',chatAsset:{assetId:'a',sha256:sha}}},
+  {kind:'tool',name:'chat_asset_inspect',status:'ok',output:{assetId:'a',sha256:sha}},
+  {kind:'tool',name:'chat_asset_render_preview',status:'failed',input:{candidateSha256:sha},output:{failureCode:'GLB_PREVIEW_FILE_MISSING',implementationId:'glb-preview-png-capture-v1'}}
+ ];
+ const guard=constructionFinishGuard(rows,{goal:'Skapa en 3D-modell i världsklass',available:true});
+ assert.equal(guard.reason,'MODEL_PREVIEW_BLOCKED');
+ assert.equal(guard.blocked,true);
+});
+
 test('construction observations change the Operator next action and stay revision-bound', () => {
   const stored = { kind: 'tool', name: 'chat_asset_compile_graph', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'a', sha256: 'a'.repeat(64) } } };
   const inspected = { kind: 'tool', name: 'chat_asset_inspect', status: 'ok', output: { assetId: 'a', sha256: 'a'.repeat(64), structuralEvidence: { status: 'passed', errors: [] }, motionEvidence: { status: 'measured' } } };
