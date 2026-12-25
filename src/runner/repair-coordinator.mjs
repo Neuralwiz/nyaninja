@@ -608,7 +608,8 @@ export class RepairCoordinator extends DurableObject {
     const nextAt = nextFinanceAlarmAt({ watch: state.watch, lastReviewedAt: state.review?.reviewedAt ?? null });
     if (nextAt == null) return;
     const current = typeof this.ctx.storage.getAlarm === 'function' ? await this.ctx.storage.getAlarm() : null;
-    if (current == null || nextAt < current) await this.ctx.storage.setAlarm(nextAt);
+    const futureAlarmAt = Number.isSafeInteger(current) && current > Date.now() ? current : null;
+    if (futureAlarmAt == null || nextAt < futureAlarmAt) await this.ctx.storage.setAlarm(nextAt);
   }
 
   getFinanceState() { return this.financeStore.get(); }
