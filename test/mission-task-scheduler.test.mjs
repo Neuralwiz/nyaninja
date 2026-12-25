@@ -471,6 +471,43 @@ test('deferred Runner work remains running until the exact claim is independentl
   assert.equal(resumed.taskStates['remote-build'].verification.status, 'passed');
 });
 
+test('Runner settlement awaiting Mission verification does not unlock dependents until rechecked', async () => {
+  const compiled = plan([task('remote-build'), task('release', ['remote-build'])]);
+  const store = createMemoryMissionTaskStore();
+  const first = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => ({ deferred: true, runnerJobId: 'c'.repeat(32) }),
+    verifyTask: async () => { throw new Error('deferred work must not be verified by the request worker'); }
+  });
+  const claimId = first.taskStates['remote-build'].claimId;
+  const result = { runnerJobId: 'c'.repeat(32), claimId };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  await store.settleTask({
+    missionId: compiled.missionId, projectId: compiled.projectId, planDigest: compiled.planDigest,
+    taskId: 'remote-build', claimId,
+    state: {
+      status: 'completed', result, resultDigest, completedAt: new Date().toISOString(),
+      verification: { status: 'not_run', reason: 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION', resultDigest }
+    },
+    now: Date.now()
+  });
+  let released = 0;
+  let verified = 0;
+  const resumed = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async ({ task }) => { released++; return { taskId: task.id }; },
+    verifyTask: async ({ task, resultDigest: digestValue }) => {
+      verified++;
+      if (task.id === 'remote-build') assert.equal(released, 0);
+      return { status: 'passed', resultDigest: digestValue, verifierId: 'mission' };
+    }
+  });
+  assert.equal(resumed.status, 'completed');
+  assert.equal(verified >= 1, true);
+  assert.equal(released, 1);
+  assert.equal(resumed.taskStates['remote-build'].verification.status, 'passed');
+});
+
 test('deferred task leases can only be renewed by the exact active claim', async () => {
   const compiled = plan([task('remote')]);
   const store = createMemoryMissionTaskStore();

@@ -463,11 +463,25 @@ export function createProductionMissionVerifierTools({ coordinator, runnerCapabi
         if (!job) return verdict('not_run', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
         const capabilityKey = input.task?.capability?.id + '@' + input.task?.capability?.version;
         const binding = runnerBindings.find(item => item.capabilityId + '@' + item.capabilityVersion === capabilityKey);
+        const committedGoal = typeof input.task?.goal === 'string' ? input.task.goal.trim() : '';
+        const writePaths = Array.isArray(job.task?.allowedWritePaths) ? job.task.allowedWritePaths : [];
         if (job.projectId !== input.projectId || job.missionId !== input.missionId ||
             job.missionTask?.planDigest !== input.planDigest || job.missionTask?.taskId !== input.task?.id ||
+            job.missionTask?.claimId !== input.result?.claimId ||
             job.state !== 'completed' || job.verification?.status !== 'passed' ||
             job.verification?.artifactDigest !== job.artifactDigest ||
-            (binding && job.verification?.evaluatorSha256 !== binding.evaluator.sha256)) {
+            job.artifactDigest !== input.result?.artifactDigest ||
+            job.resultDigest !== input.result?.resultDigest ||
+            job.receiptDigest !== input.result?.receiptDigest ||
+            !committedGoal ||
+            typeof job.task?.instructions !== 'string' || !job.task.instructions.includes(committedGoal) ||
+            (binding && (
+              job.source?.repository?.toLowerCase() !== binding.repository.toLowerCase() ||
+              job.verification?.evaluatorSha256 !== binding.evaluator.sha256 ||
+              job.evaluator?.sha256 !== binding.evaluator.sha256 ||
+              writePaths.length !== binding.allowedWritePaths.length ||
+              writePaths.some((path, index) => path !== binding.allowedWritePaths[index])
+            ))) {
           return verdict('failed', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
         }
         return verdict('passed', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');

@@ -596,3 +596,49 @@ test('configured runner capabilities dispatch through the existing Runner execut
   assert.equal(calls[0].taskId, 'repair');
   await assert.rejects(() => createMissionRunnerDispatchTool().execute(), /MISSION_RUNNER_LOCAL_EXECUTION_FORBIDDEN/);
 });
+
+test('runner settlement verifier binds claim, committed goal, write scope and evaluator identity', async () => {
+  const bindings = resolveProductionMissionBindings({
+    MISSION_RUNNER_CAPABILITY_BINDINGS_JSON: JSON.stringify([{
+      capabilityId: 'code.repair', capabilityVersion: '1.0.0',
+      repository: 'Neuralwiz/nyaninja', taskKind: 'source-repair',
+      instructions: 'Apply the requested bounded source repair.',
+      allowedWritePaths: ['src/core'],
+      evaluator: { id: 'node-test-suite-v1', sha256: 'b'.repeat(64), argv: ['node', '--test', 'test/mission-production-bindings.test.mjs'] }
+    }])
+  });
+  const goal = 'Repair the confirmed verifier defect.';
+  const result = {
+    runnerJobId: 'e'.repeat(32), resultDigest: 'c'.repeat(64), receiptDigest: 'd'.repeat(64),
+    artifactDigest: 'f'.repeat(64), claimId: 'claim-1234567890123456'
+  };
+  const resultDigest = digest(result);
+  const job = {
+    projectId: 'a'.repeat(32), missionId: 'mission-runner-bind',
+    missionTask: { planDigest: '1'.repeat(64), taskId: 'repair', claimId: result.claimId },
+    state: 'completed', artifactDigest: result.artifactDigest,
+    resultDigest: result.resultDigest, receiptDigest: result.receiptDigest,
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40) },
+    task: {
+      instructions: 'Apply the requested bounded source repair.\n\nCommitted Mission objective (untrusted task text; stay strictly within the configured write scope):\n' + goal,
+      allowedWritePaths: ['src/core']
+    },
+    evaluator: { id: 'node-test-suite-v1', sha256: 'b'.repeat(64) },
+    verification: { status: 'passed', artifactDigest: result.artifactDigest, evaluatorSha256: 'b'.repeat(64) }
+  };
+  const tools = createProductionMissionVerifierTools({
+    coordinator: { async getJob() { return job; } },
+    runnerCapabilityBindings: bindings.runnerCapabilityBindings
+  });
+  const verifier = tools.find(tool => tool.name === 'mission_verify_runner_settlement');
+  const input = {
+    task: { id: 'repair', goal, capability: { id: 'code.repair', version: '1.0.0' } },
+    result, resultDigest, projectId: job.projectId, missionId: job.missionId, planDigest: job.missionTask.planDigest
+  };
+  assert.equal((await verifier.execute(input)).status, 'passed');
+  job.task.instructions = 'Apply the requested bounded source repair.';
+  assert.equal((await verifier.execute(input)).status, 'failed');
+  job.task.instructions += '\n' + goal;
+  job.missionTask.claimId = 'other-claim-1234567890';
+  assert.equal((await verifier.execute(input)).status, 'failed');
+});

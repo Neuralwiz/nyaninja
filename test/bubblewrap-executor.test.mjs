@@ -97,6 +97,13 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
   assert.ok(isolatedTests.includes('--test'));
   assert.ok(isolatedTests.includes('scripts/example.test.mjs'));
   assert.ok(!isolatedTests.includes('-e'));
+  const instructed = buildBubblewrapArgs({
+    workspacePath: '/tmp/nyaninja-candidate',
+    nodeArgs: ['--test', 'scripts/example.test.mjs'],
+    instructionsPath: '/tmp/job-instructions.txt'
+  });
+  assert.ok(instructed.includes('/run/nyaninja-task-instructions.txt'));
+  assert.ok(instructed.includes('/tmp/job-instructions.txt'));
 });
 
 test('bubblewrap executor describes its real trust boundary and has no host fallback', () => {

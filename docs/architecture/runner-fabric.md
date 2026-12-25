@@ -60,7 +60,7 @@ Example profile shape (use a real Ed25519 SPKI public key and measured/pinned di
 ```
 
 The same `verifier-prod-1` identity must exist in `VERIFIER_CREDENTIALS_JSON`. Keep the signing private key inside the separately provisioned verifier runtime. This is a key-bound execution profile, not hardware-backed remote attestation or measured boot; it proves possession of the configured key and binds its signed declaration to the exact verification event. The gate remains opt-in until a separate verifier runtime and its key lifecycle are provisioned and tested. Drain or explicitly reconcile any legacy jobs already in `verifying` before enabling the flag: only jobs started with a fresh challenge can complete under the attestation contract. The same verifier can safely retry `start`; a challenge older than ten minutes is rotated, and the previous challenge is rejected.
-- The runner process uses the existing Bubblewrap executor: network namespace isolation, read-only snapshot, empty allowlisted environment, resource limits and a hard timeout. A runner deployment still needs host provisioning and secret configuration.
+- The runner process uses the existing Bubblewrap executor: network namespace isolation, read-only snapshot, empty allowlisted environment, resource limits and a hard timeout. Committed task instructions are written outside the captured workspace and bind-mounted read-only at `/run/nyaninja-task-instructions.txt`. The pinned evaluator argv remains the only executable command. A runner deployment still needs host provisioning and secret configuration. The current Bubblewrap workspace is read-only, so this process evaluates a snapshot; it does not itself construct a source repair.
 
 ## Cost and deployment reality
 

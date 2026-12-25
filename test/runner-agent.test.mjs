@@ -79,6 +79,39 @@ test('runner claims, fetches exact lease-bound snapshot, executes and submits a 
   }
 });
 
+test('runner delivers committed task instructions as a read-only sidecar outside the captured workspace', async () => {
+  const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-instructions-'));
+  try {
+    await writeFile(join(workspacePath, 'index.js'), 'export const ok = true;');
+    const instructions = 'Repair the confirmed verifier defect.';
+    const state = setup({
+      missionTask: true,
+      workspacePath,
+      execution: {}
+    });
+    const originalFetch = state.fetchImpl;
+    state.fetchImpl = async (url, init) => {
+      const response = await originalFetch(url, init);
+      if (!new URL(url).pathname.endsWith('/runner/claim')) return response;
+      const payload = await response.json();
+      payload.job.task = { ...payload.job.task, instructions };
+      return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    let seenInstructionsPath = null;
+    state.executeCommand = async input => {
+      seenInstructionsPath = input.instructionsPath;
+      assert.equal(typeof input.instructionsPath, 'string');
+      assert.equal(input.instructionsPath.startsWith(workspacePath), false);
+      return { executed: true, exitCode: 0, stdout: 'ok', stderr: '', startedAt: '2026-12-03T10:00:00.000Z' };
+    };
+    const outcome = await runRunnerOnce({ ...state, now: () => new Date('2026-12-03T10:00:05.000Z') });
+    assert.equal(outcome.status, 'result_submitted');
+    assert.equal(typeof seenInstructionsPath, 'string');
+  } finally {
+    await rm(workspacePath, { recursive: true, force: true });
+  }
+});
+
 test('Mission Runner captures the full output snapshot and uploads it before submitting its digest', async () => {
   const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-runner-output-'));
   try {
