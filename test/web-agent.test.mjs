@@ -183,6 +183,15 @@ test('verification reports ok only for an observable intended effect', () => {
   assert.equal(verifyBrowserAct({ action: click, evidence: { kind: 'act', target: { found: false } } }).status, 'stale_ref');
   assert.deepEqual(verifyBrowserAct({ action: { type: 'type', text: 'hello' }, evidence: { kind: 'act', target: { found: false }, blocked: 'FOCUSED_TARGET_UNREADABLE' } }), { status: 'blocked', reason: 'FOCUSED_TARGET_UNREADABLE' });
   assert.equal(verifyBrowserAct({ action: { type: 'navigate', url: 'https://nope.invalid/' }, evidence: { kind: 'act', navigation: { errorText: 'net::ERR_NAME_NOT_RESOLVED' }, before: state(), after: state({ url: 'chrome-error://chromewebdata/' }) } }).status, 'failed');
+  assert.deepEqual(verifyBrowserAct({
+    action: { type: 'navigate', url: 'https://httpbin.org/status/404' },
+    evidence: {
+      kind: 'act',
+      navigation: { errorText: 'net::ERR_HTTP_RESPONSE_CODE_FAILURE' },
+      before: state(),
+      after: state({ url: 'chrome-error://chromewebdata/', title: 'httpbin.org', textPreview: "This httpbin.org page can't be found HTTP ERROR 404", diagnostics: { failedRequests: ['404 https://httpbin.org/status/404'] } })
+    }
+  }), { status: 'http_error', reason: 'HTTP_ERROR_OBSERVED', httpStatus: 404, url: 'https://httpbin.org/status/404', detail: '404 https://httpbin.org/status/404' });
   assert.equal(verifyBrowserAct({ action: { type: 'type', ref: 'e2', text: 'hej' }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ target: { found: true, value: 'hej' } }) } }).status, 'ok');
   assert.equal(verifyBrowserAct({ action: { ...click, expect: { urlIncludes: '/done' } }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ textDigest: 'bb' }) } }).status, 'unexpected');
   assert.equal(verifyBrowserAct({ action: click, evidence: null }).status, 'failed');

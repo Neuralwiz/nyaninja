@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createXaiCredits, modelCallCost, parsePrepaidBalance, parseUsageSum, CREDITS_SETUP } from '../src/core/xai-credits.mjs';
+import { createXaiCredits, modelCallCost, parsePrepaidBalance, parsePendingPrepaidUsed, parseUsageSum, CREDITS_SETUP } from '../src/core/xai-credits.mjs';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
 
 const KEY = 'xai-management-' + 'm'.repeat(30);
@@ -16,6 +16,7 @@ function managementApi({ balance = { total: { val: '-1250' } }, usage = null, va
     if (status[path]) return json({ code: 'x' }, status[path]);
     if (path === '/auth/management-keys/validation') return json(validation);
     if (path.endsWith('/prepaid/balance')) return json(balance);
+    if (path.endsWith('/postpaid/invoice/preview')) return json({ coreInvoice: { prepaidCreditsUsed: { val: '116' } } });
     if (path.endsWith('/usage')) return json(usage ?? { timeSeries: [{ group: [], dataPoints: [{ timestamp: '2026-12-07T00:00:00Z', values: [0.4321] }] }], limitReached: false });
     return json({}, 404);
   };
@@ -39,6 +40,9 @@ test('balance and usage payloads are read as xAI documents them: purchases are n
   assert.deepEqual(parsePrepaidBalance({ total: { val: '0' } }), { remainingUsd: 0, overdrawn: false });
   assert.deepEqual(parsePrepaidBalance({ total: { val: '350' } }), { remainingUsd: 0, overdrawn: true });
   assert.equal(parsePrepaidBalance({}), null);
+  assert.deepEqual(parsePrepaidBalance({ total: '-12834' }), { remainingUsd: 128.34, overdrawn: false });
+  assert.equal(parsePendingPrepaidUsed({ coreInvoice: { prepaidCreditsUsed: { val: '116' } } }), 1.16);
+  assert.equal(parsePendingPrepaidUsed({}), null);
   assert.deepEqual(parseUsageSum({ timeSeries: [
     { dataPoints: [{ values: [0.14] }, { values: [0] }] }, { dataPoints: [{ values: [0.0001037] }] }], limitReached: true }), { usd: 0.140104, incomplete: true });
   assert.equal(parseUsageSum({ nope: 1 }), null);
@@ -50,6 +54,8 @@ test('with a management key it reports remaining credits and today\'s spend, and
   const result = await credits.read();
   assert.equal(result.connected, true);
   assert.equal(result.remainingUsd, 12.5);
+  assert.equal(result.pendingUsd, 1.16);
+  assert.equal(result.availableUsd, 11.34);
   assert.equal(result.spentTodayUsd, 0.4321);
   assert.equal(result.day, '2026-12-07');
   assert.ok(api.seen.every(call => call.origin === 'https://management-api.x.ai' && call.auth === 'Bearer ' + KEY));
@@ -101,13 +107,13 @@ test('results are cached for a minute and concurrent readers share one request',
   const credits = createXaiCredits({ managementKey: KEY, teamId: TEAM, fetchImpl: api.fetchImpl, now: () => now });
   const [x, y] = await Promise.all([credits.read(), credits.read()]);
   assert.equal(x.remainingUsd, y.remainingUsd);
-  assert.equal(api.seen.length, 2, 'one balance request and one usage request for both readers');
+  assert.equal(api.seen.length, 3, 'balance, usage and invoice preview for both readers');
   now += 30_000;
   assert.equal((await credits.read()).cached, true);
-  assert.equal(api.seen.length, 2);
+  assert.equal(api.seen.length, 3);
   now += 31_000;
   assert.equal((await credits.read()).cached, false);
-  assert.equal(api.seen.length, 4);
+  assert.equal(api.seen.length, 6);
 });
 
 // ── The Worker route ───────────────────────────────────────────────────────────

@@ -63,10 +63,12 @@ function previewCorsHeaders(request) {
   const headers = { 'vary': 'Origin', 'cross-origin-resource-policy': 'cross-origin' };
   if (origin === 'null') {
     headers['access-control-allow-origin'] = 'null';
+    headers['access-control-allow-credentials'] = 'true';
     headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
     headers['access-control-allow-headers'] = 'content-type';
   } else if (origin && origin === new URL(request.url).origin) {
     headers['access-control-allow-origin'] = origin;
+    headers['access-control-allow-credentials'] = 'true';
     headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
     headers['access-control-allow-headers'] = 'content-type';
   }
@@ -296,6 +298,12 @@ export async function serveProjectPreview(projectId, request, env) {
   if (html == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
   html = html.replace(/((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
     (_match, prefix) => prefix + previewFileBase);
+  html = html.replace(/<(script|link)\b([^>]*)>/gi, (match, tag, attrs) => {
+    if (/\bcrossorigin=/i.test(attrs)) return match;
+    const url = attrs.match(/\b(?:src|href)=["']([^"']+)["']/i)?.[1] ?? '';
+    if (!url || (/^https?:\/\//i.test(url) && !url.includes('/preview-file/'))) return match;
+    return '<' + tag + attrs + ' crossorigin="use-credentials">';
+  });
   const baseTag = '<base href="' + previewFileBase + '">';
   if (/<base\b/i.test(html)) html = html.replace(/<base\b[^>]*>/i, baseTag);
   else if (/<head(?:\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);

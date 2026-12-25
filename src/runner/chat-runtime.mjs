@@ -9,7 +9,7 @@ import { coordinator } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT } from './chat-http-contract.mjs';
 import { missionHistoryFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -865,8 +865,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
-  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message);
-  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true;
+  const boundedExternalRead = isPublicResearchRequest(body.message) || isReadOnlyUrlInquiry(body.message) || isIndependentWebMission(body.message);
+  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message) || boundedExternalRead;
+  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true &&
+    !mentionsPublicUrlOrHost(body.message);
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
       // Curated memory from a previous game must not shape a brand-new creative identity.
@@ -1518,7 +1520,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     concurrency: 'parallel',
     execute: async ({ url, offset = 0, maxChars, find = '' }, context) => {
       const output = await readWebPage({ url, offset, maxChars, find, signal: context.signal, blockedHosts: ownHosts, cache: webReadCache });
-      if (output?.status === 'ok') rememberPage(webReadCache.get(output.url) ?? null);
+      if (output?.status === 'ok' || (output?.status === 'http_error' && Number.isInteger(output.httpStatus))) {
+        rememberPage(webReadCache.get(output.url) ?? {
+          url: output.url, text: 'HTTP ' + output.httpStatus + (output.title ? ' · ' + output.title : '') + (output.text ? '\n' + output.text : '')
+        });
+      }
       return output;
     },
     toModelOutput: ({ output }) => [{ type: 'input_text', text: 'web_read ' + (output?.status ?? 'failed') + '.\n' + readerModelText(output, fenceUntrusted) }],
@@ -6091,7 +6097,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
       ? namedFileTarget : null,
     toolCapabilities: (() => {
-      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
+      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : resourcePlan.toolScope === 'source_inspect' ? [
         ...sourceInspectCapabilities({ connectionValidationRequired: true }),
         ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
       ] : resourcePlan.toolScope === 'compact' ? [
@@ -6099,7 +6105,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
         ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
         'mission.plan.commit'
-      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
+      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : [
         ...(subNinjaEnabled ? ['agent.review'] : []),
         'web.search',
         'web.read',
