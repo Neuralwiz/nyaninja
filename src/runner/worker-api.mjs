@@ -1,4 +1,5 @@
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
+import { parseGlbPreviewManifest } from './glb-preview-manifest.mjs';
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -4120,8 +4121,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: false }, snapshot, binaryAssets, currentMissionRunFence());
             if (result?.timedOut === true || result?.exitCode === 124) return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT' };
             if (result?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400) };
-            let manifest = null;
-            try { manifest = JSON.parse(String(result.stdout || '').trim().split('\n').filter(Boolean).at(-1) || 'null'); } catch { manifest = null; }
+            const manifest = parseGlbPreviewManifest(result.stdout);
             const encoded = Array.isArray(result.workspaceFiles)
               ? result.workspaceFiles.find(file => file.path === 'assets/preview/' + candidateSha256 + '/preview.b64')
               : null;
