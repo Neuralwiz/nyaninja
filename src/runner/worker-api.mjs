@@ -37,6 +37,7 @@ import { constructionFeedback, constructionFinishGuard, constructionProductUnder
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
+import { createCreativeComputeTools } from './creative-compute-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 
@@ -4315,6 +4316,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               independentVerification: 'not_run'
             };
           } : null
+        })) registry.register(tool);
+        for (const tool of createCreativeComputeTools({
+          projectCoordinator, projectId, missionId, executionAgent,
+          falKey: env.FAL_KEY, fetchImpl: fetch,
+          reserveBudget: missionAssetSpendBudget ? amountUsd => reserveGameAssetSpend(amountUsd) : null,
+          settleBudget: missionAssetSpendBudget ? (reservation, usage, outcome) => settleGameAssetSpend(reservation, usage, outcome) : null,
+          getMissionRunFence: currentMissionRunFence,
+          bucket: env.GAME_ASSETS,
+          loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, projectId, {
+            workspaceFiles: snapshot?.files ?? null, assetScope: 'product'
+          })
         })) registry.register(tool);
       }
       // Durable reservations and inventory can change without a workspace edit.
