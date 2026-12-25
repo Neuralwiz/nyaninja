@@ -7,8 +7,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { inspectActionReuse } from './action-memory.mjs';
-import { deriveMissionConcurrencyBudget } from './mission-concurrency-budget.mjs';
-import { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM } from '../runner/terminal-session.mjs';
+import { deriveMissionConcurrencyBudget, MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM } from './mission-concurrency-budget.mjs';
 
 export const COMPUTATIONAL_CONTINUITY_SCHEMA = 'nyaninja/computational-continuity/v1';
 const SHA256 = /^[a-f0-9]{64}$/;
