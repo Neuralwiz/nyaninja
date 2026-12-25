@@ -65,3 +65,9 @@ test('workspace Mission verification and writes stay off the inspect-only catalo
   }
   assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
 });
+
+test('3D construction that asks to show the model in chat is not inspect-only', () => {
+  const prompt = 'Skapa en liten original 3D-modell av en enkel papperslykta med en kort gunganimation. Lagra GLB-filen och visa den här i chatten.';
+  assert.equal(isBoundedSourceInspectRequest(prompt), false);
+  assert.equal(composeAdaptiveResourcePlan({ message: prompt }).toolScope, 'full');
+});

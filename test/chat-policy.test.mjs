@@ -7,7 +7,7 @@ import {
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
   isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest,
   isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan,
-  isSourceInspectionRequest, isEngineeringRepairRequest
+  isSourceInspectionRequest, isEngineeringRepairRequest, isConstructionExecutionRequest
 } from '../src/runner/chat-policy.mjs';
 
 test('chat policy keeps bounded-game optimization narrow and backwards compatible', () => {
@@ -272,4 +272,13 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
   assert.equal(isEngineeringRepairRequest('Reparera felet i src/core/agent-loop.mjs'), true);
   assert.equal(composeAdaptiveResourcePlan({ message: 'Reparera felet i src/core/agent-loop.mjs' }).toolScope, 'full');
+});
+
+test('construction delivery stays on the full catalog when the prompt also says show it in chat', () => {
+  const prompt = 'Skapa en liten original 3D-modell av en enkel papperslykta med en kort gunganimation. Lagra GLB-filen och visa den här i chatten. Håll uppdraget kort och leverera en fungerande animerad modell.';
+  assert.equal(isConstructionExecutionRequest(prompt), true);
+  assert.equal(isBoundedSourceInspectRequest(prompt), false);
+  assert.equal(composeAdaptiveResourcePlan({ message: prompt }).toolScope, 'full');
+  assert.equal(composeAdaptiveResourcePlan({ message: prompt }).promptScope, 'full');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
 });
