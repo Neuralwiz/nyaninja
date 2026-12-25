@@ -8,6 +8,11 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { parseMissionRunnerCapabilityBindings } from './mission-runner-runtime-binding.mjs';
+import {
+  LABORATORY_MISSION_CAPABILITY_PROFILES,
+  LABORATORY_MISSION_TOOL_BINDINGS,
+  LABORATORY_MISSION_VERIFIER_BINDINGS
+} from './mission-laboratory-bindings.mjs';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -125,9 +130,15 @@ export function resolveProductionMissionBindings(env = {}) {
   if (configured === 0) {
     const merged = runnerMissionBindings(runnerBindings);
     return Object.freeze({
-      capabilityProfiles: Object.freeze([...PRODUCTION_MISSION_CAPABILITY_PROFILES, ...merged.profiles]),
-      executionBindings: Object.freeze([...PRODUCTION_MISSION_TOOL_BINDINGS, ...merged.executionBindings]),
-      verifierBindings: Object.freeze([...PRODUCTION_MISSION_VERIFIER_BINDINGS, ...merged.verifierBindings]),
+      capabilityProfiles: Object.freeze([
+        ...PRODUCTION_MISSION_CAPABILITY_PROFILES, ...LABORATORY_MISSION_CAPABILITY_PROFILES, ...merged.profiles
+      ]),
+      executionBindings: Object.freeze([
+        ...PRODUCTION_MISSION_TOOL_BINDINGS, ...LABORATORY_MISSION_TOOL_BINDINGS, ...merged.executionBindings
+      ]),
+      verifierBindings: Object.freeze([
+        ...PRODUCTION_MISSION_VERIFIER_BINDINGS, ...LABORATORY_MISSION_VERIFIER_BINDINGS, ...merged.verifierBindings
+      ]),
       runnerCapabilityBindings: runnerBindings,
       source: runnerBindings.length ? 'reviewed_defaults_with_runner' : 'reviewed_defaults'
     });

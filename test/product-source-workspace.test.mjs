@@ -20,6 +20,7 @@ test('product source checkout uses a fixed isolated root and rejects unsafe targ
   assert.match(command, /fetch --deepen=50 origin/);
   assert.match(command, /reused=true/);
   assert.match(command, /dirty_checkout/);
+  assert.match(command, /if \[ "\$DIRTY" != 0 \]/);
   assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
   assert.doesNotMatch(command, /rm -rf \//);
 });
