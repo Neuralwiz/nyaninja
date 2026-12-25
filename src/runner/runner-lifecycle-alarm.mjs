@@ -24,10 +24,13 @@ export async function armRunnerReconciliationAlarm(
 
   // Older deterministic test adapters expose setAlarm but not getAlarm. In that
   // case, safely arm the wakeup; production Durable Object storage supports both.
+  // A stored alarm time that is already due is not a live future wakeup: after a
+  // completed handler, GitHub admission must still schedule projection work.
   const currentAt = typeof storage.getAlarm === 'function' ? await storage.getAlarm() : null;
-  if (Number.isSafeInteger(currentAt) && currentAt <= targetAt) {
-    return { status: 'already_armed', alarmAt: currentAt };
+  const futureAlarmAt = Number.isSafeInteger(currentAt) && currentAt > nowMs ? currentAt : null;
+  if (futureAlarmAt !== null && futureAlarmAt <= targetAt) {
+    return { status: 'already_armed', alarmAt: futureAlarmAt };
   }
   await storage.setAlarm(targetAt);
-  return { status: Number.isSafeInteger(currentAt) ? 'rescheduled_earlier' : 'armed', alarmAt: targetAt };
+  return { status: futureAlarmAt !== null ? 'rescheduled_earlier' : 'armed', alarmAt: targetAt };
 }
