@@ -1140,6 +1140,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     return result;
   }
 
+  /** Read preview outputs on the same queue as terminal execution, before a later import can replace them. */
+  readContainerFileQueued(input = {}) {
+    const execution = this.terminalQueue.then(() => this.readContainerFile(input));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
   /** Read one bounded file from the container (for a browser upload). */
   async readContainerFile({ path, maxBytes = MAX_UPLOAD_BYTES } = {}) {
     if (typeof path !== "string" || !/^\/(root\/downloads|workspace|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
