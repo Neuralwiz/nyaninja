@@ -81,6 +81,12 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata?.schema === 'nyaninja/cognitive-skill-memory/v1') {
     return validateCognitiveSkillMetadata({ projectId, kind, by, metadata });
   }
+  if (metadata?.schema === 'nyaninja/executable-capability-memory/v1') {
+    return validateExecutableCapabilityMemory({ projectId, kind, by, metadata });
+  }
+  if (metadata?.schema === 'nyaninja/executable-capability-content/v1') {
+    return validateExecutableCapabilityContent({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -128,6 +134,38 @@ function validateCognitiveSkillMetadata({ projectId, kind, by, metadata }) {
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_COGNITIVE_SKILL_INVALID');
+  return clone(metadata);
+}
+
+function validateExecutableCapabilityMemory({ projectId, kind, by, metadata }) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const receipt = metadata?.sourceReceipt;
+  const validReceipt = receipt?.runId != null && RUN_ID.test(receipt.runId) &&
+    /^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') && digest(receipt?.receiptHash);
+  if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+      !digest(metadata.identity) || !digest(metadata.executableDigest) ||
+      !['admitted', 'revoked', 'superseded'].includes(metadata.lifecycle) ||
+      typeof metadata.descriptor?.name !== 'string' || !validReceipt) {
+    fail('PROJECT_MEMORY_EXECUTABLE_CAPABILITY_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_EXECUTABLE_CAPABILITY_INVALID');
+  return clone(metadata);
+}
+
+function validateExecutableCapabilityContent({ projectId, kind, by, metadata }) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (kind !== 'fact' || by !== 'agent' || metadata.projectId !== projectId || !digest(metadata.digest) ||
+      !Array.isArray(metadata.files) || metadata.files.length < 1 || metadata.files.length > 16) {
+    fail('PROJECT_MEMORY_EXECUTABLE_CONTENT_INVALID');
+  }
+  for (const file of metadata.files) {
+    if (typeof file?.path !== 'string' || typeof file?.content !== 'string' || file.content.length > 12_000) {
+      fail('PROJECT_MEMORY_EXECUTABLE_CONTENT_INVALID');
+    }
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_EXECUTABLE_CONTENT_INVALID');
   return clone(metadata);
 }
 
@@ -305,7 +343,8 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
     if (!sourceMission || sourceMission === missionId) return true;
     if (record.kind === 'lesson' && record.by === 'agent' &&
         ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1',
-          'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1'].includes(record.metadata?.schema)) {
+          'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
+          'nyaninja/executable-capability-memory/v1'].includes(record.metadata?.schema)) {
       return true;
     }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);
@@ -316,7 +355,8 @@ export function renderProjectMemoryRecords(records, { maxChars = 6_000, missionI
   // These references have dedicated eligibility gates. Rendering raw titles
   // would leak retired or out-of-scope strategies into the generic prompt.
   const active = sortRecords(selectProjectMemoryForMission(records, { missionId }).filter(record =>
-    !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1'].includes(record.metadata?.schema)));
+    !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
+      'nyaninja/executable-capability-memory/v1', 'nyaninja/executable-capability-content/v1'].includes(record.metadata?.schema)));
   active.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.by === 'owner') - Number(a.by === 'owner'));
   const header = [
     'PROJECT MEMORY — CURATED RECORDS (' + active.length + ')',

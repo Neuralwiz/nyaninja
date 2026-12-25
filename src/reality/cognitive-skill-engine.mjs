@@ -496,7 +496,9 @@ export function createCognitiveSkillEngine({
   function acquiredCapabilityApplicable(experience, query) {
     if (experience?.eligible !== true || experience.authority !== 'reference_only' ||
         experience.grantsPermission !== false || experience.revoked === true) return false;
-    return /\b(?:laboratory_tree_inspect|acquired capability|tree digest|candidate world)\b/i.test(String(query ?? ''));
+    const text = String(query ?? '');
+    if (experience.name && text.toLowerCase().includes(String(experience.name).toLowerCase())) return true;
+    return /\b(?:laboratory_tree_inspect|acquired capability|tree digest|candidate world|construction repair)\b/i.test(text);
   }
 
   function laboratoryReuseApplicable(experience, query) {
@@ -567,6 +569,12 @@ export function createCognitiveSkillEngine({
         experience.independentVerification?.independent !== true) {
       fail('ACQUIRED_CAPABILITY_UNVERIFIED');
     }
+    if (experience.verificationDigest != null && !HASH.test(experience.verificationDigest)) {
+      fail('ACQUIRED_CAPABILITY_VERIFICATION_UNBOUND');
+    }
+    if (experience.packageIdentity != null && !HASH.test(experience.packageIdentity)) {
+      fail('ACQUIRED_CAPABILITY_PACKAGE_UNBOUND');
+    }
     if (experience.revoked === true) fail('ACQUIRED_CAPABILITY_REVOKED');
     const recorded = Object.freeze({
       schema: 'nyaninja/acquired-capability-experience/v1',
@@ -575,10 +583,14 @@ export function createCognitiveSkillEngine({
       name: experience.name ?? 'laboratory_tree_inspect',
       version: experience.version ?? '1.0.0',
       verificationDigest: experience.verificationDigest ?? null,
+      packageIdentity: experience.packageIdentity ?? null,
+      executableDigest: experience.executableDigest ?? null,
       skillSha256: digest({
         experienceId,
         name: experience.name ?? 'laboratory_tree_inspect',
-        verificationDigest: experience.verificationDigest ?? null
+        verificationDigest: experience.verificationDigest ?? null,
+        packageIdentity: experience.packageIdentity ?? null,
+        executableDigest: experience.executableDigest ?? null
       }),
       eligible: true,
       revoked: false,

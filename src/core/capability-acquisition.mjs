@@ -1,14 +1,11 @@
 /**
  * Bounded Mission capability acquisition.
- * Search existing tools and skills first. Construct a candidate only when reuse
- * is unavailable. Independent verification, permission bounds, revocation and
- * rollback stay on the existing ToolRegistry and repair path.
+ * Search existing tools, verified packages and reference skills first.
+ * Construct a candidate only when the required functionality is genuinely missing.
+ * Independent verification, permission bounds, revocation and rollback stay on
+ * the existing ToolRegistry and repair path.
  */
-import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { canonicalJson } from './journal.mjs';
 import {
   createAcquiredCapability,
@@ -22,14 +19,26 @@ import {
   CAPABILITY_CONNECTION_AUDIT_ACCEPTANCE,
   CAPABILITY_CONNECTION_AUDIT_CANDIDATE
 } from './capability-connection-audit.mjs';
+import {
+  contentDigest, deriveEnvironmentDigest, deriveWorldIdentity, digestValue, fail
+} from './capability-identity.mjs';
+import { classifyCapabilityGap, createCapabilityRequirement } from './capability-requirement.mjs';
+import { createExecutableCapabilityPackage } from './capability-package.mjs';
+import { createMemoryCapabilityPackageStore } from './capability-package-store.mjs';
+import {
+  evaluateIsolatedCandidate, executeIsolatedPackage
+} from './isolated-capability-runner.mjs';
+import {
+  frozenAcceptanceTestsFor, frozenHoldoutTestsFor, synthesizeCapabilityCandidate
+} from './capability-synthesizer.mjs';
+import { assessAcquiredCapabilityValidity } from './capability-validity.mjs';
+import { createCandidateVerificationContract, bindCandidateVerificationEvidence } from './candidate-verification-contract.mjs';
 
 export const CAPABILITY_ACQUISITION_SCHEMA = 'nyaninja/capability-acquisition/v1';
 const ALLOWED_PERMISSIONS = Object.freeze(['workspace.read', 'evidence.read']);
 const NAME = /^[a-z][a-z0-9_]{1,63}$/;
-const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const sha256 = value => createHash('sha256').update(value).digest('hex');
-const fail = code => { throw new Error(code); };
-const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => digestValue(value);
+const admissionLocks = new Map();
 
 const CATALOG = Object.freeze({
   capability_connection_audit: Object.freeze({
@@ -58,40 +67,40 @@ function candidateFilesFor(entry, auditSource) {
   }));
 }
 
-export function identifyMissingCapability({ requiredName, registry, skills = [] } = {}) {
-  if (typeof requiredName !== 'string' || !NAME.test(requiredName)) fail('CAPABILITY_ACQUISITION_NAME_INVALID');
-  const registered = registry?.get?.(requiredName) ?? null;
-  if (registered && registered.availability !== false) {
+export function identifyMissingCapability({
+  requiredName, registry, skills = [], packages = [], requirement = null
+} = {}) {
+  const req = requirement
+    ? (requirement.schema ? requirement : createCapabilityRequirement({ ...requirement, requiredName: requirement.requiredName ?? requiredName }))
+    : createCapabilityRequirement({ requiredName, desiredEffects: requiredName ? [requiredName] : [] });
+  const gap = classifyCapabilityGap({ requirement: req, registry, skills, packages });
+  if (gap.class === 'reusable') {
     return Object.freeze({
       missing: false,
-      reason: 'TOOL_ALREADY_REGISTERED',
-      name: requiredName,
-      version: registered.version,
-      reuse: 'verified_tool'
+      reason: gap.reuse === 'skill_reference' ? 'SKILL_REFERENCE_AVAILABLE' : 'TOOL_ALREADY_REGISTERED',
+      name: gap.name,
+      version: gap.version,
+      reuse: gap.reuse,
+      class: gap.class
     });
   }
-  const skill = (Array.isArray(skills) ? skills : []).find(item =>
-    item?.name === requiredName || item?.skillId === requiredName);
-  if (skill && skill.revoked !== true) {
-    return Object.freeze({
-      missing: false,
-      reason: 'SKILL_REFERENCE_AVAILABLE',
-      name: requiredName,
-      reuse: 'skill_reference'
-    });
-  }
-  const catalog = CATALOG[requiredName] ?? null;
+  if (typeof requiredName === 'string' && !NAME.test(requiredName) && !requirement) fail('CAPABILITY_ACQUISITION_NAME_INVALID');
+  const catalog = requiredName ? CATALOG[requiredName] ?? null : null;
   return Object.freeze({
-    missing: true,
-    reason: catalog ? 'CATALOG_CANDIDATE_AVAILABLE' : 'NO_COMPATIBLE_CAPABILITY',
-    name: requiredName,
+    missing: gap.missing === true,
+    reason: gap.reason ?? (catalog ? 'CATALOG_CANDIDATE_AVAILABLE' : 'NO_COMPATIBLE_CAPABILITY'),
+    name: requiredName ?? gap.name ?? null,
     contract: catalog?.contract ?? null,
-    reuse: null
+    reuse: null,
+    class: gap.class,
+    skillReferences: gap.skillReferences ?? []
   });
 }
 
-export function searchCompatibleCapabilities({ requiredName, registry, skills = [] } = {}) {
-  const identified = identifyMissingCapability({ requiredName, registry, skills });
+export function searchCompatibleCapabilities({
+  requiredName, registry, skills = [], packages = [], requirement = null
+} = {}) {
+  const identified = identifyMissingCapability({ requiredName, registry, skills, packages, requirement });
   const combinations = [];
   if (requiredName === 'capability_connection_audit') {
     const readers = ['workspace_read_file', 'workspace_search', 'github_inspect_source']
@@ -101,71 +110,235 @@ export function searchCompatibleCapabilities({ requiredName, registry, skills = 
   return Object.freeze({ identified, combinations, preferred: identified.reuse });
 }
 
-async function defaultIndependentEvaluate({ candidateFiles, acceptanceTests, constructorId, evaluatorId }) {
-  if (constructorId === evaluatorId) fail('CAPABILITY_VERIFICATION_NOT_INDEPENDENT');
-  const tree = inspectCandidateTree({ files: candidateFiles });
-  if (tree.status !== 'passed') {
-    return { status: 'failed', independent: true, reason: tree.reason, evaluatorId };
-  }
-  const root = await mkdtemp(join(tmpdir(), 'nyaninja-capability-eval-'));
-  for (const file of [...candidateFiles, ...acceptanceTests]) {
-    const target = join(root, file.path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, file.content);
-  }
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  const ran = spawnSync(process.execPath, ['--test', '--test-force-exit', join(root, acceptanceTests[0].path)], {
-    cwd: root, encoding: 'utf8', env, timeout: 20_000
-  });
+async function defaultIndependentEvaluate(input) {
+  return evaluateIsolatedCandidate(input);
+}
+
+function compactVerification(verification) {
+  if (!verification || typeof verification !== 'object') return verification;
   return {
-    status: ran.status === 0 ? 'passed' : 'failed',
-    independent: true,
-    evaluatorId,
-    constructorId,
-    exitCode: ran.status,
-    stdout: String(ran.stdout ?? '').slice(0, 2000),
-    stderr: String(ran.stderr ?? '').slice(0, 2000),
-    treeDigest: tree.treeDigest
+    status: verification.status,
+    independent: verification.independent === true,
+    evaluatorId: verification.evaluatorId ?? null,
+    constructorId: verification.constructorId ?? null,
+    logsDigest: verification.logsDigest ?? null,
+    contractDigest: verification.contractDigest ?? null,
+    isolation: verification.isolation ? {
+      status: verification.isolation.status ?? null,
+      enforced: verification.isolation.isolation?.enforced === true || verification.isolation.enforced === true
+    } : null,
+    holdoutCount: verification.holdoutCount ?? 0,
+    reason: verification.reason ?? null
   };
 }
 
+async function withAdmissionLock(key, fn) {
+  const prior = admissionLocks.get(key) ?? Promise.resolve();
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  admissionLocks.set(key, prior.then(() => current));
+  await prior;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (admissionLocks.get(key) === current) admissionLocks.delete(key);
+  }
+}
+
+function registerCatalogAuditTool({
+  registry, catalog, readSourceFile, packageIdentity, executableDigest, store, projectId, authorize
+}) {
+  if (registry.get(catalog.name)) return;
+  registry.register({
+    name: catalog.name,
+    version: catalog.version,
+    description: 'Audit claimed capability-graph connections against revision-bound source files. Descriptive evidence is not a runtime connection.',
+    risk: 'read',
+    timeoutMs: 5000,
+    capabilities: ['workspace.read'],
+    effects: [],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        connections: { type: 'array' },
+        sourceFiles: { type: 'array' },
+        sourcePaths: { type: 'array' },
+        sourceRevision: { type: 'string' },
+        expectedRevision: { type: 'string' }
+      },
+      required: ['connections'],
+      additionalProperties: false
+    },
+    execute: async input => {
+      const decision = await authorize({ requiredName: catalog.name, permissions: ['workspace.read'], invocation: true });
+      if (decision?.allowed !== true) throw new Error(decision?.reason ?? 'PERMISSION_DENIED');
+      const admitted = await store.getAdmitted({ projectId, name: catalog.name });
+      if (admitted?.lifecycle === 'revoked') throw new Error('ACQUIRED_CAPABILITY_REVOKED');
+      if (registry.get(catalog.name)?.availability === false) throw new Error('ACQUIRED_CAPABILITY_REVOKED');
+      let sourceFiles = input.sourceFiles;
+      if (!Array.isArray(sourceFiles) || sourceFiles.length < 1) {
+        const paths = Array.isArray(input.sourcePaths) && input.sourcePaths.length ? input.sourcePaths : [];
+        if (paths.length < 1) throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
+        sourceFiles = [];
+        for (const path of paths) {
+          const content = typeof readSourceFile === 'function'
+            ? await readSourceFile(path)
+            : await readFile(path, 'utf8');
+          sourceFiles.push({ path, content: typeof content === 'string' ? content : content?.content });
+        }
+      }
+      const hostSource = await readFile(new URL('./capability-connection-audit.mjs', import.meta.url), 'utf8');
+      if (executableDigest && contentDigest([
+        { path: 'capability-connection-audit.mjs', content: hostSource },
+        { path: 'run-capability-connection-audit.mjs', content: CAPABILITY_CONNECTION_AUDIT_CANDIDATE }
+      ]) !== executableDigest && packageIdentity) {
+        throw new Error('CAPABILITY_EXECUTABLE_DIGEST_MISMATCH');
+      }
+      return auditCapabilityConnections({ ...input, sourceFiles });
+    }
+  });
+}
+
+async function registerPackageTool({
+  registry, pkg, store, authorize, environmentDigest, projectId
+}) {
+  if (registry.get(pkg.name)?.availability === true) return;
+  if (registry.get(pkg.name)) {
+    registry.setAvailability(pkg.name, true, null);
+    return;
+  }
+  registry.register({
+    name: pkg.name,
+    version: pkg.version,
+    description: ('Verified acquired capability ' + pkg.name + ' (' + pkg.executableDigest.slice(0, 12) + '). Executes the exact admitted package.').slice(0, 240),
+    risk: 'read',
+    timeoutMs: pkg.allowedResources?.timeoutMs ?? 10_000,
+    capabilities: ['workspace.read'],
+    effects: ['workspace.read'],
+    inputSchema: pkg.inputSchema ?? { type: 'object', additionalProperties: true },
+    execute: async (input = {}) => {
+      const decision = await authorize({ requiredName: pkg.name, permissions: ['workspace.read'], invocation: true });
+      if (decision?.allowed !== true) throw new Error(decision?.reason ?? 'PERMISSION_DENIED');
+      const current = await store.getAdmitted({ projectId, name: pkg.name });
+      if (!current || current.lifecycle !== 'admitted') throw new Error('ACQUIRED_CAPABILITY_REVOKED');
+      if (current.identity !== pkg.identity || current.executableDigest !== pkg.executableDigest) {
+        throw new Error('CAPABILITY_EXECUTABLE_DIGEST_MISMATCH');
+      }
+      const validity = assessAcquiredCapabilityValidity({
+        pkg: { ...pkg, lifecycle: current.lifecycle, revocationGeneration: current.revocationGeneration },
+        currentRevocationGeneration: current.revocationGeneration
+      });
+      if (validity.applicable !== true) throw new Error(validity.reason);
+      if (environmentDigest && pkg.environmentDigest !== environmentDigest) {
+        throw new Error('ENVIRONMENT_INCOMPATIBLE');
+      }
+      if (pkg.runtimeType === 'composition') {
+        const outputs = [];
+        for (const step of pkg.composition?.steps ?? []) {
+          const tool = registry.get(step.tool);
+          if (!tool || tool.availability === false) throw new Error('COMPOSITION_TOOL_UNAVAILABLE');
+          outputs.push(await tool.execute(input));
+        }
+        return { status: 'completed', outputs, executableDigest: pkg.executableDigest, identity: pkg.identity };
+      }
+      const files = pkg.content ?? await store.getContent(pkg.executableDigest);
+      if (!files) throw new Error('CAPABILITY_PACKAGE_CONTENT_MISSING');
+      if (contentDigest(files) !== pkg.executableDigest) throw new Error('CAPABILITY_EXECUTABLE_DIGEST_MISMATCH');
+      const executed = await executeIsolatedPackage({
+        files, entrypoint: pkg.entrypoint, input, timeoutMs: pkg.allowedResources?.timeoutMs ?? 10_000
+      });
+      if (executed.status !== 'completed') throw new Error(executed.reason ?? 'CAPABILITY_PACKAGE_EXECUTION_FAILED');
+      return {
+        ...executed.output,
+        executableDigest: pkg.executableDigest,
+        identity: pkg.identity,
+        isolation: executed.isolation
+      };
+    }
+  });
+}
+
+export async function rehydrateAdmittedCapabilities({
+  registry, store, projectId, authorize = async () => ({ allowed: true }), environmentDigest = null
+} = {}) {
+  if (!registry || !store) fail('CAPABILITY_ACQUISITION_REGISTRY_REQUIRED');
+  if (typeof store.hydrate === 'function') await store.hydrate();
+  const admitted = await store.listAdmitted({ projectId });
+  const restored = [];
+  for (const record of admitted) {
+    if (record.lifecycle !== 'admitted') continue;
+    const pkg = await store.loadPackage({ projectId, name: record.descriptor.name });
+    if (!pkg) continue;
+    await registerPackageTool({ registry, pkg, store, authorize, environmentDigest, projectId });
+    restored.push(pkg.name);
+  }
+  return Object.freeze({ restored, count: restored.length });
+}
+
 export async function acquireMissionCapability({
-  requiredName,
+  requiredName = null,
+  requirement = null,
   registry,
   journal = null,
   skills = [],
   permissions = ['workspace.read'],
   sourceRevision,
   expectedRevision = null,
+  authoritativeRevision = null,
   environmentGenome = null,
   previousGenome = null,
   budget = { maxCostUnits: 8, remainingCostUnits: 8 },
+  reserveBudget = null,
+  settleBudget = null,
   authorize = async () => ({ allowed: false, reason: 'AUTHORIZATION_REQUIRED' }),
   evaluateCandidate = defaultIndependentEvaluate,
   readSourceFile = null,
   auditSource = null,
   inject = {},
-  projectId = 'project',
-  parentWorldId = 'a'.repeat(64),
-  environmentGenomeDigest = 'b'.repeat(64)
+  projectId = null,
+  missionId = null,
+  taskId = null,
+  claimId = null,
+  parentWorldId = null,
+  environmentGenomeDigest = null,
+  packageStore = null,
+  observations = [],
+  holdouts = [],
+  suppliedCandidate = null,
+  persistExperience = null
 } = {}) {
   if (!registry || typeof registry.get !== 'function' || typeof registry.register !== 'function') {
     fail('CAPABILITY_ACQUISITION_REGISTRY_REQUIRED');
   }
   const started = Date.now();
+  const store = packageStore ?? createMemoryCapabilityPackageStore();
+  const resolvedProjectId = typeof projectId === 'string' && projectId.trim()
+    ? projectId.trim()
+    : (typeof journal?.projectId === 'string' && journal.projectId.trim() ? journal.projectId.trim() : null);
+  if (!resolvedProjectId) fail('CAPABILITY_PROJECT_INVALID');
+  const resolvedRevision = authoritativeRevision ?? sourceRevision;
+  if (typeof resolvedRevision !== 'string' || !resolvedRevision) fail('CAPABILITY_SOURCE_REVISION_INVALID');
+  const req = createCapabilityRequirement({
+    ...(requirement ?? {}),
+    requiredName: requirement?.requiredName ?? requiredName,
+    desiredEffects: requirement?.desiredEffects ?? (requiredName ? [requiredName] : requirement?.desiredEffects)
+  });
   const record = async (status, output) => {
     if (journal?.append) {
       await journal.append({
         kind: 'cognition', name: 'capability.acquisition', status,
-        input: { requiredName, sourceRevision },
+        input: { requiredName: req.requiredName, requirementId: req.requirementId, sourceRevision: resolvedRevision },
         output
       });
     }
     return output;
   };
 
-  if (inject.deniedPermissions === true || (await authorize({ requiredName, permissions }))?.allowed !== true) {
+  const auth = inject.deniedPermissions === true
+    ? { allowed: false, reason: 'PERMISSION_DENIED' }
+    : await authorize({ requiredName: req.requiredName, permissions, requirement: req });
+  if (auth?.allowed !== true) {
     return record('blocked', {
       schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'PERMISSION_DENIED',
       grantsPermission: false
@@ -177,14 +350,27 @@ export async function acquireMissionCapability({
       grantsPermission: false
     });
   }
-  if (!Number.isSafeInteger(budget?.remainingCostUnits) || budget.remainingCostUnits < 1 ||
+
+  let reservation = null;
+  if (typeof reserveBudget === 'function') {
+    reservation = await reserveBudget({ units: 3, requirementId: req.requirementId });
+    if (reservation?.reserved !== true) {
+      return record('blocked', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
+        costAuthority: 'durable_reservation', grantsPermission: false
+      });
+    }
+  } else if (!Number.isSafeInteger(budget?.remainingCostUnits) || budget.remainingCostUnits < 1 ||
       inject.exhaustedBudget === true) {
     return record('blocked', {
       schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
-      grantsPermission: false
+      costAuthority: 'caller_units', grantsPermission: false
     });
   }
-  if (expectedRevision && sourceRevision !== expectedRevision || inject.staleRevision === true) {
+
+  if ((expectedRevision && resolvedRevision !== expectedRevision) ||
+      (authoritativeRevision && sourceRevision && sourceRevision !== authoritativeRevision) ||
+      inject.staleRevision === true) {
     return record('failed', {
       schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'STALE_SOURCE_REVISION',
       grantsPermission: false
@@ -205,12 +391,35 @@ export async function acquireMissionCapability({
     });
   }
 
-  const search = searchCompatibleCapabilities({ requiredName, registry, skills });
-  if (search.identified.missing !== true) {
+  const packages = typeof store.listAdmitted === 'function'
+    ? (await store.listAdmitted({ projectId: resolvedProjectId }))
+      .filter(item => item.lifecycle === 'admitted')
+      .map(item => ({ ...item.descriptor, lifecycle: item.lifecycle, environmentDigest: item.descriptor?.environmentDigest }))
+    : [];
+  const search = searchCompatibleCapabilities({
+    requiredName: req.requiredName, registry, skills, packages, requirement: req
+  });
+  if (search.identified.missing !== true && search.identified.class === 'reusable') {
+    if (search.identified.reuse === 'verified_package') {
+      const loaded = await store.loadPackage({ projectId: resolvedProjectId, name: search.identified.name });
+      if (loaded) {
+        if (CATALOG[loaded.name]) {
+          registerCatalogAuditTool({
+            registry, catalog: CATALOG[loaded.name], readSourceFile,
+            packageIdentity: loaded.identity, executableDigest: loaded.executableDigest,
+            store, projectId: resolvedProjectId, authorize
+          });
+        } else {
+          await registerPackageTool({
+            registry, pkg: loaded, store, authorize, environmentDigest: environmentGenomeDigest, projectId: resolvedProjectId
+          });
+        }
+      }
+    }
     return record('completed', {
       schema: CAPABILITY_ACQUISITION_SCHEMA,
       status: 'reused',
-      name: requiredName,
+      name: search.identified.name,
       reuse: search.identified.reuse,
       search,
       modelCalls: 0,
@@ -218,142 +427,318 @@ export async function acquireMissionCapability({
       grantsPermission: false
     });
   }
-
-  const catalog = CATALOG[requiredName];
-  if (!catalog) {
+  if (['unavailable', 'unauthorized', 'incompatible'].includes(search.identified.class) &&
+      search.identified.class !== 'missing' && CATALOG[req.requiredName] == null && !suppliedCandidate && observations.length < 1) {
     return record('blocked', {
-      schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'NO_COMPATIBLE_CAPABILITY',
-      search, grantsPermission: false
+      schema: CAPABILITY_ACQUISITION_SCHEMA,
+      status: 'blocked',
+      reason: search.identified.reason,
+      class: search.identified.class,
+      search,
+      grantsPermission: false
     });
   }
 
-  const source = auditSource ?? await readFile(
-    new URL('./capability-connection-audit.mjs', import.meta.url), 'utf8'
-  );
-  let files = candidateFilesFor(catalog, source);
-  if (inject.corruptedArtifact === true) {
-    files = files.map((file, index) => index === 0 ? { ...file, content: file.content + '\n// corrupted\n' } : file);
-  }
-  const world = createIsolatedCandidateWorld({
-    projectId,
-    name: 'capability-candidate',
-    parentWorldId,
-    sourceRevision: sourceRevision ?? 'local',
-    environmentGenomeDigest,
-    files
-  });
-  const tree = inspectCandidateTree({
-    files,
-    claimedDigest: inject.corruptedArtifact === true ? '0'.repeat(64) : world.treeDigest
-  });
-  if (tree.status !== 'passed') {
-    return record('failed', {
-      schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: tree.reason,
-      worldId: world.worldId, grantsPermission: false
-    });
-  }
+  const environmentDigest = environmentGenomeDigest && /^[a-f0-9]{64}$/.test(environmentGenomeDigest)
+    ? environmentGenomeDigest
+    : deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: environmentGenome?.digest ?? null });
+  const worldParent = parentWorldId && /^[a-f0-9]{64}$/.test(parentWorldId)
+    ? parentWorldId
+    : deriveWorldIdentity({ projectId: resolvedProjectId, sourceRevision: resolvedRevision });
 
-  const contractDigest = digest(catalog.contract);
-  const verification = inject.failedVerification === true
-    ? { status: 'failed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox', reason: 'INJECTED_VERIFICATION_FAILURE' }
-    : await evaluateCandidate({
-      candidateFiles: files,
-      acceptanceTests: catalog.acceptanceTests,
-      constructorId: 'NyaNinjaExecutionAgent',
-      evaluatorId: 'NyaNinjaRepairSandbox',
-      world
-    });
-  if (verification?.status !== 'passed' || verification?.independent !== true ||
-      verification?.evaluatorId === 'NyaNinjaExecutionAgent') {
-    return record('failed', {
-      schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'INDEPENDENT_VERIFICATION_FAILED',
-      verification, grantsPermission: false
-    });
-  }
+  const lockKey = resolvedProjectId + ':' + (req.requiredName ?? req.requirementId);
+  return withAdmissionLock(lockKey, async () => {
+    const catalog = req.requiredName ? CATALOG[req.requiredName] : null;
+    let files;
+    let acceptanceTests;
+    let holdoutTests = [];
+    let candidate;
+    let runtimeType = 'trusted_host';
+    let entrypoint = null;
+    let synthesis = 'catalog';
 
-  const verificationDigest = digest({
-    treeDigest: tree.treeDigest,
-    contractDigest,
-    evaluatorId: verification.evaluatorId,
-    status: verification.status
-  });
-  const acquired = createAcquiredCapability({
-    name: catalog.name,
-    version: catalog.version,
-    permissions: catalog.permissions,
-    resourceLimits: { maxFiles: 8, timeoutMs: 5000 },
-    provenance: { source: 'laboratory_candidate', sourceDigest: tree.treeDigest },
-    contractDigest,
-    verificationDigest
-  });
-
-  if (!registry.get(catalog.name)) {
-    registry.register({
-      name: catalog.name,
-      version: catalog.version,
-      description: 'Audit claimed capability-graph connections against revision-bound source files. Descriptive evidence is not a runtime connection.',
-      risk: 'read',
-      timeoutMs: 5000,
-      capabilities: ['workspace.read'],
-      effects: [],
-      inputSchema: {
-        type: 'object',
-        properties: {
-          connections: { type: 'array' },
-          sourceFiles: { type: 'array' },
-          sourcePaths: { type: 'array' },
-          sourceRevision: { type: 'string' },
-          expectedRevision: { type: 'string' }
-        },
-        required: ['connections'],
-        additionalProperties: false
-      },
-      execute: async input => {
-        let sourceFiles = input.sourceFiles;
-        if (!Array.isArray(sourceFiles) || sourceFiles.length < 1) {
-          const paths = Array.isArray(input.sourcePaths) && input.sourcePaths.length
-            ? input.sourcePaths
-            : [];
-          if (paths.length < 1) throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
-          sourceFiles = [];
-          for (const path of paths) {
-            const content = typeof readSourceFile === 'function'
-              ? await readSourceFile(path)
-              : await readFile(path, 'utf8');
-            sourceFiles.push({ path, content: typeof content === 'string' ? content : content?.content });
-          }
-        }
-        return auditCapabilityConnections({ ...input, sourceFiles });
+    if (catalog) {
+      const source = auditSource ?? await readFile(new URL('./capability-connection-audit.mjs', import.meta.url), 'utf8');
+      files = candidateFilesFor(catalog, source);
+      if (inject.corruptedArtifact === true) {
+        files = files.map((file, index) => index === 0 ? { ...file, content: file.content + '\n// corrupted\n' } : file);
       }
-    });
-  }
+      acceptanceTests = catalog.acceptanceTests;
+      candidate = { name: catalog.name, version: catalog.version, files, entrypoint: 'run-capability-connection-audit.mjs' };
+      entrypoint = 'run-capability-connection-audit.mjs';
+    } else {
+      const tools = (registry.listDescriptors?.() ?? []).map(item => registry.get(item.name)).filter(Boolean);
+      candidate = synthesizeCapabilityCandidate({
+        requirement: req, observations, tools, suppliedCandidate
+      });
+      files = candidate.files;
+      runtimeType = candidate.runtimeType;
+      entrypoint = candidate.entrypoint;
+      synthesis = candidate.synthesis;
+      const training = observations.map(item => item.geometry ?? item).filter(item => item?.vertices);
+      acceptanceTests = frozenAcceptanceTestsFor(candidate, training);
+      holdoutTests = frozenHoldoutTestsFor(candidate, holdouts);
+      if (runtimeType !== 'composition' && holdoutTests.length < 1) {
+        return record('failed', {
+          schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'HOLDOUT_REQUIRED',
+          grantsPermission: false
+        });
+      }
+    }
 
-  return record('completed', {
-    schema: CAPABILITY_ACQUISITION_SCHEMA,
-    status: 'acquired',
-    name: catalog.name,
-    version: catalog.version,
-    acquired,
-    worldId: world.worldId,
-    treeDigest: tree.treeDigest,
-    contractDigest,
-    verificationDigest,
-    verification,
-    search,
-    modelCalls: 0,
-    costUnits: 3,
-    latencyMs: Date.now() - started,
-    baselineWorkspaceMutated: false,
-    grantsPermission: false
+    const world = createIsolatedCandidateWorld({
+      projectId: resolvedProjectId,
+      name: 'capability-candidate',
+      parentWorldId: worldParent,
+      sourceRevision: resolvedRevision,
+      environmentGenomeDigest: environmentDigest,
+      files: files.length ? files : [{ path: 'composition.json', content: canonicalJson(candidate.composition ?? {}) }]
+    });
+    const tree = inspectCandidateTree({
+      files: files.length ? files : [{ path: 'composition.json', content: canonicalJson(candidate.composition ?? {}) }],
+      claimedDigest: inject.corruptedArtifact === true ? '0'.repeat(64) : world.treeDigest
+    });
+    if (tree.status !== 'passed') {
+      return record('failed', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: tree.reason,
+        worldId: world.worldId, grantsPermission: false
+      });
+    }
+
+    const artifactDigest = contentDigest(files.length ? files : [{ path: 'composition.json', content: canonicalJson(candidate.composition ?? {}) }]);
+    const contract = createCandidateVerificationContract({
+      candidateId: (candidate.name ?? 'candidate').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'candidate',
+      candidateFiles: files.length ? files : [{ path: 'composition.json', content: canonicalJson(candidate.composition ?? {}) }],
+      baselineFiles: files.length ? files : [{ path: 'composition.json', content: '{"baseline":true}' }],
+      acceptanceTests: [...acceptanceTests, ...holdoutTests],
+      environmentDigest,
+      artifactDigest,
+      missionId
+    });
+
+    const verification = inject.failedVerification === true
+      ? { status: 'failed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox', reason: 'INJECTED_VERIFICATION_FAILURE' }
+      : await evaluateCandidate({
+        candidateFiles: files,
+        acceptanceTests,
+        holdoutTests,
+        constructorId: 'NyaNinjaExecutionAgent',
+        evaluatorId: 'NyaNinjaRepairSandbox',
+        world,
+        contract
+      });
+
+    if (verification?.status === 'not_run') {
+      return record('unknown', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'unknown', reason: verification.reason ?? 'VERIFICATION_NOT_RUN',
+        verification: compactVerification(verification), grantsPermission: false
+      });
+    }
+    if (verification?.status !== 'passed' || verification?.independent !== true ||
+        verification?.evaluatorId === 'NyaNinjaExecutionAgent') {
+      return record('failed', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'INDEPENDENT_VERIFICATION_FAILED',
+        verification: compactVerification(verification), grantsPermission: false
+      });
+    }
+    if (verification.contractDigest && verification.contractDigest !== contract.digest && evaluateCandidate !== defaultIndependentEvaluate) {
+      // External evaluators must bind the frozen contract when they return one.
+      if (verification.contractDigest !== contract.digest) {
+        return record('failed', {
+          schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'VERIFICATION_CONTRACT_MISMATCH',
+          grantsPermission: false
+        });
+      }
+    }
+
+    const bound = verification.logsDigest
+      ? bindCandidateVerificationEvidence(contract, {
+        evaluatorId: 'NyaNinjaRepairSandbox',
+        contractDigest: contract.digest,
+        candidateDigest: contract.candidateDigest,
+        missionId: contract.missionId,
+        acceptanceTestDigest: contract.acceptanceTestDigest,
+        environmentDigest: contract.environmentDigest,
+        artifactDigest: contract.artifactDigest,
+        status: 'passed',
+        testPassed: true,
+        logsDigest: verification.logsDigest,
+        stale: false
+      })
+      : { status: evaluateCandidate === defaultIndependentEvaluate ? 'rejected' : 'accepted' };
+    if (evaluateCandidate === defaultIndependentEvaluate && bound.status !== 'accepted') {
+      return record('failed', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'VERIFICATION_EVIDENCE_UNBOUND',
+        verification: compactVerification(verification), grantsPermission: false
+      });
+    }
+
+    const contractDigest = digest(catalog?.contract ?? req);
+    const verificationDigest = digest({
+      treeDigest: tree.treeDigest,
+      contractDigest: contract.digest,
+      evaluatorId: verification.evaluatorId,
+      status: verification.status,
+      artifactDigest,
+      logsDigest: verification.logsDigest ?? null
+    });
+
+    if (catalog) {
+      const hostSource = await readFile(new URL('./capability-connection-audit.mjs', import.meta.url), 'utf8');
+      const hostDigest = contentDigest([
+        { path: 'capability-connection-audit.mjs', content: hostSource },
+        { path: 'run-capability-connection-audit.mjs', content: CAPABILITY_CONNECTION_AUDIT_CANDIDATE }
+      ]);
+      if (hostDigest !== artifactDigest) {
+        return record('failed', {
+          schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'failed', reason: 'CAPABILITY_EXECUTABLE_DIGEST_MISMATCH',
+          grantsPermission: false
+        });
+      }
+    }
+
+    const acquired = createAcquiredCapability({
+      name: candidate.name,
+      version: candidate.version ?? '1.0.0',
+      permissions: catalog?.permissions ?? ['workspace.read'],
+      resourceLimits: { maxFiles: 8, timeoutMs: 5000 },
+      provenance: { source: 'laboratory_candidate', sourceDigest: tree.treeDigest },
+      contractDigest,
+      verificationDigest
+    });
+    const pkg = createExecutableCapabilityPackage({
+      name: candidate.name,
+      version: candidate.version ?? '1.0.0',
+      files: files.length ? files : [{ path: 'composition.json', content: canonicalJson(candidate.composition ?? {}) }],
+      entrypoint: entrypoint ?? 'composition.json',
+      runtimeType: catalog ? 'trusted_host' : runtimeType,
+      inputSchema: catalog ? { type: 'object' } : { type: 'object', additionalProperties: true },
+      outputSchema: { type: 'object' },
+      environmentDigest,
+      observableEffects: req.desiredEffects,
+      projectId: resolvedProjectId,
+      applicability: { domain: req.domain, preconditions: req.preconditions },
+      sourceMissionId: missionId,
+      sourceTaskId: taskId,
+      sourceClaimId: claimId,
+      verificationContractDigest: contract.digest,
+      evidenceDigest: verificationDigest,
+      lifecycle: 'verified',
+      composition: candidate.composition ?? null,
+      falsificationConditions: ['holdout failure', 'digest mismatch', 'environment change'],
+      reverificationConditions: ['source revision change', 'policy change', 'dependency change']
+    });
+
+    let verificationReceipt = null;
+    if (journal?.append) {
+      verificationReceipt = await journal.append({
+        kind: 'cognition',
+        name: 'capability.package_verified',
+        status: 'completed',
+        input: { name: pkg.name, requirementId: req.requirementId },
+        output: {
+          identity: pkg.identity,
+          executableDigest: pkg.executableDigest,
+          verificationDigest,
+          contractDigest: contract.digest
+        }
+      });
+    }
+    const admitted = await store.admit({
+      projectId: resolvedProjectId,
+      pkg,
+      receipt: verificationReceipt
+        ? {
+          runId: journal.runId,
+          receiptId: verificationReceipt.id,
+          receiptHash: verificationReceipt.hash,
+          id: verificationReceipt.id,
+          hash: verificationReceipt.hash
+        }
+        : null
+    });
+
+    if (catalog) {
+      registerCatalogAuditTool({
+        registry, catalog, readSourceFile, packageIdentity: pkg.identity,
+        executableDigest: pkg.executableDigest, store, projectId: resolvedProjectId, authorize
+      });
+    } else {
+      await registerPackageTool({
+        registry, pkg, store, authorize, environmentDigest, projectId: resolvedProjectId
+      });
+    }
+
+    if (typeof persistExperience === 'function' && journal?.entries?.length) {
+      const receipt = journal.entries.at(-1);
+      await persistExperience({
+        experience: {
+          name: pkg.name,
+          version: pkg.version,
+          verificationDigest,
+          packageIdentity: pkg.identity,
+          executableDigest: pkg.executableDigest,
+          independentVerification: { status: 'passed', independent: true }
+        },
+        sourceReceipts: [{ id: receipt.id, hash: receipt.hash }]
+      }).catch(() => undefined);
+    }
+    if (typeof settleBudget === 'function' && reservation) {
+      await settleBudget({ reservation, units: 3, outcome: 'completed' });
+    }
+
+    return record('completed', {
+      schema: CAPABILITY_ACQUISITION_SCHEMA,
+      status: admitted.status === 'reused' ? 'reused' : 'acquired',
+      name: pkg.name,
+      version: pkg.version,
+      acquired,
+      package: {
+        identity: pkg.identity,
+        executableDigest: pkg.executableDigest,
+        runtimeType: pkg.runtimeType,
+        capabilityId: pkg.capabilityId
+      },
+      worldId: world.worldId,
+      treeDigest: tree.treeDigest,
+      artifactDigest,
+      environmentDigest,
+      contractDigest: contract.digest,
+      verificationDigest,
+      verification: compactVerification({ ...verification, contractDigest: contract.digest }),
+      search,
+      synthesis,
+      modelCalls: 0,
+      costUnits: 3,
+      costAuthority: reservation ? 'durable_reservation' : 'caller_units',
+      latencyMs: Date.now() - started,
+      baselineWorkspaceMutated: false,
+      grantsPermission: false
+    });
   });
 }
 
-export function revokeMissionCapability({ registry, acquired, reason = 'revoked' } = {}) {
+export function revokeMissionCapability({ registry, acquired, reason = 'revoked', packageStore = null, projectId = null } = {}) {
   if (!registry || typeof registry.setAvailability !== 'function') fail('CAPABILITY_ACQUISITION_REGISTRY_REQUIRED');
-  const revoked = revokeAcquiredCapability(acquired, reason);
+  const revoked = acquired?.schema === 'nyaninja/acquired-capability/v1'
+    ? revokeAcquiredCapability(acquired, reason)
+    : acquired;
   if (registry.get(acquired.name)) {
     registry.setAvailability(acquired.name, false, 'ACQUIRED_CAPABILITY_REVOKED');
   }
+  if (packageStore && projectId && acquired?.name) {
+    Promise.resolve(packageStore.revoke({ projectId, name: acquired.name, reason })).catch(() => undefined);
+  }
+  return revoked;
+}
+
+export async function revokeAdmittedCapability({
+  registry, name, acquired = null, reason = 'revoked', packageStore = null, projectId
+} = {}) {
+  const store = packageStore ?? createMemoryCapabilityPackageStore();
+  if (registry?.get?.(name)) registry.setAvailability(name, false, 'ACQUIRED_CAPABILITY_REVOKED');
+  const revoked = acquired ? revokeMissionCapability({ registry, acquired, reason, packageStore: store, projectId }) : { name, revoked: true };
+  if (projectId) await store.revoke({ projectId, name, reason });
   return revoked;
 }
 
@@ -362,3 +747,5 @@ export function rollbackMissionCapability({ registry, name } = {}) {
   registry.setAvailability(name, false, 'ACQUIRED_CAPABILITY_ROLLED_BACK');
   return Object.freeze({ status: 'rolled_back', name, availability: false });
 }
+
+export { identifyMissingCapability as identifyCapabilityGap };
