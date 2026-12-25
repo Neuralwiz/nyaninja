@@ -7,6 +7,7 @@ import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 import { composeAdaptiveResourcePlan } from '../src/runner/chat-policy.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
+import { parseGlbPreviewManifest } from '../src/runner/glb-preview-manifest.mjs';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -144,6 +145,23 @@ test('construction budget pressure keeps preview tools and drops unrelated catal
     budgetPressure: true
   });
   assert.deepEqual(focused.map(tool => tool.name).sort(), ['chat_asset_inspect', 'chat_asset_render_preview']);
+});
+
+test('preview manifest parser ignores the Blender quit trailer', () => {
+  const manifest = {
+    schema: 'nyaninja/glb-preview/v1',
+    glbSha256: 'b'.repeat(64),
+    imageSha256: 'c'.repeat(64),
+    sourceSha256: 'd'.repeat(64)
+  };
+  const stdout = [
+    'glTF import finished in 0.01s',
+    JSON.stringify(manifest),
+    '',
+    'Blender quit'
+  ].join('\n');
+  assert.deepEqual(parseGlbPreviewManifest(stdout), manifest);
+  assert.equal(parseGlbPreviewManifest('Blender quit\n'), null);
 });
 
 test('constrained construction delivery uses the economy model without raising the ceiling', () => {
