@@ -203,7 +203,7 @@ export function compactConstructionCapabilityNote(focusLine) {
     'Stay within 128 primitives, 96 joints, 32 materials and 400000 voxels. Start coarse. If compilation reports a cell suggestion, the compiler may raise cell once and disclose provisional fidelity.',
     'A rejected graph has no asset ID. Repair it with chat_asset_repair_draft using the returned draft hash, or resubmit a corrected graph. Omit baselineId for a new asset. Revise a stored asset with chat_asset_read_graph then chat_asset_revise_graph, keeping the same identity.',
     'If the graph envelope cannot express the brief, use the existing Linux computer: write original Blender Python, run blender --background --factory-startup --python-exit-code 1 --python, save the .blend source, export GLB, render an actual preview, package with /usr/local/bin/engine-export-glb.py, then import through chat_asset_import_chunks. Reuse computer_observe or a capability snapshot instead of repeating version checks.',
-    'Never substitute a generic humanoid or factory preset when general construction fails. Structural success is not visual proof. Inspect the stored revision and obtain rendered pixels before claiming appearance.',
+    'Never substitute a generic humanoid or factory preset when general construction fails. Structural success is not visual proof. Inspect the stored revision, render that exact stored GLB with chat_asset_render_preview, and verify the published pixels with chat_asset_render_evidence before claiming appearance. Do not regenerate the model merely to obtain a preview.',
     'Studio already presents a stored GLB with animation selection. Do not invent a second viewer.',
     focusLine
   ].join(' ');

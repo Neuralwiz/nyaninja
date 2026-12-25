@@ -92,6 +92,7 @@ test('verified raster identities without supplied pixels do not suppress visual 
  assert.equal(feedback.visualInputs,'not_supplied');
  assert.equal(feedback.visualQuality,'not_verified');
  assert.deepEqual(feedback.toolHints,['chat_asset_render_evidence']);
+ assert.deepEqual(constructionFeedback(rows,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence']).toolHints,['chat_asset_render_preview','chat_asset_render_evidence']);
 });
 
 

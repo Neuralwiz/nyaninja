@@ -102,7 +102,7 @@ function toolResult(produced) {
 }
 
 export function createChatAssetTools({
-  projectCoordinator, projectId, ownerGoal = '', bucket, emit, getMissionRunFence
+  projectCoordinator, projectId, ownerGoal = '', bucket, emit, getMissionRunFence, renderStoredGlbPreview = null
 } = {}) {
   if (typeof projectId !== 'string' || !projectId ||
       typeof projectCoordinator?.listProjectAssets !== 'function' ||
@@ -796,8 +796,56 @@ export function createChatAssetTools({
       }
     },
     {
+      name: 'chat_asset_render_preview',
+      description: 'Render one already stored candidate GLB into a PNG preview with the existing Linux Blender computer, then publish that image in the project asset store. Does not regenerate the model. Visual quality remains unverified.',
+      risk: 'write', version: '1.0.0', capabilities: ['workspace.read', 'workspace.write', 'process.execute'], effects: ['workspace.write', 'process'],
+      availability: typeof renderStoredGlbPreview === 'function',
+      availabilityReason: typeof renderStoredGlbPreview === 'function' ? null : 'GLB_PREVIEW_EXECUTION_UNAVAILABLE',
+      inputSchema: { type: 'object', properties: {
+        candidateId: { type: 'string', minLength: 1, maxLength: 64 },
+        candidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        view: { type: 'string', enum: ['front', 'side', 'three-quarter'] }
+      }, required: ['candidateId', 'candidateSha256'], additionalProperties: false },
+      execute: async ({ candidateId, candidateSha256, view = 'three-quarter' }) => {
+        if (typeof renderStoredGlbPreview !== 'function') fail('GLB_PREVIEW_EXECUTION_UNAVAILABLE');
+        if (!['front', 'side', 'three-quarter'].includes(view)) fail('GLB_PREVIEW_VIEW_INVALID');
+        const inventory = await projectCoordinator.listProjectAssets({ projectId });
+        const candidate = inventory.find(asset => asset.assetId === candidateId && asset.contentType === 'model/gltf-binary');
+        const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
+        if (!candidate || !read || candidate.sha256 !== candidateSha256) fail('RENDER_CANDIDATE_REVISION_UNAVAILABLE');
+        const bytes = await read(candidate);
+        if (createHash('sha256').update(bytes).digest('hex') !== candidateSha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const rendered = await renderStoredGlbPreview({ candidate, candidateSha256, view });
+        if (!rendered || rendered.status !== 'rendered') fail(rendered?.reason || 'GLB_PREVIEW_FAILED');
+        const imageBytes = Buffer.from(rendered.imageBase64, 'base64');
+        if (imageBytes.length < 32 || imageBytes.length > 262144 || createHash('sha256').update(imageBytes).digest('hex') !== rendered.imageSha256) fail('RENDER_BYTES_INVALID');
+        if (!imageBytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) fail('RENDER_FORMAT_INVALID');
+        const assetId = 'render-' + rendered.imageSha256.slice(0, 32);
+        const path = 'public/assets/' + assetId + '.png';
+        const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        if (!existing) await projectCoordinator.putProjectAsset({
+          projectId, assetId, path, scope: 'product', kind: 'background',
+          role: 'Construction preview:' + candidateId + ':' + candidateSha256.slice(0, 12) + ':' + view,
+          contentType: 'image/png', binding: null, bytes: new Uint8Array(imageBytes), expectedSha256: null
+        });
+        const stored = await projectCoordinator.getProjectAsset({ projectId, assetId });
+        if (!stored || stored.sha256 !== rendered.imageSha256 || createHash('sha256').update(await read(stored)).digest('hex') !== rendered.imageSha256) fail('RENDER_STORAGE_HASH_MISMATCH');
+        const current = await projectCoordinator.listProjectAssets({ projectId });
+        const unchanged = current.find(asset => asset.assetId === candidateId);
+        if (!unchanged || unchanged.sha256 !== candidateSha256) fail('GLB_PREVIEW_CANDIDATE_CHANGED');
+        if (typeof emit === 'function') emit({ type: 'chat.asset_preview_ready', assetId, sha256: rendered.imageSha256, candidateId, candidateSha256 });
+        return {
+          status: 'passed', assetId, path, sha256: rendered.imageSha256, contentType: 'image/png',
+          candidateId, candidateSha256, view, frame: rendered.frame ?? 1,
+          camera: rendered.camera ?? null, renderEngine: rendered.renderEngine ?? 'CYCLES',
+          blenderVersion: rendered.blenderVersion ?? null, width: rendered.width ?? null, height: rendered.height ?? null,
+          renderingProvenance: 'blender_glb_import', visualQuality: 'not_run', candidateUnchanged: true
+        };
+      }
+    },
+    {
       name: 'chat_asset_render_evidence',
-      description: 'Verify exact stored candidate GLB and raster inspection views for visual review. Input identity is verified; rendering provenance and visual quality remain unverified.',
+      description: 'Verify exact stored candidate GLB and already published raster inspection views. This tool does not render. Create missing views with chat_asset_render_preview first. Input identity is verified; visual quality remains unverified.',
       risk: 'read', version: '1.0.0', capabilities: ['workspace.read'], effects: [],
       inputSchema: { type: 'object', properties: {
         candidateId: { type: 'string', minLength: 1, maxLength: 64 },

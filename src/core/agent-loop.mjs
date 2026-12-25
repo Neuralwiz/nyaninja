@@ -15,6 +15,7 @@ import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionInte
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
+import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
@@ -718,6 +719,19 @@ export async function runAgent({
    }
   }
   emit({type:'agent.step_started',step});
+  // Known stored-model preview work does not need another model round.
+  if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal??'')))){
+   const state=constructionState(currentReceipts());
+   const preview= [...currentReceipts()].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
+   const previewFailed=currentReceipts().some(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status!=='ok'&&row.input?.candidateSha256===state.candidate?.sha256);
+   if(state.candidate&&state.inspection&&!state.render&&!previewFailed){
+    if(!preview&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
+     pendingDeterministicCalls.push({name:'chat_asset_render_preview',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,view:'three-quarter'}});
+    }else if(preview&&registry.get('chat_asset_render_evidence')&&toolsForModel().some(tool=>tool.name==='chat_asset_render_evidence')){
+     pendingDeterministicCalls.push({name:'chat_asset_render_evidence',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,viewIds:[preview.output.assetId]}});
+    }
+   }
+  }
   // A preselected read still goes through the normal dispatcher, fences, limits and journal.
   const initialInspectionCall=typeof initialInspection==='string'?{name:initialInspection,arguments:{}}
    :(initialInspection&&typeof initialInspection==='object'&&typeof initialInspection.name==='string'
@@ -728,7 +742,7 @@ export async function runAgent({
    ((step===1&&toolCalls===0&&!allReceipts.some(row=>row.kind==='tool'))||(remapWorkspace&&step===nextStep))?initialInspectionCall:null
   );
   const inspect=!forceFinal&&toolCalls<policy.maxToolCalls&&inspectCall&&
-   registry.get(inspectCall.name)?.risk==='read'&&
+   (registry.get(inspectCall.name)?.risk==='read'||(queuedDeterministic&&inspectCall.name==='chat_asset_render_preview'&&registry.get(inspectCall.name)?.risk==='write'))&&
    toolsForModel().some(tool=>tool.name===inspectCall.name);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;

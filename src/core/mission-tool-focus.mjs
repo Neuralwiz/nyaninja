@@ -32,6 +32,21 @@ const REPAIR_KEEP = new Set([
 ]);
 const isRepairGoal = goal =>
   /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg|verifiera|verify|workspace|preview)\b/i.test(String(goal ?? ''));
+const isConstructionGoal = goal => {
+  const value = String(goal ?? '');
+  if (/\b(?:3d|glb|gltf|mesh|rigg\w*|creature)\b/i.test(value)) return true;
+  return /\b(?:skapa|bygg|konstruera|modellera|create|construct|build|render\w*)\b/i.test(value) &&
+    /\b(?:modell\w*|model\w*|animation\w*|preview)\b/i.test(value) &&
+    !/\b(?:repair|fix|reparera|productfel|produktfel|website|webbplats)\b/i.test(value);
+};
+const CONSTRUCTION_KEEP = new Set([
+  'update_plan', 'mission_requirement_status', 'computer_observe', 'engine_runtime_probe', 'terminal_exec',
+  'workspace_list_files', 'workspace_read_file',
+  'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_read_graph',
+  'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
+  'chat_asset_import_chunks', 'chat_asset_measure_revisions', 'chat_asset_compare_revisions',
+  'chat_asset_strategy_review', 'chat_asset_revision_brief'
+]);
 const isGameCreationGoal = goal =>
   /\b(?:skapa|bygg(?:a)?|gör|create|build|make|design|utveckla|develop)\b/i.test(String(goal ?? '')) &&
   /\b(?:spel|game|gameplay|projekt|project)\b/i.test(String(goal ?? ''));
@@ -83,7 +98,7 @@ const GAP_BOOST = Object.freeze({
   linux_observation_stale: new Set(['computer_observe']),
   linux_job_lost: new Set(['computer_observe', 'terminal_job', 'laboratory_wake']),
   product_candidate_uninspected: new Set(['chat_asset_inspect']),
-  product_visual_inputs_missing: new Set(['chat_asset_render_evidence', 'chat_asset_inspect']),
+  product_visual_inputs_missing: new Set(['chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_inspect']),
   product_structure_failed: new Set(['chat_asset_read_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_inspect'])
 });
 
@@ -229,6 +244,13 @@ export function focusMissionTools(tools, {
   if (!budgetPressure) return ranked.map(item => item.tool);
   const repair = isRepairGoal(goal);
   const gameCreate = isGameCreationGoal(goal);
+  const construction = isConstructionGoal(goal);
+  if (construction) {
+    const kept = ranked.filter(item =>
+      item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
+    );
+    return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
+  }
   const kept = ranked.filter((item, index) =>
     // Generic terms often match the entire catalog. Keep a bounded ranked
     // prefix plus the tools needed to plan, inspect, edit and verify.
