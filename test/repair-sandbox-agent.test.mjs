@@ -34,6 +34,8 @@ test("repair sandbox boundary probe requires host isolation, read-only workspace
   assert.match(agent, /async evaluateCandidate\(/);
   assert.match(agent, /async evaluateLaboratoryCandidate\(/);
   assert.match(agent, /async evaluateRevisionCandidate\(/);
+  assert.match(agent, /REVISION_TREE_SCRIPT/);
+  assert.match(agent, /receipt\?\.treeDigest === cached\.treeDigest/);
   assert.match(agent, /constructor workspace is not authoritative|Constructor workspace is not authoritative|evaluateRevisionCandidate/);
   assert.doesNotMatch(agent, /enableInternet:\s*true/);
   assert.match(agent, /async probeCandidateExecution\(/);

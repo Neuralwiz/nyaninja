@@ -35,6 +35,44 @@ export function revisionVerificationLimits() {
   });
 }
 
+export function classifyUnifiedDiff(patch) {
+  const paths = parseUnifiedDiffPaths(patch);
+  const deleted = new Set();
+  const present = new Set();
+  let current = [];
+  const flush = () => {
+    if (!current.length) return;
+    const block = current.join('\n');
+    const header = /^diff --git a\/(.+) b\/(.+)$/m.exec(block);
+    if (!header) fail('LABORATORY_PATCH_INVALID');
+    const from = header[1];
+    const to = header[2];
+    if (/^deleted file mode /m.test(block) || /^\+\+\+ \/dev\/null$/m.test(block)) {
+      deleted.add(from);
+      present.delete(from);
+    } else if (/^rename from /m.test(block) && /^rename to /m.test(block)) {
+      deleted.add(from);
+      present.delete(from);
+      present.add(to);
+      deleted.delete(to);
+    } else {
+      present.add(to);
+      deleted.delete(to);
+    }
+    current = [];
+  };
+  for (const line of patch.split(/\n/)) {
+    if (line.startsWith('diff --git ')) flush();
+    current.push(line);
+  }
+  flush();
+  return Object.freeze({
+    paths,
+    present: [...present].sort(),
+    deleted: [...deleted].sort()
+  });
+}
+
 export function parseUnifiedDiffPaths(patch) {
   if (typeof patch !== 'string' || !patch.trim()) fail('LABORATORY_PATCH_INVALID');
   if (Buffer.byteLength(patch) > REVISION_PATCH_MAX_BYTES) fail('LABORATORY_PATCH_TOO_LARGE');
@@ -130,6 +168,7 @@ export function createRevisionVerificationContract({
   candidateId,
   repository,
   commitSha,
+  treeSha,
   archiveSha256,
   patchSha256,
   allowedWritePaths,
@@ -145,7 +184,8 @@ export function createRevisionVerificationContract({
   if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     fail('LABORATORY_REPOSITORY_INVALID');
   }
-  if (!SHA1.test(commitSha ?? '') || !SHA256.test(archiveSha256 ?? '') || !SHA256.test(patchSha256 ?? '')) {
+  if (!SHA1.test(commitSha ?? '') || !SHA1.test(treeSha ?? '') ||
+      !SHA256.test(archiveSha256 ?? '') || !SHA256.test(patchSha256 ?? '')) {
     fail('LABORATORY_VERIFICATION_DIGEST_INVALID');
   }
   if (!SCOPES.has(verificationScope)) fail('LABORATORY_VERIFICATION_SCOPE_INVALID');
@@ -161,8 +201,10 @@ export function createRevisionVerificationContract({
     candidateId,
     repository,
     commitSha,
+    treeSha,
     archiveSha256,
     patchSha256,
+    archiveProvenance: 'github-public-commit-tarball',
     allowedWritePaths: [...allowedWritePaths],
     acceptanceTests: tests,
     verificationScope,
@@ -182,6 +224,9 @@ export function verifyRevisionVerificationContract(contract) {
     return rebuilt.digest === contract.digest &&
       rebuilt.archiveSha256 === contract.archiveSha256 &&
       rebuilt.patchSha256 === contract.patchSha256 &&
+      rebuilt.treeSha === contract.treeSha &&
+      rebuilt.archiveProvenance === 'github-public-commit-tarball' &&
+      contract.archiveProvenance === 'github-public-commit-tarball' &&
       contract.constructorMayModifyAcceptanceTests === false &&
       contract.constructorWorkspaceAuthoritative === false;
   } catch {
@@ -206,6 +251,7 @@ export function bindRevisionVerificationEvidence(contract, evidence) {
       evidence.archiveSha256 !== contract.archiveSha256 ||
       evidence.patchSha256 !== contract.patchSha256 ||
       evidence.commitSha !== contract.commitSha ||
+      evidence.treeSha !== contract.treeSha ||
       evidence.verificationScope !== contract.verificationScope) {
     return Object.freeze({ status: 'rejected', reason: 'LABORATORY_EVIDENCE_MISMATCH' });
   }
@@ -226,6 +272,8 @@ export function bindRevisionVerificationEvidence(contract, evidence) {
     archiveSha256: contract.archiveSha256,
     patchSha256: contract.patchSha256,
     commitSha: contract.commitSha,
+    treeSha: contract.treeSha,
+    archiveProvenance: contract.archiveProvenance,
     baseTreeDigest: evidence.baseTreeDigest,
     candidateTreeDigest: evidence.candidateTreeDigest,
     verificationScope: contract.verificationScope,
@@ -289,13 +337,36 @@ export const REVISION_EXTRACT_SCRIPT = [
   'print(json.dumps({"written": written, "totalBytes": total, "treeDigest": tree, "lockfileSha256": lockfile}, separators=(",", ":")))'
 ].join('\n');
 
+export const REVISION_TREE_SCRIPT = [
+  'import hashlib, json, os, pathlib, sys',
+  'payload = json.load(sys.stdin)',
+  'root = pathlib.Path(payload["root"])',
+  'if not str(root).startswith("/tmp/nyaninja-repair-base-"): raise SystemExit("STAGE_ROOT_DENIED")',
+  'if not root.is_dir(): raise SystemExit("STAGE_ROOT_MISSING")',
+  'rows = []; total = 0',
+  'for dirpath, dirnames, filenames in os.walk(root):',
+  '  dirnames[:] = [name for name in dirnames if name not in (".git",)]',
+  '  for name in filenames:',
+  '    path = pathlib.Path(dirpath) / name',
+  '    if path.is_symlink(): raise SystemExit("STAGE_SYMLINK_DENIED")',
+  '    if not path.is_file(): raise SystemExit("STAGE_TYPE_DENIED")',
+  '    rel = str(path.relative_to(root)).replace(os.sep, "/")',
+  '    data = path.read_bytes(); total += len(data)',
+  '    rows.append({"path": rel, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})',
+  'rows.sort(key=lambda row: row["path"])',
+  'tree = hashlib.sha256(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()',
+  'lock = root.joinpath("package-lock.json")',
+  'lockfile = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() and not lock.is_symlink() else None',
+  'print(json.dumps({"treeDigest": tree, "fileCount": len(rows), "totalBytes": total, "lockfileSha256": lockfile}, separators=(",", ":")))'
+].join('\n');
+
 export const REVISION_COPY_SCRIPT = [
   'import json, os, pathlib, shutil, sys',
   'payload = json.load(sys.stdin)',
   'source = pathlib.Path(payload["source"])',
   'root = pathlib.Path(payload["root"])',
   'if not str(source).startswith("/tmp/nyaninja-repair-base-"): raise SystemExit("STAGE_ROOT_DENIED")',
-  'if not str(root).startswith("/tmp/nyaninja-repair-"): raise SystemExit("STAGE_ROOT_DENIED")',
+  'if not str(root).startswith("/tmp/nyaninja-repair-") or str(root).startswith("/tmp/nyaninja-repair-base-"): raise SystemExit("STAGE_ROOT_DENIED")',
   'if root.exists(): raise SystemExit("STAGE_ROOT_EXISTS")',
   'shutil.copytree(source, root, symlinks=False)',
   'for base, dirs, names in os.walk(root):',
@@ -308,7 +379,7 @@ export const REVISION_APPLY_SCRIPT = [
   'import hashlib, json, os, pathlib, subprocess, sys',
   'payload = json.load(sys.stdin)',
   'root = pathlib.Path(payload["root"])',
-  'if not str(root).startswith("/tmp/nyaninja-repair-"): raise SystemExit("STAGE_ROOT_DENIED")',
+  'if not str(root).startswith("/tmp/nyaninja-repair-") or str(root).startswith("/tmp/nyaninja-repair-base-"): raise SystemExit("STAGE_ROOT_DENIED")',
   'patch = payload["patch"].encode("utf-8") if isinstance(payload.get("patch"), str) else bytes.fromhex(payload["patchHex"])',
   'if hashlib.sha256(patch).hexdigest() != payload["patchSha256"]: raise SystemExit("STAGE_HASH_MISMATCH")',
   'acceptance = payload.get("acceptanceTests") if isinstance(payload.get("acceptanceTests"), list) else []',
@@ -340,6 +411,14 @@ export const REVISION_APPLY_SCRIPT = [
   '  if not path.is_file() or path.is_symlink(): raise SystemExit("LABORATORY_ACCEPTANCE_TESTS_MISSING")',
   '  after[rel] = hashlib.sha256(path.read_bytes()).hexdigest()',
   '  if before.get(rel) != after[rel]: raise SystemExit("LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS")',
+  'present = payload.get("presentPaths") if isinstance(payload.get("presentPaths"), list) else []',
+  'deleted = payload.get("deletedPaths") if isinstance(payload.get("deletedPaths"), list) else []',
+  'for rel in present:',
+  '  path = root.joinpath(*str(rel).split("/"))',
+  '  if not path.is_file() or path.is_symlink(): raise SystemExit("LABORATORY_PATCH_INCOMPLETE")',
+  'for rel in deleted:',
+  '  path = root.joinpath(*str(rel).split("/"))',
+  '  if path.exists() or path.is_symlink(): raise SystemExit("LABORATORY_PATCH_INCOMPLETE")',
   'tree = hashlib.sha256(json.dumps(rows, separators=(",", ":"), sort_keys=True).encode("utf-8")).hexdigest()',
   'print(json.dumps({"treeDigest": tree, "fileCount": len(rows), "totalBytes": total, "acceptanceTestHashes": after, "testPaths": sorted(tests)}, separators=(",", ":")))'
 ].join('\n');

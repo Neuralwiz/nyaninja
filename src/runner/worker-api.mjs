@@ -5053,6 +5053,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           candidateId,
           repository: PRODUCT_REPOSITORY,
           commitSha,
+          treeSha: archive.treeSha,
           archiveSha256: archive.sha256,
           patchSha256: patch.patchSha256,
           allowedWritePaths,

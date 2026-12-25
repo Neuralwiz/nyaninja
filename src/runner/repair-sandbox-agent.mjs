@@ -4,9 +4,9 @@ import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-sc
 import { bindCandidateVerificationEvidence, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
 import {
   REVISION_APPLY_SCRIPT, REVISION_COPY_SCRIPT, REVISION_EXTRACT_MAX_BYTES, REVISION_EXTRACT_MAX_FILES,
-  REVISION_EXTRACT_SCRIPT, REVISION_FILE_MAX_BYTES, REVISION_PATCH_MAX_BYTES,
+  REVISION_EXTRACT_SCRIPT, REVISION_FILE_MAX_BYTES, REVISION_PATCH_MAX_BYTES, REVISION_TREE_SCRIPT,
   assertPatchDoesNotModifyAcceptanceTests, assertPatchWriteScope, bindRevisionVerificationEvidence,
-  parseUnifiedDiffPaths, resolveLaboratoryVerificationClaim, verifyRevisionVerificationContract
+  classifyUnifiedDiff, resolveLaboratoryVerificationClaim, verifyRevisionVerificationContract
 } from "../core/laboratory-revision-verification.mjs";
 
 const BASE_EXTRACT_KEY = "nyaninja:repair-sandbox:base-extract:v1";
@@ -525,7 +525,8 @@ export class NyaNinjaRepairSandbox extends Agent {
     let patchText;
     try { patchText = new TextDecoder("utf-8", { fatal: true }).decode(patchBytes); }
     catch { throw new Error("LABORATORY_PATCH_INVALID"); }
-    const patchPaths = parseUnifiedDiffPaths(patchText);
+    const classified = classifyUnifiedDiff(patchText);
+    const patchPaths = classified.paths;
     assertPatchWriteScope(patchPaths, contract.allowedWritePaths);
     assertPatchDoesNotModifyAcceptanceTests(patchPaths, contract.acceptanceTests);
     const claim = resolveLaboratoryVerificationClaim({
@@ -553,6 +554,7 @@ export class NyaNinjaRepairSandbox extends Agent {
     const cached = await this.ctx.storage.get(BASE_EXTRACT_KEY);
     const reuseEligible = cached?.repository === contract.repository &&
       cached?.commitSha === contract.commitSha &&
+      cached?.treeSha === contract.treeSha &&
       cached?.archiveSha256 === contract.archiveSha256 &&
       cached?.evaluatorId === "NyaNinjaRepairSandbox" &&
       cached?.networkPolicy === NETWORK_POLICY &&
@@ -566,10 +568,18 @@ export class NyaNinjaRepairSandbox extends Agent {
     let baseTreeDigest = reuseEligible ? cached.treeDigest : null;
     let lockfileSha256 = reuseEligible ? cached.lockfileSha256 ?? null : null;
     if (reuseEligible) {
-      const present = await runBounded(container, ["python3", "-c",
-        "import pathlib, sys; print('yes' if pathlib.Path(sys.argv[1]).is_dir() else 'no')", cached.root
-      ], null, 5);
-      reusedBaseExtract = present.stdout.trim() === "yes";
+      const rehashed = await runBounded(container, ["python3", "-c", REVISION_TREE_SCRIPT], {
+        root: cached.root
+      }, 20);
+      let receipt = null;
+      try { receipt = JSON.parse(rehashed.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+      reusedBaseExtract = rehashed.exitCode === 0 && !rehashed.outputTruncated &&
+        receipt?.treeDigest === cached.treeDigest &&
+        (cached.lockfileSha256 == null || receipt?.lockfileSha256 === cached.lockfileSha256);
+      if (reusedBaseExtract) {
+        baseTreeDigest = receipt.treeDigest;
+        lockfileSha256 = receipt.lockfileSha256 ?? null;
+      }
     }
     if (!reusedBaseExtract) {
       baseRoot = "/tmp/nyaninja-repair-base-" + randomUUID();
@@ -589,6 +599,7 @@ export class NyaNinjaRepairSandbox extends Agent {
       await this.ctx.storage.put(BASE_EXTRACT_KEY, {
         repository: contract.repository,
         commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
         archiveSha256: contract.archiveSha256,
         evaluatorId: "NyaNinjaRepairSandbox",
         networkPolicy: NETWORK_POLICY,
@@ -613,7 +624,9 @@ export class NyaNinjaRepairSandbox extends Agent {
         root: workspaceRoot,
         patchHex: [...patchBytes].map(byte => byte.toString(16).padStart(2, "0")).join(""),
         patchSha256: contract.patchSha256,
-        acceptanceTests: contract.acceptanceTests
+        acceptanceTests: contract.acceptanceTests,
+        presentPaths: classified.present,
+        deletedPaths: classified.deleted
       }, 20);
       if (applied.exitCode !== 0 || applied.outputTruncated) {
         const reason = String(applied.stderr + applied.stdout);
@@ -674,6 +687,7 @@ export class NyaNinjaRepairSandbox extends Agent {
         archiveSha256: contract.archiveSha256,
         patchSha256: contract.patchSha256,
         commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
         verificationScope: contract.verificationScope,
         claimedFullVerification: claim.claimedFullVerification,
         baseTreeDigest,
@@ -694,6 +708,8 @@ export class NyaNinjaRepairSandbox extends Agent {
         archiveSha256: contract.archiveSha256,
         patchSha256: contract.patchSha256,
         commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
+        archiveProvenance: contract.archiveProvenance,
         baseTreeDigest,
         candidateTreeDigest: candidate.treeDigest,
         verificationScope: contract.verificationScope,

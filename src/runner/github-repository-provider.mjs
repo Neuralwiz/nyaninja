@@ -412,10 +412,12 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     return Object.freeze({
       repository: probe.repository,
       commitSha: probe.commitSha,
+      treeSha: probe.treeSha,
       bytes,
       byteLength: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
-      encoding: 'gzip'
+      encoding: 'gzip',
+      provenance: 'github-public-commit-tarball'
     });
   }
 
@@ -435,12 +437,15 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     const commit = await api('/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name) +
       '/commits/' + encodeURIComponent(requestedRef));
     const commitSha = commit?.sha;
+    const treeSha = commit?.commit?.tree?.sha;
     if (!/^[a-f0-9]{40,64}$/i.test(commitSha ?? '')) fail('GITHUB_REPOSITORY_COMMIT_INVALID');
+    if (!/^[a-f0-9]{40}$/i.test(treeSha ?? '')) fail('GITHUB_REPOSITORY_TREE_INVALID');
     return Object.freeze({
       repository: metadataProbe.full_name,
       defaultBranch: metadataProbe.default_branch ?? 'main',
       requestedRef,
       commitSha: commitSha.toLowerCase(),
+      treeSha: treeSha.toLowerCase(),
       private: false
     });
   }
