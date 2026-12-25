@@ -10,7 +10,8 @@ function fixture({ connections = [{ provider: 'github', accountId: '42' }], iden
   const calls = [];
   const coordinator = {
     projectConnectionVaultAvailable: async () => vaultAvailable,
-    listProjectConnections: async input => { calls.push(['list', input]); return structuredClone(connections); }
+    listProjectConnections: async input => { calls.push(['list', input]); return structuredClone(connections); },
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
   };
   const loadConnection = async accountId => {
     calls.push(['load', accountId]);
@@ -452,4 +453,154 @@ test('a different pinned commit does not reuse another commit file cache', async
   assert.equal(second.cacheHit, false);
   assert.notEqual(first.contentSha256, second.contentSha256);
   assert.equal(reads.length, 2);
+});
+
+function ownerConnectionEnv({
+  accountId = '42',
+  token = 'never-return-this-token',
+  connections = [{ provider: 'github', accountId: '42', subject: 'Neuralwiz' }]
+} = {}) {
+  const owner = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async ({ projectId }) => {
+      assert.equal(projectId, '0'.repeat(32));
+      return structuredClone(connections);
+    },
+    getProjectConnectionCredential: async ({ projectId, accountId: requested }) => {
+      assert.equal(projectId, '0'.repeat(32));
+      if (requested !== accountId) return null;
+      return { credentials: { accessToken: token }, metadata: { scopes: [], subject: 'Neuralwiz' } };
+    }
+  };
+  return {
+    env: {
+      REPAIR_COORDINATOR: {
+        getByName(name) {
+          assert.equal(name, 'owner-connections-v1');
+          return owner;
+        }
+      }
+    },
+    owner
+  };
+}
+
+test('github_connection_check reports an authorized owner connection when the project vault is empty', async () => {
+  const { env } = ownerConnectionEnv();
+  const coordinator = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [],
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
+  };
+  const tools = createGitHubAgentTools({
+    coordinator,
+    projectId,
+    env,
+    ownerDirectAccess: true,
+    loadConnection: async () => { throw new Error('PROJECT_CONNECTION_SHOULD_NOT_LOAD'); },
+    providerFactory: ({ accessToken }) => {
+      assert.equal(accessToken, 'never-return-this-token');
+      return {
+        verifyConnection: async () => identity,
+        listAccessibleRepositories: async () => []
+      };
+    }
+  });
+  const result = await tools[0].execute({});
+  assert.equal(result.status, 'verified');
+  assert.equal(result.source, 'owner_connection');
+  assert.equal(result.accountId, '42');
+  assert.equal(result.subject, 'Neuralwiz');
+  assert.doesNotMatch(JSON.stringify(result), /never-return-this-token/);
+});
+
+test('github_connection_check fails closed when project policy denies GitHub', async () => {
+  const { env } = ownerConnectionEnv();
+  const coordinator = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [],
+    getProjectAccessPolicy: async () => ({ github: false, cloudflare: true })
+  };
+  const tools = createGitHubAgentTools({
+    coordinator,
+    projectId,
+    env,
+    ownerDirectAccess: true,
+    loadConnection: async () => ({ credentials: { accessToken: 'never-return-this-token' } }),
+    providerFactory: () => ({
+      verifyConnection: async () => identity,
+      listAccessibleRepositories: async () => []
+    })
+  });
+  await assert.rejects(() => tools[0].execute({}), /PROJECT_ACCESS_POLICY_DENIED/);
+});
+
+test('github_connection_check ignores the owner vault without ownerDirectAccess', async () => {
+  const { env } = ownerConnectionEnv();
+  const coordinator = {
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [],
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
+  };
+  const tools = createGitHubAgentTools({
+    coordinator,
+    projectId,
+    env,
+    ownerDirectAccess: false,
+    loadConnection: async () => ({ credentials: { accessToken: 'never-return-this-token' } }),
+    providerFactory: () => ({
+      verifyConnection: async () => identity,
+      listAccessibleRepositories: async () => []
+    })
+  });
+  const result = await tools[0].execute({});
+  assert.equal(result.status, 'missing');
+  assert.equal(result.source, undefined);
+});
+
+test('github_diagnose_source reports owner_connection when the project vault is empty', async () => {
+  const { env } = ownerConnectionEnv();
+  const tool = createGitHubSourceDiagnoseTool({
+    projectId,
+    coordinator: {
+      projectConnectionVaultAvailable: async () => true,
+      listProjectConnections: async () => [],
+      getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
+    },
+    env,
+    ownerDirectAccess: true,
+    providerFactory: () => ({
+      probePublicRepository: async () => ({ repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), private: false })
+    })
+  });
+  const result = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(result.connection, 'connected');
+  assert.equal(result.source, 'owner_connection');
+  assert.equal(result.publicRead, true);
+});
+
+test('github_diagnose_source fails closed when project policy denies GitHub', async () => {
+  const calls = [];
+  const { env } = ownerConnectionEnv();
+  const tool = createGitHubSourceDiagnoseTool({
+    projectId,
+    coordinator: {
+      projectConnectionVaultAvailable: async () => true,
+      listProjectConnections: async () => [],
+      getProjectAccessPolicy: async () => ({ github: false, cloudflare: true })
+    },
+    env,
+    ownerDirectAccess: true,
+    providerFactory: () => ({
+      probePublicRepository: async () => {
+        calls.push('public');
+        return { repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), private: false };
+      }
+    })
+  });
+  const result = await tool.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(result.status, 'denied');
+  assert.equal(result.connection, 'policy_denied');
+  assert.equal(result.failureCode, 'PROJECT_ACCESS_POLICY_DENIED');
+  assert.deepEqual(calls, []);
 });

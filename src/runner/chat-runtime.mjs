@@ -1543,7 +1543,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
   if (projectCoordinator && projectOwned) {
     registry.register(createGitHubSourceDiagnoseTool({
-      coordinator: projectCoordinator, projectId, resolveProvider: resolveGitHubRead
+      coordinator: projectCoordinator, projectId, resolveProvider: resolveGitHubRead,
+      env, ownerDirectAccess
     }));
     registry.register(createGitHubPublicInspectTool({
       projectId,
@@ -1661,7 +1662,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
       readPatch,
-      readBudget: githubSourceReadBudget
+      readBudget: githubSourceReadBudget,
+      env,
+      ownerDirectAccess
     })) registry.register(tool);
   }
 
