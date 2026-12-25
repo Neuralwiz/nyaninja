@@ -159,14 +159,16 @@ function boundResult(input, context = {}) {
   if (typeof context?.taskId === 'string' && typeof input.task?.id === 'string' && context.taskId !== input.task.id) {
     return { ok: false };
   }
-  if (input.result?.boundExecutionIdentity) {
-    const inspected = inspectBoundExecutionIdentity(input.result.boundExecutionIdentity, {
-      missionId: input.missionId ?? null,
-      taskId: input.task?.id ?? context?.taskId ?? null,
-      commitSha: requestedCommit(input.task)
-    });
-    if (inspected.ok !== true) return { ok: false };
-  }
+  const bound = input.result?.boundExecutionIdentity;
+  if (!bound) return { ok: false };
+  const inspected = inspectBoundExecutionIdentity(bound, {
+    missionId: input.missionId ?? null,
+    taskId: input.task?.id ?? context?.taskId ?? null,
+    claimId: typeof context?.claimId === 'string' ? context.claimId : null,
+    commitSha: requestedCommit(input.task),
+    requireCommittedTask: true
+  });
+  if (inspected.ok !== true) return { ok: false };
   return { ok: true };
 }
 

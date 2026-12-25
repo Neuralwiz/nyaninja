@@ -2,7 +2,7 @@
 
 Status: frozen baseline; reserved defect unresolved  
 Date: 2026-12-25 (Europe/Stockholm)  
-Inspected branch: `cursor/unified-execution-identity-8525`  
+Inspected branch: `cursor/final-integration-bc8c`  
 Do not merge, deploy, publish writeback or run a paid production Mission without explicit owner authorization.
 
 This document freezes the Computer Working Set mutation baseline and the ordinary-chat acceptance contract for the first independently verified engineering Mission. It does not repair the reserved defect and does not contain an Operator solution.
@@ -18,10 +18,11 @@ The reserved unresolved defect is `product_source_checkout` (`risk: write`). It 
 The following related tools are also omitted:
 
 - `product_source_save_patch` (`risk: write`)
-- `laboratory_world` (`risk: write`)
 - `laboratory_tree_inspect` (`risk: read`)
 - `mission_laboratory_verify` (`risk: write`)
 - `mission_laboratory_inspect` and `mission_laboratory_writeback_prepare` (`risk: read`)
+
+`laboratory_world` is classified by action: `inspect`, `continuity` and `inspect_candidate` remain reads; `establish`, `expire_snapshot` and `materialize_candidate` invalidate Linux observations. That action split is an observation improvement and does not repair the reserved `product_source_checkout` defect.
 
 `linuxComputerObservation` currently records `computer_observe`, `engine_runtime_probe` and `terminal_job`. A later `computer_observe` is marked stale only when a listed Linux mutation tool appears after it.
 
