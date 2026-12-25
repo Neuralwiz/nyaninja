@@ -18,6 +18,8 @@ Every capability declares a stable ID/version, domain, purpose, typed input/outp
 
 The graph is immutable, bounded, deterministic and content-digested. It reports required input ports that have no incoming connection, so a partially connected capability is visible before composition. Path discovery is bounded by hop, result and expansion limits, verifies the graph digest and avoids revisiting a node within one path.
 
+Product operations such as candidate inspection, raster publication and render-evidence verification use the same typed ports and `analyzeCapabilityPrerequisites()` through `src/core/product-capability-prerequisites.mjs`. That product graph stays descriptive. The Operator still authorizes and executes tools, and a verifier is not treated as ready while its required published artifacts are missing.
+
 ## Current runtime graph
 
 The base runtime declares ten capabilities and twelve typed connections. Game Missions with a signing coordinator and execution adapter add four connections between the Operator and game feedback.

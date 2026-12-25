@@ -1,4 +1,4 @@
-import { classifyToolOutcome } from './tool-outcome-classification.mjs';
+import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
 export function isModelDeliveryRequest(goal = '') {
   const value = String(goal ?? '');
@@ -18,22 +18,16 @@ function suppliedVisualInputs(state) {
 const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest','chat_asset_revise_graph']);
 // Project only trusted tool receipts; a new revision invalidates prior inspection.
 export function constructionState(rows = []) {
-  let candidate = null, inspection = null, render = null;
-  for (const row of rows) {
-    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
-    const o = row.output ?? {};
-    if (deliveryTools.has(row.name) && o.status === 'candidate_stored' &&
-        o.chatAsset?.assetId && /^[a-f0-9]{64}$/.test(o.chatAsset.sha256 ?? '')) {
-      if (candidate?.assetId !== o.chatAsset.assetId || candidate?.sha256 !== o.chatAsset.sha256) {
-        candidate = o.chatAsset; inspection = null; render = null;
-      }
-    }
-    if (!candidate) continue;
-    if (row.name === 'chat_asset_inspect' && classifyToolOutcome(row) === 'success' && o.assetId === candidate.assetId && o.sha256 === candidate.sha256) inspection = o;
-    if (row.name === 'chat_asset_render_evidence' && classifyToolOutcome(row) === 'success' && o.model?.assetId === candidate.assetId &&
-        o.model?.sha256 === candidate.sha256 && o.inputEvidence === 'verified') render = o;
-  }
-  return {candidate, inspection, render, visualQuality:'not_verified', physicalValidity:'not_verified'};
+  const state = productPrerequisiteState(rows);
+  return {
+    candidate: state.candidate,
+    inspection: state.inspection,
+    render: state.render,
+    publishedViews: state.publishedViews,
+    publishedRaster: state.publishedRaster,
+    visualQuality: 'not_verified',
+    physicalValidity: 'not_verified'
+  };
 }
 
 /**
@@ -50,6 +44,7 @@ export function constructionProductUnderstanding(rows = []) {
   const motion = state.inspection?.motionEvidence && typeof state.inspection.motionEvidence === 'object'
     ? state.inspection.motionEvidence : null;
   const visualInputs = Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
+  const publishedRaster = state.publishedRaster === true || state.render?.inputEvidence === 'verified';
   const structuralStatus = typeof structural?.status === 'string' ? structural.status
     : state.inspection ? 'unknown' : 'not_run';
   const motionStatus = motion?.status === 'measured' ? 'measured' : (state.inspection ? 'not_run' : 'not_run');
@@ -64,11 +59,13 @@ export function constructionProductUnderstanding(rows = []) {
     structuralStatus,
     structuralErrors: Object.freeze(Array.isArray(structural?.errors) ? structural.errors.slice(0, 8) : []),
     visualInputs: visualInputs ? 'supplied' : 'not_supplied',
+    publishedRaster: publishedRaster ? 'published' : 'not_published',
     motion: motionStatus,
     visualQuality: 'not_verified',
     physicalValidity: 'not_verified',
     next: !state.inspection ? 'inspect_current_revision'
       : structuralStatus === 'failed' ? 'repair_structural_defects'
+      : !publishedRaster ? 'produce_current_revision_raster'
       : !visualInputs ? 'obtain_current_revision_visual_inputs'
       : 'evaluate_remaining_owner_requirements',
     authority: Object.freeze({ claimsSuccess: false, authorizesTools: false })
@@ -82,6 +79,7 @@ export function formatConstructionProductUnderstanding(product) {
     '; inspection ' + product.inspection +
     '; structure ' + product.structuralStatus +
     (product.structuralErrors.length ? ' (' + product.structuralErrors.join(', ') + ')' : '') +
+    '; raster ' + (product.publishedRaster ?? 'not_published') +
     '; visual inputs ' + product.visualInputs +
     (product.parentId ? '; parent ' + product.parentId : '') +
     (product.graphSha256 ? '; graph ' + String(product.graphSha256).slice(0, 12) : '') +
@@ -142,6 +140,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       r.output?.status !== 'candidate_stored' &&
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
   const hasSuppliedViews = suppliedVisualInputs(state);
+  const prerequisiteHints = productPrerequisiteToolHints(rows, availableTools);
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
       : failure.reason === 'ASSET_GRAPH_INVALID' || /ASSET_GRAPH_INVALID/.test(failure.diagnostic)
@@ -150,10 +149,12 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
     : !state.inspection ? ['chat_asset_inspect']
+    : !hasSuppliedViews && (state.publishedRaster || state.render?.inputEvidence === 'verified')
+      ? ['chat_asset_render_evidence']
     : !hasSuppliedViews && (requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(goal))
-      ? ['chat_asset_render_preview', 'chat_asset_render_evidence']
-    : constrained ? ['chat_asset_inspect', 'chat_asset_render_evidence']
-    : [...(!hasSuppliedViews ? ['chat_asset_render_evidence'] : []), ...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
+      ? prerequisiteHints
+    : constrained ? ['chat_asset_inspect']
+    : [...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
@@ -165,8 +166,10 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
     visualReviewRequired:requiresVisualReview(goal),
     visualReviewGuidance:requiresVisualReview(goal) ? 'Assess silhouette, proportion, coherent forms, surface detail, materials and presentation against the owner brief using current rendered views. Identify localized defects and compare revisions under comparable viewing conditions. Supplied pixels do not establish rendering provenance or AAA quality.' : null,
     visualInputs:hasSuppliedViews ? 'supplied' : 'not_supplied',
+    publishedRaster:state.publishedRaster || state.render?.inputEvidence === 'verified' ? 'published' : 'not_published',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
     next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : !candidate ? 'construct_candidate' :
-      !state.inspection ? 'inspect_current_revision' : requiresVisualReview(goal) && !hasSuppliedViews ? 'obtain_current_revision_visual_inputs' : 'evaluate_remaining_owner_requirements'};
+      !state.inspection ? 'inspect_current_revision' : !hasSuppliedViews && !(state.publishedRaster || state.render?.inputEvidence === 'verified') ? 'produce_current_revision_raster' :
+      requiresVisualReview(goal) && !hasSuppliedViews ? 'obtain_current_revision_visual_inputs' : 'evaluate_remaining_owner_requirements'};
 }

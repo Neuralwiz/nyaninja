@@ -98,7 +98,8 @@ const GAP_BOOST = Object.freeze({
   linux_observation_stale: new Set(['computer_observe']),
   linux_job_lost: new Set(['computer_observe', 'terminal_job', 'laboratory_wake']),
   product_candidate_uninspected: new Set(['chat_asset_inspect']),
-  product_visual_inputs_missing: new Set(['chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_inspect']),
+  product_raster_missing: new Set(['chat_asset_render_preview', 'chat_asset_import_render', 'chat_asset_inspect']),
+  product_visual_inputs_missing: new Set(['chat_asset_render_evidence', 'chat_asset_inspect']),
   product_structure_failed: new Set(['chat_asset_read_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_inspect'])
 });
 

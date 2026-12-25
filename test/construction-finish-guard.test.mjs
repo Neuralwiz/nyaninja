@@ -92,7 +92,7 @@ test('verified raster identities without supplied pixels do not suppress visual 
  assert.equal(feedback.visualInputs,'not_supplied');
  assert.equal(feedback.visualQuality,'not_verified');
  assert.deepEqual(feedback.toolHints,['chat_asset_render_evidence']);
- assert.deepEqual(constructionFeedback(rows,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence']).toolHints,['chat_asset_render_preview','chat_asset_render_evidence']);
+ assert.deepEqual(constructionFeedback(rows,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence']).toolHints,['chat_asset_render_evidence']);
 });
 
 
@@ -100,7 +100,8 @@ test('prior mission receipts keep the stored candidate in continuation feedback'
  const prior=[{kind:'tool',name:'chat_asset_compile_graph',status:'ok',historical:true,priorRunId:'old',output:{status:'candidate_stored',chatAsset:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}},{kind:'tool',name:'chat_asset_inspect',status:'ok',historical:true,priorRunId:'old',output:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}];
  const feedback=constructionFeedback(prior,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence','chat_asset_inspect']);
  assert.equal(feedback.candidate.assetId,'candidate-fc7d7a1f044aa20f683d8fd01b625208');
- assert.deepEqual(feedback.toolHints,['chat_asset_render_preview','chat_asset_render_evidence']);
+ assert.deepEqual(feedback.toolHints,['chat_asset_render_preview']);
+ assert.equal(feedback.next,'produce_current_revision_raster');
 });
 
 test('high visual ambition requires exact revision inspection and supplied pixels',()=>{
@@ -147,6 +148,7 @@ test('construction observations change the Operator next action and stay revisio
   assert.ok(focused.slice(0, 2).some(tool => tool.name === 'chat_asset_revise_graph' || tool.name === 'chat_asset_inspect'));
 
   const needsViews = composeObservationWorkingSet({ receipts: [stored, inspected] });
+  assert.ok(needsViews.knowledgeGaps.includes('product_raster_missing'));
   assert.ok(needsViews.knowledgeGaps.includes('product_visual_inputs_missing'));
   assert.equal(composeMissionIntelligence({ receipts: [stored, inspected, rendered] }).product.visualQuality, 'not_verified');
   assert.equal(constructionProductUnderstanding([stored, inspected, rendered, revised]).inspection, 'not_run');
