@@ -51,7 +51,7 @@ Missing baseline evidence cannot set `verifiedEffect`. Older journals that only 
 | `capability_connection_audit` | yes | acquired after independent verification | real repository source | `not_run` |
 | Laboratory evolution | yes | intelligence cycle + Mission scheduler | isolated worlds | `not_run` |
 | Laboratory observation selection | yes | intelligence cycle bind | cheap-first + replan | `not_run` |
-| Mission capability compile | yes | `mission_commit_plan` annotation | DAG digest unchanged | `not_run` |
+| Mission capability compile | yes | `mission_commit_plan` annotation and ordinary-chat capability view | DAG digest unchanged; missing evidence stays `not_run` | `not_run` |
 
 ## Repository Mission
 

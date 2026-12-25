@@ -813,6 +813,7 @@ export class RepairCoordinator extends DurableObject {
   }
   listProjectAssets({ projectId } = {}) { return this.projectAssetStoreFor(projectId).listAssets(); }
   getProjectAsset({ projectId, assetId } = {}) { return this.projectAssetStoreFor(projectId).getAsset({ assetId }); }
+  getProjectAssetRevision({ projectId, assetId, version } = {}) { return this.projectAssetStoreFor(projectId).getAssetRevision({ assetId, version }); }
   getProjectAssetByPath({ projectId, path } = {}) { return this.projectAssetStoreFor(projectId).getAssetByPath({ path }); }
   putProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).putAsset(input); }
   deleteProjectAsset(input) {

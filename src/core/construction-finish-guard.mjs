@@ -58,6 +58,8 @@ export function constructionProductUnderstanding(rows = []) {
     assetId: state.candidate.assetId,
     sha256: state.candidate.sha256,
     parentId: state.candidate.parentId ?? null,
+    graphSha256: state.candidate.graphSha256 ?? null,
+    version: Number.isSafeInteger(state.candidate.version) ? state.candidate.version : null,
     inspection: state.inspection ? 'observed' : 'not_run',
     structuralStatus,
     structuralErrors: Object.freeze(Array.isArray(structural?.errors) ? structural.errors.slice(0, 8) : []),
@@ -81,6 +83,9 @@ export function formatConstructionProductUnderstanding(product) {
     '; structure ' + product.structuralStatus +
     (product.structuralErrors.length ? ' (' + product.structuralErrors.join(', ') + ')' : '') +
     '; visual inputs ' + product.visualInputs +
+    (product.parentId ? '; parent ' + product.parentId : '') +
+    (product.graphSha256 ? '; graph ' + String(product.graphSha256).slice(0, 12) : '') +
+    (product.version ? '; version ' + product.version : '') +
     '; motion ' + product.motion +
     '; visual quality ' + product.visualQuality +
     '; physical validity ' + product.physicalValidity +

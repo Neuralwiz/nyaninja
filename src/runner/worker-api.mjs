@@ -32,8 +32,8 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
-import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote } from '../core/chat-asset-tools.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
+import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 
@@ -59,7 +59,7 @@ import { createResearchRoleProtocolTool } from '../core/mission-research-role-pr
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
 import { createCapabilityAcquisitionTool, createCapabilityRevocationTool } from '../core/capability-acquisition-tool.mjs';
-import { compileMissionCapabilities } from '../core/mission-capability-compile.mjs';
+import { compileMissionCapabilities, composeChatCapabilityView, environmentGenomeFromReceipts } from '../core/mission-capability-compile.mjs';
 import {
   FRICTION_OBSERVATION_SCHEMA,
   createMirrorPacket,
@@ -112,7 +112,7 @@ import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mj
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
 import { composeEnvironmentGenome, dependencyPreparationIdentity, environmentReuseEligible, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
 import { composeRuntimeCapabilitySnapshot, engineProbeFromCapabilitySnapshot } from '../core/runtime-capability-snapshot.mjs';
-import { createActionIdentity } from '../core/action-memory.mjs';
+import { classifyReusableTerminalCommand, createActionIdentity } from '../core/action-memory.mjs';
 import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impact.mjs';
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
 import { createCandidateVerificationContract, bindCandidateVerificationEvidence } from '../core/candidate-verification-contract.mjs';
@@ -2230,9 +2230,61 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           injectedSecretValues = loadedSecrets.secretValues;
         }
         const { secretNames: _ignoredSecretNames, ...terminalArgs } = input;
-        const rawResult = secretEnv
+        const reusable = secretEnv ? null : classifyReusableTerminalCommand(input.command);
+        let reusedResult = null;
+        let actionIdentity = null;
+        if (reusable && ['install', 'typecheck'].includes(reusable.kind)) {
+          try {
+            const computerObservation = await executionAgent.observeComputer(currentMissionRunFence());
+            const runtimeProfile = runtimeProfileFromComputerObservation(computerObservation);
+            const workspaceDigest = laboratorySourceRevision(snapshot);
+            const lockfile = snapshot.files.find(file => file.path === 'package-lock.json' || file.path.endsWith('/package-lock.json'));
+            const environmentGenome = composeEnvironmentGenome({
+              observation: computerObservation,
+              lockfileDigest: lockfile?.sha256 ?? null,
+              workspaceDigest,
+              securityProfile: 'execution_internet'
+            });
+            if (environmentReuseEligible(environmentGenome).eligible === true) {
+              actionIdentity = createActionIdentity({
+                kind: reusable.kind,
+                command: reusable.command,
+                inputsDigest: workspaceDigest,
+                environmentDigest: environmentGenome.compatibilityDigest,
+                toolchainDigest: runtimeProfile.digest,
+                policyDigest: createHash('sha256').update(canonicalJson({
+                  producer: 'terminal_exec', securityProfile: 'execution_internet'
+                })).digest('hex'),
+                projectId: requestedProjectId
+              });
+              const inspected = await executionAgent.inspectActionMemory({
+                identity: actionIdentity, workspaceSnapshot: snapshot, binaryAssets, missionFence: currentMissionRunFence()
+              });
+              if (inspected?.reused === true) reusedResult = inspected;
+            }
+          } catch {
+            reusedResult = null;
+          }
+        }
+        const rawResult = reusedResult
+          ? { ...reusedResult, reused: true, reuseKind: reusable.kind, cacheHit: true }
+          : secretEnv
           ? await executionAgent.executeTerminal({ ...terminalArgs, secretEnv, session: true }, snapshot, binaryAssets, currentMissionRunFence())
           : await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets, currentMissionRunFence());
+        if (!reusedResult && reusable && actionIdentity && rawResult?.success === true && rawResult?.exitCode === 0) {
+          try {
+            const logsDigest = createHash('sha256').update(String(rawResult.stdout ?? '') + '\n' + String(rawResult.stderr ?? '')).digest('hex');
+            await executionAgent.recordActionMemory({
+              identity: actionIdentity,
+              logsDigest,
+              artifacts: (snapshot.files ?? []).map(file => ({ path: file.path, sha256: file.sha256, content: file.content })),
+              producerId: 'NyaNinjaExecutionAgent',
+              missionId,
+              verificationDigest: logsDigest,
+              independentVerification: false
+            });
+          } catch {}
+        }
         const result = injectedSecretValues.length > 0 ? {
           ...rawResult,
           stdout: redactWithSecrets(rawResult.stdout ?? '', injectedSecretValues),
@@ -5191,10 +5243,31 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               ? await projectCoordinator.getMission({ projectId, missionId })
               : null;
             if (current?.compiledPlan) {
+              const receipts = typeof projectCoordinator.listMissionEvents === 'function'
+                ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => [])
+                : [];
+              const environmentGenome = environmentGenomeFromReceipts(receipts);
               capabilityCompile = compileMissionCapabilities({
                 compiledPlan: current.compiledPlan,
-                capabilityGraph: runtime.getCapabilityGraph()
+                capabilityGraph: runtime.getCapabilityGraph(),
+                environmentGenome
               });
+              const chatView = composeChatCapabilityView({
+                receipts, compiledPlan: current.compiledPlan, capabilityGraph: runtime.getCapabilityGraph(),
+                projectId, missionId, goal: body.message
+              });
+              capabilityCompile = {
+                ...capabilityCompile,
+                chatView: {
+                  schema: chatView.schema,
+                  environment: chatView.environment,
+                  actionReuse: chatView.actionReuse,
+                  product: chatView.product,
+                  skills: chatView.skills,
+                  requiredTools: chatView.requiredTools,
+                  digest: chatView.digest
+                }
+              };
             }
           } catch {
             capabilityCompile = { status: 'not_run', reason: 'CAPABILITY_COMPILE_UNAVAILABLE' };
@@ -6202,6 +6275,61 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     } catch (error) {
       activityPersistError = String(error?.message ?? 'MISSION_ARTIFACT_EVIDENCE_PERSIST_FAILED').slice(0, 120);
       liveEmit({ type: 'mission.audit_persist_failed', event: 'artifact_evidence_recorded', reason: activityPersistError });
+    }
+  }
+  if (projectCoordinator && typeof projectId === 'string' && env.GAME_ASSETS) {
+    try {
+      const candidate = constructionProductUnderstanding(result.receipts ?? []);
+      if (candidate?.assetId && candidate.sha256) {
+        const asset = await projectCoordinator.getProjectAsset({ projectId, assetId: candidate.assetId });
+        const read = readProjectAssetBytes(projectCoordinator, projectId, env.GAME_ASSETS);
+        let identityStatus = 'not_run';
+        let observed = null;
+        if (asset && read && asset.sha256 === candidate.sha256) {
+          const bytes = await read(asset);
+          observed = createHash('sha256').update(bytes).digest('hex');
+          identityStatus = observed === candidate.sha256 ? 'matched' : 'mismatch';
+        }
+        // Identity reread is evidence, not independent acceptance. A mismatch fails closed.
+        const verification = identityStatus === 'mismatch' ? {
+          kind: 'verification',
+          name: 'chat_asset_identity',
+          status: 'failed',
+          projectId,
+          missionId,
+          output: {
+            status: 'failed',
+            resultDigest: candidate.sha256,
+            assetId: candidate.assetId,
+            observedSha256: observed,
+            verifier: 'project_asset_store_reread',
+            independentAcceptance: 'failed',
+            visualQuality: 'not_verified',
+            physicalValidity: 'not_verified'
+          }
+        } : {
+          kind: 'evidence',
+          name: 'chat_asset_identity',
+          status: identityStatus === 'matched' ? 'ok' : 'not_run',
+          projectId,
+          missionId,
+          output: {
+            status: identityStatus,
+            resultDigest: candidate.sha256,
+            assetId: candidate.assetId,
+            version: asset?.version ?? candidate.version ?? null,
+            observedSha256: observed,
+            verifier: 'project_asset_store_reread',
+            independentAcceptance: 'not_run',
+            visualQuality: 'not_verified',
+            physicalValidity: 'not_verified'
+          }
+        };
+        if (runtime?.journal?.append) await runtime.journal.append(verification);
+        result = { ...result, receipts: [...(result.receipts ?? []), verification] };
+      }
+    } catch (error) {
+      emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'CHAT_ASSET_IDENTITY_VERIFY_FAILED').slice(0, 120) });
     }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({

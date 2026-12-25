@@ -100,6 +100,12 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
       const row = storage.kv.get(assetKey(assetId));
       return !row || row.deleted ? null : clone(row);
     },
+    async getAssetRevision({ assetId, version } = {}) {
+      if (typeof assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) fail('PROJECT_ASSET_ID_INVALID');
+      if (!Number.isSafeInteger(version) || version < 1) fail('PROJECT_ASSET_VERSION_INVALID');
+      const row = storage.kv.get(historyKey(assetId, version));
+      return row ? clone(row) : null;
+    },
     async getAssetByPath({ path } = {}) {
       const indexed = storage.kv.get(pathKey(path));
       if (!indexed || indexed.deleted === true || typeof indexed.assetId !== 'string') return null;
