@@ -42,13 +42,13 @@ test('construction feedback distinguishes failed transport from stored revision 
 
 test('tool hints respect registered capabilities and repeated failures',()=>{
   const failed={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',reason:'ASSET_GRAPH_INVALID'}};
-  const available=['chat_asset_compile_graph','engine_runtime_probe'];
+  const available=['chat_asset_compile_graph','engine_runtime_probe','chat_asset_repair_draft'];
   const first=constructionFeedback([failed],options.goal,available);
-  assert.deepEqual(first.toolHints,['chat_asset_compile_graph']);
+  assert.deepEqual(first.toolHints,['chat_asset_repair_draft','chat_asset_compile_graph']);
   const repeated=constructionFeedback([failed,failed],options.goal,available);
   assert.equal(repeated.repeatedFailure,true);
   assert.equal(repeated.next,'change_method_or_resolve_missing_prerequisite');
-  assert.deepEqual(repeated.toolHints,['engine_runtime_probe']);
+  assert.deepEqual(repeated.toolHints,['engine_runtime_probe','chat_asset_repair_draft']);
   assert.deepEqual(constructionFeedback([failed,failed],options.goal,[]).toolHints,[]);
 });
 

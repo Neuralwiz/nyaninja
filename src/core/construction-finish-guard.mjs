@@ -85,7 +85,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
   const hasSuppliedViews = suppliedVisualInputs(state);
   const preferred = failure
-    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
+    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
+      : failure.reason === 'ASSET_GRAPH_INVALID' || /ASSET_GRAPH_INVALID/.test(failure.diagnostic)
+        ? ['chat_asset_repair_draft',failure.tool,'chat_asset_compile_graph']
+        : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']
+        : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
     : !state.inspection ? ['chat_asset_inspect'] : [...(hasSuppliedViews ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',

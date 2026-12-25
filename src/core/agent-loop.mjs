@@ -1208,7 +1208,7 @@ export async function runAgent({
    emit({type:'agent.tool_started',step,name:requestedToolName,subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    const allowlistDenied=Array.isArray(toolNameAllowlist)&&!isSourceInspectToolAllowed(String(call?.name||''),toolNameAllowlist);
-   if(!tool||!tool.availability||capabilityDenied||allowlistDenied||!isPlainObject(call?.arguments)) {
+   if(!tool||!tool.availability||capabilityDenied||allowlistDenied||(!isPlainObject(call?.arguments)&&typeof tool?.normalizeArguments!=='function')) {
     const toolName=String(call?.name||'unknown');
     const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE'):allowlistDenied?'SOURCE_INSPECT_TOOL_DENIED':capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
@@ -1234,6 +1234,12 @@ export async function runAgent({
     continue;
    }
    // Model-provided schemas are hints; enforce the same contract again before trusted execution.
+   if(typeof tool.normalizeArguments==='function') {
+    try {
+     const normalized=tool.normalizeArguments(call.arguments);
+     if(isPlainObject(normalized)) call={...call,arguments:normalized};
+    } catch {}
+   }
    const validation=validateToolArguments(tool.inputSchema,call.arguments);
    if(!validation.ok) {
     const receipt=await record({
@@ -1243,7 +1249,7 @@ export async function runAgent({
     });
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status:'blocked',error:'TOOL_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id,
-     recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed.'
+     recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed. Violation '+String(validation.code||'SCHEMA')+' at '+String(validation.path||'$')+'.'
     })});
     emit({type:'agent.tool_blocked',name:tool.name,reason:'TOOL_ARGUMENTS_INVALID',violation:validation});
     continue;
