@@ -64,6 +64,33 @@ test('construction method prefers targeted repair and never selects a recipe', (
   const neural = discoverNeuralGeometryProviders({ observation: { toolchain: [] } });
   assert.equal(neural.selected, null);
   assert.equal(neural.providers.some(item => item.id === 'local.neural-geometry' && item.available === false), true);
+  assert.equal(neural.providers.some(item => item.id === 'fal-ai/trellis-2' && item.available === false), true);
+  const unauthorized = selectCreativeConstructionMethod({
+    requirements: 'original organic dark fantasy boss',
+    blenderAvailable: true,
+    creativeComputeAvailable: true,
+    falConfigured: true,
+    paidBudgetAuthorized: false,
+    remainingUsd: 5
+  });
+  assert.equal(unauthorized.method, 'structured_blender');
+  const hybrid = selectCreativeConstructionMethod({
+    requirements: 'original organic dark fantasy boss',
+    blenderAvailable: true,
+    creativeComputeAvailable: true,
+    falConfigured: true,
+    paidBudgetAuthorized: true,
+    remainingUsd: 5
+  });
+  assert.equal(hybrid.method, 'hybrid_creative_compute_then_blender');
+  assert.equal(hybrid.creativeComputeMode, 'neural');
+  assert.equal(hybrid.recipeFallback, false);
+  assert.equal(constructionMethodUsesRecipe(hybrid), false);
+  const forbidden = discoverNeuralGeometryProviders({
+    observation: { toolchain: [] },
+    localGeometryModels: [{ id: 'tencent/hunyuan3d-2.1', available: true, paid: true }]
+  });
+  assert.equal(forbidden.providers.some(item => item.reason === 'CREATIVE_MODEL_LICENSE_FORBIDDEN' && item.authorized === false), true);
 });
 
 test('visual repair stays targeted and preserves unaffected objects', () => {

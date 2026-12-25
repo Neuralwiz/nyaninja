@@ -2122,7 +2122,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       mcpServersJson: env.APPLICATION_MCP_SERVERS_JSON ?? null,
       loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
         workspaceFiles: snapshot.files, assetScope: projectAssetScope
-      })
+      }),
+      falConfigured: typeof env.FAL_KEY === 'string' && env.FAL_KEY.trim().length > 0,
+      voyagerConfigured: typeof env.VOYAGER_API_KEY === 'string' && env.VOYAGER_API_KEY.trim().length > 0,
+      imageProviderConfigured: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0,
+      creativeComputeAvailable: typeof env.GAME_ASSETS?.put === 'function',
+      getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
+        ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
+        : null
     })) registry.register(tool);
     registry.register({
       name: 'engine_runtime_probe',

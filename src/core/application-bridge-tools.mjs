@@ -144,7 +144,12 @@ export function createApplicationBridgeTools({
   getMissionRunFence = null,
   mcpServersJson = null,
   localBlender = null,
-  loadBinaryAssets = null
+  loadBinaryAssets = null,
+  falConfigured = false,
+  voyagerConfigured = false,
+  imageProviderConfigured = false,
+  creativeComputeAvailable = false,
+  getRemainingUsd = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
 
@@ -234,9 +239,19 @@ export function createApplicationBridgeTools({
           mcpServers: parseMcpServerConfig(mcpServersJson)
         });
         const blender = discovery.applications.find(item => item.applicationId === 'blender');
+        let remainingUsd = null;
+        if (typeof getRemainingUsd === 'function') {
+          try { remainingUsd = await getRemainingUsd(); } catch { remainingUsd = null; }
+        }
         const construction = selectCreativeConstructionMethod({
           blenderAvailable: blender?.available === true,
-          observation
+          observation,
+          creativeComputeAvailable: creativeComputeAvailable === true,
+          falConfigured: falConfigured === true,
+          voyagerConfigured: voyagerConfigured === true,
+          imageProviderConfigured: imageProviderConfigured === true,
+          paidBudgetAuthorized: Number.isFinite(remainingUsd) && remainingUsd > 0,
+          remainingUsd
         });
         return {
           ...discovery,
