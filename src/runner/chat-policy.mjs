@@ -31,6 +31,8 @@ const TOOL_LABELS = Object.freeze({
   chat_asset_produce: 'Tar fram en 3D-modell', chat_asset_bind: 'Binder modellen till spelet',
   chat_asset_compile_graph: 'Konstruerar en 3D-modell', chat_asset_revise_graph: 'Förfinar 3D-modellen',
   chat_asset_inspect: 'Inspekterar 3D-modellen', chat_asset_render_evidence: 'Hämtar modellens renderade vyer',
+  creative_compute_plan: 'Planerar kreativ 3D-produktion', creative_compute_preflight: 'Kontrollerar CPU-laboratoriet',
+  creative_compute_produce: 'Producerar en 3D-kandidat',
   github_connection_check: 'Kontrollerar GitHub-anslutningen', github_diagnose_source: 'Diagnostiserar källåtkomst', github_list_repositories: 'Listar GitHub-repon',
   github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
   product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
