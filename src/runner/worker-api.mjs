@@ -4,6 +4,7 @@ import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
+import { verifyLivePreviewRuntime } from './preview-live-verification.mjs';
 import { CHAT_BODY_LIMIT, chatModelConfigured, composeChatDeliveryAnswer, createChatHttpHandler, handleXaiChat as boundHandleXaiChat } from './chat-http-handler.mjs';
 import {
   assertRoleCredentialSeparation,
@@ -1869,7 +1870,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register({
       name: 'computer_observe',
       description: 'Observe the existing Linux execution computer: CPU, memory, disk, background jobs, and installed toolchain versions. Returns a digest-bound receipt for the Operator working set. Reuse a still-valid computer_observe receipt instead of repeating which, version or inventory probes. After a container snapshot restore, observe again: filesystem state may return, running processes do not. Toolchain facts are reused while the image identity is unchanged. This observation is not permission and not proof of a successful build or experiment.',
-      risk: 'read', version: '1.0.0',
+      risk: 'read', version: '1.0.0', concurrency: 'parallel',
       capabilities: ['process.execute', 'workspace.read'],
       effects: ['process'],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -2566,6 +2567,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         (output?.preview?.reachable ? '\nOpen http://preview.internal/ with browser_act navigate to see it in the browser.' : '') }],
       toReceiptOutput: ({ output }) => ({ status: output?.status ?? 'failed', reason: output?.reason ?? null, job: output?.job ?? null, preview: output?.preview ?? null, logSize: output?.log?.size ?? null })
     });
+    registry.register({
+      name: 'terminal_job_inspect',
+      description: 'Read-only inspection of background terminal jobs: status, logs (since=log byte offset) or list. Safe to run in parallel with browser observation. Use terminal_job to start, stop, wait or retarget preview.internal.',
+      risk: 'read', version: '1.0.0', concurrency: 'parallel',
+      capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'workspace.read'],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['status', 'logs', 'list'] },
+          jobId: { type: 'string', pattern: '^j[a-f0-9]{8}$' },
+          since: { type: 'integer', minimum: 0 },
+          tailChars: { type: 'integer', minimum: 500, maximum: 12000 }
+        },
+        required: ['action'], additionalProperties: false
+      },
+      execute: async (input) => {
+        const { action, jobId, ...rest } = input ?? {};
+        if (action !== 'list' && !jobId) return { status: 'failed', reason: 'TERMINAL_JOB_ID_REQUIRED' };
+        emit({ type: 'execution.job_started', action });
+        let result;
+        try {
+          result = await executionAgent.manageJob({ ...rest, op: action, ...(jobId ? { id: jobId } : {}) }, null, [], currentMissionRunFence());
+        } catch (error) {
+          result = { status: 'failed', reason: String(error?.message ?? 'TERMINAL_JOB_INSPECT_FAILED').replace(/[^A-Z0-9_:-]/gi, '_').slice(0, 120) };
+        }
+        emit({ type: 'execution.job_completed', action, status: result?.status ?? 'failed', state: result?.job?.state ?? null, preview: result?.preview?.reachable ?? null });
+        return result;
+      },
+      toModelOutput: ({ output }) => [{ type: 'input_text', text: 'terminal_job_inspect ' + (output?.status ?? 'failed') + ': ' + JSON.stringify({
+        status: output?.status, reason: output?.reason ?? null, job: output?.job ?? null, jobs: output?.jobs ?? undefined,
+        preview: output?.preview ?? null, logFrom: output?.log?.from ?? null, logSize: output?.log?.size ?? null
+      }) + (output?.log?.text ? '\nLog (bytes ' + output.log.from + '–' + output.log.size + '; pass since=' + output.log.size + ' for only new output):\n' + output.log.text : '') }],
+      toReceiptOutput: ({ output }) => ({ status: output?.status ?? 'failed', reason: output?.reason ?? null, job: output?.job ?? null, preview: output?.preview ?? null, logSize: output?.log?.size ?? null })
+    });
   }
   if (executionAgent && projectCoordinator) {
     registry.register({
@@ -3226,6 +3261,25 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             emit({ type: 'product.knowledge_gap_journal_failed', status: 'not_run' });
           }
         }
+        let livePreview = { schema: 'nyaninja/preview-live-verification/v1', status: 'not_run', reason: 'PREVIEW_NOT_CHECKED' };
+        try {
+          livePreview = await verifyLivePreviewRuntime({
+            executionAgent,
+            executeBrowser: code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }),
+            files: {
+              write: input => executionAgent.writeContainerFile(input),
+              read: input => executionAgent.readContainerFile(input)
+            },
+            missionFence: currentMissionRunFence()
+          });
+          emit({ type: 'build.preview_live_completed', status: livePreview.status, reason: livePreview.reason ?? null, url: livePreview.url ?? null });
+        } catch (error) {
+          livePreview = {
+            schema: 'nyaninja/preview-live-verification/v1',
+            status: 'not_run',
+            reason: String(error?.message ?? 'PREVIEW_LIVE_VERIFICATION_FAILED').slice(0, 80)
+          };
+        }
         let exploration = null;
         if (!productTurn && artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
           try {
@@ -3370,6 +3424,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             },
           browserStatus: browserEvidence.status,
           browserEvidence,
+          livePreview,
           productReality,
           assetAudit,
           observationChain: buildObservationChain({

@@ -3,6 +3,7 @@ node_modules/
 .nyaninja-work/
 coverage/
 artifacts/
+.artifacts/
 *.log
 .env
 .env.*
