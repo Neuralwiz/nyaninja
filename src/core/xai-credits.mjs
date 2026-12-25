@@ -46,9 +46,16 @@ const cents = value => {
 
 /** `total.val` is USD cents; a purchase is negative, so what is left to spend is its negation. */
 export function parsePrepaidBalance(payload) {
-  const total = cents(payload?.total?.val);
+  const total = cents(payload?.total?.val ?? payload?.total ?? payload?.prepaidCredits?.val ?? payload?.balance?.val);
   if (total === null) return null;
   return { remainingUsd: Math.max(0, -total) / 100, overdrawn: total > 0 };
+}
+
+/** Pending prepaid spend from the current invoice preview, in USD. */
+export function parsePendingPrepaidUsed(payload) {
+  const used = cents(payload?.coreInvoice?.prepaidCreditsUsed?.val ?? payload?.prepaidCreditsUsed?.val);
+  if (used === null) return null;
+  return Math.max(0, used) / 100;
 }
 
 /** Sum of every bucket of a usage time series (values requested as `usd`). */
@@ -106,21 +113,27 @@ export function createXaiCredits({ managementKey, teamId, fetchImpl = globalThis
       else return { connected: false, reason: who.error === 'FORBIDDEN' ? 'MANAGEMENT_KEY_REJECTED' : team ? 'UNAVAILABLE' : 'TEAM_ID_MISSING', setup: CREDITS_SETUP };
     }
     const window = dayWindow(new Date(now()), timeZone);
-    const [balance, usage] = await Promise.all([
+    const [balance, usage, preview] = await Promise.all([
       call('/v1/billing/teams/' + encodeURIComponent(team) + '/prepaid/balance'),
       call('/v1/billing/teams/' + encodeURIComponent(team) + '/usage', {
         method: 'POST',
         body: JSON.stringify({ analyticsRequest: {
           timeRange: window, timeUnit: 'TIME_UNIT_DAY', values: [{ name: 'usd', aggregation: 'AGGREGATION_SUM' }], groupBy: [], filters: []
         } })
-      })
+      }),
+      call('/v1/billing/teams/' + encodeURIComponent(team) + '/postpaid/invoice/preview')
     ]);
     if (balance.error === 'FORBIDDEN' || usage.error === 'FORBIDDEN') return { connected: false, reason: 'MANAGEMENT_KEY_REJECTED', setup: CREDITS_SETUP };
     const parsedBalance = parsePrepaidBalance(balance.json), parsedUsage = parseUsageSum(usage.json);
+    const pendingUsd = parsePendingPrepaidUsed(preview.json);
     if (!parsedBalance && !parsedUsage) return { connected: false, reason: 'UNAVAILABLE' };
+    const remainingUsd = parsedBalance ? parsedBalance.remainingUsd : null;
+    const availableUsd = remainingUsd != null && pendingUsd != null ? Math.max(0, remainingUsd - pendingUsd) : remainingUsd;
     return {
       connected: true,
-      remainingUsd: parsedBalance ? parsedBalance.remainingUsd : null,
+      remainingUsd,
+      pendingUsd,
+      availableUsd,
       overdrawn: parsedBalance?.overdrawn === true,
       spentTodayUsd: parsedUsage ? parsedUsage.usd : null,
       spentTodayIncomplete: parsedUsage?.incomplete === true,

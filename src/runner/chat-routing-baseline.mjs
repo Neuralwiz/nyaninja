@@ -72,7 +72,7 @@ export function projectChatRoutingBaseline({
     ? composeSourceInspectAllowlist({ repositoryKnown: namedFile.repositoryStatus === 'named' || namedFile.repositoryStatus === 'own_product' })
     : null;
   const catalogSize = plan.toolScope === 'none' ? 0
-    : plan.toolScope === 'research' ? 2
+    : plan.toolScope === 'research' ? 3
     : plan.toolScope === 'source_inspect' ? inspectAllowlist.length
     : null;
   const liveRun = live && typeof live === 'object' ? live : null;

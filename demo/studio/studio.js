@@ -524,7 +524,7 @@ function submitNewProjectPrompt(message,resumed=false){
  }
  // A leftover titled project on the start screen is previous work, not the default home for a new prompt.
  // Stay when the owner names that project, continues it, repairs the open game, or already has its preview open.
- if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)&&!continuesCurrentProject(message)&&!previewSessionActive()&&!repairsCurrentGame(message)){
+ if(message&&leftoverNamedProjectOnStartScreen()&&!promptNamesCurrentProject(message)&&!continuesCurrentProject(message)&&!repairsCurrentGame(message)&&!refersToCurrentGame(message)){
   if(pendingScreenshot){toast("Öppna ett nytt projekt först och bifoga bilden där, så att den inte försvinner.");return false;}
   startNewProject({prompt:message});return false;
  }
@@ -3711,7 +3711,11 @@ $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
 $("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
 $("#quickChat").addEventListener("click",()=>$("#newMissionButton").click());
-$("#newMissionButton").addEventListener("click",()=>startNewMission());
+$("#newMissionButton").addEventListener("click",()=>{
+ // Landing or a leftover titled project starts a clean project, not another chat inside the old one.
+ if(startScreenActive()&&leftoverNamedProjectOnStartScreen())startNewProject();
+ else startNewMission();
+});
 $("#newProjectButton")?.addEventListener("click",startNewProject);
 /* ── Importera spel ─────────────────────────────────────────────────────────────
  * A game folder from this computer (a Frankstudio title, say) becomes a new project, so nothing of
@@ -4017,8 +4021,12 @@ function setStudioMenu(open,{remember=true,focus=true}={}){
  toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj chattar och projekt":"Visa chattar och projekt");
  if(remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}
-  const revision=window.nyaNinjaWorkspaceSnapshot?.()?.revision;
-  fetch("/v1/workspace/settings",{method:"PUT",credentials:"same-origin",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify({railOpen:open,expectedRevision:revision})}).catch(()=>{});
+  const putSettings=(revision,retried=false)=>fetch("/v1/workspace/settings",{method:"PUT",credentials:"same-origin",headers:{"content-type":"application/json",accept:"application/json"},body:JSON.stringify({railOpen:open,...(Number.isSafeInteger(revision)?{expectedRevision:revision}:{})})}).then(async response=>{
+   if(response.status!==409||retried)return;
+   const latest=window.nyaNinjaWorkspaceSnapshot?.()?.revision;
+   if(Number.isSafeInteger(latest)&&latest!==revision)return putSettings(latest,true);
+  }).catch(()=>{});
+  putSettings(window.nyaNinjaWorkspaceSnapshot?.()?.revision);
  }
  if(open&&!missionLibraryMissions.length&&!missionLibraryLoading)loadMissionLibrary();
  if(!focus)return;

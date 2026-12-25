@@ -16,7 +16,8 @@ import { buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtra
 import { documentFrom, readerModelText, readerResult } from '../web/web-reader.mjs';
 import {
   BROWSER_ACT_INPUT_SCHEMA, RISK_LABELS, browserApprovalAction, classifyBrowserActionRisk, deliverableScreenshot,
-  fenceUntrusted, snapshotModelText, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, validateBrowserAction, verifyBrowserAct
+  fenceUntrusted, snapshotModelText, sanitizeBrowserUrl, sanitizeBrowserText, sanitizeBrowserUrls, validateBrowserAction, verifyBrowserAct,
+  observedNavigationHttpError
 } from './web-agent-policy.mjs';
 
 const TARGET_ACTIONS = new Set(['click', 'type', 'press', 'select', 'drag', 'hover']);
@@ -323,7 +324,9 @@ export function createBrowserTools({
       const output = {
         nextEvidence,
         status: verdict.status, reason: verdict.reason ?? null, action,
-        url: after?.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
+        url: verdict.url ?? after?.url ?? action.url ?? null, title: after?.title ?? null, changes: verdict.changes ?? null,
+        ...(Number.isInteger(verdict.httpStatus) ? { httpStatus: verdict.httpStatus } : {}),
+        ...(typeof after?.textPreview === 'string' && after.textPreview ? { textPreview: after.textPreview } : {}),
         prediction, attention,
         ...(afterObservation ? { observation: observationReceipt(afterObservation) } : {}),
         ...(afterAuthState ? { authState: afterAuthState } : {}),
@@ -335,7 +338,15 @@ export function createBrowserTools({
         notice: noticeOf(raw),
         screenshot
       };
-      emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: output.status === 'ok' });
+      emit({ type: 'execution.browser_completed', tool: 'browser_act', status: output.status, success: output.status === 'ok' || output.status === 'http_error' });
+      if (output.status === 'http_error' && (output.url || output.action?.url)) {
+        try {
+          onDocument?.({
+            url: output.action?.url || output.url,
+            text: ['HTTP ' + (output.httpStatus ?? ''), output.title, output.textPreview].filter(Boolean).join('\n')
+          });
+        } catch {}
+      }
       return bindBrowserIdentity(output);
     },
     // The model sees the result frame when the action failed, and after pointer actions where the DOM cannot tell the whole story.
@@ -373,7 +384,8 @@ export function createBrowserTools({
       worldState.invalidate('active');
       lastObservation = null;
       const raw = await runScopedBrowser(buildSequenceProgram(actions, {
-        classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless, chrome: RISK_LABELS.chrome
+        classify: classifyBrowserActionRisk, verify: verifyBrowserAct, consequential: RISK_LABELS.consequential, harmless: RISK_LABELS.harmless, chrome: RISK_LABELS.chrome,
+        observedHttpError: observedNavigationHttpError
       }));
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;

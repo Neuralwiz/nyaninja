@@ -1725,6 +1725,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(result.headers.get('content-security-policy'), /cdn\.tailwindcss\.com/);
   const html = await result.text();
   assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/[A-Za-z0-9_-]{43}\/src\/game\.js"/);
+  assert.match(html, /crossorigin="use-credentials"/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
   assert.match(html, /nyaninja\.preview\.capture_failed/);
   assert.match(html, new RegExp('/preview-file/' + 'a'.repeat(43) + '/'));
@@ -1794,6 +1795,7 @@ test('project preview resolves relative source files from the same persistent wo
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /javascript/);
   assert.equal(result.headers.get('access-control-allow-origin'), 'null');
+  assert.equal(result.headers.get('access-control-allow-credentials'), 'true');
   assert.equal(result.headers.get('cross-origin-resource-policy'), 'cross-origin');
   assert.equal(await result.text(), '<main>game</main>');
   assert.equal(calls.find(call => call[0] === 'authorizeProjectPreviewCapability')[1], previewProjectId);

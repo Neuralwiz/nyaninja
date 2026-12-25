@@ -194,6 +194,25 @@ export function browserApprovalAction({ action, target, pageUrl }) {
   };
 }
 
+/** HTTP error pages are observations, not unread navigations. DNS and TLS failures stay NAVIGATION_FAILED. */
+export function observedNavigationHttpError(after, navigation) {
+  const failed = Array.isArray(after?.diagnostics?.failedRequests) ? after.diagnostics.failedRequests : [];
+  for (const item of failed) {
+    const match = String(item ?? '').match(/^(\d{3})\s+(https?:\/\/\S+)/i);
+    if (match && Number(match[1]) >= 400) {
+      return { status: Number(match[1]), url: match[2], detail: String(item).slice(0, 160) };
+    }
+  }
+  const blob = [after?.title, after?.textPreview, navigation?.errorText, navigation?.detail].filter(Boolean).join(' ');
+  const named = blob.match(/\bHTTP(?:\s+ERROR)?\s+(\d{3})\b/i) || blob.match(/\bERR_HTTP_RESPONSE_CODE_FAILURE\b/i);
+  if (!named) return null;
+  const status = named[1] ? Number(named[1]) : 0;
+  if (status && status < 400) return null;
+  const url = typeof after?.url === 'string' && /^https?:/i.test(after.url) ? after.url
+    : typeof navigation?.url === 'string' ? navigation.url : null;
+  return { status: status || 404, url, detail: blob.slice(0, 160) };
+}
+
 /**
  * Judge the before/after evidence of one action. Anything that did not demonstrably happen is not ok.
  * Self-contained because the sequence program runs this same function in the browser sandbox.
@@ -204,6 +223,13 @@ export function verifyBrowserAct({ action, evidence } = {}) {
   if (evidence.blocked) return { status: 'blocked', reason: evidence.blocked, ...(evidence.target?.coveredBy ? { coveredBy: evidence.target.coveredBy } : {}) };
   if (evidence.target && evidence.target.found === false) return { status: 'stale_ref', reason: 'REF_NOT_ON_PAGE' };
   const { before, after } = evidence;
+  const observedHttpError = observedNavigationHttpError(after, { ...(evidence.navigation ?? {}), url: action?.url ?? evidence.navigation?.url ?? null });
+  if (observedHttpError) {
+    return {
+      status: 'http_error', reason: 'HTTP_ERROR_OBSERVED', httpStatus: observedHttpError.status,
+      url: observedHttpError.url, detail: observedHttpError.detail
+    };
+  }
   if (evidence.navigation?.errorText) return { status: 'failed', reason: 'NAVIGATION_FAILED', detail: String(evidence.navigation.errorText).slice(0, 120) };
   if (!after || typeof after !== 'object' || Array.isArray(after) || typeof after.url !== 'string' || !after.url.trim()) {
     return { status: 'unknown', reason: 'PAGE_STATE_UNAVAILABLE' };
