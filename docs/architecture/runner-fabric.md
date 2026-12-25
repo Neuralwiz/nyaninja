@@ -4,7 +4,7 @@
 
 NyaNinja owns the job contract, authorization, idempotency, durable state, evidence binding and independent verification. Execution providers are replaceable adapters. GitHub Actions is optional CI, not the repair execution control plane.
 
-The implementation is a provider-neutral Runner Bridge contract with a SQLite-backed Durable Object store. A standalone Linux runner process can claim jobs, retrieve the lease-bound immutable snapshot, materialize it, execute the pinned Node evaluator command inside Bubblewrap, and submit a receipt-bound result. The process is executable but is not yet provisioned or deployed.
+The implementation is a provider-neutral Runner Bridge contract with a SQLite-backed Durable Object store. A standalone Linux runner process can claim jobs, retrieve the lease-bound immutable snapshot, materialize it, execute the pinned Node evaluator command inside Bubblewrap, and submit a receipt-bound result. The process is executable but is not yet provisioned or deployed. Committed Mission engineering for repositories that exceed Studio limits uses the existing cloud-native Laboratory bindings; that path does not claim Runner jobs and does not replace this fabric.
 
 ## Lifecycle
 

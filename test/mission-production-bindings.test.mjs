@@ -52,8 +52,10 @@ function workspaceCoordinator(files) {
 test('reviewed production bindings activate only when every Mission JSON surface is absent', () => {
   const defaults = resolveProductionMissionBindings({});
   assert.equal(defaults.source, 'reviewed_defaults');
-  assert.equal(defaults.executionBindings.length, 4);
-  assert.equal(defaults.verifierBindings.length, 4);
+  assert.equal(defaults.executionBindings.length, 10);
+  assert.equal(defaults.verifierBindings.length, 10);
+  assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'laboratory.checkout' && binding.toolName === 'mission_laboratory_checkout'), true);
+  assert.equal(defaults.verifierBindings.some(binding => binding.toolName === 'mission_verify_laboratory_verify'), true);
   assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'workspace.list'), true);
   assert.equal(defaults.executionBindings.find(binding => binding.capabilityId === 'workspace.list').toolName, 'mission_workspace_list');
   assert.equal(defaults.executionBindings.every((binding, index) =>

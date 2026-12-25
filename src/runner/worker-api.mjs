@@ -128,6 +128,8 @@ import { chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../c
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
 import { createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
+import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools } from './mission-laboratory-bindings.mjs';
+import { prepareGitHubWriteback } from './github-writeback.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
 import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousFailureClass, previousStrategyNote } from '../core/coworker-evaluation.mjs';
@@ -5017,6 +5019,51 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       coordinator: projectCoordinator,
       runnerCapabilityBindings: productionBindingsForTools.runnerCapabilityBindings ?? []
     })) registry.register(tool);
+    if (executionAgent && projectCoordinator) {
+      const probeCommit = async ({ repository, commitSha }) => {
+        const publicProvider = createGitHubPublicRepositoryProvider();
+        const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
+        return { repository: probe.repository, commitSha: probe.commitSha };
+      };
+      const prepareWriteback = async ({ accountId, repository, ref, patchPath }) => {
+        if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
+            typeof projectCoordinator.listProjectConnections !== 'function') {
+          throw new Error('GITHUB_WRITEBACK_UNAVAILABLE');
+        }
+        const loaded = await loadGitHubConnection(projectCoordinator, projectId, accountId, env);
+        if (!loaded?.credentials?.accessToken) throw new Error('GITHUB_WRITEBACK_UNAVAILABLE');
+        const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+        const readPatch = async path => {
+          let offset = 0;
+          let content = '';
+          let sha256 = null;
+          for (;;) {
+            const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+            if (!file || typeof file.content !== 'string') return null;
+            if (sha256 && file.sha256 !== sha256) throw new Error('GITHUB_WRITEBACK_PATCH_CHANGED');
+            sha256 = file.sha256;
+            content += file.content;
+            if (file.nextOffset == null) return content;
+            offset = file.nextOffset;
+          }
+        };
+        return prepareGitHubWriteback({
+          provider, coordinator: projectCoordinator, projectId, missionId, repository, ref, patchPath, readPatch
+        });
+      };
+      for (const tool of createLaboratoryMissionTools({
+        executionAgent,
+        projectCoordinator,
+        probeCommit,
+        prepareWriteback,
+        getMissionFence: currentMissionRunFence,
+        assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
+      })) registry.register(tool);
+      for (const tool of createLaboratoryMissionVerifierTools({
+        executionAgent,
+        projectCoordinator
+      })) registry.register(tool);
+    }
   }
 
 
