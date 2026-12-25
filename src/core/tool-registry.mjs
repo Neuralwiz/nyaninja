@@ -111,7 +111,7 @@ export class ToolRegistry {
  register(tool) {
   if(!tool||!NAME.test(tool.name||'')||typeof tool.description!=='string'||typeof tool.execute!=='function'||!RISKS.has(tool.risk)) throw new Error('TOOL_DEFINITION_INVALID');
   if(this.#tools.has(tool.name)) throw new Error('TOOL_DUPLICATE:'+tool.name);
-  for (const key of ['toModelOutput', 'toReceiptOutput', 'reconcile']) {
+  for (const key of ['toModelOutput', 'toReceiptOutput', 'reconcile', 'normalizeArguments']) {
    if (tool[key] !== undefined && typeof tool[key] !== 'function') throw new Error('TOOL_TRANSFORM_INVALID:' + key);
   }
   const version=tool.version??'1.0.0';
@@ -147,7 +147,8 @@ export class ToolRegistry {
    execute:tool.execute,
    ...(tool.toModelOutput?{toModelOutput:tool.toModelOutput}:{}),
    ...(tool.toReceiptOutput?{toReceiptOutput:tool.toReceiptOutput}:{}),
-   ...(tool.reconcile?{reconcile:tool.reconcile}:{})
+   ...(tool.reconcile?{reconcile:tool.reconcile}:{}),
+   ...(tool.normalizeArguments?{normalizeArguments:tool.normalizeArguments}:{})
   }));
   return this;
  }

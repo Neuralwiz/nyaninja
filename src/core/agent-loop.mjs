@@ -263,6 +263,17 @@ export async function runAgent({
    lastPlanProgressSignature=/^[a-f0-9]{64}$/.test(checkpoint.lastPlanProgressSignature??'')?checkpoint.lastPlanProgressSignature:null;
    timeNoteSent=checkpoint.timeNoteSent===true;
    lastStepStart=Number.isSafeInteger(checkpoint.lastStepStart)?checkpoint.lastStepStart:baseMessages.length;
+   if(checkpoint.browserTakeover&&typeof checkpoint.browserTakeover==='object'){
+    const handoffId=typeof checkpoint.browserTakeover.handoffId==='string'&&/^handoff_[a-f0-9]{32}$/.test(checkpoint.browserTakeover.handoffId)
+     ? checkpoint.browserTakeover.handoffId : null;
+    const takeoverNote='RESUMED BROWSER TAKEOVER: the previous browser handoff was interrupted'+
+     (handoffId?' (handoffId '+handoffId+')':'')+
+     '. Reuse the same waiting handoff, do not replay the previous browser click or navigation, and re-observe the same session after the owner returns control.';
+    if(!messages.some(message=>message?.role==='system'&&message.content===takeoverNote)){
+     messages.push({role:'system',content:takeoverNote});
+     baseMessages.push({role:'system',content:takeoverNote});
+    }
+   }
   }
  }
  // References are derived from current evidence. A checkpoint may contain
@@ -502,7 +513,7 @@ export async function runAgent({
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,activeBudgetMs-(now()-activeStartedAt));
- const saveCheckpoint=async step=>{
+ const saveCheckpoint=async(step,extra=null)=>{
   if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
   let checkpointRevision=null;
@@ -514,14 +525,16 @@ export async function runAgent({
    }
   }
   const valueAt=level=>{
-   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission,receipts:currentReceipts(),priorReceipts:priorMissionReceipts,workspaceRevision:checkpointRevision??workspaceRevision,repository,sourceCommitSha});
+   const sourceMessages=extra?.resumeSameStep===true?messages.slice(0,Math.max(0,lastStepStart)):messages;
+   const savedMessages=checkpointMessages(sourceMessages,level,{base:baseMessages,mission,receipts:currentReceipts(),priorReceipts:priorMissionReceipts,workspaceRevision:checkpointRevision??workspaceRevision,repository,sourceCommitSha});
    return {
-    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision:checkpointRevision,
+    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:extra?.resumeSameStep===true?step:step+1,goalDigest,workspaceRevision:checkpointRevision,
     messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
-    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
+    mission:mission?structuredClone(mission):null,toolCalls:extra?.resumeSameStep===true?Math.max(0,toolCalls-1):toolCalls,stalled,progress:progressLedger.snapshot(),inertia:inertiaController.snapshot(),openPlanNoProgressContinuations,lastPlanProgressSignature,
     // The latest step keeps its place counted from the end when older steps were left out.
-    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,handoffContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
-    remainingActiveMs:remainingRunMs(),runCostUsd
+    forceFinal,timeNoteSent,protocolRecoveries,finishGuardContinuations,handoffContinuations,lastProgressReceipt,lastStepStart:Math.max(0,savedMessages.length-(sourceMessages.length-lastStepStart)),
+    remainingActiveMs:remainingRunMs(),runCostUsd,
+    ...(extra?.browserTakeover?{browserTakeover:extra.browserTakeover}:{})
    };
   };
   let saved=null;
@@ -871,10 +884,12 @@ export async function runAgent({
    }
   }
   if(modelError) {
-   const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
    const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
+   // A budget denial is the authoritative terminal state even if the owner also
+   // cancelled while the denied reservation was being reported.
+   const cancelled=!budgetExhausted&&(modelError.message==='AGENT_ABORTED'||signal?.aborted);
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{
     error:failureCode,...(failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:typeof modelError.reservationReason==='string'?modelError.reservationReason:null,inputBytes:Number.isSafeInteger(modelError.inputBytes)?modelError.inputBytes:null,toolCount:Number.isSafeInteger(modelError.toolCount)?modelError.toolCount:null,requestedMicroUsd:Number.isSafeInteger(modelError.requestedMicroUsd)?modelError.requestedMicroUsd:null,remainingMicroUsd:Number.isSafeInteger(modelError.budget?.remainingMicroUsd)?modelError.budget.remainingMicroUsd:null}:{}),providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
@@ -1193,7 +1208,7 @@ export async function runAgent({
    emit({type:'agent.tool_started',step,name:requestedToolName,subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    const allowlistDenied=Array.isArray(toolNameAllowlist)&&!isSourceInspectToolAllowed(String(call?.name||''),toolNameAllowlist);
-   if(!tool||!tool.availability||capabilityDenied||allowlistDenied||!isPlainObject(call?.arguments)) {
+   if(!tool||!tool.availability||capabilityDenied||allowlistDenied||(!isPlainObject(call?.arguments)&&typeof tool?.normalizeArguments!=='function')) {
     const toolName=String(call?.name||'unknown');
     const blockedReason=!tool?'TOOL_NOT_REGISTERED':!tool.availability?(tool.availabilityReason??'TOOL_RUNTIME_UNAVAILABLE'):allowlistDenied?'SOURCE_INSPECT_TOOL_DENIED':capabilityDenied?'CAPABILITY_NOT_ENABLED_FOR_RUN':'TOOL_ARGUMENTS_INVALID';
     const missingCapabilities=capabilityDenied?(tool?.capabilities??[]).filter(capability=>!toolCapabilities.includes(capability)):[];
@@ -1219,6 +1234,12 @@ export async function runAgent({
     continue;
    }
    // Model-provided schemas are hints; enforce the same contract again before trusted execution.
+   if(typeof tool.normalizeArguments==='function') {
+    try {
+     const normalized=tool.normalizeArguments(call.arguments);
+     if(isPlainObject(normalized)) call.arguments=normalized;
+    } catch {}
+   }
    const validation=validateToolArguments(tool.inputSchema,call.arguments);
    if(!validation.ok) {
     const receipt=await record({
@@ -1228,7 +1249,7 @@ export async function runAgent({
     });
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status:'blocked',error:'TOOL_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id,
-     recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed.'
+     recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed. Violation '+String(validation.code||'SCHEMA')+' at '+String(validation.path||'$')+'.'
     })});
     emit({type:'agent.tool_blocked',name:tool.name,reason:'TOOL_ARGUMENTS_INVALID',violation:validation});
     continue;
@@ -1441,7 +1462,18 @@ export async function runAgent({
     activeBudgetResumed=true;
     emit({type:'agent.active_budget_resumed',tool:tool.name,pausedMs,remainingActiveMs:remainingRunMs()});
    };
-   if(pausesRunBudget)emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
+   if(pausesRunBudget){
+    try {
+     await saveCheckpoint(step,{resumeSameStep:true,browserTakeover:{
+      status:'waiting',
+      handoffId:typeof call.arguments?.handoffId==='string'?call.arguments.handoffId:null,
+      resumePoint:typeof call.arguments?.resumePoint==='string'?call.arguments.resumePoint.slice(0,120):null
+     }});
+    } catch(error) {
+     emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+    }
+    emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
+   }
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{
     runId,step,toolCallIndex:toolCalls,signal:controller.signal,onEvent:emit,
     // Stable across recovery of this exact logical tool call; adapters should pass it to

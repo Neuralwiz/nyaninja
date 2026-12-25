@@ -900,9 +900,10 @@ function createTurn(item,{live=true}={}){
  const planCount=document.createElement("span");planCount.className="mission-plan-count";planCount.textContent="0 av 0 klara";
  const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("role","progressbar");planTrack.setAttribute("aria-label","Slutförda uppgifter");planTrack.setAttribute("aria-valuemin","0");planTrack.setAttribute("aria-valuemax","0");planTrack.setAttribute("aria-valuenow","0");
  const planFill=document.createElement("span");planFill.className="mission-plan-fill";planTrack.append(planFill);
- const planToggle=document.createElement("button");planToggle.type="button";planToggle.className="mission-plan-count";planToggle.textContent="Visa alla";planToggle.setAttribute("aria-expanded","false");
+ const planToggle=document.createElement("button");planToggle.type="button";planToggle.className="mission-plan-toggle";planToggle.textContent="Visa alla";planToggle.setAttribute("aria-expanded","false");
  planToggle.addEventListener("click",()=>{turn.planExpanded=!turn.planExpanded;planToggle.setAttribute("aria-expanded",String(turn.planExpanded));planToggle.textContent=turn.planExpanded?"Visa färre":"Visa alla";for(const li of turn.plan.children)li.hidden=!turn.planExpanded&&!["in_progress","blocked"].includes(li.dataset.status);});
- planHead.append(planEyebrow,planCount,planToggle);planCard.append(planHead,planTrack);
+ const planMeta=document.createElement("div");planMeta.className="mission-plan-meta";planMeta.append(planCount,planToggle);
+ planHead.append(planEyebrow,planMeta);planCard.append(planHead,planTrack);
  const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
  const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;planCard.append(next);
  Object.assign(turn,{plan,planCard,planCount,planFill,planTrack,next,planToggle,planExpanded:false});
@@ -975,17 +976,17 @@ function groupSummary(work){
 /* ── Förlopp ─────────────────────────────────────────────────────────────────
  * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
  * screens the plan is shown only here; smaller screens keep it inside the working step group). */
-const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,sources:[],browserSteps:[]};
+const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,reservedUsd:0,remainingUsd:null,sources:[],browserSteps:[]};
 const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",github:"GitHub-källkod",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
 function noteStepUsed(li){
  const kind=STEP_KINDS.find(([,match])=>match(li));
  if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
 }
-function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
+function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.reservedUsd=0;progress.remainingUsd=null;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
 function renderProgressPanel(){
  const panel=$("#progressPanel");if(!panel)return;
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
- const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0;
+ const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0||progress.reservedUsd>0||Number.isFinite(progress.remainingUsd);
  panel.hidden=!hasPlan&&!used.length&&!hasLive&&!hasBrowser&&!hasSources&&!hasCost;
  workspacePanel.setProgressAvailable(!panel.hidden);
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
@@ -996,7 +997,7 @@ function renderProgressPanel(){
  $("#progressLiveSection").hidden=!hasLive;
  if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
  else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
- const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?"Kostnad hittills: $"+progress.costUsd.toFixed(2):"";
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Förbrukat: $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat: $"+progress.reservedUsd.toFixed(4):null,Number.isFinite(progress.remainingUsd)?"kvar: $"+progress.remainingUsd.toFixed(4):null].filter(Boolean).join(" · "):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -1120,7 +1121,7 @@ const TURN_TOOL_TEXT={
  github_writeback_prepare:s=>s?"Förbereder publicering av "+s:"Förbereder GitHub-publicering",github_writeback_publish:s=>s?"Publicerar "+s:"Publicerar en godkänd GitHub-ändring",github_writeback_verify:()=>"Verifierar GitHub-publiceringen",
  product_source_checkout:s=>s?"Hämtar "+s:"Hämtar källkoden",product_source_save_patch:()=>"Sparar ändringarna som en patch",
  terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet",
- engine_runtime_probe:()=>"Kontrollerar tillgängliga motorer",chat_asset_compile_graph:()=>"Konstruerar en 3D-modell",chat_asset_revise_graph:()=>"Förfinar 3D-modellen",chat_asset_render_evidence:()=>"Hämtar modellens renderade vyer",chat_asset_reference_brief:()=>"Bearbetar modellens referenser",chat_asset_reference_comparison:()=>"Jämför modellen med referenserna"
+ engine_runtime_probe:()=>"Kontrollerar tillgängliga motorer",computer_observe:()=>"Läser av Linux-datorn",chat_asset_compile_graph:()=>"Konstruerar en 3D-modell",chat_asset_revise_graph:()=>"Förfinar 3D-modellen",chat_asset_render_evidence:()=>"Hämtar modellens renderade vyer",chat_asset_reference_brief:()=>"Bearbetar modellens referenser",chat_asset_reference_comparison:()=>"Jämför modellen med referenserna"
 };
 function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
 function turnToolText(name,subject,fallback){
@@ -1187,7 +1188,12 @@ function turnEvent(item,payload,{replay=false}={}){
    if(turn.open.length)return;
    live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
   case "project_memory":return;
-  case "model_output_progress":live("Skriver svaret");return;
+  case "computer_observe":live("Läser av Linux-datorn");return;
+  case "computer_observe_completed":live(plainServerLabel(label)||"Linux-datorn är avläst");return;
+  case "terminal_started":live("Kör ett Linux-kommando");return;
+  case "model_output_progress":
+   if(turn.open.length)return;
+   live("Skriver svaret");return;
   case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
   case "answer_repair_started":live("Dubbelkollar svaret mot det som faktiskt gjordes");return;
   case "answer_repair_unavailable":addTurnStep(turn,{text:"Svaret kunde inte dubbelkollas helt",state:"warning",at});return;
@@ -1645,10 +1651,17 @@ function restoreChatTerminal(assistant,activity){
   renderTerminalOutput(assistant,{...details,outputTruncated:details.outputTruncated===true},{record:false,reveal:false});
  }
 }
+function decodePythonJsonUnicode(text){
+ // Python json.dumps defaults to ensure_ascii, so Studio can receive literal \u00f6.
+ // Decode only well-formed \\uXXXX sequences in terminal JSON; do not unescape chat answers.
+ const source=String(text??"");
+ if(!/\\u[0-9a-fA-F]{4}/.test(source))return source;
+ return source.replace(/\\u([0-9a-fA-F]{4})/g,(match,hex)=>String.fromCharCode(parseInt(hex,16)));
+}
 function renderTerminalOutput(assistant,payload,{record=true,reveal=true}={}){
  const turn=assistant?._turn;if(!turn)return;
- const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
- const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
+ const stdout=typeof payload?.stdout==="string"?decodePythonJsonUnicode(payload.stdout).slice(-10000):"";
+ const stderr=typeof payload?.stderr==="string"?decodePythonJsonUnicode(payload.stderr).slice(-10000):"";
  if(record)workspacePanel.recordTerminal(payload,{reveal});
  let details=turn.terminal;
  if(!details){
@@ -2261,6 +2274,12 @@ function reportCost(event,payload,missionId,epoch){
  if(event==="status"&&payload.telemetry&&Number.isFinite(payload.telemetry.costUsd)){costUsd=payload.telemetry.costUsd;kind="model";estimated=payload.telemetry.costSource!=="provider";}
  else if(event==="activity"&&payload.kind==="workspace.asset_budget_updated"&&Number.isFinite(payload.details?.costUsd)){costUsd=payload.details.costUsd;kind="image";estimated=payload.details.costSource!=="provider";}
  if(Number.isFinite(payload?.runCostUsd)&&payload.runCostUsd>=0){progress.costUsd=payload.runCostUsd;renderProgressPanel();}
+ if(payload?.missionBudget&&typeof payload.missionBudget==="object"){
+  if(Number.isSafeInteger(payload.missionBudget.spentMicroUsd))progress.costUsd=payload.missionBudget.spentMicroUsd/1e6;
+  if(Number.isSafeInteger(payload.missionBudget.reservedMicroUsd))progress.reservedUsd=payload.missionBudget.reservedMicroUsd/1e6;
+  if(Number.isSafeInteger(payload.missionBudget.remainingMicroUsd))progress.remainingUsd=payload.missionBudget.remainingMicroUsd/1e6;
+  renderProgressPanel();
+ }
  else if(costUsd!==null){progress.costUsd=Math.round((progress.costUsd+costUsd)*10000)/10000;renderProgressPanel();}
  if(costUsd===null||!Number.isSafeInteger(payload.seq))return;
  window.dispatchEvent(new CustomEvent("nyaninja:cost",{detail:{missionId,epoch:epoch||"direct",seq:payload.seq,costUsd,kind,estimated}}));
@@ -3110,6 +3129,12 @@ async function restoreChatSession({showError=false}={}){
   if(response.status===404||response.status===401||response.status===403||!response.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages)){if(showError)toast("Historiken innehöll inget giltigt chattunderlag.");return false;}
   if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
+  if(payload.budget&&typeof payload.budget==="object"){
+   if(Number.isSafeInteger(payload.budget.spentMicroUsd))progress.costUsd=payload.budget.spentMicroUsd/1e6;
+   if(Number.isSafeInteger(payload.budget.reservedMicroUsd))progress.reservedUsd=payload.budget.reservedMicroUsd/1e6;
+   if(Number.isSafeInteger(payload.budget.remainingMicroUsd))progress.remainingUsd=payload.budget.remainingMicroUsd/1e6;
+   renderProgressPanel();
+  }
   // Hydration is a replacement, never an append: repeated restores cannot duplicate a transcript.
   const log=$("#chatLog");log.replaceChildren();log.classList.remove("active");chatHistory.length=0;
   log.dataset.missionId=restoringMissionId;
@@ -3940,7 +3965,10 @@ function setStudioOpen(open,{auto=false}={}){
  if(auto&&open&&(studioDismissed||mobileChatQuery.matches))return;
  if(!open)liveKeyboard.clear();
  const toggle=$("#studioToggle");
- $("#studio").classList.toggle("studio-open",open);
+ const studio=$("#studio");
+ studio.classList.toggle("studio-open",open);
+ studio.scrollLeft=0;
+ studio.scrollTop=0;
  toggle.setAttribute("aria-expanded",open?"true":"false");
  const label=open?"Dölj arbetsyta":"Visa arbetsyta";
  toggle.setAttribute("aria-label",label);
@@ -3969,7 +3997,7 @@ function toggleWorkspace(){
  studioDismissed=false;
  setStudioOpen(true);
  workspacePanel.openOverview();
- if(mobileChatQuery.matches)$("#studioClose").focus();
+ if(mobileChatQuery.matches){$("#studioClose").focus({preventScroll:true});$("#studio").scrollLeft=0;}
 }
 $("#studioToggle").addEventListener("click",toggleWorkspace);
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});

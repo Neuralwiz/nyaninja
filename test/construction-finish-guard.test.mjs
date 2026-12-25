@@ -10,6 +10,8 @@ test('model delivery requires a stored candidate, not a promise or failed tool',
   assert.equal(constructionFinishGuard([{...row,output:{status:'candidate_stored',chatAsset:{assetId:'candidate-1',sha256:'a'.repeat(64)}}}],options),null);
   assert.equal(constructionFinishGuard([],{goal:'Simulera ett fysikexperiment',available:true}),null);
   assert.equal(constructionFinishGuard([],{goal:'Hur skapar man en modell?',available:true}),null);
+  assert.equal(constructionFinishGuard([],{goal:'Skapa en original animerad AAA-stil boss och ett sparat 3D-asset',available:true}).reason,'MODEL_DELIVERY_INCOMPLETE');
+  assert.equal(constructionFinishGuard([],{goal:'Skapa en original kort animation: en lysande komet som rör sig över en mörk himmel.',available:true}).reason,'MODEL_DELIVERY_INCOMPLETE');
 });
 
 test('inspection evidence is revision-bound and cannot prove visual or physical quality',()=>{
@@ -40,13 +42,13 @@ test('construction feedback distinguishes failed transport from stored revision 
 
 test('tool hints respect registered capabilities and repeated failures',()=>{
   const failed={kind:'tool',name:'chat_asset_compile_graph',status:'ok',output:{status:'not_run',reason:'ASSET_GRAPH_INVALID'}};
-  const available=['chat_asset_compile_graph','engine_runtime_probe'];
+  const available=['chat_asset_compile_graph','engine_runtime_probe','chat_asset_repair_draft'];
   const first=constructionFeedback([failed],options.goal,available);
-  assert.deepEqual(first.toolHints,['chat_asset_compile_graph']);
+  assert.deepEqual(first.toolHints,['chat_asset_repair_draft','chat_asset_compile_graph']);
   const repeated=constructionFeedback([failed,failed],options.goal,available);
   assert.equal(repeated.repeatedFailure,true);
   assert.equal(repeated.next,'change_method_or_resolve_missing_prerequisite');
-  assert.deepEqual(repeated.toolHints,['engine_runtime_probe']);
+  assert.deepEqual(repeated.toolHints,['engine_runtime_probe','chat_asset_repair_draft']);
   assert.deepEqual(constructionFeedback([failed,failed],options.goal,[]).toolHints,[]);
 });
 

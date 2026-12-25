@@ -150,6 +150,24 @@ test('answer policy rejects an unsubstantiated root cause after a failed source 
   assert.match(stripped, /lästes inte|ofullständigt/);
 });
 
+test('diagnose-only inspection cannot finish before a source read', () => {
+  const confirmed = sourceInvestigationFinishGuard([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { sourceReadiness: 'public_repository_confirmed', publicRead: true, connection: 'missing' }
+  }]);
+  assert.equal(confirmed.reason, 'SOURCE_NOT_READ');
+  const limited = sourceInvestigationFinishGuard([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { publicError: 'GITHUB_RATE_LIMITED', publicRead: false, connection: 'missing' }
+  }]);
+  assert.equal(limited.reason, 'SOURCE_INCOMPLETE');
+  const authorized = sourceInvestigationFinishGuard([{
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { publicError: 'GITHUB_RATE_LIMITED', publicRead: false, connection: 'connected' }
+  }]);
+  assert.equal(authorized.reason, 'SOURCE_NOT_READ');
+});
+
 test('finish guard asks for one alternative query before accepting an unread source', () => {
   const nudge = sourceInvestigationFinishGuard([{
     kind: 'tool', name: 'github_inspect_public_source', status: 'failed',

@@ -477,7 +477,8 @@ export class NyaNinjaExecutionAgent extends Agent {
       const toolchain = observed.toolchain.slice(0, 12).map(tool => ({
         name: typeof tool?.name === "string" ? tool.name.slice(0, 32) : null,
         available: tool?.available === true,
-        version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null
+        version: typeof tool?.version === "string" ? tool.version.slice(0, 80) : null,
+        path: typeof tool?.path === "string" ? tool.path.slice(0, 160) : null
       }));
       const imageIdentity = toolchainIdentity(toolchain);
       const toolchainReused = reuseToolchain && observed.toolchainReused === true;
@@ -760,6 +761,7 @@ export class NyaNinjaExecutionAgent extends Agent {
           });
         }
       } else {
+        await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, null);
         await container.start({
           ...common,
           image: container.images?.base ?? "cloudflare/debian-trixie"

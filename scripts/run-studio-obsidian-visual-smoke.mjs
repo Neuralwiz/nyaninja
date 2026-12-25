@@ -66,9 +66,9 @@ const page = await browser.newPage();
 const pageErrors = [];
 page.on('pageerror', error => pageErrors.push(error.message));
 
-async function shot(name) {
+async function shot(name, { animations = 'disabled' } = {}) {
   const file = resolve(OUTPUT, name + '.png');
-  await page.screenshot({ path: file, fullPage: false, animations: 'disabled' });
+  await page.screenshot({ path: file, fullPage: false, animations });
   await copyFile(file, resolve(ARTIFACTS, 'obsidian-' + name + '.png'));
 }
 
@@ -134,12 +134,42 @@ try {
 
     await page.locator('#studioMenuToggle').click();
     await page.waitForFunction(() => !document.querySelector('#studioRail').hidden);
+    await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
     await shot('menu-' + viewport.name);
     await page.keyboard.press('Escape');
 
     await page.locator('#studioToggle').click();
-    await page.waitForTimeout(180);
-    await shot('studio-' + viewport.name);
+    await page.waitForFunction(() => document.querySelector('#studio').classList.contains('studio-open'));
+    await page.locator('#gameRoom').evaluate(scene => Promise.race([
+      Promise.all(scene.getAnimations().map(animation => animation.finished.catch(() => {}))),
+      new Promise(resolve => setTimeout(resolve, 500))
+    ]));
+    await page.waitForTimeout(80);
+    if (viewport.width <= 700) {
+      const chrome = await page.evaluate(() => {
+        const box = sel => { const r = document.querySelector(sel).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+        const overlaps = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        const close = box('#studioClose');
+        const toggle = box('#studioToggle');
+        const menu = box('#studioMenuToggle');
+        const hit = document.elementFromPoint((close.left + close.right) / 2, (close.top + close.bottom) / 2);
+        return { close, toggle, menu, overlapsToggle: overlaps(close, toggle), overlapsMenu: overlaps(close, menu), closeOnTop: hit === document.querySelector('#studioClose') || document.querySelector('#studioClose').contains(hit) };
+      });
+      assert.equal(chrome.overlapsToggle, false, viewport.name + ': Studio close overlaps the workspace toggle ' + JSON.stringify(chrome));
+      assert.equal(chrome.closeOnTop, true, viewport.name + ': Studio close is covered ' + JSON.stringify(chrome));
+    }
+    const shell = await page.evaluate(() => {
+      const studio = document.querySelector('#studio');
+      const scene = document.querySelector('#gameRoom').getBoundingClientRect();
+      const files = document.querySelector('#workspaceTabFiles')?.getBoundingClientRect();
+      return { scrollLeft: studio.scrollLeft, scrollWidth: studio.scrollWidth, clientWidth: studio.clientWidth, sceneX: scene.x, filesLeft: files ? files.left : null };
+    });
+    assert.equal(shell.scrollLeft, 0, viewport.name + ': Studio shell scrolled sideways ' + JSON.stringify(shell));
+    if (viewport.width <= 700) {
+      assert.ok(Math.abs(shell.sceneX) < 1, viewport.name + ': phone Studio is shifted ' + JSON.stringify(shell));
+      assert.ok(shell.filesLeft >= 0, viewport.name + ': workspace tabs are clipped ' + JSON.stringify(shell));
+    }
+    await shot('studio-' + viewport.name, { animations: 'allow' });
 
     report.viewports.push({ ...viewport, ...metrics });
   }
