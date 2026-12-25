@@ -214,6 +214,15 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     const { inputBytes, price, multiplier, estimate } = reservationEstimate(messages, tools, requestModel);
     const tryReserve = async () => {
       let outputTokens = maxOutputTokens;
+      // Fit the output allowance to remaining Mission budget before the first
+      // reservation. The reserved amount still covers the tokens actually sent.
+      if (typeof costBudget.remaining === 'function') {
+        const remaining = await costBudget.remaining();
+        if (Number.isSafeInteger(remaining) && remaining >= costReservationMicroUsd && estimate(outputTokens) > remaining) {
+          const affordable = Math.floor((remaining / (multiplier * 1.25) - inputBytes * price.input) / price.output);
+          if (affordable >= 64) outputTokens = Math.min(outputTokens, affordable);
+        }
+      }
       let amountMicroUsd = estimate(outputTokens);
       let reservationId = randomUUID();
       let reservation = await costBudget.reserve({ reservationId, amountMicroUsd });
@@ -332,9 +341,13 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
           onEvent?.({ type: 'model_progress', phase: 'provider_headers' });
           return { response, reservationId, reservedMicroUsd };
         } catch (cause) {
-          // A request may have reached the provider even when the transport failed.
-          // Keep the reservation open; expiry charges it conservatively as unknown.
-          if (signal?.aborted) throw cause;
+          // A cancelled in-flight request may already have reached the provider.
+          // Settle conservatively at the reserved amount so the Mission ledger
+          // does not keep a stale reservation that makes remaining budget look empty.
+          if (signal?.aborted) {
+            await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
+            throw cause;
+          }
           const error = new Error('XAI_NETWORK_ERROR');
           error.code = 'XAI_NETWORK_ERROR';
           error.retryable = false;
@@ -407,7 +420,15 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         }
         throw providerError(response, payload);
       }
-      const result = await readResponseStream(response, onEvent, signal);
+      let result;
+      try {
+        result = await readResponseStream(response, onEvent, signal);
+      } catch (error) {
+        if (signal?.aborted) {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
+        }
+        throw error;
+      }
       const baseTelemetry = modelTelemetry(result, requestModel);
       const actualMicroUsd = baseTelemetry.costUsd == null
         ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));

@@ -10,6 +10,7 @@ test('model delivery requires a stored candidate, not a promise or failed tool',
   assert.equal(constructionFinishGuard([{...row,output:{status:'candidate_stored',chatAsset:{assetId:'candidate-1',sha256:'a'.repeat(64)}}}],options),null);
   assert.equal(constructionFinishGuard([],{goal:'Simulera ett fysikexperiment',available:true}),null);
   assert.equal(constructionFinishGuard([],{goal:'Hur skapar man en modell?',available:true}),null);
+  assert.equal(constructionFinishGuard([],{goal:'Skapa en original animerad AAA-stil boss och ett sparat 3D-asset',available:true}).reason,'MODEL_DELIVERY_INCOMPLETE');
 });
 
 test('inspection evidence is revision-bound and cannot prove visual or physical quality',()=>{

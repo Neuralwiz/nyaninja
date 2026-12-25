@@ -55,7 +55,7 @@ def main():
                   "visualQuality": "not_run", "audio": "none"}
         with (manifest.parent / "preview.mp4").open("xb") as target:
             target.write(video.read_bytes())
-        print(json.dumps(result))
+        print(json.dumps(result, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()

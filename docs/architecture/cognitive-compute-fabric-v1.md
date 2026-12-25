@@ -81,6 +81,8 @@ HEPHAESTUS compared two isolated candidates against the current install-reuse ba
 
 Creative engines already present in the image remain environment capabilities. This slice observes them; it does not expand game, 3D or asset product surfaces.
 
+Chat construction Missions now take a deterministic `computer_observe` before the first model call, compose a runtime capability snapshot from that receipt, and let `engine_runtime_probe` reuse the snapshot while the image identity is unchanged. A fresh container start without a snapshot clears the toolchain cache. Snapshot reuse is observation only: it is not rendering conformance, permission or a stored-asset receipt.
+
 ## Verification for this slice
 
 Focused tests cover the observe script, toolchain reuse, restore reporting, environment genome compatibility, lockfile-pinned install reuse, verified-build reuse, HEPHAESTUS isolated candidates, poisoned-stamp rejection, disk-aware concurrency, local execution-agent receipt, working-set retention/invalidation, lost-job gap and tool ranking. Live Cloudflare container restore, paid-model tool choice, Browser Game Proof and production deploy are `not_run`.

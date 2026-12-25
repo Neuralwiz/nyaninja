@@ -291,6 +291,23 @@ test('no preview server registered answers with a clear 503', async () => {
   } finally { cleanup(); }
 });
 
+test('a fresh container image invalidates a stale toolchain cache', { skip: !usable }, async () => {
+  const { agent, cleanup } = localComputer();
+  const missionFence = { projectId: 'a'.repeat(32), missionId: 'cold-image-mission', runId: 'cold-image-run', attemptId: 'cold-image-attempt', generation: 1 };
+  try {
+    const first = await agent.observeComputer(missionFence);
+    assert.equal(first.toolchainReused, false);
+    agent.ctx.container.running = false;
+    agent.ctx.container.start = async () => { agent.ctx.container.running = true; };
+    const cold = await agent.observeComputer(missionFence);
+    assert.equal(cold.toolchainReused, false);
+    assert.equal(cold.restoredFromSnapshot, false);
+    const warm = await agent.observeComputer(missionFence);
+    assert.equal(warm.toolchainReused, true);
+    assert.equal(warm.imageIdentity, cold.imageIdentity);
+  } finally { cleanup(); }
+});
+
 test('files move between the browser and the computer only through downloads and /tmp', { skip: !usable }, async () => {
   const { agent, root, cleanup } = localComputer();
   try {

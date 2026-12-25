@@ -355,14 +355,14 @@ except Exception: pass
 def probe(executable, argv):
     path = argv[0] if argv[0].startswith('/') else shutil.which(executable)
     if not path or (argv[0].startswith('/') and not os.path.exists(path)):
-        return {'name': executable, 'available': False, 'version': None}
+        return {'name': executable, 'available': False, 'version': None, 'path': None}
     try:
         completed = subprocess.run(argv, capture_output=True, text=True, timeout=5)
         text = ((completed.stdout or '') + '\n' + (completed.stderr or '')).strip().splitlines()
         version = text[0][:80] if text else None
-        return {'name': executable, 'available': completed.returncode == 0, 'version': version}
+        return {'name': executable, 'available': completed.returncode == 0, 'version': version, 'path': path[:160]}
     except Exception:
-        return {'name': executable, 'available': False, 'version': None}
+        return {'name': executable, 'available': False, 'version': None, 'path': path[:160] if path else None}
 cached = data.get('toolchain')
 toolchain_reused = False
 toolchain = []
@@ -374,10 +374,12 @@ if isinstance(cached, list) and 1 <= len(cached) <= 12:
             valid = False
             break
         version = tool.get('version')
+        path = tool.get('path')
         cleaned.append({
             'name': tool['name'][:32],
             'available': tool.get('available') is True,
-            'version': version[:80] if isinstance(version, str) else None
+            'version': version[:80] if isinstance(version, str) else None,
+            'path': path[:160] if isinstance(path, str) and path else None
         })
     if valid and cleaned:
         toolchain = cleaned
@@ -410,7 +412,7 @@ result = {
     'jobs': jobs,
     'toolchain': toolchain
 }
-print(json.dumps(result, separators=(',', ':')))
+print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))
 `;
 /** Bounded files moved between the browser and the container live outside the project workspace. */
 export const CONTAINER_FILE_SCRIPT = String.raw`
