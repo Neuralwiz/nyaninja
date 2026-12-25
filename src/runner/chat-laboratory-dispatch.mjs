@@ -77,7 +77,10 @@ function nextTaskId(compiled, toolName) {
   throw new Error('MISSION_PLAN_TASK_COUNT_INVALID');
 }
 
-function requirementIdsFromMission(mission) {
+function requirementIdsForNewLaboratoryPlan(mission) {
+  // A brand-new Laboratory-only plan must map registered objectives or commit fails.
+  // Extending an existing plan must not attach unrelated objectives to checkout.
+  if (mission?.compiledPlan) return [];
   const objectives = mission?.requirementContract?.objectives;
   if (!Array.isArray(objectives) || objectives.length < 1) return [];
   return objectives.map(objective => objective?.id).filter(id => typeof id === 'string' && id.trim());
@@ -167,7 +170,7 @@ export function createChatLaboratoryDispatch({
 
     let task = matchingTask(mission.compiledPlan, toolName, args);
     if (!task) {
-      const requirementIds = requirementIdsFromMission(mission);
+      const requirementIds = requirementIdsForNewLaboratoryPlan(mission);
       const nextTask = makeLaboratoryTask({
         compiled: mission.compiledPlan, toolName, args, tool, requirementIds
       });

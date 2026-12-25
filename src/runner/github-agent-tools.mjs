@@ -323,11 +323,34 @@ export function createGitHubSourceDiagnoseTool({
       additionalProperties: false
     },
     execute: async ({ repository = 'Neuralwiz/nyaninja' } = {}) => {
-      const publicProvider = providerFactory();
       let authorized = null;
       if (typeof resolveProvider === 'function') {
-        try { authorized = await resolveProvider(); } catch { authorized = null; }
+        try { authorized = await resolveProvider(); } catch (error) {
+          if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') {
+            return {
+              status: 'denied',
+              repository,
+              visibility: 'unknown',
+              commitSha: null,
+              publicError: 'PROJECT_ACCESS_POLICY_DENIED',
+              connection: 'policy_denied',
+              publicRead: false,
+              privateRead: false,
+              privateReadVerification: 'unavailable',
+              sourceReadiness: 'not_confirmed',
+              authenticatedRead: false,
+              workspaceImport: 'separate_and_limited',
+              gitHubWrite: false,
+              pullRequest: false,
+              writebackTools: 'unavailable',
+              failureCode: 'PROJECT_ACCESS_POLICY_DENIED',
+              next: 'Project access policy denies GitHub for this project. Do not fall back to unauthenticated public GitHub reads. Exact error: PROJECT_ACCESS_POLICY_DENIED.'
+            };
+          }
+          authorized = null;
+        }
       }
+      const publicProvider = providerFactory();
       let visibility = 'unknown';
       let commitSha = null;
       let publicError = null;
@@ -423,7 +446,8 @@ export function createGitHubPublicInspectTool({
     if (!resolveProvider) return publicProvider;
     try {
       return await resolveProvider() ?? publicProvider;
-    } catch {
+    } catch (error) {
+      if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') throw error;
       return publicProvider;
     }
   };

@@ -24,7 +24,8 @@ function isRecord(value) {
 }
 
 export function normalizeProjectAccessPolicy(value) {
-  if (!isRecord(value)) return { ...DEFAULT_PROJECT_ACCESS_POLICY };
+  if (value === undefined || value === null) return { ...DEFAULT_PROJECT_ACCESS_POLICY };
+  if (!isRecord(value)) return { ...DENIED_PROJECT_ACCESS_POLICY };
   return Object.freeze({
     schema: POLICY_SCHEMA,
     github: value.github !== false,

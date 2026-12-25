@@ -244,10 +244,8 @@ export function reduceMission(current, event) {
       if (requirementContract) {
         const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
         if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
-        const mappedIds = new Set(mappedRequirements);
-        if ([...registeredIds].some(id => !mappedIds.has(id))) {
-          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
-        }
+        // Existing tasks are immutable on extend. Unmapped objectives stay uncovered
+        // rather than being attached to a newly added unrelated task.
       } else if (mappedRequirements.length > 0) {
         fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
       }

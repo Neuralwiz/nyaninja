@@ -20,7 +20,7 @@ import {
   createChatLaboratoryDispatch,
   wrapLaboratoryToolForChat
 } from '../src/runner/chat-laboratory-dispatch.mjs';
-import { createGitHubSourceDiagnoseTool } from '../src/runner/github-agent-tools.mjs';
+import { createGitHubPublicInspectTool, createGitHubSourceDiagnoseTool } from '../src/runner/github-agent-tools.mjs';
 import { createOpsAgentTools } from '../src/runner/ops-agent-tools.mjs';
 import { resolveAuthorizedGitHubRead } from '../src/runner/owner-connections.mjs';
 import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
@@ -452,12 +452,136 @@ test('ordinary chat Laboratory maps a registered requirement contract', async ()
   assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['inspect-source']);
 });
 
+test('extending an existing plan with Laboratory does not map unrelated registered objectives', async () => {
+  const missionId = 'mission-lab-extend-unrelated-requirements';
+  const { missionStore, registry } = await registerChatLaboratoryHarness({ missionId });
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.plan_committed',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'plan-workspace',
+    payload: {
+      plan: {
+        schema: 'nyaninja/mission-plan/v1',
+        projectId: PROJECT, missionId, maxParallelism: 1,
+        tasks: [{
+          id: 'read-example',
+          goal: 'Read the example source file.',
+          capability: { id: 'workspace.read', version: '1.0.0' },
+          risk: 'read', permissions: ['workspace.read'], dependsOn: [],
+          context: { toolArguments: { path: 'src/core/example.mjs' } },
+          resultSchema: 'nyaninja/mission-task-result/v1'
+        }]
+      }
+    }
+  });
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.agent_run_started',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'run-start', payload: { runId: 'run-1', attemptId: 'attempt-1' }
+  });
+  const contract = validateRequirementContract({
+    objectives: [{
+      id: 'inspect-source',
+      sourceText: 'Inspect NyaNinja',
+      outcome: 'Source inspection is independently verified',
+      importance: 0.9
+    }]
+  }, 'Inspect NyaNinja');
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.agent_activity',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'requirements',
+    payload: {
+      runId: 'run-1', attemptId: 'attempt-1',
+      firstActivityIndex: 1, lastActivityIndex: 1,
+      items: [{
+        index: 1, activityType: 'project.requirements_contract_registered',
+        label: 'Kraven är registrerade', tone: 'success',
+        details: { requirementContract: contract }
+      }]
+    }
+  });
+  const checkout = await registry.get('mission_laboratory_checkout').execute({ commitSha: COMMIT });
+  assert.equal(checkout.verification, 'passed');
+  const mission = await missionStore.getMission({ projectId: PROJECT, missionId });
+  const readTask = mission.compiledPlan.tasks.find(task => task.id === 'read-example');
+  const checkoutTask = mission.compiledPlan.tasks.find(task => task.capability.id === 'laboratory.checkout');
+  assert.deepEqual(readTask.requirementIds ?? [], []);
+  assert.deepEqual(checkoutTask.requirementIds ?? [], []);
+  assert.equal(
+    mission.compiledPlan.tasks.some(task =>
+      task.capability.id === 'laboratory.checkout' && (task.requirementIds ?? []).includes('inspect-source')
+    ),
+    false
+  );
+});
+
 test('project access policy read errors fail closed', async () => {
   const policy = await readProjectAccessPolicy({
     getProjectAccessPolicy: async () => { throw new Error('STORAGE_UNAVAILABLE'); }
   }, PROJECT);
   assert.equal(policy.github, false);
   assert.equal(policy.cloudflare, false);
+});
+
+test('corrupted non-object stored access policy fails closed', async () => {
+  for (const stored of ['corrupt', 1, ['github'], true]) {
+    const policy = await readProjectAccessPolicy({
+      getProjectAccessPolicy: async () => stored
+    }, PROJECT);
+    assert.equal(policy.github, false);
+    assert.equal(policy.cloudflare, false);
+  }
+});
+
+test('github:false denies diagnose and inspect with zero GitHub requests', async () => {
+  const githubCalls = [];
+  const coordinator = {
+    getProjectAccessPolicy: async () => ({ schema: 'nyaninja/project-access-policy/v1', github: false, cloudflare: true }),
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [{ provider: 'github', accountId: '42' }],
+    getProjectConnectionCredential: async () => ({
+      credentials: { accessToken: 'gh-project-token-value' },
+      metadata: { scopes: [], subject: 'owner' }
+    })
+  };
+  const resolveProvider = async () => {
+    const resolved = await resolveAuthorizedGitHubRead({
+      coordinator, projectId: PROJECT, env: {}, ownerDirectAccess: true
+    });
+    return resolved?.provider ?? null;
+  };
+  const providerFactory = () => ({
+    probePublicRepository: async () => {
+      githubCalls.push('probe');
+      return { repository: 'Neuralwiz/nyaninja', commitSha: COMMIT };
+    },
+    confirmPublicRepository: async ({ repository }) => {
+      githubCalls.push('confirm');
+      return { repository, private: false };
+    },
+    createSnapshot: async () => {
+      githubCalls.push('snapshot');
+      return { manifest: { resolvedCommitSha: COMMIT, files: [], repository: 'Neuralwiz/nyaninja' } };
+    }
+  });
+  const diagnose = createGitHubSourceDiagnoseTool({
+    coordinator, projectId: PROJECT, providerFactory, resolveProvider
+  });
+  const diagnosed = await diagnose.execute({ repository: 'Neuralwiz/nyaninja' });
+  assert.equal(diagnosed.publicRead, false);
+  assert.equal(diagnosed.publicError, 'PROJECT_ACCESS_POLICY_DENIED');
+  assert.equal(diagnosed.failureCode, 'PROJECT_ACCESS_POLICY_DENIED');
+  assert.equal(diagnosed.connection, 'policy_denied');
+
+  const inspect = createGitHubPublicInspectTool({
+    projectId: PROJECT, providerFactory, resolveProvider
+  });
+  await assert.rejects(
+    () => inspect.execute({ repository: 'Neuralwiz/nyaninja', path: 'README.md' }),
+    /PROJECT_ACCESS_POLICY_DENIED/
+  );
+  assert.deepEqual(githubCalls, []);
 });
 
 test('owner access-policy API immediately blocks GitHub and Cloudflare', async () => {
