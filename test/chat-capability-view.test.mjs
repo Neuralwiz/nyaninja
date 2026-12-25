@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeChatCapabilityView, formatChatCapabilityView, compileMissionCapabilities } from '../src/core/mission-capability-compile.mjs';
+import { composeChatCapabilityView, formatChatCapabilityView, compileMissionCapabilities, environmentGenomeFromReceipts } from '../src/core/mission-capability-compile.mjs';
+import { classifyReusableTerminalCommand } from '../src/core/action-memory.mjs';
+import { composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 
@@ -37,8 +39,10 @@ test('chat capability view stays compact and evidence-bound', () => {
     goal: 'Create an original animated 3D model'
   });
   assert.equal(view.schema, 'nyaninja/chat-capability-view/v1');
-  assert.equal(view.environment.status === 'compatible' || view.environment.status === 'incomplete', true);
+  assert.equal(view.environment.status, 'stale');
   assert.equal(view.environment.blender, true);
+  const fresh = composeChatCapabilityView({ receipts: [observation], goal: 'Create an original animated 3D model' });
+  assert.equal(fresh.environment.status === 'compatible' || fresh.environment.status === 'incomplete', true);
   assert.equal(view.actionReuse.cacheHit, true);
   assert.equal(view.product.status, 'not_run');
   assert.equal(view.authority.claimsSuccess, false);
@@ -90,4 +94,58 @@ test('compile annotates a committed plan from the observed environment without c
   });
   assert.equal(annotation.planDigest, compiled.planDigest);
   assert.equal(annotation.tasks[0].compatibility.status === 'compatible' || annotation.tasks[0].compatibility.status === 'incomplete', true);
+});
+
+test('a later workspace mutation makes the computer observation stale', () => {
+  const view = composeChatCapabilityView({
+    receipts: [observation, { id: 'term-1', kind: 'tool', name: 'terminal_exec', status: 'ok', output: { exitCode: 0 } }],
+    goal: 'Create an original animated 3D model'
+  });
+  assert.equal(view.environment.status, 'stale');
+  assert.equal(view.environment.reuseEligible, false);
+  assert.equal(environmentGenomeFromReceipts([observation, { kind: 'tool', name: 'terminal_exec', status: 'ok', output: {} }]), null);
+  const snapshot = composeMissionIntelligence({
+    receipts: [observation, { kind: 'tool', name: 'terminal_exec', status: 'ok', output: { exitCode: 0 } }],
+    goal: 'Inspect the workspace'
+  });
+  assert.equal(snapshot.execute.nextAction, 'observe');
+});
+
+test('terminal reuse receipts stay evidence and do not claim independent verification', () => {
+  const view = composeChatCapabilityView({
+    receipts: [{
+      kind: 'tool', name: 'terminal_exec', status: 'ok',
+      output: { reused: true, reuseKind: 'typecheck', cacheHit: true }
+    }]
+  });
+  assert.equal(view.actionReuse.status, 'reused');
+  assert.equal(view.actionReuse.independentVerification, false);
+});
+
+test('terminal command classification rejects pipelines and side-effecting shells', () => {
+  assert.equal(classifyReusableTerminalCommand('npm run typecheck').kind, 'typecheck');
+  assert.equal(classifyReusableTerminalCommand('npm ci').kind, 'install');
+  assert.equal(classifyReusableTerminalCommand('npm test').kind, 'test');
+  assert.equal(classifyReusableTerminalCommand('npm run typecheck && rm -rf dist'), null);
+  assert.equal(classifyReusableTerminalCommand('npm run build'), null);
+});
+
+test('asset identity reread is not independent acceptance', () => {
+  const digest = 'd'.repeat(64);
+  const matched = composeMissionOutcomeVerification({
+    receipts: [
+      { kind: 'tool', name: 'chat_asset_compile_graph', status: 'ok', output: { status: 'candidate_stored', sha256: digest } },
+      { kind: 'evidence', name: 'chat_asset_identity', status: 'ok', output: { resultDigest: digest, independentAcceptance: 'not_run' } }
+    ],
+    executionStatus: 'completed'
+  });
+  assert.equal(matched.outcomeVerification, 'not_run');
+  const mismatch = composeMissionOutcomeVerification({
+    receipts: [
+      { kind: 'tool', name: 'chat_asset_compile_graph', status: 'ok', output: { status: 'candidate_stored', sha256: digest } },
+      { kind: 'verification', name: 'chat_asset_identity', status: 'failed', output: { status: 'failed', resultDigest: digest } }
+    ],
+    executionStatus: 'completed'
+  });
+  assert.equal(mismatch.outcomeVerification, 'failed');
 });

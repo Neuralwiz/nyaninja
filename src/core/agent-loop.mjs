@@ -299,14 +299,21 @@ export async function runAgent({
     await journal.append({kind:'cognition',name:'skill.retrieval',status:'ok',input:{goalDigest},output:{skillIds:skills.map(item=>item.skillId),skillSha256s:skills.map(item=>item.skillSha256),authority:'reference_only'}});
     references.push({role:'system',content:skillPrefix+bounded(skills,4000)});
     if(skills.length>=2&&typeof cognitiveSkillEngine.composeSkills==='function'){
-     try{
-      const composed=await cognitiveSkillEngine.composeSkills({skillIds:skills.map(item=>item.skillId).filter(Boolean).slice(0,3)});
+     const skillIds=skills.map(item=>item.skillId).filter(Boolean).slice(0,3);
+     const applicable=typeof cognitiveSkillEngine.evaluateApplicability!=='function'||
+      skills.slice(0,3).every(skill=>cognitiveSkillEngine.evaluateApplicability({skill,goal})?.applicable===true);
+     if(!applicable){
+      await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_PRECONDITION',authority:'reference_only',grantsPermission:false}});
+     } else try{
+      const composed=await cognitiveSkillEngine.composeSkills({skillIds});
       if(composed?.authority==='reference_only'&&composed.grantsPermission!==true){
-       await journal.append({kind:'cognition',name:'skill.composition',status:'ok',input:{skillIds:composed.skillIds},output:{patternSystemId:composed.patternSystemId??null,authority:'reference_only',grantsPermission:false}});
-       references.push({role:'system',content:'COMPOSED SKILL REFERENCE (not permission and not proof): '+bounded({skillIds:composed.skillIds,patternSystemId:composed.patternSystemId,authority:'reference_only'},800)});
+       await journal.append({kind:'cognition',name:'skill.composition',status:'ok',input:{skillIds:composed.skillIds},output:{patternSystemId:composed.patternSystemId??null,authority:'reference_only',grantsPermission:false,inheritedPermission:false,inheritedVerification:false}});
+       references.push({role:'system',content:'COMPOSED SKILL REFERENCE (not permission and not proof; combined behavior is unverified): '+bounded({skillIds:composed.skillIds,patternSystemId:composed.patternSystemId,authority:'reference_only'},800)});
+      } else {
+       await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_AUTHORITY_REJECTED',authority:'reference_only',grantsPermission:false}});
       }
      }catch{
-      await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds:skills.map(item=>item.skillId)},output:{reason:'COGNITIVE_SKILL_COMPOSITION_UNAVAILABLE',authority:'reference_only'}});
+      await journal.append({kind:'cognition',name:'skill.composition',status:'not_run',input:{skillIds},output:{reason:'COGNITIVE_SKILL_COMPOSITION_UNAVAILABLE',authority:'reference_only'}});
      }
     }
    }

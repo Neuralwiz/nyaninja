@@ -142,6 +142,19 @@ function genomeFromObservation(observation) {
   }
 }
 
+const ENVIRONMENT_MUTATING_TOOLS = new Set([
+  'terminal_exec', 'project_build', 'workspace_write_file', 'workspace_append_file',
+  'workspace_delete_file', 'chat_asset_compile_graph', 'chat_asset_revise_graph'
+]);
+
+function environmentObservationStale(rows, observation) {
+  if (!observation) return false;
+  const index = rows.lastIndexOf(observation);
+  if (index < 0) return false;
+  return rows.slice(index + 1).some(row =>
+    row?.kind === 'tool' && row.status === 'ok' && ENVIRONMENT_MUTATING_TOOLS.has(row.name));
+}
+
 /**
  * Compact capability view for ordinary chat. This annotates the existing
  * Operator path. It is not a second planner, not permission and not proof.
@@ -167,9 +180,13 @@ export function composeChatCapabilityView({
   const reusedStages = Array.isArray(lastBuild?.output?.stages)
     ? lastBuild.output.stages.filter(stage => stage?.reused === true).map(stage => stage.id ?? stage.name ?? 'stage').slice(0, 8)
     : [];
+  const lastTerminalReuse = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'terminal_exec' && row.status === 'ok' && row.output?.reused === true);
   const product = constructionProductUnderstanding(rows);
   const skillReceipt = [...rows].reverse().find(row => row?.kind === 'cognition' && row.name === 'skill.retrieval' && row.status === 'ok');
   const skillIds = Array.isArray(skillReceipt?.output?.skillIds) ? skillReceipt.output.skillIds.slice(0, 4) : [];
+  const compositionReceipt = [...rows].reverse().find(row => row?.kind === 'cognition' && row.name === 'skill.composition');
+  const staleEnvironment = environmentObservationStale(rows, observation);
   let compiled = null;
   if (compiledPlan) {
     try {
@@ -188,15 +205,20 @@ export function composeChatCapabilityView({
     projectId: typeof projectId === 'string' ? projectId : null,
     missionId: typeof missionId === 'string' ? missionId : null,
     environment: genome ? {
-      status: genome.reuseEligible === true ? 'compatible' : 'incomplete',
+      status: staleEnvironment ? 'stale' : genome.reuseEligible === true ? 'compatible' : 'incomplete',
       environmentDigest: genome.compatibilityDigest ?? genome.digest ?? null,
       blender: blender === true,
       mujoco: mujoco === true,
-      reuseEligible: genome.reuseEligible === true,
-      reason: genome.reuseBlockedReason ?? null,
+      reuseEligible: staleEnvironment ? false : genome.reuseEligible === true,
+      reason: staleEnvironment ? 'ENVIRONMENT_OBSERVATION_STALE' : (genome.reuseBlockedReason ?? null),
       observationReceiptId: observation?.id ?? null
     } : { status: 'not_run', reason: 'COMPUTER_OBSERVATION_MISSING', blender: null, mujoco: null },
-    actionReuse: lastBuild ? {
+    actionReuse: lastTerminalReuse ? {
+      status: 'reused',
+      cacheHit: true,
+      reusedStages: [lastTerminalReuse.output?.reuseKind ?? 'terminal'],
+      independentVerification: false
+    } : lastBuild ? {
       status: lastBuild.output?.cacheHit === true || reusedStages.length ? 'reused' : 'observed',
       cacheHit: lastBuild.output?.cacheHit === true,
       reusedStages,
@@ -206,6 +228,9 @@ export function composeChatCapabilityView({
       status: 'bound',
       assetId: product.assetId,
       sha256: product.sha256,
+      parentId: product.parentId ?? null,
+      graphSha256: product.graphSha256 ?? null,
+      version: product.version ?? null,
       inspection: product.inspection,
       structuralStatus: product.structuralStatus,
       visualQuality: 'not_verified',
@@ -215,8 +240,10 @@ export function composeChatCapabilityView({
     skills: {
       status: skillIds.length ? 'reference_only' : 'not_run',
       skillIds,
+      composition: compositionReceipt?.status === 'ok' ? 'reference_only' : compositionReceipt ? 'not_run' : 'not_run',
       authority: 'reference_only',
-      grantsPermission: false
+      grantsPermission: false,
+      inheritedVerification: false
     },
     requiredTools: constructionGoal ? {
       blender: observation ? (blender === true ? 'available' : 'unavailable') : 'not_run'
@@ -242,9 +269,12 @@ export function formatChatCapabilityView(view) {
     '; product ' + view.product.status +
     (view.product.sha256 ? ' ' + String(view.product.sha256).slice(0, 12) : '') +
     '; skills ' + view.skills.status +
+    (view.skills.composition === 'reference_only' ? '; composition reference_only' : '') +
     '. Missing or stale evidence stays not_run. An observed install is not proof that a full workload will succeed.';
 }
 
 export function environmentGenomeFromReceipts(receipts = []) {
-  return composeChatCapabilityView({ receipts }).environmentGenome ?? null;
+  const view = composeChatCapabilityView({ receipts });
+  if (view.environment.status === 'stale') return null;
+  return view.environmentGenome ?? null;
 }

@@ -1,3 +1,6 @@
+// Unused publication path. Chat and Studio publish through the project asset store.
+// This vault stays disconnected until its coordinator head methods exist and a
+// migration proves it will not compete with that store.
 // Immutable R2 payloads; the trusted coordinator owns the atomic head transaction.
 const id=v=>typeof v==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(v);
 const digest=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);

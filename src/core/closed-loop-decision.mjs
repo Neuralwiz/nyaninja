@@ -302,6 +302,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('linux_observation_stale') || observations.knowledgeGaps.includes('linux_job_lost')) nextAction = 'observe';
+  else if (composeChatCapabilityView({ receipts: evidence, goal }).environment.status === 'stale') nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('product_structure_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
       observations.knowledgeGaps.includes('product_visual_inputs_missing')) nextAction = 'observe';
