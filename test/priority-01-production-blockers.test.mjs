@@ -24,6 +24,15 @@ import { createGitHubSourceDiagnoseTool } from '../src/runner/github-agent-tools
 import { createOpsAgentTools } from '../src/runner/ops-agent-tools.mjs';
 import { resolveAuthorizedGitHubRead } from '../src/runner/owner-connections.mjs';
 import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
+import {
+  PRODUCTION_MISSION_CAPABILITY_PROFILES,
+  PRODUCTION_MISSION_TOOL_BINDINGS,
+  PRODUCTION_MISSION_VERIFIER_BINDINGS,
+  createProductionMissionVerifierTools
+} from '../src/runner/mission-production-bindings.mjs';
+import { validateRequirementContract } from '../src/core/requirement-contract.mjs';
+import { readProjectAccessPolicy } from '../src/runner/project-access-policy.mjs';
+import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
 
 const PROJECT = 'a'.repeat(32);
 const MISSION = 'mission-lab-chat';
@@ -99,16 +108,16 @@ function laboratoryFixture() {
   };
 }
 
-async function seedMission(store) {
+async function seedMission(store, missionId = MISSION) {
   await store.append({
-    projectId: PROJECT, missionId: MISSION, type: 'mission.accepted',
-    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: MISSION,
-    idempotencyKey: 'accepted', payload: { goal: 'Inspect NyaNinja in Laboratory' }
+    projectId: PROJECT, missionId, type: 'mission.accepted',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'accepted-' + missionId, payload: { goal: 'Inspect NyaNinja in Laboratory' }
   });
   await store.append({
-    projectId: PROJECT, missionId: MISSION, type: 'mission.understanding_started',
-    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: MISSION,
-    idempotencyKey: 'understanding', payload: { workUnderstanding: { goal: 'Inspect NyaNinja in Laboratory' } }
+    projectId: PROJECT, missionId, type: 'mission.understanding_started',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'understanding-' + missionId, payload: { workUnderstanding: { goal: 'Inspect NyaNinja in Laboratory' } }
   });
 }
 
@@ -279,12 +288,16 @@ test('acceptance 7-8: Cloudflare respects project policy and never returns secre
   const coordinator = {
     projectSecretVaultAvailable: async () => true,
     listProjectSecrets: async () => [],
-    getProjectSecret: async () => null
+    getProjectSecret: async () => null,
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
+  };
+  const deniedCoordinator = {
+    ...coordinator,
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: false })
   };
   const denied = createOpsAgentTools({
-    coordinator, projectId: PROJECT, ownerDirectAccess: true,
+    coordinator: deniedCoordinator, projectId: PROJECT, ownerDirectAccess: true,
     env: { CF_API_TOKEN: token, CF_ACCOUNT_ID: 'acc_1234567890abcdef' },
-    projectAccessPolicy: { cloudflare: false },
     fetchImpl: async () => { throw new Error('should-not-fetch'); }
   }).find(tool => tool.name === 'cloudflare_ops');
   await assert.rejects(() => denied.execute({ action: 'list_workers' }), /PROJECT_ACCESS_POLICY_DENIED/);
@@ -311,6 +324,206 @@ test('acceptance 7-8: Cloudflare respects project policy and never returns secre
     fetchImpl: async () => { throw new Error('should-not-fetch'); }
   }).find(tool => tool.name === 'cloudflare_ops');
   await assert.rejects(() => delegated.execute({ action: 'list_workers' }), /PROJECT_SECRET_NOT_FOUND/);
+});
+
+async function registerChatLaboratoryHarness({ missionId = MISSION, profiles, bindings, verifiers } = {}) {
+  const fixture = laboratoryFixture();
+  const workspaceFile = { path: 'src/core/example.mjs', content: 'export const value = 1;\n', sha256: sha256('export const value = 1;\n'), offset: 0 };
+  fixture.projectCoordinator.readWorkspaceFile = async ({ path }) => path === workspaceFile.path ? { ...workspaceFile } : null;
+  const missionStore = createDurableObjectMissionStore({
+    storage: fakeStorage(),
+    capabilityProfiles: profiles ?? [...PRODUCTION_MISSION_CAPABILITY_PROFILES, ...LABORATORY_MISSION_CAPABILITY_PROFILES]
+  });
+  await seedMission(missionStore, missionId);
+  const taskStore = createMemoryMissionTaskStore();
+  const registry = new ToolRegistry();
+  let dispatch = null;
+  const fence = { projectId: PROJECT, missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 1 };
+  registry.register({
+    name: 'workspace_read_file',
+    description: 'Read a workspace file',
+    risk: 'read',
+    version: '1.0.0',
+    capabilities: ['workspace.read'],
+    effects: ['workspace.read'],
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async ({ path }) => fixture.projectCoordinator.readWorkspaceFile({ path })
+  });
+  for (const tool of createLaboratoryMissionTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator,
+    getMissionFence: () => fence
+  })) registry.register(wrapLaboratoryToolForChat(tool, () => dispatch));
+  for (const tool of createLaboratoryMissionVerifierTools({
+    executionAgent: fixture.executionAgent,
+    projectCoordinator: fixture.projectCoordinator
+  })) registry.register(tool);
+  for (const tool of createProductionMissionVerifierTools({ coordinator: fixture.projectCoordinator, registry })) {
+    registry.register(tool);
+  }
+  const coordinator = {
+    getMission: input => missionStore.getMission(input),
+    appendMissionEvent: command => missionStore.append(command),
+    migrateMissionTaskPlanDigest: input => taskStore.migratePlanDigest(input),
+    readWorkspaceFile: input => fixture.projectCoordinator.readWorkspaceFile(input)
+  };
+  const runtime = createNyaNinjaRuntime({
+    runId: 'run-1', projectId: PROJECT, missionId, missionTaskStore: taskStore
+  });
+  const executionBindings = bindings ?? [...PRODUCTION_MISSION_TOOL_BINDINGS, ...LABORATORY_MISSION_TOOL_BINDINGS];
+  const verifierBindings = verifiers ?? [...PRODUCTION_MISSION_VERIFIER_BINDINGS, ...LABORATORY_MISSION_VERIFIER_BINDINGS];
+  dispatch = createChatLaboratoryDispatch({
+    coordinator, runtime, registry,
+    bindings: executionBindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: createRegistryMissionVerifier({ registry, executionBindings, verifierBindings }),
+    projectId: PROJECT, missionId, runId: 'run-1', ownerId: PROJECT,
+    getMissionFence: () => fence
+  });
+  return { missionStore, registry, coordinator, missionId };
+}
+
+test('ordinary chat Laboratory extends an existing non-Laboratory engineering plan', async () => {
+  const missionId = 'mission-lab-existing-plan';
+  const { missionStore, registry } = await registerChatLaboratoryHarness({ missionId });
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.plan_committed',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'plan-workspace',
+    payload: {
+      plan: {
+        schema: 'nyaninja/mission-plan/v1',
+        projectId: PROJECT, missionId, maxParallelism: 1,
+        tasks: [{
+          id: 'read-example',
+          goal: 'Read the example source file.',
+          capability: { id: 'workspace.read', version: '1.0.0' },
+          risk: 'read', permissions: ['workspace.read'], dependsOn: [],
+          context: { toolArguments: { path: 'src/core/example.mjs' } },
+          resultSchema: 'nyaninja/mission-task-result/v1'
+        }]
+      }
+    }
+  });
+  const checkout = await registry.get('mission_laboratory_checkout').execute({ commitSha: COMMIT });
+  assert.equal(checkout.status, 'checked_out');
+  assert.equal(typeof checkout.taskId, 'string');
+  assert.equal(typeof checkout.claimId, 'string');
+  assert.equal(checkout.verification, 'passed');
+  const mission = await missionStore.getMission({ projectId: PROJECT, missionId });
+  assert.equal(mission.compiledPlan.tasks.some(task => task.capability.id === 'workspace.read'), true);
+  assert.equal(mission.compiledPlan.tasks.some(task => task.capability.id === 'laboratory.checkout'), true);
+});
+
+test('ordinary chat Laboratory maps a registered requirement contract', async () => {
+  const missionId = 'mission-lab-requirements';
+  const { missionStore, registry } = await registerChatLaboratoryHarness({ missionId });
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.agent_run_started',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'run-start', payload: { runId: 'run-1', attemptId: 'attempt-1' }
+  });
+  const contract = validateRequirementContract({
+    objectives: [{
+      id: 'inspect-source',
+      sourceText: 'Inspect NyaNinja',
+      outcome: 'Laboratory checkout is independently verified',
+      importance: 0.9
+    }]
+  }, 'Inspect NyaNinja in Laboratory');
+  await missionStore.append({
+    projectId: PROJECT, missionId, type: 'mission.agent_activity',
+    actor: { kind: 'operator', id: 'studio-chat' }, correlationId: missionId,
+    idempotencyKey: 'requirements',
+    payload: {
+      runId: 'run-1', attemptId: 'attempt-1',
+      firstActivityIndex: 1, lastActivityIndex: 1,
+      items: [{
+        index: 1, activityType: 'project.requirements_contract_registered',
+        label: 'Kraven är registrerade', tone: 'success',
+        details: { requirementContract: contract }
+      }]
+    }
+  });
+  const checkout = await registry.get('mission_laboratory_checkout').execute({ commitSha: COMMIT });
+  assert.equal(checkout.verification, 'passed');
+  assert.equal(typeof checkout.claimId, 'string');
+  const mission = await missionStore.getMission({ projectId: PROJECT, missionId });
+  assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['inspect-source']);
+});
+
+test('project access policy read errors fail closed', async () => {
+  const policy = await readProjectAccessPolicy({
+    getProjectAccessPolicy: async () => { throw new Error('STORAGE_UNAVAILABLE'); }
+  }, PROJECT);
+  assert.equal(policy.github, false);
+  assert.equal(policy.cloudflare, false);
+});
+
+test('owner access-policy API immediately blocks GitHub and Cloudflare', async () => {
+  const token = 'cf-owner-env-token-secret';
+  let stored = { schema: 'nyaninja/project-access-policy/v1', github: true, cloudflare: true };
+  const projectKey = 'b'.repeat(64);
+  const stub = {
+    authorizeProjectAccess: async ({ projectKey: key }) => ({ authorized: key === projectKey, projectId: PROJECT }),
+    getProjectAccessPolicy: async () => stored,
+    putProjectAccessPolicy: async ({ github, cloudflare }) => {
+      stored = { schema: 'nyaninja/project-access-policy/v1', github, cloudflare };
+      return stored;
+    },
+    projectConnectionVaultAvailable: async () => true,
+    listProjectConnections: async () => [{ provider: 'github', accountId: '42' }],
+    getProjectConnectionCredential: async () => ({
+      credentials: { accessToken: 'gh-project-token-value' },
+      metadata: { scopes: [], subject: 'owner' }
+    }),
+    projectSecretVaultAvailable: async () => true,
+    listProjectSecrets: async () => [],
+    getProjectSecret: async () => null
+  };
+  const env = { REPAIR_COORDINATOR: { getByName: () => stub } };
+  const headers = { 'x-nyaninja-project-key': projectKey, 'content-type': 'application/json' };
+  const putRes = await handleRepairControlRequest(
+    new Request('https://nyaninja.cryptchat.chat/v1/projects/' + PROJECT + '/access-policy', {
+      method: 'PUT', headers, body: JSON.stringify({ github: false, cloudflare: false })
+    }),
+    env
+  );
+  assert.equal(putRes.status, 200);
+  assert.deepEqual((await putRes.json()).policy, { schema: 'nyaninja/project-access-policy/v1', github: false, cloudflare: false });
+
+  await assert.rejects(() => resolveAuthorizedGitHubRead({
+    coordinator: stub, projectId: PROJECT, env: {}, ownerDirectAccess: true
+  }), /PROJECT_ACCESS_POLICY_DENIED/);
+
+  const cfOps = createOpsAgentTools({
+    coordinator: stub, projectId: PROJECT, ownerDirectAccess: true,
+    env: { CF_API_TOKEN: token, CF_ACCOUNT_ID: 'acc_1234567890abcdef' },
+    fetchImpl: async () => { throw new Error('should-not-fetch'); }
+  }).find(tool => tool.name === 'cloudflare_ops');
+  await assert.rejects(() => cfOps.execute({ action: 'list_workers' }), /PROJECT_ACCESS_POLICY_DENIED/);
+});
+
+test('revoking Cloudflare access blocks a later call in the same registered session', async () => {
+  const token = 'cf-owner-env-token-secret';
+  let cloudflare = true;
+  const coordinator = {
+    projectSecretVaultAvailable: async () => true,
+    listProjectSecrets: async () => [],
+    getProjectSecret: async () => null,
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare })
+  };
+  const cfOps = createOpsAgentTools({
+    coordinator, projectId: PROJECT, ownerDirectAccess: true,
+    env: { CF_API_TOKEN: token, CF_ACCOUNT_ID: 'acc_1234567890abcdef' },
+    fetchImpl: async () => new Response(JSON.stringify({ success: true, result: [] }), {
+      status: 200, headers: { 'content-type': 'application/json' }
+    })
+  }).find(tool => tool.name === 'cloudflare_ops');
+  const first = await cfOps.execute({ action: 'list_workers' });
+  assert.equal(first.ok, true);
+  cloudflare = false;
+  await assert.rejects(() => cfOps.execute({ action: 'list_workers' }), /PROJECT_ACCESS_POLICY_DENIED/);
 });
 
 test('mission summaries surface the exact tool failure code', () => {

@@ -77,12 +77,13 @@ function nextTaskId(compiled, toolName) {
   throw new Error('MISSION_PLAN_TASK_COUNT_INVALID');
 }
 
-function laboratoryOnlyPlan(compiled) {
-  return Array.isArray(compiled?.tasks) && compiled.tasks.length > 0 &&
-    compiled.tasks.every(task => String(task?.capability?.id ?? '').startsWith('laboratory.'));
+function requirementIdsFromMission(mission) {
+  const objectives = mission?.requirementContract?.objectives;
+  if (!Array.isArray(objectives) || objectives.length < 1) return [];
+  return objectives.map(objective => objective?.id).filter(id => typeof id === 'string' && id.trim());
 }
 
-function makeLaboratoryTask({ compiled, toolName, args, tool }) {
+function makeLaboratoryTask({ compiled, toolName, args, tool, requirementIds = [] }) {
   const binding = laboratoryBinding(toolName);
   if (!binding) throw new Error('LABORATORY_TOOL_BINDING_UNAVAILABLE');
   const previous = compiled?.tasks?.at(-1)?.id ?? null;
@@ -94,7 +95,8 @@ function makeLaboratoryTask({ compiled, toolName, args, tool }) {
     permissions: [...binding.permissions],
     dependsOn: previous ? [previous] : [],
     context: { toolArguments: structuredClone(args ?? {}) },
-    resultSchema: 'nyaninja/mission-task-result/v1'
+    resultSchema: 'nyaninja/mission-task-result/v1',
+    ...(requirementIds.length ? { requirementIds: [...requirementIds] } : {})
   };
 }
 
@@ -165,8 +167,9 @@ export function createChatLaboratoryDispatch({
 
     let task = matchingTask(mission.compiledPlan, toolName, args);
     if (!task) {
+      const requirementIds = requirementIdsFromMission(mission);
       const nextTask = makeLaboratoryTask({
-        compiled: mission.compiledPlan, toolName, args, tool
+        compiled: mission.compiledPlan, toolName, args, tool, requirementIds
       });
       if (!mission.compiledPlan) {
         if (mission.state !== 'understanding') throw new Error('LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED');
@@ -179,8 +182,7 @@ export function createChatLaboratoryDispatch({
           },
           idempotencyKey: 'chat-lab-plan:' + runId + ':' + nextTask.id
         });
-      } else if (laboratoryOnlyPlan(mission.compiledPlan) &&
-          ['planned', 'executing'].includes(mission.state)) {
+      } else if (['planned', 'executing'].includes(mission.state)) {
         const previousPlanDigest = mission.planDigest;
         const plan = rawPlanFromCompiled(mission.compiledPlan);
         plan.tasks.push(nextTask);

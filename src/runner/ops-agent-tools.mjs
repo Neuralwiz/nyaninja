@@ -1,5 +1,6 @@
 import { redactWithSecrets, scrubSecretPayload, scrubSecretValues } from '../core/secret-redaction.mjs';
 import { SECRET_NAME_PATTERN, normalizeAllowedHosts } from './project-secret-vault.mjs';
+import { projectAllowsResource, readProjectAccessPolicy } from './project-access-policy.mjs';
 
 export const OPS_SECRET_READ_CAPABILITIES = Object.freeze(['ops.secrets.read']);
 export const OPS_HTTP_CAPABILITIES = Object.freeze(['ops.http.read']);
@@ -429,7 +430,9 @@ export function createOpsAgentTools({
         if (!allowCloudflareWrite && CLOUDFLARE_WRITE_ACTIONS.has(input.action)) {
           throw new Error('CLOUDFLARE_OPS_WRITE_FORBIDDEN');
         }
-        if (projectAccessPolicy && projectAccessPolicy.cloudflare === false) {
+        const livePolicy = await readProjectAccessPolicy(coordinator, projectId);
+        if (!projectAllowsResource(livePolicy, 'cloudflare') ||
+            (projectAccessPolicy && projectAccessPolicy.cloudflare === false)) {
           throw new Error('PROJECT_ACCESS_POLICY_DENIED');
         }
         const tokenSecretName = input.apiTokenSecretName ?? 'CF_API_TOKEN';

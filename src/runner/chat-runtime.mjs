@@ -3,7 +3,6 @@ import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoric
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
-import { readProjectAccessPolicy } from './project-access-policy.mjs';
 import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat } from './chat-laboratory-dispatch.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
@@ -1669,14 +1668,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (projectCoordinator && opsReadPermitted &&
       typeof projectCoordinator.projectSecretVaultAvailable === 'function' &&
       typeof projectCoordinator.listProjectSecrets === 'function') {
-    const projectAccessPolicy = await readProjectAccessPolicy(projectCoordinator, projectId);
     for (const tool of createOpsAgentTools({
       coordinator: projectCoordinator,
       projectId,
       allowCloudflareWrite: opsCloudflareWritePermitted,
       ownerDirectAccess,
-      env,
-      projectAccessPolicy
+      env
     })) registry.register(tool);
   }
 

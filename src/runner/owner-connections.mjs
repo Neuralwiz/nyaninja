@@ -79,6 +79,11 @@ export async function resolveAuthorizedGitHubRead({
   env = {},
   ownerDirectAccess = false
 } = {}) {
+  const policy = await readProjectAccessPolicy(coordinator, projectId);
+  if (!projectAllowsResource(policy, 'github')) {
+    throw new Error('PROJECT_ACCESS_POLICY_DENIED');
+  }
+
   const projectStored = await listGitHubConnections(coordinator, projectId);
   if (projectStored.length === 1) {
     try {
@@ -90,8 +95,6 @@ export async function resolveAuthorizedGitHubRead({
   }
 
   if (ownerDirectAccess !== true) return null;
-  const policy = await readProjectAccessPolicy(coordinator, projectId);
-  if (!projectAllowsResource(policy, 'github')) return null;
 
   const owner = ownerCoordinator(env);
   const ownerStored = await listGitHubConnections(owner, OWNER_CONNECTION_PROJECT_ID);

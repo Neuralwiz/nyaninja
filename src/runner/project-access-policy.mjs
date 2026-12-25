@@ -13,6 +13,12 @@ export const DEFAULT_PROJECT_ACCESS_POLICY = Object.freeze({
   cloudflare: true
 });
 
+export const DENIED_PROJECT_ACCESS_POLICY = Object.freeze({
+  schema: POLICY_SCHEMA,
+  github: false,
+  cloudflare: false
+});
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -27,12 +33,12 @@ export function normalizeProjectAccessPolicy(value) {
 }
 
 export async function readProjectAccessPolicy(coordinator, projectId) {
-  if (!coordinator || typeof projectId !== 'string') return { ...DEFAULT_PROJECT_ACCESS_POLICY };
-  if (typeof coordinator.getProjectAccessPolicy !== 'function') return { ...DEFAULT_PROJECT_ACCESS_POLICY };
+  if (!coordinator || typeof projectId !== 'string') return { ...DENIED_PROJECT_ACCESS_POLICY };
+  if (typeof coordinator.getProjectAccessPolicy !== 'function') return { ...DENIED_PROJECT_ACCESS_POLICY };
   try {
     return normalizeProjectAccessPolicy(await coordinator.getProjectAccessPolicy({ projectId }));
   } catch {
-    return { ...DEFAULT_PROJECT_ACCESS_POLICY };
+    return { ...DENIED_PROJECT_ACCESS_POLICY };
   }
 }
 
