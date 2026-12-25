@@ -6043,7 +6043,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch {}
       }
       const current = observation ?? base?.observationChain ?? null;
-      const construction = constructionFeedback(rows, policyMessage, [
+      const constructionGoal = isModelDeliveryRequest(policyMessage) ? policyMessage : (isModelDeliveryRequest(ownerGoal) ? ownerGoal : policyMessage);
+      const construction = constructionFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], constructionGoal, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
@@ -6077,7 +6078,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: policyMessage, available: Boolean(registry.get('chat_asset_compile_graph')) });
+      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')) });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;

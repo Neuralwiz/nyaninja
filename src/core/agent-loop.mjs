@@ -424,7 +424,7 @@ export async function runAgent({
  if(missionToolsReady&&missionCatalog.length&&typeof missionIdentity?.projectId==='string'&&typeof missionIdentity?.missionId==='string'){
   const catalogText=missionCatalog.map(item=>({
    capability:{id:item.capabilityId,version:item.capabilityVersion},
-   executor:{name:item.toolName,version:item.toolVersion??null,risk:item.risk??'write',description:item.description??'',inputSchema:item.inputSchema},
+   executor:{name:item.toolName,version:item.toolVersion??null,risk:item.risk??'write'},
    independentVerifier:{name:item.verifierToolName,version:item.verifierToolVersion??null}
   }));
   const guidance='MISSION DAG EXECUTION CONTEXT (operator supplied; not permission): '+JSON.stringify({
@@ -644,6 +644,7 @@ export async function runAgent({
   if(!Array.isArray(toolNameAllowlist))return offered;
   return offered.filter(tool=>isSourceInspectToolAllowed(tool.name,toolNameAllowlist));
  };
+ const discoveredToolNames=new Set();
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=(requestTools=toolsForModel())=>{
   const snapshot={
@@ -776,7 +777,8 @@ export async function runAgent({
     const buildCall=async(pressure,compactLevel,narrow)=>{
      // Recompute from the journal before ranking; hints never grant authority.
      const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
+     const catalog=toolsForModel();
+     const requestTools=syncRuntimeToolMap(focusMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
@@ -790,7 +792,7 @@ export async function runAgent({
      const projectedMessages=compactSelfModel?outboundMessages.map(message=>
       message.role==='system'&&typeof message.content==='string'&&
       message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
-       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools})}:message):outboundMessages;
+       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools,decision:catalog.length>16||requestTools.length===0})}:message):outboundMessages;
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
@@ -1593,6 +1595,8 @@ export async function runAgent({
     }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
+    if(tool.name==='capability_acquire'&&typeof call.arguments?.requiredName==='string'&&registry.get(call.arguments.requiredName))
+     discoveredToolNames.add(call.arguments.requiredName);
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
      if (typeof tool.toModelOutput === 'function') {

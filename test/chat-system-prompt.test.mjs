@@ -48,6 +48,10 @@ test('game and website turns keep their specialist production contracts', () => 
     message: 'fix the jump',
     projectTaskKind: 'game'
   }), true);
+  assert.equal(shouldIncludeGameProductionGuidance({
+    message: 'Continue the mission. Finish a rendered preview of the current revised creature.',
+    ownerGoal: 'Create an original animated non-humanoid creature and a rendered preview.'
+  }), false);
   assert.equal(shouldIncludeWebProductionGuidance({
     message: 'Build a landing page for the studio',
     productTurn: true
@@ -73,6 +77,24 @@ test('game and website turns keep their specialist production contracts', () => 
   });
   assert.match(web, new RegExp(WEB_BIBLE));
   assert.doesNotMatch(web, new RegExp(GAME_BIBLE));
+});
+
+test('a full operational turn compiles a decision-local prompt instead of the specialist encyclopedia', () => {
+  const prompt = composeChatOperatorSystemPrompt({
+    promptScope: 'full',
+    message: 'Continue the mission. Finish a rendered preview of the current revised creature.',
+    ownerGoal: 'Create an original animated non-humanoid creature and a rendered preview.',
+    policyMessage: 'Create an original animated non-humanoid creature and a rendered preview.',
+    workspaceAvailable: true,
+    executionReady: true
+  });
+  assert.match(prompt, /observe → decide → act → inspect → adapt/);
+  assert.match(prompt, /capability_acquire/);
+  assert.match(prompt, /Stop for owner approval/);
+  assert.doesNotMatch(prompt, new RegExp(GAME_BIBLE));
+  assert.doesNotMatch(prompt, new RegExp(WEB_BIBLE));
+  assert.doesNotMatch(prompt, /browser_site_audit/);
+  assert.ok(prompt.length < 8_000, 'decision prompt bytes ' + prompt.length);
 });
 
 test('simple and inspect prompt scopes stay short and tool-bounded', () => {
