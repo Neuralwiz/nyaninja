@@ -42,6 +42,7 @@ This file records the small set of system-wide architecture invariants. It is no
 - `docs/operations/production-worker.md` is authoritative for production Worker identity, bindings and live checks.
 - `docs/architecture/development-fast-lane.md` is authoritative for CI, test tiers and release gates.
 - `docs/architecture/mission-task-execution.md` is the detailed Mission/task lifecycle contract.
+- `docs/architecture/unified-mission-admission.md` owns observation-derived Mission admission and GitHub event ingestion.
 - `docs/architecture/mission-integrity-invariants.md` owns the executable Mission integrity checks and the minimal Reliability Laboratory.
 - `docs/architecture/closed-loop.md` owns the engineering loop contract; `closed-loop-intelligence-map.md` is its source-navigation companion, not another loop.
 - `docs/architecture/cognitive-skill-engine-v1.md` owns skill admission and reuse; `cognitive-flywheel-v1.md` explains the feedback integration.
