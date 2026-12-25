@@ -20,7 +20,10 @@ function fixtures() {
     event: 'check_run', deliveryId: 'delivery-check-1', receivedAt: 20,
     payload: {
       action: 'completed',
-      check_run: { id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure' },
+      check_run: {
+        id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure',
+        completed_at: '2026-12-25T10:00:00Z'
+      },
       repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
       installation: { id: 7 }, sender: { login: 'octocat' }
     }
@@ -127,7 +130,10 @@ test('resolved findings supersede admission instead of mutating', () => {
         event: 'check_run', deliveryId: 'delivery-check-2', receivedAt: 30,
         payload: {
           action: 'completed',
-          check_run: { id: 10, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success' },
+          check_run: {
+            id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success',
+            completed_at: '2026-12-25T10:05:00Z'
+          },
           repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
           installation: { id: 7 }, sender: { login: 'octocat' }
         }

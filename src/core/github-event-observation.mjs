@@ -171,8 +171,12 @@ export function causalIdentity({
       .map(normalizeGitHubActor)
       .filter(Boolean)
   );
-  const trustedIds = new Set(
-    [trustedApp.senderId, trustedApp.appId, ...(trustedApp.ids ?? [])]
+  const trustedSenderIds = new Set(
+    [trustedApp.senderId, ...(trustedApp.senderIds ?? [])]
+      .filter(value => Number.isSafeInteger(value) && value > 0)
+  );
+  const trustedAppIds = new Set(
+    [trustedApp.appId, ...(trustedApp.appIds ?? [])]
       .filter(value => Number.isSafeInteger(value) && value > 0)
   );
   const writeback = typeof branch === 'string' && (
@@ -180,20 +184,18 @@ export function causalIdentity({
     (Array.isArray(writebackBranches) && writebackBranches.includes(branch))
   );
   const trailer = causalTrailer(commits);
-  const hasActorIdentity = Boolean(
-    actor || slug ||
-    (Number.isSafeInteger(senderId) && senderId > 0) ||
-    (Number.isSafeInteger(appId) && appId > 0)
-  );
-  const trustedActor = hasActorIdentity && Boolean(
+  const trustedActor = Boolean(
     (actor && trustedLogins.has(actor)) ||
     (slug && trustedLogins.has(slug)) ||
-    (Number.isSafeInteger(senderId) && trustedIds.has(senderId)) ||
-    (Number.isSafeInteger(appId) && trustedIds.has(appId))
+    (Number.isSafeInteger(senderId) && trustedSenderIds.has(senderId)) ||
+    (Number.isSafeInteger(appId) && trustedAppIds.has(appId))
   );
   return {
     causalId: trailer ?? (writeback ? 'writeback:' + branch : null),
-    selfGenerated: Boolean(writeback || trailer || trustedActor),
+    causalTrailer: trailer,
+    // Branch prefixes and commit trailers are untrusted hints. Only a verified
+    // actor identity can mark an observation self-generated at ingest time.
+    selfGenerated: trustedActor === true,
     actor,
     trustedActor,
     writebackBranch: writeback === true
@@ -287,6 +289,9 @@ export function observeGitHubWebhook({
     pullState: identity.pullState,
     sourceUpdatedAt: identity.sourceUpdatedAt,
     selfGenerated: causal.selfGenerated,
+    trustedActor: causal.trustedActor === true,
+    writebackBranch: causal.writebackBranch === true,
+    causalTrailer: causal.causalTrailer ?? null,
     causalId: causal.causalId,
     receivedAt,
     payloadDigest: digest({

@@ -267,6 +267,38 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['HUMAN_APP_EVENT_MISCLASSIFIED'] };
   }));
 
+  scenarios.push(await recordScenario('successful_check_cannot_hide_failed_sibling_check', async () => {
+    const push = observe('push', 'lab-check-iso-push', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA, commits: [],
+      sender: { login: 'octocat' }
+    }, 5);
+    const failed = observe('check_run', 'lab-check-iso-fail', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: { id: 1, head_sha: SHA, status: 'completed', conclusion: 'failure' }
+    }, 10);
+    const passed = observe('check_run', 'lab-check-iso-pass', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: { id: 2, head_sha: SHA, status: 'completed', conclusion: 'success' }
+    }, 20);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [push, failed, passed]
+    });
+    return projection.checks[SHA]?.conclusion === 'failure'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['CHECK_STATUS_COLLISION'] };
+  }));
+
+  scenarios.push(await recordScenario('untrusted_causal_hints_stay_unknown', async () => {
+    const trailer = observe('push', 'lab-forged-trailer', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA,
+      sender: { login: 'octocat' },
+      commits: [{ id: SHA, message: 'fix\n\nNyaNinja-Causal-Id: forged-id' }]
+    });
+    return trailer.selfGenerated === false && trailer.causalTrailer === 'forged-id'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['UNTRUSTED_TRAILER_CLASSIFIED_SELF'] };
+  }));
+
   scenarios.push(await recordScenario('verification_rules_root_namespace_is_forbidden', async () => {
     const decision = authorizeStewardTool({
       tool: { name: 'mission_repository_observe', risk: 'read', capabilities: ['verification.rules'] },
@@ -309,6 +341,30 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
     return projection.checks[SHA]?.conclusion === 'success' && findings.length === 0
       ? { status: 'passed', reasons: [] }
       : { status: 'failed', reasons: ['DELAYED_CHECK_FAILURE_OVERWROTE_SUCCESS', projection.checks[SHA]?.conclusion] };
+  }));
+
+  scenarios.push(await recordScenario('delayed_sha_less_delete_cannot_erase_recreated_branch', async () => {
+    const created = observe('push', 'lab-sha-less-delete-create', {
+      ref: 'refs/heads/feat', before: 'a'.repeat(40), after: SHA, commits: [], sender: { login: 'octocat' }
+    }, 10);
+    const deleted = observe('delete', 'lab-sha-less-delete-gone', {
+      ref: 'feat', ref_type: 'branch', sender: { login: 'octocat' }
+    }, 20);
+    const recreated = observe('push', 'lab-sha-less-delete-recreate', {
+      ref: 'refs/heads/feat', before: '0'.repeat(40), after: NEXT, commits: [], created: true,
+      sender: { login: 'octocat' }
+    }, 30);
+    const delayed = observe('delete', 'lab-sha-less-delete-late', {
+      ref: 'feat', ref_type: 'branch', sender: { login: 'octocat' }
+    }, 99);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [created, deleted, recreated, delayed]
+    });
+    return projection.branches.feat?.deleted === false &&
+      projection.branches.feat?.sha === NEXT &&
+      projection.needsReconciliation === true
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['DELAYED_SHA_LESS_DELETE_ERASED_RECREATED_BRANCH'] };
   }));
 
   return scenarios;
