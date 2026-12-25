@@ -12,6 +12,7 @@ import { inspectActionReuse } from './action-memory.mjs';
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 import { assertProductGenomeSnapshot } from './product-genome.mjs';
 import { constructionProductUnderstanding } from './construction-finish-guard.mjs';
+import { createProductCapabilityGraph, productPrerequisiteState } from './product-capability-prerequisites.mjs';
 
 export const MISSION_CAPABILITY_COMPILE_SCHEMA = 'nyaninja/mission-capability-compile/v1';
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
@@ -26,20 +27,41 @@ export function compileMissionCapabilities({
   actionMemory = null,
   dependencyImpact = null,
   productGenome = null,
-  repairRequired = true
+  repairRequired = true,
+  receipts = []
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_CAPABILITY_PLAN_INVALID');
+  const productGraph = createProductCapabilityGraph();
+  const productState = productPrerequisiteState(receipts);
 
   const tasks = compiledPlan.tasks.map(task => {
     let prerequisites = { status: 'not_run', missing: [] };
-    if (capabilityGraph && typeof task.capability?.id === 'string') {
-      const graphId = capabilityGraph.capabilities?.some(node => node.id === task.capability.id)
+    if (typeof task.capability?.id === 'string' && (capabilityGraph || productGraph.capabilities.some(node => node.id === task.capability.id))) {
+      const runtimeGraphId = capabilityGraph?.capabilities?.some(node => node.id === task.capability.id)
         ? task.capability.id : null;
-      if (graphId) {
+      const productGraphId = productGraph.capabilities.some(node => node.id === task.capability.id)
+        ? task.capability.id : null;
+      const graphId = runtimeGraphId ?? productGraphId;
+      const graph = runtimeGraphId ? capabilityGraph : productGraphId ? productGraph : null;
+      if (graphId && graph) {
         try {
-          const analysis = analyzeCapabilityPrerequisites(capabilityGraph, { target: graphId, supplied: [] });
+          const supplied = [];
+          if (productGraphId && productState.candidate) {
+            for (const node of productGraph.capabilities) {
+              if (node.inputs.some(port => port.id === 'candidate')) {
+                supplied.push({ capability: node.id, port: 'candidate' });
+              }
+            }
+          }
+          if (productGraphId && (productState.publishedRaster || productState.render?.inputEvidence === 'verified')) {
+            supplied.push({ capability: 'chat_asset_render_evidence', port: 'raster' });
+          }
+          const analysis = analyzeCapabilityPrerequisites(graph, {
+            target: graphId,
+            supplied: productGraphId ? supplied.filter(item => item.capability === graphId) : []
+          });
           prerequisites = {
-            status: analysis.potentiallyReachable === true ? 'ready' : 'blocked',
+            status: analysis.unresolvedInputs.length === 0 && (productGraphId || analysis.potentiallyReachable === true) ? 'ready' : 'blocked',
             missing: analysis.unresolvedInputs ?? [],
             blockers: (analysis.blockers ?? []).map(item => item.capability)
           };
@@ -193,7 +215,8 @@ export function composeChatCapabilityView({
       compiled = compileMissionCapabilities({
         compiledPlan,
         capabilityGraph,
-        environmentGenome: genome
+        environmentGenome: genome,
+        receipts: rows
       });
     } catch (error) {
       compiled = { status: 'not_run', reason: String(error?.message ?? 'CAPABILITY_COMPILE_UNAVAILABLE').slice(0, 80) };
