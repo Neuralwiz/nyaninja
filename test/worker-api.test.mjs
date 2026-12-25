@@ -3052,7 +3052,7 @@ test('Mission continuation can only be enabled, inspected and revoked with the p
   assert.equal(calls.find(item => item[0] === 'revoke')[1].ownerId, previewProjectId);
 });
 
-test('owner-authorized Mission continuation dispatches a one-time grant to the existing chat host', async () => {
+test('owner-authorized Mission continuation runs the committed plan without replaying chat', async () => {
   const missionId = 'mission-continuation';
   const planDigest = 'a'.repeat(64);
   const authorization = {
@@ -3060,7 +3060,6 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
     planDigest, revokedAt: null, expiresAt: Date.now() + 60_000,
     maxRunMs: 120_000, maxToolCalls: 20, maxModelCostMicroUsd: 500_000
   };
-  const events = [{ seq: 1, type: 'mission.accepted', payload: { goal: 'Build the existing project and verify it.' } }];
   const projectCalls = [];
   const project = {
     async authorizeProjectAccess({ projectId, projectKey }) {
@@ -3086,21 +3085,9 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
       projectCalls.push(['claim', input]);
       return { claimed: true, generation: 4 };
     },
-    async issueMissionContinuationHandoff(input) {
-      projectCalls.push(['issueHandoff', input]);
-      return { issued: true, token: 't'.repeat(43), expiresAt: Date.now() + 30_000 };
-    },
-    async listMissionEvents(input) {
-      projectCalls.push(['listEvents', input]);
-      return events;
-    },
     async settleMissionRun(input) {
       projectCalls.push(['settle', input]);
       return { settled: true };
-    },
-    async revokeMissionContinuationHandoff(input) {
-      projectCalls.push(['revokeHandoff', input]);
-      return { revoked: true };
     }
   };
   let dispatched = null;
@@ -3120,15 +3107,13 @@ test('owner-authorized Mission continuation dispatches a one-time grant to the e
   const result = await handleRepairControlRequest(new Request(route, {
     method: 'POST', headers: { 'x-nyaninja-project-key': projectAccessKey }
   }), continuationEnv);
-  assert.equal(result.status, 200);
-  assert.equal(dispatched.url, 'https://live-run/continue');
-  assert.equal(dispatched.input.body.message, 'Build the existing project and verify it.');
-  assert.equal(dispatched.input.handoff.generation, 4);
-  assert.equal(dispatched.input.handoff.planDigest, planDigest);
-  assert.equal(dispatched.input.body.clientMessageId, 'mission-continuation-' + dispatched.input.handoff.claimId);
+  const body = await result.json();
+  assert.equal(dispatched, null);
   assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingToolCalls, 20);
-  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.remainingModelCostMicroUsd, 300_000);
-  assert.equal(projectCalls.some(item => item[0] === 'settle'), false);
+  assert.equal(projectCalls.find(item => item[0] === 'claim')[1].budget.requiresPaidModel, false);
+  assert.equal(projectCalls.some(item => item[0] === 'settle'), true);
+  assert.equal(result.status, 503);
+  assert.equal(typeof body.error, 'string');
 });
 
 test('owner permit read and approval require the project owner key and exact action digest', async () => {

@@ -225,15 +225,13 @@ test('host continuation executes remaining committed work on the same Mission wi
     assert.equal(authorized.authorized, true);
 
     const live = createHost({ coordinator, env, missionId });
-    turns = 0;
     globalThis.fetch = async () => {
-      turns += 1;
-      if (turns === 1) return call('mission_execute_committed', {}, 'execute-host');
-      return answer('The authorized host continued the committed Mission.');
+      throw new Error('CHAT_MUST_NOT_REPLAY');
     };
     const continued = await live.host.continueAuthorized({});
     assert.equal(continued.continued, true, JSON.stringify(continued));
     assert.equal(continued.reason, 'MISSION_CONTINUATION_STARTED');
+    assert.equal(continued.chatReplayed, false);
     assert.equal(typeof continued.runId, 'string');
     assert.notEqual(continued.runId, previous.runId);
     await live.drain();
@@ -389,6 +387,23 @@ test('a cancelled chat lease does not authorize host continuation or rewrite a c
     coordinator.readWorkspaceFile = originalRead;
     globalThis.fetch = originalFetch;
   }
+});
+
+test('the dead chat-replay /continue route is gone', async () => {
+  const { env, coordinator } = await harness();
+  const live = createHost({ coordinator, env, missionId: 'mission-host-continue-removed' });
+  const response = await live.host.fetch(new Request('https://live-run/continue', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      url: 'https://repair.example/api/chat',
+      headers: {},
+      body: { projectId, missionId: 'mission-host-continue-removed', message: 'replay chat' },
+      handoff: { token: 'unused' }
+    })
+  }));
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error, 'NOT_FOUND');
 });
 
 test('public chat still requires the project key when no continuation grant is present', async () => {

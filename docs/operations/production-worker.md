@@ -49,6 +49,7 @@ The Wrangler config is authoritative for resource bindings. The currently deploy
 - Version metadata: `CF_VERSION_METADATA`.
 - Secrets (names only): `XAI_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `RUNNER_RECEIPT_SIGNING_KEY`, `CONNECTION_VAULT_ENCRYPTION_KEY`.
 - GitHub App OAuth also requires `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on this same script. Those values are not interchangeable with secrets on the separate `ninja` or `ngen` Workers.
+- Read-only GitHub webhook ingestion requires `GITHUB_WEBHOOK_SECRET` and `GITHUB_STEWARDSHIP_BINDINGS_JSON`. Optional `GITHUB_STEWARDSHIP_STAGE` defaults to `observation`. Installation private keys, if later configured, stay off the HTTP allowlist and must never be forwarded to Laboratory or model code.
 
 The connection vault key is read by the existing `RepairCoordinator` Durable Object from the Worker environment. It is intentionally omitted from the HTTP request-handler allowlist. GitHub App client credentials are forwarded to the HTTP handler because OAuth authorize, callback and token refresh run there.
 
