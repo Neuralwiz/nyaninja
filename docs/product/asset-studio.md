@@ -31,7 +31,7 @@ The next UI work belongs inside the main NyaNinja chat/workspace and must consum
 
 ## Chat-native 3D models
 
-A stored candidate GLB is previewed by `chat_asset_render_preview` on the existing Linux Blender computer. That path hydrates the exact stored revision, renders a bounded PNG, and publishes it through the same project asset store. `chat_asset_render_evidence` only verifies already published views. Preview publication is not visual-quality proof.
+A stored candidate GLB is previewed by `chat_asset_render_preview` on the existing Linux Blender computer. That path hydrates the exact stored revision, renders a bounded PNG, reads the preview manifest and encoded image back from that computer, and publishes the PNG through the same project asset store. `chat_asset_render_evidence` only verifies already published views. Preview publication is not visual-quality proof.
 
 Each model decision receives a compact operational prompt and a ranked working set of authorized tools. A capability omitted from that working set remains registered and can be restored for the next decision with `capability_acquire`. Authoritative receipts, inventory and hashes stay outside the model context.
 
