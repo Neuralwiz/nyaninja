@@ -42,6 +42,9 @@ RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
 COPY glb-preview.py /usr/local/bin/glb-preview.py
 RUN python3 -m py_compile /usr/local/bin/glb-preview.py
 
+COPY blender-bridge.py /usr/local/bin/blender-bridge.py
+RUN python3 -m py_compile /usr/local/bin/blender-bridge.py
+
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

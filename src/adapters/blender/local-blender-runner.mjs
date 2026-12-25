@@ -1,0 +1,97 @@
+/**
+ * Local headless Blender runner for tests and acceptance on this machine.
+ * Production chat uses the existing execution computer, not this helper.
+ */
+import { spawn } from 'node:child_process';
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import path from 'node:path';
+
+async function exists(file) {
+  try {
+    await access(file, constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createLocalBlenderRunner({
+  workspace,
+  blenderBin = 'blender',
+  scriptPath
+} = {}) {
+  if (typeof workspace !== 'string' || !workspace) throw new Error('BLENDER_WORKSPACE_REQUIRED');
+  if (typeof scriptPath !== 'string' || !scriptPath) throw new Error('BLENDER_SCRIPT_REQUIRED');
+  const root = path.resolve(workspace);
+
+  const runProcess = (command, args, timeoutMs) => new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve({ timedOut: true, exitCode: 124, stdout, stderr });
+    }, timeoutMs);
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', exitCode => {
+      clearTimeout(timer);
+      resolve({ timedOut: false, exitCode, stdout, stderr });
+    });
+  });
+
+  return {
+    async observe() {
+      const version = await runProcess(blenderBin, ['--background', '--factory-startup', '--version'], 15000);
+      const available = version.exitCode === 0;
+      return {
+        schema: 'nyaninja/computer-observation/v1',
+        blenderAvailable: available,
+        toolchain: [
+          { name: 'blender', available, version: available ? String(version.stdout).split('\n')[0].trim() : null },
+          { name: 'python3', available: true, version: process.version }
+        ]
+      };
+    },
+    async run(request) {
+      await mkdir(path.join(root, 'assets/application'), { recursive: true });
+      const requestPath = path.join(root, 'assets/application/request.json');
+      const resultPath = path.join(root, 'assets/application/result.json');
+      await writeFile(requestPath, JSON.stringify(request));
+      const ran = await runProcess(blenderBin, [
+        '--background', '--factory-startup', '--python-exit-code', '1',
+        '--python', scriptPath, '--',
+        '--request', requestPath, '--result', resultPath, '--workspace', root
+      ], 180000);
+      if (ran.timedOut) return { status: 'unknown', reason: 'BLENDER_TIMEOUT', terminal: ran };
+      if (ran.exitCode !== 0) {
+        return {
+          status: 'failed',
+          reason: 'BLENDER_EXECUTION_FAILED',
+          diagnostic: String(ran.stderr || ran.stdout || '').slice(0, 800),
+          terminal: ran
+        };
+      }
+      if (!(await exists(resultPath))) {
+        return { status: 'unknown', reason: 'BLENDER_RESULT_UNBOUND', terminal: ran };
+      }
+      const parsed = JSON.parse(await readFile(resultPath, 'utf8'));
+      return { status: 'ok', result: parsed, terminal: ran };
+    },
+    async readBytes(relativePath) {
+      const target = path.resolve(root, relativePath);
+      if (!target.startsWith(root + path.sep) && target !== root) throw new Error('BLENDER_PATH_INVALID');
+      if (!(await exists(target))) return null;
+      return readFile(target);
+    },
+    async blendExists(relativePath = 'assets/application/scene.blend') {
+      return (await exists(path.join(root, relativePath))) ||
+        (await exists(path.join(root, 'assets/application/persist/blend-manifest.json')));
+    }
+  };
+}

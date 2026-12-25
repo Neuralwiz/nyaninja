@@ -45,6 +45,7 @@ The following distinctions are important when evaluating the repository:
 | Browser/game verification | Browser and game proof workflows exist for defined paths and fixtures. A preview or screenshot alone is not independent verification. |
 | Security approvals | Write-scope and signature-verification primitives exist. They are not a complete sandbox, key-management service or universally wired production promotion gate. |
 | Reality / video analysis | Analysis contracts and prototypes exist; do not describe them as a connected general-purpose game engine or live video system. |
+| Application control | Structured application tools exist on the existing Operator and Linux computer. Blender is the first headless integration. Ordinary-chat acceptance and production deploy remain unverified until separately run. See [Universal Application Intelligence](docs/architecture/universal-application-intelligence-v1.md). |
 
 For the exact contract and maturity of a subsystem, use its linked architecture or experiment document and inspect the implementation/tests for the current commit.
 

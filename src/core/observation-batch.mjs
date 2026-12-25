@@ -449,6 +449,27 @@ function terminalTypedObservation(entry) {
   });
 }
 
+function applicationTypedObservation(entry) {
+  if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke'].includes(entry.name)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const state = isRecord(output.applicationState) ? output.applicationState : {};
+  const contentDigest = SHA256.test(state.contentDigest ?? '') ? state.contentDigest : null;
+  const sceneDigest = SHA256.test(state.sceneDigest ?? output.observation?.sceneDigest ?? '')
+    ? (state.sceneDigest ?? output.observation.sceneDigest) : null;
+  const incomplete = entry.status !== 'ok' || !contentDigest;
+  return typedObservation('application_state', ['application', state.applicationId ?? 'unknown', contentDigest ?? 'unknown'].join('@'), {
+    receiptId: clip(entry.id, 80),
+    tool: entry.name,
+    applicationId: clip(state.applicationId, 64),
+    contentDigest,
+    sceneDigest,
+    processGeneration: Number.isSafeInteger(state.processGeneration) ? state.processGeneration : null,
+    status: incomplete ? 'incomplete' : 'observed',
+    freshness: contentDigest ? 'content_digest' : 'unbound',
+    invalidation: 'A later application content digest invalidates this observation. A process restart with the same content does not.'
+  });
+}
+
 function browserTypedObservation(entry) {
   if (entry?.kind !== 'tool' || !['browser_snapshot', 'browser_observe', 'browser_inspect'].includes(entry.name)) return null;
   const output = isRecord(entry.output) ? entry.output : {};
@@ -477,7 +498,8 @@ export function composeTypedObservations({ receipts = [] } = {}) {
   const observations = [];
   for (const entry of rows) {
     const observation = githubTypedObservation(entry) ?? workspaceTypedObservation(entry) ??
-      linuxTypedObservation(entry) ?? terminalTypedObservation(entry) ?? browserTypedObservation(entry);
+      linuxTypedObservation(entry) ?? terminalTypedObservation(entry) ??
+      applicationTypedObservation(entry) ?? browserTypedObservation(entry);
     if (observation) observations.push(observation);
   }
   const byType = {};
@@ -505,7 +527,7 @@ export function formatTypedObservations(set) {
       ? Object.entries(set.byType).map(([type, count]) => type + '=' + count).join(', ')
       : 'none') + '.',
     'Observations:\n' + lines,
-    'A GitHub source observation cannot stand in for a workspace, terminal, computer or browser observation.'
+    'A GitHub source observation cannot stand in for a workspace, terminal, computer, application or browser observation.'
   ].join('\n');
 }
 
