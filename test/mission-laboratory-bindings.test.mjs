@@ -15,12 +15,14 @@ import {
   createLaboratoryMissionVerifierTools
 } from '../src/runner/mission-laboratory-bindings.mjs';
 import { resolveProductionMissionBindings } from '../src/runner/mission-production-bindings.mjs';
-import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
+import { composeBoundExecutionIdentity, composeExecutionIdentity } from '../src/core/execution-identity.mjs';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const COMMIT = 'a'.repeat(40);
+const CLAIM = 'claim-1234567890123456';
 const FIXTURE_PATCH = 'diff --git a/src/core/example.mjs b/src/core/example.mjs\n';
+const committedContext = (taskId, missionId = 'mission-lab') => ({ missionId, taskId, claimId: CLAIM });
 
 function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null } = {}) {
   const files = new Map([
@@ -58,6 +60,17 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
           stdout: `status=dirty\ncommit=${COMMIT}\npath=self-repair/nyaninja-${COMMIT.slice(0, 12)}.patch\nbytes=${patch.length}\n`,
           workspaceFiles: [...workspace.values()]
         };
+      },
+      async observeComputer() {
+        const identity = composeExecutionIdentity({
+          workerRevision: 'b'.repeat(40),
+          containerStartedWorkerRevision: 'b'.repeat(40),
+          containerInstanceId: 'c'.repeat(64),
+          toolchainIdentity: 'd'.repeat(64),
+          previewScriptSha256: 'e'.repeat(64),
+          blenderAvailable: true
+        });
+        return { digest: identity.digest, executionIdentity: identity };
       },
       async inspectProductSource() {
         return { status: 'ok', ...state, untrackedPaths: state.untrackedPaths ?? [], independent: true };
@@ -110,12 +123,33 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
   };
 }
 
-function registerLaboratory(registry, fixture) {
+function committedBoundIdentity({ missionId, taskId, claimId = CLAIM, commitSha = COMMIT } = {}) {
+  return composeBoundExecutionIdentity({
+    executionIdentity: composeExecutionIdentity({
+      workerRevision: 'b'.repeat(40),
+      containerStartedWorkerRevision: 'b'.repeat(40),
+      containerInstanceId: 'c'.repeat(64),
+      toolchainIdentity: 'd'.repeat(64),
+      previewScriptSha256: 'e'.repeat(64),
+      blenderAvailable: true
+    }),
+    missionId,
+    taskId,
+    claimId,
+    repository: 'Neuralwiz/nyaninja',
+    commitSha
+  });
+}
+
+function registerLaboratory(registry, fixture, { missionId = 'mission-lab' } = {}) {
   for (const tool of createLaboratoryMissionTools({
     executionAgent: fixture.executionAgent,
     projectCoordinator: fixture.projectCoordinator,
     probeCommit: async ({ repository, commitSha }) => ({ repository, commitSha }),
     evaluateCandidate: fixture.evaluateCandidate,
+    getMissionFence: () => ({
+      projectId: 'a'.repeat(32), missionId, runId: 'run-1', attemptId: 'attempt-1', generation: 2
+    }),
     prepareWriteback: async ({ repository, ref, patchPath }) => {
       const file = await fixture.projectCoordinator.readWorkspaceFile({ path: patchPath });
       const record = {
@@ -149,7 +183,7 @@ test('reviewed defaults bind Laboratory capabilities without Runner credentials'
 test('laboratory checkout, inspect and scoped construct settle only after independent verification', async () => {
   const fixture = laboratoryFixture();
   const registry = new ToolRegistry();
-  registerLaboratory(registry, fixture);
+  registerLaboratory(registry, fixture, { missionId: 'mission-lab' });
   const compiledPlan = compileMissionPlan({
     plan: {
       schema: 'nyaninja/mission-plan/v1',
@@ -246,7 +280,7 @@ test('construct rejects protected evaluator paths and write-scope escapes', asyn
 test('laboratory verify does not unlock dependents when evaluator capacity is exceeded', async () => {
   const fixture = laboratoryFixture({ dirtyFiles: 1, fileCount: 1237 });
   const registry = new ToolRegistry();
-  registerLaboratory(registry, fixture);
+  registerLaboratory(registry, fixture, { missionId: 'mission-lab-verify' });
   const compiledPlan = compileMissionPlan({
     plan: {
       schema: 'nyaninja/mission-plan/v1',
@@ -330,7 +364,8 @@ test('independent laboratory verify rejects a substituted patch digest', async (
     evaluationReason: null,
     evaluationScope: 'focused',
     claimedFullVerification: false,
-    constructorMayVerify: false
+    constructorMayVerify: false,
+    boundExecutionIdentity: committedBoundIdentity({ missionId: 'mission-lab', taskId: 'verify' })
   };
   const verdict = await verifier.execute({
     task: {
@@ -346,7 +381,7 @@ test('independent laboratory verify rejects a substituted patch digest', async (
     missionId: 'mission-lab',
     projectId: 'a'.repeat(32),
     planDigest: 'f'.repeat(64)
-  });
+  }, committedContext('verify'));
   assert.equal(verdict.status, 'failed');
 });
 
@@ -355,14 +390,14 @@ test('writeback prepare stays unpublished and binds the stored record', async ()
   const registry = new ToolRegistry();
   registerLaboratory(registry, fixture);
   const exportTool = registry.get('mission_laboratory_export');
-  const exported = await exportTool.execute({ commitSha: COMMIT });
+  const exported = await exportTool.execute({ commitSha: COMMIT }, committedContext('export'));
   const prepare = registry.get('mission_laboratory_writeback_prepare');
   const prepared = await prepare.execute({
     accountId: '12345',
     commitSha: COMMIT,
     patchPath: exported.path,
     patchSha256: exported.sha256
-  });
+  }, committedContext('prepare'));
   assert.equal(prepared.published, false);
   assert.equal(prepared.merged, false);
   assert.equal(prepared.baseSha, COMMIT);
@@ -377,7 +412,7 @@ test('writeback prepare stays unpublished and binds the stored record', async ()
     missionId: 'mission-lab',
     projectId: 'a'.repeat(32),
     planDigest: 'f'.repeat(64)
-  });
+  }, committedContext('prepare'));
   assert.equal(verdict.status, 'passed');
 });
 
@@ -410,7 +445,8 @@ test('revision evaluator can accept a candidate larger than JSON staging without
     verificationScope: 'focused',
     evaluationStatus: 'passed',
     claimedFullVerification: false,
-    constructorMayVerify: false
+    constructorMayVerify: false,
+    boundExecutionIdentity: committedBoundIdentity({ missionId: 'mission-lab', taskId: 'verify' })
   };
   const verdict = await verifier.execute({
     task: {
@@ -425,7 +461,7 @@ test('revision evaluator can accept a candidate larger than JSON staging without
     missionId: 'mission-lab',
     projectId: 'a'.repeat(32),
     planDigest: 'f'.repeat(64)
-  });
+  }, committedContext('verify'));
   assert.equal(verdict.status, 'passed');
 });
 
@@ -448,7 +484,8 @@ test('focused verification cannot claim full repository verification', async () 
     commitSha: COMMIT, patchSha256: fixture.state.patchSha256,
     acceptanceTestDigest: fixture.state.acceptanceTestDigest,
     changedPaths: ['src/core/example.mjs'], verificationScope: 'focused',
-    claimedFullVerification: true, constructorMayVerify: false
+    claimedFullVerification: true, constructorMayVerify: false,
+    boundExecutionIdentity: committedBoundIdentity({ missionId: 'mission-lab', taskId: 'verify' })
   };
   const verdict = await verifier.execute({
     task: {
@@ -463,7 +500,7 @@ test('focused verification cannot claim full repository verification', async () 
     missionId: 'mission-lab',
     projectId: 'a'.repeat(32),
     planDigest: 'f'.repeat(64)
-  });
+  }, committedContext('verify'));
   assert.equal(verdict.status, 'failed');
 });
 
@@ -516,12 +553,12 @@ test('writeback prepare rejects a candidate that changed after export', async ()
   const fixture = laboratoryFixture({ dirtyFiles: 1 });
   const registry = new ToolRegistry();
   registerLaboratory(registry, fixture);
-  const exported = await registry.get('mission_laboratory_export').execute({ commitSha: COMMIT });
+  const exported = await registry.get('mission_laboratory_export').execute({ commitSha: COMMIT }, committedContext('export'));
   fixture.state.patchSha256 = sha256('changed-after-export');
   await assert.rejects(() => registry.get('mission_laboratory_writeback_prepare').execute({
     accountId: '12345',
     commitSha: COMMIT,
     patchPath: exported.path,
     patchSha256: exported.sha256
-  }), /GITHUB_WRITEBACK_CANDIDATE_CHANGED/);
+  }, committedContext('prepare')), /GITHUB_WRITEBACK_CANDIDATE_CHANGED/);
 });

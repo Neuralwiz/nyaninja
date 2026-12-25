@@ -8,13 +8,14 @@ This procedure prepares independent acceptance objectives on the existing Operat
 
 ## Integration candidate
 
-The review candidate is PR `#658` on `cursor/unified-execution-identity-8525`. It consolidates:
+The review candidate is PR `#659` on `cursor/final-integration-bc8c`, stacked on `#658`. It consolidates:
 
 - `#653` Laboratory Mission bindings
 - `#655` Laboratory continuity
 - `#657` revision-pinned independent verification
 - `#654` execution-reality identity
 - `#652` `repository.observe`
+- `#658` unified execution identity, claim binding and compatibility reuse
 - `#649` documentation, if still independently useful after this candidate
 
 Do not merge or deploy this candidate without explicit owner authorization.

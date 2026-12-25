@@ -15,16 +15,26 @@ const LINUX_MUTATION_TOOLS = new Set([
   'laboratory_verify', 'chat_asset_render_preview',
   'mission_laboratory_checkout', 'mission_laboratory_construct', 'mission_laboratory_export'
 ]);
-const LINUX_READ_TOOLS = new Set(['computer_observe', 'mission_laboratory_inspect', 'laboratory_world']);
+const LINUX_READ_TOOLS = new Set(['computer_observe', 'mission_laboratory_inspect']);
+const LABORATORY_WORLD_READ_ACTIONS = new Set(['inspect', 'continuity', 'inspect_candidate']);
+const LABORATORY_WORLD_MUTATION_ACTIONS = new Set(['establish', 'expire_snapshot', 'materialize_candidate']);
 
 export function isLinuxComputerMutation(entry) {
-  if (entry?.kind !== 'tool' || !LINUX_MUTATION_TOOLS.has(entry.name)) return false;
+  if (entry?.kind !== 'tool') return false;
+  if (entry.name === 'laboratory_world') {
+    return LABORATORY_WORLD_MUTATION_ACTIONS.has(entry.input?.action);
+  }
+  if (!LINUX_MUTATION_TOOLS.has(entry.name)) return false;
   if (entry.name === 'terminal_job') return ['start', 'stop'].includes(entry.input?.action ?? entry.input?.op);
   return true;
 }
 
 export function isLinuxComputerRead(entry) {
-  return entry?.kind === 'tool' && LINUX_READ_TOOLS.has(entry.name);
+  if (entry?.kind !== 'tool') return false;
+  if (entry.name === 'laboratory_world') {
+    return LABORATORY_WORLD_READ_ACTIONS.has(entry.input?.action ?? 'inspect');
+  }
+  return LINUX_READ_TOOLS.has(entry.name);
 }
 
 function digestOf(output) {

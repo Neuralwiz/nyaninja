@@ -116,7 +116,7 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }));
   }
 
-  return async ({ task, result, resultDigest, missionId, projectId, planDigest, signal }) => {
+  return async ({ task, result, resultDigest, missionId, projectId, planDigest, claimId, signal }) => {
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
     const notRun = reason => ({ status: 'not_run', resultDigest, reason });
@@ -145,6 +145,7 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
       })).digest('hex').slice(0, 40),
       missionId, projectId, planDigest,
       taskId: task.id,
+      ...(typeof claimId === 'string' && claimId.trim() ? { claimId } : {}),
       capability: structuredClone(task.capability)
     });
     if (!isRecord(output) || !['passed', 'failed', 'not_run'].includes(output.status) ||
@@ -886,7 +887,8 @@ export async function revalidateCommittedMissionEvidence({
       task: structuredClone(task),
       result: structuredClone(state.result),
       resultDigest: state.resultDigest,
-      missionId, projectId, planDigest: compiledPlan.planDigest, signal
+      missionId, projectId, planDigest: compiledPlan.planDigest, signal,
+      ...(typeof state.claimId === 'string' ? { claimId: state.claimId } : {})
     });
     const nextStatus = ['passed', 'failed', 'not_run'].includes(verification?.status)
       ? verification.status : 'not_run';
