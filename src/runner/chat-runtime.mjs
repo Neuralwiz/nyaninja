@@ -24,6 +24,7 @@ import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { createApplicationBridgeTools } from '../core/application-bridge-tools.mjs';
 import { createCreativeComputeTools } from './creative-compute-tools.mjs';
+import { createCreativeVisualAssessor } from './creative-visual-assessor.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
@@ -2121,15 +2122,25 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       projectId,
       getMissionRunFence: currentMissionRunFence,
       mcpServersJson: env.APPLICATION_MCP_SERVERS_JSON ?? null,
-      loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-        workspaceFiles: snapshot.files, assetScope: projectAssetScope
-      }),
+      loadBinaryAssets: async snapshot => {
+        if (typeof env.GAME_ASSETS?.get !== 'function') return [];
+        return loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+          workspaceFiles: snapshot.files,
+          assetScope: 'all',
+          includeUnreferencedModels: true,
+          maxTotalBytes: 32 * 1024 * 1024
+        });
+      },
       falConfigured: typeof env.FAL_KEY === 'string' && env.FAL_KEY.trim().length > 0,
       voyagerConfigured: typeof env.VOYAGER_API_KEY === 'string' && env.VOYAGER_API_KEY.trim().length > 0,
       imageProviderConfigured: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0,
       creativeComputeAvailable: typeof env.GAME_ASSETS?.put === 'function',
       getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
         ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
+        : null,
+      missionRequirements: [ownerGoal, body.message].filter(value => typeof value === 'string' && value.trim()).join('\n'),
+      assessVisuals: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() && missionModelCostBudget
+        ? createCreativeVisualAssessor({ apiKey: env.XAI_API_KEY, costBudget: missionModelCostBudget })
         : null
     })) registry.register(tool);
     registry.register({

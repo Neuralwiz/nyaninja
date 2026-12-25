@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 export const CREATIVE_IDENTITY_SCHEMA = 'nyaninja/creative-identity/v1';
-const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const RECIPE_TERMS = /\b(?:default boss|stock dragon|template robot|factory humanoid|creature recipe)\b/i;
 
@@ -36,12 +36,59 @@ export function deriveCreativeRequirements(requirements = '') {
     recipeRejected: RECIPE_TERMS.test(text),
     requested: Object.freeze({
       silhouette: unique(words.filter(word => /silhouett|profile|outline|shape|mass/.test(word))),
-      mood: unique(words.filter(word => /dark|fantasy|ancient|sacred|brutal|elegant|ritual/.test(word))),
-      materials: unique(words.filter(word => /metal|bone|stone|hide|chitin|cloth|obsidian|gold|rust|crystal/.test(word))),
-      motion: unique(words.filter(word => /walk|crawl|slither|fly|hover|strike|idle|attack|swim/.test(word))),
+      mood: unique(words.filter(word => /dark|fantasy|ancient|sacred|brutal|elegant|ritual|abyss/.test(word))),
+      materials: unique(words.filter(word => /metal|bone|stone|hide|chitin|cloth|obsidian|gold|rust|crystal|armor|organic|layer/.test(word))),
+      motion: unique(words.filter(word => /walk|crawl|slither|fly|hover|strike|idle|attack|swim|weight/.test(word))),
+      anatomy: unique(words.filter(word => /anatom|limb|appendage|nonhuman|morpholog|joint|transition/.test(word))),
+      articulation: unique(words.filter(word => /rig|articul|joint|weight|deform/.test(word))),
+      production: unique(words.filter(word => /cinematic|layer|material|uv|topology|studio|interactive/.test(word))),
       limbCount
     }),
     identityHints: Object.freeze(unique(words, 24))
+  });
+}
+
+export function requiresNeuralCreativeProduction(requirements = '') {
+  const text = String(requirements ?? '');
+  const originalAsset = /\b(?:original|distinctive|cinematic)\b/i.test(text);
+  const organicForm = /\b(?:organic|anatomy|creature|boss|slutboss|organism|morphology|nonhumanoid|character|sculpt)\b/i.test(text);
+  const neuralForm = /\b(?:organic|creature|boss|slutboss|organism|morphology|nonhumanoid|sculpt)\b/i.test(text);
+  const production = /\b(?:material|armor|animation|attack|rig|silhouette|layered)\b/i.test(text);
+  return neuralForm || (originalAsset && organicForm) || (organicForm && production);
+}
+
+export function projectCreativeProductionIntent({
+  requirements = '',
+  dna = null
+} = {}) {
+  const derived = deriveCreativeRequirements(requirements);
+  const prior = isRecord(dna) && dna.schema === 'nyaninja.asset-dna/v1' ? dna : null;
+  return Object.freeze({
+    schema: 'nyaninja/creative-production-intent/v1',
+    source: 'mission_requirements',
+    authority: 'mission_requirements',
+    assetDnaBound: Boolean(prior),
+    assumedHumanoid: false,
+    recipeUsed: false,
+    neuralRequired: requiresNeuralCreativeProduction(requirements),
+    concepts: Object.freeze({
+      original: derived.original,
+      views: Object.freeze(['front', 'side', 'three-quarter'])
+    }),
+    anatomy: derived.requested.anatomy,
+    silhouette: derived.requested.silhouette,
+    materials: derived.requested.materials,
+    articulation: derived.requested.articulation,
+    motion: derived.requested.motion,
+    production: derived.requested.production,
+    preserve: prior ? Object.freeze({
+      assetId: prior.revision?.assetId ?? null,
+      glbSha256: prior.revision?.glbSha256 ?? null,
+      joints: Object.freeze((prior.joints ?? []).map(item => item.name).slice(0, 32)),
+      clips: Object.freeze((prior.clips ?? []).map(item => item.name).slice(0, 16)),
+      materials: Object.freeze((prior.materials ?? []).map(item => item.name).slice(0, 16))
+    }) : null,
+    identityHints: derived.identityHints
   });
 }
 

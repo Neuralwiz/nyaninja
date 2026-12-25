@@ -3,6 +3,7 @@
  * quality, compatibility and authorized budget. Not a second planner.
  */
 import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
+import { projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -21,6 +22,8 @@ export function selectCreativeConstructionMethod({
   priorCandidateValid = false
 } = {}) {
   const text = String(requirements ?? '');
+  const intent = projectCreativeProductionIntent({ requirements: text });
+  const neuralRequired = requiresNeuralCreativeProduction(text);
   const neural = discoverNeuralGeometryProviders({
     observation,
     imageProviderConfigured,
@@ -43,37 +46,69 @@ export function selectCreativeConstructionMethod({
     });
   }
   const hostedNeural = neural.providers.find(item => item.hosted === true && item.kind === 'neural_geometry' && item.authorized);
-  if (blenderAvailable && creativeComputeAvailable && hostedNeural && (wantsOrganic || wantsConcept)) {
+  const conceptAuthorized = neural.providers.some(item => item.id === 'xai.concept-image' && item.authorized);
+  if (blenderAvailable && creativeComputeAvailable && hostedNeural && conceptAuthorized && (neuralRequired || wantsOrganic || wantsConcept)) {
     return Object.freeze({
       schema: 'nyaninja/creative-construction-method/v1',
       method: 'hybrid_creative_compute_then_blender',
       neural,
+      intent,
       selectedProvider: hostedNeural.id,
-      operatorPath: Object.freeze(['creative_compute_plan', 'creative_compute_produce', 'application_invoke']),
+      operatorPath: Object.freeze([
+        'game_asset_generate',
+        'creative_compute_plan',
+        'creative_compute_produce',
+        'application_invoke',
+        'application_visual_observe',
+        'chat_asset_import_engine_manifest'
+      ]),
       creativeComputeMode: 'neural',
       reason: 'HOSTED_NEURAL_GEOMETRY_AUTHORIZED',
       regenerateEntireAsset: true,
-      recipeFallback: false
+      recipeFallback: false,
+      primitiveFallback: false
     });
   }
-  if (blenderAvailable && wantsOrganic && neural.selected === 'local.neural-geometry') {
+  if (blenderAvailable && (neuralRequired || wantsOrganic) && neural.selected === 'local.neural-geometry') {
     return Object.freeze({
       schema: 'nyaninja/creative-construction-method/v1',
       method: 'hybrid_neural_then_blender',
       neural,
+      intent,
       reason: 'NEURAL_GEOMETRY_AVAILABLE',
       regenerateEntireAsset: true,
-      recipeFallback: false
+      recipeFallback: false,
+      primitiveFallback: false
     });
   }
-  if (wantsConcept && neural.providers.some(item => item.id === 'xai.concept-image' && item.authorized)) {
+  if (neuralRequired || wantsOrganic) {
+    const blockedProvider = hostedNeural && !conceptAuthorized
+      ? neural.providers.find(item => item.id === 'xai.concept-image')
+      : neural.providers.find(item => item.kind === 'neural_geometry' && item.available === true && item.authorized !== true)
+        ?? neural.providers.find(item => item.kind === 'neural_geometry' && item.available !== true);
+    const blocked = blockedProvider?.reason ?? neural.reason ?? 'NO_AUTHORIZED_NEURAL_PROVIDER';
+    return Object.freeze({
+      schema: 'nyaninja/creative-construction-method/v1',
+      method: null,
+      neural,
+      intent,
+      status: 'not_run',
+      reason: blocked,
+      regenerateEntireAsset: false,
+      recipeFallback: false,
+      primitiveFallback: false
+    });
+  }
+  if (wantsConcept && conceptAuthorized) {
     return Object.freeze({
       schema: 'nyaninja/creative-construction-method/v1',
       method: blenderAvailable ? 'concept_image_then_blender' : 'concept_image_then_graph',
       neural,
+      intent,
       reason: 'CONCEPT_REFERENCE_AUTHORIZED',
       regenerateEntireAsset: true,
-      recipeFallback: false
+      recipeFallback: false,
+      primitiveFallback: false
     });
   }
   if (blenderAvailable) {
@@ -81,9 +116,11 @@ export function selectCreativeConstructionMethod({
       schema: 'nyaninja/creative-construction-method/v1',
       method: 'structured_blender',
       neural,
-      reason: wantsOrganic ? 'NEURAL_GEOMETRY_UNAVAILABLE_USE_BLENDER' : 'BLENDER_COMPATIBLE',
+      intent,
+      reason: 'BLENDER_COMPATIBLE',
       regenerateEntireAsset: !priorCandidateValid,
-      recipeFallback: false
+      recipeFallback: false,
+      primitiveFallback: false
     });
   }
   if (graphCompilerAvailable) {

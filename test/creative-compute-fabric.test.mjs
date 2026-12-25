@@ -63,6 +63,7 @@ test('Hunyuan3D is forbidden and job states stay distinct', () => {
   assert.equal(transitionCreativeStatus('planned', 'queued'), 'queued');
   assert.throws(() => transitionCreativeStatus('produced', 'running'), /CREATIVE_STATUS_TRANSITION_INVALID/);
   assert.equal(selectCreativePath({ mode: 'auto', neuralAvailable: false, conceptReady: false, remainingUsd: 5, draftCostUsd: 0.25 }).path, 'procedural_factory');
+  assert.equal(selectCreativePath({ mode: 'auto', neuralAvailable: false, conceptReady: false, remainingUsd: 5, draftCostUsd: 0.25, neuralRequired: true }).path, 'rejected');
   assert.equal(selectCreativePath({ mode: 'neural', neuralAvailable: false, conceptReady: true, remainingUsd: 5, draftCostUsd: 0.25 }).path, 'rejected');
 });
 
@@ -153,12 +154,32 @@ test('Voyager turbo adapter polls a succeeded job and refuses Hunyuan by constru
   assert.equal(adapter.reservationUsd(), 0.05);
 });
 
-test('auto mode falls back to the procedural factory and stores a hashed Vault entry', async () => {
+test('auto mode rejects a neural-required boss brief instead of substituting the factory', async () => {
   const store = memoryStore();
   const receipt = await runCreativeComputeJob({
     projectId: PROJECT,
     brief: BRIEF,
     mode: 'auto',
+    projectCoordinator: store.coordinator,
+    readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
+    neuralRegistry: createNeuralGeometryRegistry([
+      createFalTrellis2Adapter({ apiKey: '' }),
+      createVoyagerTrellisTurboAdapter({ apiKey: '' })
+    ]),
+    remainingUsd: 5
+  });
+  assert.equal(receipt.status, 'rejected');
+  assert.equal(receipt.path, 'neural_progressive');
+  assert.equal(receipt.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
+  assert.equal(store.assets.length, 0);
+});
+
+test('explicit procedural mode still stores a hashed factory candidate', async () => {
+  const store = memoryStore();
+  const receipt = await runCreativeComputeJob({
+    projectId: PROJECT,
+    brief: BRIEF,
+    mode: 'procedural',
     projectCoordinator: store.coordinator,
     readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
     neuralRegistry: createNeuralGeometryRegistry([
@@ -177,7 +198,7 @@ test('auto mode falls back to the procedural factory and stores a hashed Vault e
   const again = await runCreativeComputeJob({
     projectId: PROJECT,
     brief: BRIEF,
-    mode: 'auto',
+    mode: 'procedural',
     projectCoordinator: store.coordinator,
     readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
     neuralRegistry: createNeuralGeometryRegistry([createFalTrellis2Adapter({ apiKey: '' })]),

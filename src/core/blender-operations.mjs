@@ -10,7 +10,8 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'render_views', 'export_glb', 'inspect',
   'shade_smooth', 'subdivision_surface', 'remesh', 'boolean', 'bevel', 'displace',
   'add_curve', 'add_metaball', 'import_mesh', 'add_constraint', 'add_shape_key',
-  'correct_weights', 'sample_motion', 'run_isolated_script'
+  'correct_weights', 'sample_motion', 'run_isolated_script',
+  'separate_loose', 'analyze_curvature'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([

@@ -202,26 +202,28 @@ export function selectCreativePath({
   neuralAvailable,
   conceptReady,
   remainingUsd,
-  draftCostUsd
+  draftCostUsd,
+  neuralRequired = false
 } = {}) {
   if (mode === 'procedural') {
     return Object.freeze({ path: 'procedural_factory', reason: 'PROCEDURAL_REQUESTED' });
   }
+  const blocked = mode === 'neural' || neuralRequired === true ? 'rejected' : 'procedural_factory';
   if (neuralAvailable !== true) {
     return Object.freeze({
-      path: mode === 'neural' ? 'rejected' : 'procedural_factory',
+      path: blocked,
       reason: 'NEURAL_PROVIDER_UNAVAILABLE'
     });
   }
   if (conceptReady !== true) {
     return Object.freeze({
-      path: mode === 'neural' ? 'rejected' : 'procedural_factory',
+      path: blocked,
       reason: 'CONCEPT_IMAGE_REQUIRED'
     });
   }
   if (typeof remainingUsd !== 'number' || remainingUsd + 1e-9 < draftCostUsd) {
     return Object.freeze({
-      path: mode === 'neural' ? 'rejected' : 'procedural_factory',
+      path: blocked,
       reason: 'CREATIVE_BUDGET_INSUFFICIENT'
     });
   }

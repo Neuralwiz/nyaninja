@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectCreativeAcceptanceLevels } from '../src/core/creative-acceptance-levels.mjs';
-import { deriveCreativeIdentity, deriveCreativeRequirements } from '../src/core/creative-identity.mjs';
+import { deriveCreativeIdentity, deriveCreativeRequirements, projectCreativeProductionIntent } from '../src/core/creative-identity.mjs';
 import { selectCreativeConstructionMethod, constructionMethodUsesRecipe } from '../src/core/creative-construction-method.mjs';
 import { discoverNeuralGeometryProviders } from '../src/core/neural-geometry-provider.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from '../src/core/creative-visual-repair.mjs';
@@ -52,6 +52,25 @@ test('creative requirements do not assume humanoid anatomy or named recipes', ()
   assert.equal(identity.articulation.joints.includes('spokeA'), true);
 });
 
+test('production intent stays a projection of mission requirements and Asset DNA', () => {
+  const intent = projectCreativeProductionIntent({
+    requirements: 'Create an original ancient abyssal final boss with a distinctive nonhumanoid anatomy, intricate organic armor, layered cinematic materials and a powerful attack animation.',
+    dna: {
+      schema: 'nyaninja.asset-dna/v1',
+      revision: { assetId: 'boss-1', glbSha256: 'a'.repeat(64) },
+      joints: [{ name: 'root' }],
+      clips: [{ name: 'Attack' }],
+      materials: [{ name: 'Armor' }]
+    }
+  });
+  assert.equal(intent.authority, 'mission_requirements');
+  assert.equal(intent.recipeUsed, false);
+  assert.equal(intent.assumedHumanoid, false);
+  assert.equal(intent.neuralRequired, true);
+  assert.equal(intent.preserve.assetId, 'boss-1');
+  assert.equal(intent.preserve.clips.includes('Attack'), true);
+});
+
 test('construction method prefers targeted repair and never selects a recipe', () => {
   const repair = selectCreativeConstructionMethod({
     blenderAvailable: true,
@@ -73,18 +92,24 @@ test('construction method prefers targeted repair and never selects a recipe', (
     paidBudgetAuthorized: false,
     remainingUsd: 5
   });
-  assert.equal(unauthorized.method, 'structured_blender');
+  assert.equal(unauthorized.method, null);
+  assert.equal(unauthorized.status, 'not_run');
+  assert.equal(unauthorized.primitiveFallback, false);
+  assert.equal(unauthorized.reason, 'PAID_BUDGET_UNAUTHORIZED');
   const hybrid = selectCreativeConstructionMethod({
     requirements: 'original organic dark fantasy boss',
     blenderAvailable: true,
     creativeComputeAvailable: true,
     falConfigured: true,
+    imageProviderConfigured: true,
     paidBudgetAuthorized: true,
     remainingUsd: 5
   });
   assert.equal(hybrid.method, 'hybrid_creative_compute_then_blender');
   assert.equal(hybrid.creativeComputeMode, 'neural');
   assert.equal(hybrid.recipeFallback, false);
+  assert.equal(hybrid.primitiveFallback, false);
+  assert.equal(hybrid.operatorPath.includes('game_asset_generate'), true);
   assert.equal(constructionMethodUsesRecipe(hybrid), false);
   const forbidden = discoverNeuralGeometryProviders({
     observation: { toolchain: [] },

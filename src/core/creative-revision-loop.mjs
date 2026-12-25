@@ -39,7 +39,8 @@ export function judgeCreativeRevision({
   independentAfter = null,
   remainingUsd = null,
   revisionCount = 0,
-  maxRevisions = 4
+  maxRevisions = 4,
+  significant = false
 } = {}) {
   if (Number.isFinite(remainingUsd) && remainingUsd <= 0) {
     return Object.freeze({
@@ -80,6 +81,16 @@ export function judgeCreativeRevision({
       reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
       accepted: improved,
       visualQuality: independentAfter?.visualQuality ?? 'not_run',
+      measuredDefectsAreNotVisualQuality: true
+    });
+  }
+  if (significant === true) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-revision-judgment/v1',
+      decision: 'not_run',
+      reason: 'INDEPENDENT_IMPROVEMENT_EVIDENCE_REQUIRED',
+      accepted: false,
+      visualQuality: 'not_run',
       measuredDefectsAreNotVisualQuality: true
     });
   }

@@ -1,6 +1,6 @@
 # Creative construction intelligence v1
 
-Status: reality-loop candidate stacked on Universal Application Intelligence; ordinary-chat acceptance, independent visual assessment, Studio delivery and production deploy `not_run`  
+Status: creative-production candidate stacked on Universal Application Intelligence; ordinary-chat acceptance, live neural geometry, Studio delivery and production deploy `not_run`  
 Inspected foundation: PR #681 at `a88eca3889f7d0b3b9742d0ac5200421113d9dd0`; current `main` at `5f9c48ea646a5b26146540a473dce52d9b03988c`  
 Date: 2026-12-25 (Europe/Stockholm)
 
@@ -30,9 +30,11 @@ Acceptance levels stay separate: application execution, technical artifact valid
 
 ## Construction path
 
-`application_discover` now also reports neural-provider availability and a construction method. Hosted Fal TRELLIS.2 and Voyager TRELLIS.2 Turbo are discovered from configured credentials and remaining authorized budget; keys are not copied into the discovery receipt. An authorized hosted provider selects `hybrid_creative_compute_then_blender` with `creative_compute_produce` in `neural` mode, then Blender `import_mesh` and refinement. Compatible local neural geometry is used only when observed and authorized. Concept-image generation stays behind the existing paid image provider and budget. Hunyuan3D stays forbidden. If no neural geometry provider is authorized, construction stays on structured Blender or the asset graph. Live Fal/Voyager calls remain `not_run` until those credentials and a budgeted run exist.
+`application_discover` now also reports neural-provider availability, a Mission-requirement projection and a construction method. The projection uses owner requirements and, when present, existing Asset DNA identity. It is not a second authoritative representation and does not select creature archetypes. Hosted Fal TRELLIS.2 and Voyager TRELLIS.2 Turbo are discovered from configured credentials and remaining authorized budget; keys are not copied into the discovery receipt. An authorized hosted provider plus an authorized concept-image provider selects `hybrid_creative_compute_then_blender`: `game_asset_generate`, `creative_compute_produce` in `neural` mode, Blender `import_mesh`, visual observation and Studio import. Compatible local neural geometry is used only when observed and authorized. Hunyuan3D stays forbidden. Organic or cinematic production fails closed when neural execution is unavailable. Structured Blender remains available for requests that do not need neural geometry. Live Fal/Voyager calls remain `not_run` until those credentials, owner authorization and a budgeted run exist.
 
-Blender batches now include remesh, boolean, curves, metaballs, displacement, subdivision, bevel, shade smooth, constraints, shape keys, weight correction, motion sampling, mesh import and isolated scripts. The model still sees a small tool set; vocabulary lives in typed operations.
+Application execution hydrates unreferenced project GLBs, including product-scoped Creative Compute candidates, so `import_mesh` can read `public/assets/models/*.glb`. Game builds keep the previous referenced-asset filter.
+
+Blender batches now include remesh, boolean, curves, metaballs, displacement, subdivision, bevel, shade smooth, constraints, shape keys, weight correction, loose-part separation, curvature analysis, motion sampling, mesh import and isolated scripts. The model still sees a small tool set; vocabulary lives in typed operations.
 
 ## Integration integrity
 
@@ -40,7 +42,7 @@ Application tools persist only `assets/application/**` plus the existing engine-
 
 ## Visual reality loop
 
-`application_visual_observe` renders bound views, measures pixels, derives creative identity from requirements and scene structure, grounds defects to named objects, material slots, modifiers, vertex groups, weight summaries, animation channels, lights and cameras, and proposes targeted repairs. Default views are front, side, three-quarter, back, silhouette, close-up, material, wireframe, skeleton overlay, neutral lighting, technical inspection and an animation contact sheet. Close-up and material frames are allowed to fill the image. Render bytes persist as hash-checked base64 chunks under the 256 KiB workspace file limit. Independent multimodal assessment is a separate contract: missing assessor, unbound renders or generator self-attestation stay `not_run` or `failed`. Triangle count is not a quality proxy. Occupancy change alone is not treated as improvement. Technical validation does not imply aesthetic success.
+`application_visual_observe` renders bound views, measures pixels, derives creative identity from requirements and scene structure, grounds defects to named objects, material slots, modifiers, vertex groups, weight summaries, animation channels, lights and cameras, and proposes targeted repairs. Default views are front, side, three-quarter, back, silhouette, close-up, material, wireframe, skeleton overlay, neutral lighting, technical inspection and an animation contact sheet. Close-up and material frames are allowed to fill the image. Render bytes persist as hash-checked base64 chunks under the 256 KiB workspace file limit. The Operator receives the attached bound renders for inspection. Independent multimodal assessment is a separate xAI critic call with its own assessor identity and Mission cost reservation. Missing credentials, budget, unbound renders or generator self-attestation stay `not_run` or `failed`. Triangle count is not a quality proxy. Occupancy change alone is not treated as improvement. Significant revisions require independent improvement evidence. Technical validation does not imply aesthetic success.
 
 Repair hypotheses stay on the existing Operator path. A revision is accepted only from before/after evidence, rejected repairs become negative knowledge, and the loop stops when requirements are satisfied, further change is unjustified, or the authorized budget is exhausted.
 

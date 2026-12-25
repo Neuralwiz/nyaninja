@@ -31,7 +31,9 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       independentVisualAssessment: independent,
       visualQuality: independent === 'passed' || independent === 'failed' ? independent : 'not_run',
       next: independent === 'not_run'
-        ? (defects.length ? 'repair_measured_defects_without_claiming_quality' : 'obtain_independent_visual_assessment')
+        ? (output.modelImagesSupplied > 0 || Array.isArray(output.modelImages) && output.modelImages.length
+          ? 'inspect_attached_renders_then_obtain_independent_assessment'
+          : (defects.length ? 'repair_measured_defects_without_claiming_quality' : 'obtain_independent_visual_assessment'))
         : independent === 'failed' ? 'revise_existing_asset' : 'evaluate_remaining_owner_requirements',
       instruction: 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });

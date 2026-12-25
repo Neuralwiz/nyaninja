@@ -48,7 +48,12 @@ export function computeAssetInventoryDigest(scopedAssets) {
   return createHash('sha256').update(canonicalJson(inventory)).digest('hex');
 }
 
-export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null, assetScope = 'game' } = {}) {
+export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, {
+  workspaceFiles = null,
+  assetScope = 'game',
+  includeUnreferencedModels = false,
+  maxTotalBytes = MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES
+} = {}) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
   if (!['game', 'product', 'all'].includes(assetScope)) throw new Error('PROJECT_BINARY_ASSET_SCOPE_INVALID');
   if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
@@ -66,7 +71,10 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   const referencedPaths = Array.isArray(workspaceFiles) ? referencedProjectAssetPaths(workspaceFiles) : null;
   const scopedAssets = listed.filter(asset => assetScope === 'all' ||
     (assetScope === 'product' ? asset?.scope === 'product' : asset?.scope !== 'product'));
-  const assets = scopedAssets.filter(asset => !referencedPaths || referencedPaths.has(asset?.path));
+  const assets = scopedAssets.filter(asset => {
+    if (!referencedPaths || referencedPaths.has(asset?.path)) return true;
+    return includeUnreferencedModels === true && asset?.contentType === 'model/gltf-binary';
+  });
   if (assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
     throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
   }
@@ -104,7 +112,7 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     ids.add(asset.assetId);
     paths.add(asset.path);
     totalBytes += asset.size;
-    if (totalBytes > MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES) {
+    if (totalBytes > maxTotalBytes) {
       throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
     }
     const object = await bucket.get(asset.objectKey);

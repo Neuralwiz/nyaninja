@@ -73,9 +73,9 @@ The disconnected `asset-vault.mjs` head protocol is not used.
 | Condition | `auto` | `neural` | `procedural` |
 |---|---|---|---|
 | Owner asked for procedural | factory | factory | factory |
-| No Fal/Voyager key | factory | rejected | factory |
-| No stored concept image | factory | rejected | factory |
-| Remaining budget below draft cost | factory | rejected | factory |
+| No Fal/Voyager key | factory, unless the brief requires neural production | rejected | factory |
+| No stored concept image | factory, unless the brief requires neural production | rejected | factory |
+| Remaining budget below draft cost | factory, unless the brief requires neural production | rejected | factory |
 | Provider timeout still queued/running | return `queued`/`running` + request id | same | n/a |
 | Doctor fail or provider error | factory | rejected | n/a |
 | Hunyuan requested | rejected | rejected | n/a |
@@ -92,7 +92,7 @@ Default construction remains `chat_asset_compile_graph`. The fabric is an additi
 
 ## Production notes
 
-- Optional secrets, not currently in the production secret inventory: `FAL_KEY`, `VOYAGER_API_KEY`. Without them the neural path stays dark and `auto` uses the factory.
+- Optional secrets, not currently in the production secret inventory: `FAL_KEY`, `VOYAGER_API_KEY`. Without them the neural path stays dark. Organic or cinematic briefs reject instead of substituting the factory. Explicit `procedural` mode may still use the factory.
 - Logs are Mission `emit` events: `creative.compute_planned`, `_queued`, `_produced`, `_fallback`, `_rejected`.
 - Cancellation aborts the provider job when a request id exists and settles the reservation as failed.
 - Worker `cpu_ms` is 120000. Fal/Voyager polling is bounded to 75 s and may return `queued` for Mission resume.

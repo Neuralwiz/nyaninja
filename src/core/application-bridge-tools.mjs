@@ -2,6 +2,7 @@
  * Operator tools for structured application control.
  * Reuses the existing execution computer, workspace CAS, ToolRegistry and asset import path.
  */
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
@@ -165,7 +166,9 @@ export function createApplicationBridgeTools({
   voyagerConfigured = false,
   imageProviderConfigured = false,
   creativeComputeAvailable = false,
-  getRemainingUsd = null
+  getRemainingUsd = null,
+  missionRequirements = '',
+  assessVisuals = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
 
@@ -260,6 +263,7 @@ export function createApplicationBridgeTools({
           try { remainingUsd = await getRemainingUsd(); } catch { remainingUsd = null; }
         }
         const construction = selectCreativeConstructionMethod({
+          requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
           observation,
           creativeComputeAvailable: creativeComputeAvailable === true,
@@ -454,7 +458,8 @@ export function createApplicationBridgeTools({
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame } = {}) => {
+      execute: async ({ views, requirements = '', frame } = {}, context = {}) => {
+        const boundRequirements = String(requirements || missionRequirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
           'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
           'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
@@ -484,7 +489,7 @@ export function createApplicationBridgeTools({
           readBytes
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
-        const identity = deriveCreativeIdentity({ requirements, observation });
+        const identity = deriveCreativeIdentity({ requirements: boundRequirements, observation });
         const grounded = groundVisualDefects({
           defects: visual.defects,
           observation,
@@ -496,11 +501,34 @@ export function createApplicationBridgeTools({
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({ defect, repair }));
+        const modelImages = [];
+        for (const render of renders.slice(0, 4)) {
+          const bytes = await readBytes(render.path);
+          if (!bytes || sha256(bytes) !== render.sha256) continue;
+          modelImages.push({
+            view: render.view,
+            sha256: render.sha256,
+            dataUrl: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
+          });
+        }
+        let assessed = { assessment: null, assessorId: null, generatorId: 'operator' };
+        if (typeof assessVisuals === 'function') {
+          assessed = await assessVisuals({
+            renders,
+            images: modelImages,
+            requirements: boundRequirements,
+            sceneDigest: observation.sceneDigest,
+            workspaceRevision,
+            signal: context?.signal ?? null
+          }) ?? assessed;
+        }
         const critic = assessCreativeVisualsIndependently({
           renders,
           sceneDigest: observation.sceneDigest,
           workspaceRevision,
-          assessment: null
+          assessment: assessed.assessment ?? null,
+          assessorId: assessed.assessorId ?? null,
+          generatorId: assessed.generatorId ?? 'operator'
         });
         let motion = null;
         if (typeof localBlender?.readBytes === 'function') {
@@ -544,12 +572,13 @@ export function createApplicationBridgeTools({
           animation,
           memory,
           critic,
-          visualQuality: 'not_run',
+          modelImages,
+          visualQuality: critic.visualQuality ?? 'not_run',
           independentVisualAssessment: critic.independentVisualAssessment,
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',
-            visualQuality: 'not_run',
+            visualQuality: critic.visualQuality ?? 'not_run',
             animationQuality: animation.status === 'measured' ? 'measured' : 'not_run'
           }),
           technique: proposeCreativeTechnique({
@@ -558,6 +587,26 @@ export function createApplicationBridgeTools({
             prerequisites: ['blender.available', 'render.hashes']
           })
         };
+      },
+      toModelOutput: ({ output }) => {
+        const images = Array.isArray(output?.modelImages) ? output.modelImages : [];
+        const { modelImages, ...summary } = output ?? {};
+        return [
+          {
+            type: 'input_text',
+            text: 'Inspect the attached bound renders. Pixel measurements are not visual quality. Independent assessment is ' +
+              String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
+              JSON.stringify(summary).slice(0, 12_000)
+          },
+          ...images.filter(item => typeof item?.dataUrl === 'string').slice(0, 4).map(item => ({
+            type: 'input_image',
+            image_url: item.dataUrl
+          }))
+        ];
+      },
+      toReceiptOutput: ({ output }) => {
+        const { modelImages, ...summary } = output ?? {};
+        return { ...summary, modelImagesSupplied: Array.isArray(modelImages) ? modelImages.length : 0 };
       }
     },
     {

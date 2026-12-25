@@ -15,6 +15,7 @@ import {
   conceptImageDataUri
 } from './creative-compute-contract.mjs';
 import { inspectCreativeComputeGlb, selectCreativeCandidate } from './creative-compute-doctor.mjs';
+import { requiresNeuralCreativeProduction } from './creative-identity.mjs';
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
@@ -133,8 +134,14 @@ export async function runCreativeComputeJob({
   log(emit, { type: 'creative.compute_planned', jobId: job.jobId, mode });
 
   const inventory = await projectCoordinator.listProjectAssets({ projectId });
+  const neuralRequired = mode !== 'procedural' && requiresNeuralCreativeProduction(brief);
   const reused = inventory.find(asset => asset.role?.startsWith('creative-compute:' + job.jobId + ':') && asset.contentType === 'model/gltf-binary');
   if (reused) {
+    if (neuralRequired && reused.role.includes(':factory:')) {
+      return creativeReceipt({
+        job, status: 'rejected', path: 'neural_progressive', reason: 'FACTORY_CANDIDATE_NOT_ACCEPTABLE'
+      });
+    }
     log(emit, { type: 'creative.compute_reused', jobId: job.jobId, sha256: reused.sha256 });
     return creativeReceipt({
       job, status: 'produced', path: reused.role.includes(':factory:') ? 'procedural_factory' : 'neural_progressive',
@@ -164,7 +171,8 @@ export async function runCreativeComputeJob({
     neuralAvailable: Boolean(adapter),
     conceptReady: Boolean(concept),
     remainingUsd: Math.min(remaining, maxUsd),
-    draftCostUsd: draftCost
+    draftCostUsd: draftCost,
+    neuralRequired
   });
 
   if (selected.path === 'rejected') {
@@ -177,7 +185,7 @@ export async function runCreativeComputeJob({
   }
 
   if (typeof reserveSpend !== 'function' || typeof settleSpend !== 'function') {
-    if (mode === 'neural') {
+    if (mode === 'neural' || neuralRequired) {
       return creativeReceipt({ job, status: 'rejected', path: 'neural_progressive', reason: 'MISSION_COST_BUDGET_UNAVAILABLE' });
     }
     const receipt = await produceProcedural({ brief, projectCoordinator, projectId, job, emit });
@@ -285,7 +293,7 @@ export async function runCreativeComputeJob({
   } catch (error) {
     await settle({ costUsd: draftCost, costSource: 'conservative_estimate' }, 'failed');
     const cancelled = error?.code === 'CREATIVE_CANCELLED' || signal?.aborted;
-    if (mode !== 'neural') {
+    if (mode !== 'neural' && !neuralRequired) {
       log(emit, { type: 'creative.compute_fallback', jobId: job.jobId, reason: error.code || error.message });
       const receipt = await produceProcedural({ brief, projectCoordinator, projectId, job, emit });
       return Object.freeze({

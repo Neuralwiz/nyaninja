@@ -1129,6 +1129,52 @@ def op_correct_weights(args):
     return {"mesh": mesh.name, "vertexGroups": [group.name for group in mesh.vertex_groups]}
 
 
+def op_separate_loose(args):
+    mesh = mesh_required(args.get("name"))
+    select_only(mesh)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.separate(type="LOOSE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    ensure_object_budget()
+    separated = [obj.name for obj in bpy.context.selected_objects if obj.type == "MESH"]
+    return {"source": mesh.name, "separated": separated, "count": len(separated)}
+
+
+def op_analyze_curvature(args):
+    mesh = mesh_required(args.get("name"))
+    data = mesh.data
+    if not data.vertices or not data.edges:
+        fail("BLENDER_CURVATURE_EMPTY")
+    neighbors = {vertex.index: [] for vertex in data.vertices}
+    for edge in data.edges:
+        a, b = edge.vertices
+        neighbors[a].append(b)
+        neighbors[b].append(a)
+    scores = []
+    for vertex in data.vertices:
+        linked = neighbors[vertex.index]
+        if not linked:
+            scores.append(0.0)
+            continue
+        normal = vertex.normal
+        deviation = 0.0
+        for index in linked:
+            deviation += 1.0 - max(-1.0, min(1.0, normal.dot(data.vertices[index].normal)))
+        scores.append(deviation / len(linked))
+    ranked = sorted(range(len(scores)), key=lambda index: scores[index], reverse=True)
+    high = [index for index in ranked[:32] if scores[index] >= 0.15]
+    mean = sum(scores) / len(scores)
+    return {
+        "name": mesh.name,
+        "vertices": len(scores),
+        "meanCurvature": round(mean, 6),
+        "maxCurvature": round(max(scores), 6),
+        "highCurvatureVertices": high,
+        "visualQuality": "not_run"
+    }
+
+
 def mesh_bounds_payload():
     bounds = bounds_payload()
     return bounds if isinstance(bounds, dict) else None
@@ -1314,6 +1360,8 @@ OPS = {
     "correct_weights": lambda args, workspace: op_correct_weights(args),
     "sample_motion": lambda args, workspace: op_sample_motion(args),
     "run_isolated_script": op_run_isolated_script,
+    "separate_loose": lambda args, workspace: op_separate_loose(args),
+    "analyze_curvature": lambda args, workspace: op_analyze_curvature(args),
 }
 
 
