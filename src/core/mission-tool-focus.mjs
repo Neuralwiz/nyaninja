@@ -244,6 +244,7 @@ export function rankMissionTools(tools, {
         record.environmentDigest !== strategyEnvironment.environmentDigest) return false;
     if (strategyEnvironment.browserDigest && record.browserDigest &&
         record.browserDigest !== strategyEnvironment.browserDigest) return false;
+    if (record.identityComplete !== true || record.currentEvidence !== true) return false;
     return true;
   }).map(record => record.tool));
   const counts = new Map();
