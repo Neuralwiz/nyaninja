@@ -170,11 +170,57 @@ export function isConstructionExecutionRequest(message = '') {
     /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*)\b/i.test(value);
 }
 
+const FILE_LIKE_HOST = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
+const PUBLIC_HTTP_URL = /https?:\/\/[^\s"'<>]+/gi;
+// JavaScript \b is ASCII-only, so Swedish verbs that start with å/ä/ö need Unicode boundaries.
+const TOKEN_START = String.raw`(?<![\p{L}\p{N}_])`;
+const TOKEN_END = String.raw`(?![\p{L}\p{N}_])`;
+const RESEARCH_INTENT = new RegExp(TOKEN_START + String.raw`(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)` + TOKEN_END, 'iu');
+const URL_READ_INTENT = new RegExp(TOKEN_START + String.raw`(?:vad\s+står|what\s+does|what(?:'s|\s+is)\s+on|läs|read|sammanfatta\w*|summar(?:y|ize|ise)|kolla|check|öppna|open|titta\s+på|look\s+at|visa|show|hämta|fetch|citera|quote|innehåll|content|homepage|startsida(?:n)?)` + TOKEN_END, 'iu');
+const BROWSER_INTERACTION = new RegExp(TOKEN_START + String.raw`(?:log\s*in(?:to)?|sign\s*in(?:to)?|play|click|interact|fill\s+out|upload|download|submit|type\s+into|press|klicka|interagera|logga\s+in|fyll\s+i|ladda\s+(?:upp|ned)|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|använd(?:a)?\s+(?:webbläsaren|webby))` + TOKEN_END, 'iu');
+const PERSONAL_OR_ACCOUNT = new RegExp(TOKEN_START + String.raw`(?:mina|mitt|min|my|our|login|sign[- ]?in|account|konto|dashboard)` + TOKEN_END, 'iu');
+const DASHBOARD_SURFACE = new RegExp(TOKEN_START + String.raw`(?:railway|chess|stockfish|dashboard|account|konto)` + TOKEN_END, 'iu');
+const UI_SECTION_NAVIGATION = new RegExp(TOKEN_START + String.raw`(?:open|öppna)\s+(?:the\s+)?(?:issues?|pull\s+requests?|settings|login|sign[- ]?in|cart|checkout|mac-sidan|sidan)` + TOKEN_END, 'iu');
+const EXPLICIT_BROWSER_SURFACE = new RegExp(TOKEN_START + String.raw`(?:browser|webagent|web\s*agent|webby|webbläsare)` + TOKEN_END, 'iu');
+const NAMED_WEB_SURFACE = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i;
+
+function namedPublicHosts(message = '') {
+  return (String(message ?? '').match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? [])
+    .filter(host => !FILE_LIKE_HOST.test(host));
+}
+
+/** Public HTTP(S) URLs and hostnames that are not repository filenames. */
+export function extractPublicWebTargets(message = '') {
+  const value = String(message ?? '');
+  const urls = [...value.matchAll(PUBLIC_HTTP_URL)].map(match => match[0].replace(/[).,;:!?]+$/, ''));
+  return Object.freeze([...new Set([...urls, ...namedPublicHosts(value)])]);
+}
+
+export function hasPublicWebTarget(message = '') {
+  const value = String(message ?? '');
+  return extractPublicWebTargets(value).length > 0 || NAMED_WEB_SURFACE.test(value);
+}
+
 function isStandalonePublicResearch(message = '') {
   const value = String(message ?? '');
-  return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
+  return RESEARCH_INTENT.test(value) &&
     !/\b(?:logga\s+in|sign\s+in|log\s+in|klicka|click|spela|play|interagera|interact|fyll\s+i|fill\s+out|köp|buy|boka|book|ladda\s+(?:upp|ned)|upload|download|mina|mitt|min|my|our)\b/i.test(value) &&
     !isRepositoryEngineeringRequest(value) && !isSourceInspectionRequest(value) && !isGameTaskRequest(value);
+}
+
+/**
+ * Read or summarize a public URL/host. This is not browser interaction.
+ * Language-neutral: Swedish and English read verbs share the same path.
+ */
+export function isPublicUrlReadRequest(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || isBrowserExecutionRequest(value) || isConstructionExecutionRequest(value)) return false;
+  if (isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value)) return false;
+  if (!hasPublicWebTarget(value) || extractPublicWebTargets(value).length === 0) return false;
+  if (BROWSER_INTERACTION.test(value) || PERSONAL_OR_ACCOUNT.test(value)) return false;
+  return URL_READ_INTENT.test(value) || RESEARCH_INTENT.test(value) ||
+    /^(?:https?:\/\/\S+)$/i.test(value) ||
+    /[?？]\s*$/.test(value);
 }
 
 function missionKeepsEngineeringCatalog(ownerGoal = '') {
@@ -205,14 +251,18 @@ export function isGameSimulationRequest(message = '', { ownerGoal = '' } = {}) {
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '', { ownerGoal = '' } = {}) {
   if (isBrowserExecutionRequest(message) || isConstructionExecutionRequest(message)) return false;
-  if (!isStandalonePublicResearch(message)) return false;
+  if (!isStandalonePublicResearch(message) && !isPublicUrlReadRequest(message)) return false;
   // A follow-up such as "jämför de två filerna" must not strip workspace, build,
   // browser or GitHub tools from an already bound game, repository or browser mission.
   if (missionKeepsEngineeringCatalog(ownerGoal)) return false;
   return true;
 }
 
-/** Browser tasks are execution requests when an action is aimed at a named site or browser surface. */
+/**
+ * Browser tasks are execution requests when the owner asks to interact with a
+ * named site, account surface or browser. Reading or summarizing a URL is not
+ * interaction, even when the verb is "kolla", "öppna", "check" or "open".
+ */
 export function isBrowserExecutionRequest(message = '') {
   const value = String(message ?? '').trim();
   if (!value) return false;
@@ -221,16 +271,25 @@ export function isBrowserExecutionRequest(message = '') {
   const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
     !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
   if (capabilityQuestion || swedishCapabilityQuestion) return false;
-  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|investigate|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control|review|audit)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|undersök\w*|granska\w*|kolla|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
-  const namedSurface = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i.test(value);
-  const fileLikeHost = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
-  const hostTarget = (value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []).some(host => !fileLikeHost.test(host));
-  return action && (namedSurface || hostTarget);
+  const namedSurface = NAMED_WEB_SURFACE.test(value);
+  const hostTarget = namedPublicHosts(value).length > 0;
+  const webTarget = namedSurface || hostTarget;
+  if (!webTarget) return false;
+  if (BROWSER_INTERACTION.test(value)) return true;
+  if (PERSONAL_OR_ACCOUNT.test(value) && DASHBOARD_SURFACE.test(value) &&
+      new RegExp(TOKEN_START + String.raw`(?:find|locate|open|check|hitta|öppna|kolla|gå\s+till)` + TOKEN_END, 'iu').test(value)) return true;
+  if (UI_SECTION_NAVIGATION.test(value)) return true;
+  if (EXPLICIT_BROWSER_SURFACE.test(value) &&
+      new RegExp(TOKEN_START + String.raw`(?:open|play|click|use|control|öppna|spela|klicka|använd)` + TOKEN_END, 'iu').test(value)) return true;
+  if (new RegExp(TOKEN_START + String.raw`(?:gå\s+in\s+på|gå\s+till|go to|visit|navigate)` + TOKEN_END, 'iu').test(value) &&
+      new RegExp(TOKEN_START + String.raw`(?:och|and|then|sedan)` + TOKEN_END, 'iu').test(value) &&
+      new RegExp(TOKEN_START + String.raw`(?:öppna|open|hämta|fetch|klicka|click|spela|play|logga|login)` + TOKEN_END, 'iu').test(value)) return true;
+  return false;
 }
 
 /** A standalone site task is independent of the currently selected game or app project. */
 export function isIndependentWebMission(message = '') {
-  return isBrowserExecutionRequest(message);
+  return isBrowserExecutionRequest(message) || isPublicUrlReadRequest(message);
 }
 
 /** Resume pending repair verification only when the new message continues or requests project work. */
@@ -263,6 +322,7 @@ export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value) || isEngineeringRepairRequest(value)) return false;
+  if (isPublicUrlReadRequest(value) || hasPublicWebTarget(value) && extractPublicWebTargets(value).length > 0) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|felsök\w*|debug(?:ging)?|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
@@ -281,7 +341,8 @@ export function isSimpleConversation(message = '') {
   if (!value || value.length > 160) return false;
   if (isDirectKnowledgeQuestion(value)) return true;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
-  if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
+  if (isPublicResearchRequest(value) || isMissionResearchRequest(value) || isPublicUrlReadRequest(value)) return false;
+  if (hasPublicWebTarget(value) && extractPublicWebTargets(value).length > 0) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion|inspect|investigate|debug)\b/i.test(value)) return false;
   return /^(?:hi|hello|hey|hej|hallå|thanks|thank you|tack|ok|okej)\b/i.test(value) ||
     /\b(?:säg|say)\s+hello\b/i.test(value);

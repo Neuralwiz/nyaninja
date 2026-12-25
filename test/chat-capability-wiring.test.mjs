@@ -14,6 +14,8 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /handleGitHubProjectRoutes\(request, env, url, parts, projectId, \{ authorizeProjectPreview, response, readJson \}\)/);
   assert.match(githubRoutes, /runStoredGitHubWorkspaceMaterialization/);
   assert.match(source, /isPublicResearchRequest\(policyMessage, \{ ownerGoal \}\)/);
+  assert.match(source, /composeChatRouteAndPreflight\(/);
+  assert.match(source, /composeChatToolCapabilities\(/);
   assert.match(source, /restoreGameRequirementContract\(prior\?\.events, ownerGoal\)/);
   assert.match(source, /workspaceRevision: chatWorkspaceRevision \?\? projectMemoryContext\?\.workspaceRevision \?\? null/);
   assert.match(source, /createProjectFinishGuard\(/);

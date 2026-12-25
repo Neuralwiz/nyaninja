@@ -22,8 +22,9 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
-import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isDirectKnowledgeQuestion, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { composeChatRouteAndPreflight, composeChatToolCapabilities, resolveChatRemainingUsd } from './chat-route-and-preflight.mjs';
+import { composeSourceInspectAllowlist, isSourceInspectToolAllowed } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
@@ -1043,8 +1044,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
-  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message);
-  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true;
+  // Decide model, toolScope and source-evidence requirements before catalog assembly.
+  const remainingUsd = await resolveChatRemainingUsd({
+    agentGrant, projectCoordinator, missionId, missionContext, missionContinuationAuthorization, runId
+  });
+  const chatRoute = composeChatRouteAndPreflight({
+    message: body.message,
+    ownerGoal,
+    remainingUsd,
+    webSearch,
+    hasImages: Array.isArray(images) && images.length > 0,
+    hasMission: Boolean(missionContext?.missionId),
+    resumed: missionContext?.resumed === true
+  });
+  const policyMessage = chatRoute.policyMessage;
+  const resourcePlan = chatRoute.resourcePlan;
+  const ordinaryQuestion = chatRoute.skipPriorMissionFanout;
+  const directKnowledge = chatRoute.directKnowledge;
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
       // Curated memory from a previous game must not shape a brand-new creative identity.
@@ -1660,7 +1676,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     return result;
   };
   const researchEvidence = () => ({
-    applies: evidencePages.size > 0 || evidenceSearches.length > 0,
+    // A required URL/research read still applies when no tool ran. Turns that
+    // never needed a source stay unchecked so ordinary answers are not skipped.
+    applies: chatRoute.sourceReadRequired || evidencePages.size > 0 || evidenceSearches.length > 0,
     pages: [...evidencePages.values()],
     searches: evidenceSearches,
     userTexts: [String(body.message ?? ''), ...(Array.isArray(body.history) ? body.history : []).filter(item => item?.role === 'user').map(item => String(item.content ?? ''))],
@@ -5868,7 +5886,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
   }
-  const policyMessage = missionPolicyMessage({message:body.message,ownerGoal,hasMission:Boolean(missionContext?.missionId),resumed:missionContext?.resumed===true});
   // Planning, checkpoints and replay keys need the revision only. Avoid
   // listing and transferring every path on every step of a large project.
   const readRevision = async () => typeof projectCoordinator?.getWorkspaceRevision === 'function'
@@ -5929,24 +5946,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })) {
     initialInspection = null;
   }
-  // Migrate a legacy owner ceiling before resource planning, not after a denied
-  // model reservation. Delegated and autonomous runs cannot raise the ceiling.
-  if (missionContext?.resumed === true && !agentGrant && !missionContinuationAuthorization &&
-      projectCoordinator && missionId && typeof projectCoordinator.continueMissionModelCostBudget === 'function') {
-    try { await projectCoordinator.continueMissionModelCostBudget({ missionId, grantKey: runId }); }
-    catch { /* The atomic reservation remains authoritative if migration is unavailable. */ }
-  }
-  let remainingUsd = Number.isFinite(agentGrant?.remainingUsd) ? agentGrant.remainingUsd : null;
-  if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
-    try {
-      const budget = await projectCoordinator.getMissionModelCostBudget({ missionId });
-      const missionRemaining = Number.isSafeInteger(budget?.remainingMicroUsd) ? budget.remainingMicroUsd / 1_000_000 : null;
-      if (missionRemaining != null) remainingUsd = remainingUsd == null ? missionRemaining : Math.min(remainingUsd, missionRemaining);
-    } catch {}
-  }
-  const resourcePlan = composeAdaptiveResourcePlan({
-    message: policyMessage, ownerGoal, remainingUsd, webSearch
-  });
   sourceInspectDispatchAllowlist = resourcePlan.toolScope === 'source_inspect'
     ? composeSourceInspectAllowlist({
       repositoryKnown: Boolean(knownInspectRepository),
@@ -6225,41 +6224,39 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toolNameAllowlist: sourceInspectDispatchAllowlist,
     deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
       ? namedFileTarget : null,
-    toolCapabilities: (() => {
-      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
-        ...sourceInspectCapabilities({ connectionValidationRequired: true }),
-        ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
-      ] : resourcePlan.toolScope === 'compact' ? [
-        'web.read',
-        ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
-        ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
-        'mission.plan.commit'
-      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
-        ...(subNinjaEnabled ? ['agent.review'] : []),
-        'web.search',
-        'web.read',
-        ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
-        ...(projectCoordinator && projectOwned ? ['github.connection.read', 'github.repositories.read'] : []),
-        ...(projectCoordinator && projectOwned && !agentGrant && missionId && missionRunStarted ? ['github.writeback'] : []),
-        ...(projectCoordinator && projectOwned && !agentGrant && missionId ? [
-          ...OPS_SECRET_READ_CAPABILITIES, ...OPS_HTTP_CAPABILITIES,
-          ...OPS_CLOUDFLARE_READ_CAPABILITIES, ...OPS_CLOUDFLARE_WRITE_CAPABILITIES
-        ] : []),
-        ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
-        ...(projectCoordinator && missionId && missionRunStarted ? MISSION_RESEARCH_TOOL_CAPABILITIES : []),
-        ...(projectCoordinator && missionId && missionRunStarted ? ['owner.decision'] : []),
-        ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES.filter(capability => !['browser.inspect', 'browser.interact', 'browser.handoff'].includes(capability)) : []),
-        ...(browserExecutionReady ? ['browser.inspect', 'browser.interact'] : []),
-        ...(handoffReadiness.available ? ['browser.handoff'] : []),
-        ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES, ...MISSION_EXPERIMENT_TOOL_CAPABILITIES] : [])
-      ];
-      if (!agentGrant) return planned;
-      const allowed = new Set(delegatedGrantChatCapabilities(agentGrant));
-      return planned.filter(capability => allowed.has(capability));
-    })(),
+    toolCapabilities: composeChatToolCapabilities({
+      toolScope: resourcePlan.toolScope,
+      policyMessage,
+      ownerGoal,
+      projectOwned,
+      workspaceAvailable: Boolean(projectCoordinator && projectOwned),
+      agentGrant,
+      missionId,
+      missionRunStarted,
+      subNinjaEnabled,
+      executionReady: Boolean(executionAgent && projectCoordinator),
+      browserExecutionReady,
+      handoffAvailable: handoffReadiness.available,
+      missionExecutionReady,
+      workspaceCapabilities: WORKSPACE_TOOL_CAPABILITIES,
+      executionCapabilities: EXECUTION_TOOL_CAPABILITIES,
+      memoryCapabilities: MEMORY_TOOL_CAPABILITIES,
+      missionCapabilities: MISSION_TOOL_CAPABILITIES,
+      missionExecutionCapabilities: MISSION_EXECUTION_TOOL_CAPABILITIES,
+      missionExperimentCapabilities: MISSION_EXPERIMENT_TOOL_CAPABILITIES,
+      missionResearchCapabilities: MISSION_RESEARCH_TOOL_CAPABILITIES,
+      opsSecretReadCapabilities: OPS_SECRET_READ_CAPABILITIES,
+      opsHttpCapabilities: OPS_HTTP_CAPABILITIES,
+      opsCloudflareReadCapabilities: OPS_CLOUDFLARE_READ_CAPABILITIES,
+      opsCloudflareWriteCapabilities: OPS_CLOUDFLARE_WRITE_CAPABILITIES,
+      delegatedCapabilities: agentGrant ? delegatedGrantChatCapabilities(agentGrant) : null
+    }),
     authorizeTool: authorizeChatTool,
     answerPolicy: withCurrentProjectStatusAnswerPolicy(
-      withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+      withGameLedgerAnswerPolicy(chatAnswerPolicy({
+        sourceEvidence: researchEvidence,
+        sourceReadRequired: chatRoute.sourceReadRequired
+      })),
       currentProjectTask ?? (isProjectStatusRequest(body.message) && chatWorkspaceFileCount > 0
         ? { statusRequest: true, inspection: 'workspace_analyze_project' }
         : null)

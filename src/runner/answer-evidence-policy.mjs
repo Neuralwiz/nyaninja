@@ -7,8 +7,27 @@ import { checkAnswerSources, sourceViolations, withoutUnbacked } from '../core/s
 import { composeSourceKnowledgeState, unsubstantiatedSourceClaim } from '../core/investigation-target.mjs';
 
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
-export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
-  const researchEvidence = () => { try { const evidence = sourceEvidence?.(); return evidence?.applies ? evidence : null; } catch { return null; } };
+const ADMITS_UNREAD_SOURCE = /\b(?:incomplete|ofullständig(?:t)?|not read|was not read|kunde inte läsa|lästes inte|unread|unverified|overifierad|no source|ingen källa|could not read|kan inte läsa)\b/i;
+
+function successfulPageReads(receipts = []) {
+  return (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' &&
+    ['web_read', 'browser_read', 'browser_snapshot', 'browser_act'].includes(receipt.name) &&
+    (receipt.output?.status == null || receipt.output.status === 'ok')
+  );
+}
+
+export function chatAnswerPolicy({ sourceEvidence = null, sourceReadRequired = false } = {}) {
+  const researchEvidence = () => {
+    try {
+      const evidence = sourceEvidence?.();
+      if (!evidence) return sourceReadRequired ? { applies: true, pages: [], searches: [], userTexts: [] } : null;
+      if (evidence.applies || sourceReadRequired) return { ...evidence, applies: true };
+      return null;
+    } catch {
+      return sourceReadRequired ? { applies: true, pages: [], searches: [], userTexts: [] } : null;
+    }
+  };
   const mutationVerbs = new Set([
     'edited', 'changed', 'created', 'written', 'saved',
     'ändrat', 'skapat', 'skrivit', 'sparat'
@@ -138,8 +157,14 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       if (verb && !terminalEvidence(verb, receipts)) violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
     }
     // Research answers: every number, date, quote and link must have been seen in this run.
+    // A required URL/source read still applies when no tool ran; skipping that check
+    // would let an unread page be answered from model prose. Turns that never needed
+    // a source read stay unchecked.
     const evidence = researchEvidence();
     if (evidence) violations.push(...sourceViolations(checkAnswerSources(text, evidence)));
+    if (sourceReadRequired && successfulPageReads(receipts).length === 0 && !ADMITS_UNREAD_SOURCE.test(text)) {
+      violations.push('SOURCE_NOT_READ');
+    }
     const sourceClaim = unsubstantiatedSourceClaim(text, receipts);
     if (sourceClaim) violations.push(sourceClaim);
     if (/\b(?:verifierad|verifierat|verified)\b/i.test(text)) {
@@ -159,6 +184,9 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     validate,
     strip: async (_text, receipts = [], violations = []) => {
       const evidence = researchEvidence();
+      if (sourceReadRequired && successfulPageReads(receipts).length === 0) {
+        return 'Källan lästes inte. Ett svar utan läskvitto är inte evidens för sidans innehåll. Resultatet är ofullständigt.';
+      }
       if (evidence && Array.isArray(violations) && violations.length && violations.every(item => SOURCE_VIOLATION.test(String(item)))) {
         return withoutUnbacked(_text, checkAnswerSources(_text, evidence));
       }

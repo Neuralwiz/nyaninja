@@ -184,7 +184,9 @@ test('the chat loads curated memory on its own, gives the agent the tool and sho
   assert.match(source, /projectMemoryRecords = newGameCreation \? \[\] : selectProjectMemoryForMission\(/);
   assert.match(source, /content: renderProjectMemoryRecords\(projectMemoryRecords, \{ missionId \}\)/);
   assert.match(source, /createProjectMemoryTools\(\{ projectCoordinator, projectId, missionId, getRunId: \(\) => runId, emit \}\)/);
-  assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);
+  const preflight = await readFile(new URL('../src/runner/chat-route-and-preflight.mjs', import.meta.url), 'utf8');
+  assert.match(source, /memoryCapabilities: MEMORY_TOOL_CAPABILITIES/);
+  assert.match(preflight, /projectOwned && missionId \? memoryCapabilities : \[\]/);
   assert.match(chatHttp, /event\.type === 'project\.memory_updated'\) send\('status'/);
   // New creative games must not inherit prior Mission goal, chat history or leftover task surfaces.
   assert.match(source, /missionContext\?\.ownerGoal && !newGameCreation && missionContext\.ownerGoal !== body\.message/);

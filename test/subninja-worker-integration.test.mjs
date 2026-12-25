@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+const preflight = await readFile(new URL('../src/runner/chat-route-and-preflight.mjs', import.meta.url), 'utf8');
 
 test('chat runtime wires SubNinja model specialists into the shared Pattern Engine and agent tool registry', () => {
   assert.match(source, /createSubNinjaSpecialists, runSubNinjaReview/);
@@ -12,7 +13,8 @@ test('chat runtime wires SubNinja model specialists into the shared Pattern Engi
   assert.match(source, /tool\.name === 'subninja_review'/);
   assert.ok(source.indexOf("if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' }") <
     source.indexOf("if (tool.name === 'subninja_review') return subNinjaEnabled"));
-  assert.match(source, /\.\.\.\(subNinjaEnabled \? \['agent\.review'\] : \[\]\)/);
+  assert.match(source, /subNinjaEnabled,/);
+  assert.match(preflight, /\.\.\.\(subNinjaEnabled \? \['agent\.review'\] : \[\]\)/);
   assert.match(source, /MAX_SUBNINJA_REVIEW_CALLS_PER_RUN = 2/);
   assert.match(source, /mission\.subninja_review_completed/);
 });

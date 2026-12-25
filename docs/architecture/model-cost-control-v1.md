@@ -9,6 +9,8 @@ This change makes the existing Mission model-cost ledger more conservative and r
 - Ordinary chat and bounded small-game requests use `grok-4.3` with a 4,096-token output ceiling.
 - Explicitly complex engineering, architecture, repair, security, cost audits and non-trivial game work use `grok-4.7` with an 8,192-token output ceiling.
 - Project names alone do not trigger the expensive model; routing follows task complexity and explicit engineering/audit intent.
+- A public URL that only needs to be read or summarized uses `toolScope: research` (`web.search`, `web.read`) on `grok-4.3`. Swedish and English read/research verbs share that path. Click, login, play, account dashboards and UI-section navigation remain browser execution on `grok-4.7`.
+- `src/runner/chat-route-and-preflight.mjs` decides model, `toolScope` and whether a source read is required before `runNyaNinjaChat` assembles the Operator catalog.
 - Existing local Ollama selection remains local and does not silently fall back to xAI.
 - Paid research-role calls remain opt-in through `MISSION_RESEARCH_ALLOW_PAID_MODEL=true`.
 
