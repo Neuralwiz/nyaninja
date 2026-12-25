@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { createChatLiveRunHost } from '../core/chat-live-run.mjs';
 import { handleXaiChat, publicRepairControlEnvironment } from './worker-api.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority, isStewardMissionId
+} from '../core/observation-admission-authority.mjs';
 
 /**
  * Owns one mission's live agent run (named projectId:missionId). The Worker authorizes the owner
@@ -48,6 +51,15 @@ export class NyaNinjaChatRunHost extends DurableObject {
     const now = Date.now();
     const mission = await project.getMission({ projectId, missionId });
     if (!mission) return idle('MISSION_CONTINUATION_MISSION_UNAVAILABLE');
+    if (isStewardMissionId(missionId)) {
+      const authority = evaluateObservationAdmissionAuthority({
+        policy: currentStewardshipPolicyFromEnv(this.env),
+        budgetAvailable: typeof project.observationBudgetAvailable === 'function'
+          ? await project.observationBudgetAvailable({ projectId, missionId })
+          : true
+      });
+      if (!authority.authorized) return idle(authority.reason || 'STEWARDSHIP_ADMISSION_DISABLED');
+    }
     const authorization = await project.getMissionContinuationAuthorization({ missionId, now });
     if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
         authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now ||

@@ -18,6 +18,9 @@ import {
 import { createWorkspaceApplyEditsTool } from '../tools/workspace-apply-edits.mjs';
 import { authorizeStewardTool } from '../policy/steward-capability.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority, isStewardMissionId
+} from '../core/observation-admission-authority.mjs';
 
 const PROJECT_ID = /^[a-f0-9]{32}$/;
 
@@ -109,6 +112,21 @@ export async function executeCommittedMissionWithoutChat({
   if (!lease || lease.status !== 'running' || lease.runId !== runId ||
       lease.attemptId !== attemptId || lease.generation !== generation) {
     throw new Error('MISSION_CONTINUATION_RUN_FENCE_REJECTED');
+  }
+  if (isStewardMissionId(missionId)) {
+    const authority = evaluateObservationAdmissionAuthority({
+      policy: currentStewardshipPolicyFromEnv(env),
+      budgetAvailable: typeof coordinator.observationBudgetAvailable === 'function'
+        ? await coordinator.observationBudgetAvailable({ projectId, missionId })
+        : true
+    });
+    if (!authority.authorized) {
+      return {
+        status: 'blocked',
+        reason: authority.reason,
+        missionId, projectId, planDigest: mission.planDigest
+      };
+    }
   }
 
   const requirementControl = await readMissionRequirementControl({ coordinator, projectId, missionId });

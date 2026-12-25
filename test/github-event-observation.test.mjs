@@ -77,6 +77,40 @@ test('check_run and workflow_run keep the head branch for causal matching', () =
   assert.equal(workflow.selfGenerated, true);
 });
 
+test('check_suite extracts branch and revision metadata', () => {
+  const observation = observeGitHubWebhook({
+    event: 'check_suite',
+    deliveryId: 'delivery-suite-branch',
+    receivedAt: 16,
+    payload: {
+      action: 'completed',
+      check_suite: {
+        id: 31, head_sha: 'b'.repeat(40), head_branch: 'feature/login',
+        status: 'completed', conclusion: 'failure'
+      },
+      repository: { id: 11, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 99 },
+      sender: { login: 'octocat' }
+    }
+  });
+  assert.equal(observation.branch, 'feature/login');
+  assert.equal(observation.afterSha, 'b'.repeat(40));
+  assert.equal(observation.checkSuiteId, 31);
+  assert.equal(observation.causalId, null);
+});
+
+test('hyphenated branch names are not treated as causal identities', () => {
+  const observation = observeGitHubWebhook({
+    event: 'push',
+    deliveryId: 'delivery-hyphen-branch',
+    receivedAt: 17,
+    payload: { ...payload, ref: 'refs/heads/cursor/autonomous-loop-continuation-7d22' }
+  });
+  assert.equal(observation.branch, 'cursor/autonomous-loop-continuation-7d22');
+  assert.equal(observation.causalId, null);
+  assert.equal(observation.selfGenerated, false);
+});
+
 test('NyaNinja bot sender matching is case-insensitive', () => {
   const observation = observeGitHubWebhook({
     event: 'push',

@@ -9,6 +9,7 @@ export function createGitHubWritebackStore({ storage, now = () => Date.now() } =
       typeof now !== 'function') {
     throw new Error('GITHUB_WRITEBACK_STORAGE_INVALID');
   }
+  const listPrefix = projectId => PREFIX + projectId + ':';
   const keyOf = (projectId, writebackId) => PREFIX + projectId + ':' + writebackId;
   return Object.freeze({
     put(record = {}) {
@@ -45,6 +46,12 @@ export function createGitHubWritebackStore({ storage, now = () => Date.now() } =
       if (!record || record.schema !== 'nyaninja/github-writeback-record/v1' ||
           record.projectId !== projectId || record.writebackId !== writebackId) return null;
       return structuredClone(record);
+    },
+    list({ projectId } = {}) {
+      if (!PROJECT_ID.test(projectId ?? '') || typeof storage.kv.list !== 'function') return [];
+      return Array.from(storage.kv.list({ prefix: listPrefix(projectId) }), ([, record]) => record)
+        .filter(record => record?.schema === 'nyaninja/github-writeback-record/v1' && record.projectId === projectId)
+        .map(record => structuredClone(record));
     }
   });
 }
