@@ -71,6 +71,8 @@ Checks not run: unit tests, Browser Proof, live `/api/chat` Mission, container r
 
 ## Nine vision tracks against current source
 
+The nine tracks and the phase table below are the original 2026-12-24 inspection. Later reconciliations supersede branch, merge, and deployment facts. They do not rewrite the original gap analysis.
+
 ### 1. Genesis loop
 
 Designed intent: the owner states a goal; NyaNinja investigates, constructs, experiments, and returns a verified product plus a reusable method.
@@ -145,9 +147,9 @@ Gap: curiosity currently plans from supplied estimates. It does not independentl
 
 ## Owner phases against the active queue
 
-The owner’s later program is a sequence of capabilities, not eight new systems.
+The owner’s later program is a sequence of capabilities, not eight new systems. The mapping below is the original 2026-12-24 inspection.
 
-| Phase | Capability | Current mapping |
+| Phase | Capability | Inspection mapping |
 |---|---|---|
 | 1 | Reliable autonomous Operator | Active engineering-core queue. Issues #59 and #134 remain open. Live acceptance `not_run`. |
 | 2 | Persistent, efficient Linux environment | Execution container, terminal, jobs, and filesystem snapshots exist. Live container lifecycle smoke is `not_run` here. PR #607 is an undeployed observation/reuse candidate. |
@@ -188,10 +190,16 @@ Later implementation of Living Worlds, Genesis Forge, Prometheus, or general lab
 
 The inspection above remains the historical snapshot.
 
-Later on 2026-12-24 evening (Europe/Stockholm), `origin/main` and `origin/development` are both `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`. Live `/health` reports the same tag. #603 is merged, so Genesis Forge documentation is on `main` as a designed future track. #607 closed without merge. Open PR [#610](https://github.com/Neuralwiz/nyaninja/pull/610) starts from that compute-fabric candidate and still contains `computer_observe`. That tool remains absent from current `main`. #610 is not `main` and is not live. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`.
+Later on 2026-12-24 evening (Europe/Stockholm), `origin/main` and `origin/development` were both `c4ed7274f8e7b47cfd4361283f30e17e0bb8a1d1`. Live `/health` reported the same tag. #603 was merged, so Genesis Forge documentation was on `main` as a designed future track. #607 closed without merge. At that time, open PR [#610](https://github.com/Neuralwiz/nyaninja/pull/610) started from that compute-fabric candidate and contained `computer_observe`. That tool was still absent from `main`. #610 was not `main` and was not live. Issues #59 and #134 remained open. Live Mission delivery and live resume remained `not_run`.
 
 ## Later reconciliation on 2026-12-25
 
 The inspection and the 2026-12-24 evening note remain historical snapshots.
 
-On 2026-12-25 (Europe/Stockholm), before this documentation recovery, `origin/main` is `45cbe214dea3ce724b64191e026293ea41a1838a` and live `/health` reports the same tag. `origin/development` is `b3e6d6ce8d83a4cfd385a6a68a3542ffc0cd9286` with the same tree as `main`. The laboratory, continuity, evidence and adaptive-capability chain is on `main`, including `computer_observe`. This north star still does not lift the 2026-12-21 pause, start Prometheus, or replace the engineering-core queue. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`.
+On 2026-12-25 (Europe/Stockholm), before the documentation recovery that closed #608, `origin/main` was `45cbe214dea3ce724b64191e026293ea41a1838a` and live `/health` reported the same tag. `origin/development` was `b3e6d6ce8d83a4cfd385a6a68a3542ffc0cd9286` with the same tree as `main`. The laboratory, continuity, evidence and adaptive-capability chain was on `main`, including `computer_observe`. This north star still did not lift the 2026-12-21 pause, start Prometheus, or replace the engineering-core queue. Issues #59 and #134 remained open. Live Mission delivery and live resume remained `not_run`.
+
+## Later reconciliation on 2026-12-25 afternoon
+
+The earlier notes remain historical snapshots.
+
+On 2026-12-25 afternoon (Europe/Stockholm), `origin/main` is `d220ab820b821abaf84a912fe2aae2c39332528d` and live `/health` reports the same tag. `origin/development` is `5a403c327e945da470cc9cd6e8ea377c6988f715`. Those branches have diverged; this note does not treat either SHA as the other. `computer_observe` is registered on current `main` in [src/runner/worker-api.mjs](../../src/runner/worker-api.mjs). #608 closed without merge after the north-star note was recovered onto `development`. #610 is merged. No pull requests are open at this inspection. This north star still does not lift the 2026-12-21 pause, start Prometheus, or replace the engineering-core queue. Issues #59 and #134 remain open. Live Mission delivery and live resume remain `not_run`. Source presence of `computer_observe` is not live Mission proof.
