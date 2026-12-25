@@ -3526,6 +3526,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             // Takeover persistence is recovery metadata, not permission and not proof.
           }
         };
+        const releasedHandoffResult = ({ ownerMessage, waitedMs, verification, afterSnap, recovered = false }) => ({
+          handoffRequired: true,
+          status: verification?.status === 'handoff_declined' ? 'declined' : 'released',
+          handoffId,
+          ownerMessage,
+          waitedMs,
+          pageUrl: verification?.afterUrl ?? afterSnap?.snapshot?.url ?? target.pageUrl,
+          title: afterSnap?.snapshot?.title ?? target.title,
+          reason,
+          ...(recovered ? { recovered: true } : {}),
+          takeover,
+          verification
+        });
         const verifyAfterRelease = async (ownerMessage, ownerAction = null) => {
           if (isOwnerHandoffDecline(ownerMessage, ownerAction)) {
             return {
@@ -3576,16 +3589,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (priorReply) {
           const ownerMessage = priorReply.payload.message.trim().slice(0, 1000);
           const ownerAction = priorReply.payload?.action ?? null;
-          const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+          const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
           emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs: 0, recovered: true, takeover, verification });
           await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
           if (typeof executionAgent?.clearBrowserTakeover === 'function') {
             await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
           }
-          if (verification.status === 'handoff_declined') {
-            return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true, takeover, verification };
-          }
-          return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason };
+          return releasedHandoffResult({ ownerMessage, waitedMs: 0, verification, afterSnap, recovered: true });
         }
         await persistTakeover('waiting', activeSnapshot?.observation?.digest ?? null);
         emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason: takeover.instruction, waiting: true, missionId, takeover });
@@ -3600,16 +3610,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             const ownerMessage = reply.payload.message.trim().slice(0, 1000);
             const ownerAction = reply.payload?.action ?? null;
             const waitedMs = Date.now() - started;
-            const { verification } = await verifyAfterRelease(ownerMessage, ownerAction);
+            const { afterSnap, verification } = await verifyAfterRelease(ownerMessage, ownerAction);
             emit({ type: 'browser.handoff_released', missionId, handoffId, ownerMessage, waitedMs, takeover, verification });
             await persistTakeover(verification.status === 'handoff_declined' ? 'declined' : 'released');
             if (typeof executionAgent?.clearBrowserTakeover === 'function') {
               await executionAgent.clearBrowserTakeover({ missionFence: currentMissionRunFence() }).catch(() => {});
             }
-            if (verification.status === 'handoff_declined') {
-              return { handoffRequired: true, status: 'declined', handoffId, ownerMessage, waitedMs, pageUrl: target.pageUrl, title: target.title, reason, takeover, verification };
-            }
-            return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+            return releasedHandoffResult({ ownerMessage, waitedMs, verification, afterSnap });
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }

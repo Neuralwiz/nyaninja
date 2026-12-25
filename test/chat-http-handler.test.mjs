@@ -89,4 +89,15 @@ test('chat delivery text stays the same for live SSE and a later Studio restore'
     status: 'blocked', reason: 'RUN_TIME_BUDGET',
     receipts: [{ kind: 'tool', name: 'web_read', status: 'ok', output: { status: 'ok', url: 'https://example.com/docs', title: 'Docs' } }]
   }), /Jag hann läsa 1 webbkällor[\s\S]*https:\/\/example\.com\/docs/);
+  const partial = composeChatDeliveryAnswer({
+    status: 'blocked', reason: 'COST_CEILING_EXCEEDED',
+    receipts: [
+      { kind: 'tool', name: 'search_web', status: 'ok', output: { sources: [{ title: 'Spec', url: 'https://example.com/spec' }] } },
+      { kind: 'tool', name: 'web_read', status: 'ok', output: { status: 'ok', url: 'https://example.com/docs', title: 'Docs' } }
+    ]
+  });
+  assert.match(partial, /Lästa källor:[\s\S]*https:\/\/example\.com\/docs/);
+  assert.match(partial, /Sökkandidater som inte lästes eller verifierades:[\s\S]*https:\/\/example\.com\/spec/);
+  assert.match(partial, /Ingen ny betald sökning eller modellrunda kördes efter budgetstoppet/);
+  assert.doesNotMatch(partial, /verifierad sanning|completed successfully/i);
 });

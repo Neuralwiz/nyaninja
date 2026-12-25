@@ -6,7 +6,7 @@ import { normalizeOwnerContinuation, publicOwnerDecision } from '../core/owner-d
 import { buildArtifactStreamEvents, buildPlayableArtifactEvent } from './artifact-browser-contract.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
 import { chatEvent, chatSseResponse, validChatImage, validHistoryContent } from './chat-http-contract.mjs';
-import { sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
+import { searchCandidatesFromReceipts, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 import { delegatedAgentGrantFromRequest } from './delegated-agent-grant-store.mjs';
 import { playtestStatusLabel } from './game-proof-integration.mjs';
 import { resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
@@ -84,9 +84,18 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
   }
   if (['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET'].includes(result?.reason)) {
     const read = sourcesReadFromReceipts(result.receipts);
+    const readUrls = new Set(read.map(source => source.url));
+    const candidates = searchCandidatesFromReceipts(result.receipts).filter(source => !readUrls.has(source.url));
     if (read.length) {
       answer += '\n\n**Lästa källor:**\n' + read.slice(0, 8).map(source =>
         '- ' + source.url).join('\n');
+    }
+    if (candidates.length) {
+      answer += '\n\n**Sökkandidater som inte lästes eller verifierades:**\n' + candidates.slice(0, 8).map(source =>
+        '- ' + source.url).join('\n');
+    }
+    if (read.length || candidates.length) {
+      answer += '\n\nDet här är ett ofullständigt underlag från redan utförda steg. Ingen ny betald sökning eller modellrunda kördes efter budgetstoppet.';
     }
   }
   return answer;
@@ -477,7 +486,14 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             }
             else if (event.type === 'browser.handoff_waiting') send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · ' + Math.max(1, Math.round((event.waitedMs ?? 0) / 60000)) + ' min' });
             else if (event.type === 'browser.handoff_released') {
-              send('handoff_released', { missionId: event.missionId, handoffId: event.handoffId, message: String(event.ownerMessage ?? '').slice(0, 200) });
+              send('handoff_released', {
+                missionId: event.missionId, handoffId: event.handoffId, message: String(event.ownerMessage ?? '').slice(0, 200),
+                ...(event.verification && typeof event.verification === 'object' ? { verification: {
+                  status: event.verification.status ?? null, cleared: event.verification.cleared === true,
+                  reason: event.verification.reason ?? null, afterState: event.verification.afterState ?? null,
+                  afterUrl: event.verification.afterUrl ?? null, summary: event.verification.summary ?? null
+                } } : {})
+              });
               send('status', { phase: 'handoff_released', tone: 'success', label: 'Du är klar · NyaNinja tar över igen' });
             }
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });

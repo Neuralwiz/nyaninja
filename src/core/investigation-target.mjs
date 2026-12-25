@@ -282,7 +282,30 @@ export function sourceInvestigationFinishGuard(receipts = []) {
       message: 'The observation batch is incomplete. Missing files and unread source stay incomplete. Do not invent a root cause or patch.'
     };
   }
-  if (!state.applies || state.sourceRead) return null;
+  if (state.sourceRead) return null;
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const diagnose = [...rows].reverse().find(entry => entry?.kind === 'tool' && entry.name === 'github_diagnose_source');
+  if (!state.applies) {
+    if (!diagnose) return null;
+    const publicError = typeof diagnose.output?.publicError === 'string' ? diagnose.output.publicError : null;
+    const connection = typeof diagnose.output?.connection === 'string' ? diagnose.output.connection : null;
+    if (publicError === 'GITHUB_RATE_LIMITED' && connection === 'connected') {
+      return {
+        reason: 'SOURCE_NOT_READ',
+        message: 'Unauthenticated GitHub diagnosis was rate-limited, but a project installation identity is connected. Read the same public source with that authorized identity through github_inspect_source or product_source_checkout. Do not retry the unauthenticated call and do not treat diagnosis as a source read.'
+      };
+    }
+    if (publicError === 'GITHUB_RATE_LIMITED') {
+      return {
+        reason: 'SOURCE_INCOMPLETE',
+        message: 'GitHub diagnosis was rate-limited and no authorized read identity is available. Report the blocker, preserve uncertainty, and classify the result as incomplete. Do not invent a root cause or patch.'
+      };
+    }
+    return {
+      reason: 'SOURCE_NOT_READ',
+      message: 'Repository diagnosis is not a source read. Inspect the requested file or query with github_inspect_public_source or github_inspect_source, then answer only from that receipt. If the read cannot run, report the result as incomplete.'
+    };
+  }
   if (state.alternativeAvailable && !state.alternativeTried) {
     return {
       reason: 'SOURCE_NOT_READ',

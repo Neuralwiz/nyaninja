@@ -69,11 +69,34 @@ test('browser receipts keep auth state so Mission Core can see a live sign-in bl
   assert.ok(knowledge.knowledgeGaps.includes('browser_auth_blocked'));
 });
 
+test('a released handoff receipt keeps verification so Mission Core can clear the auth blocker', () => {
+  const blocked = {
+    id: 'h0', kind: 'tool', name: 'browser_snapshot', status: 'ok',
+    output: { url: 'https://example.com/login', authState: { state: 'needs_sign_in', domain: 'example.com', requiresTakeover: true }, observation: { digest } }
+  };
+  const released = {
+    id: 'h1', kind: 'tool', name: 'browser_handoff', status: 'ok',
+    output: {
+      status: 'released', handoffId: 'handoff_' + 'd'.repeat(32),
+      takeover: { domain: 'example.com', resumePoint: 'read inbox' },
+      verification: { status: 'handoff_verified_cleared', cleared: true, afterState: 'signed_in', afterDomain: 'example.com', afterUrl: 'https://example.com/inbox' }
+    }
+  };
+  const working = composeObservationWorkingSet({ receipts: [blocked, released] });
+  assert.equal(working.knowledgeGaps.includes('browser_auth_blocked'), false);
+  const hyp = composeCausalHypothesisSet({ receipts: [blocked, released] });
+  assert.equal(hyp.hypotheses.find(item => item.id === 'browser_auth:example.com')?.status, 'confirmed');
+});
+
 test('interrupted handoff resume reuses a waiting checkpoint id instead of minting a new one', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /getBrowserTakeover/);
   assert.match(source, /clearBrowserTakeover/);
   assert.match(source, /persistedTakeover\?\.status === 'waiting'/);
+  assert.match(source, /verification/);
+  const loop = await readFile(new URL('../src/core/agent-loop.mjs', import.meta.url), 'utf8');
+  assert.match(loop, /resumeSameStep:true/);
+  assert.match(loop, /RESUMED BROWSER TAKEOVER/);
   const waiting = 'handoff_' + 'c'.repeat(32);
   assert.equal(resolveBrowserHandoffId({ requestedHandoffId: waiting, runId: 'run-2', step: 9, toolCallIndex: 1 }), waiting);
 });

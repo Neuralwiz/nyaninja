@@ -77,6 +77,27 @@ export function sourcesReadFromReceipts(receipts) {
   return [...seen.values()].slice(-40);
 }
 
+/** Search hits are candidates only. A listed URL is not evidence that the page was read. */
+export function searchCandidatesFromReceipts(receipts) {
+  const seen = new Map();
+  for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['search_web', 'x_search'].includes(receipt.name)) continue;
+    const sources = Array.isArray(receipt.output?.sources) ? receipt.output.sources : [];
+    for (const source of sources) {
+      const url = typeof source?.url === 'string' ? source.url : null;
+      if (!url || !isPublicReadUrl(url) || seen.has(url)) continue;
+      seen.set(url, {
+        title: String(source.title || new URL(url).hostname).slice(0, 180),
+        url,
+        via: receipt.name,
+        receiptId: receipt.id ?? null,
+        read: false
+      });
+    }
+  }
+  return [...seen.values()].slice(-40);
+}
+
 function isGameTaskRequest(message = '') {
   return isGameWorkIntent(String(message));
 }
@@ -115,8 +136,10 @@ function isGameEngineeringIntent(value = '') {
 /** Defect reports that clearly involve code/runtime surfaces, even without an explicit repo noun. */
 function isEngineeringDefectReport(message = '') {
   const value = String(message ?? '');
-  const failure = /\b(?:failing|fails|failed|broken|regres\w*|crash(?:es|ed)?|exception|stack\s*trace|typeerror|referenceerror|timeout|500|404|ci\b|build\s+fail|test\s+fail|felar|kraschar|går\s+sönder|fungerar\s+inte|returnerar\s+\d{3})\b/i.test(value);
-  const surface = /\b(?:test|build|ci|api|endpoint|route|handler|button|form|page|server|worker|deploy|npm|node|typescript|javascript|tsx?|mjs|css|html|file|fil(?:en|er)?|kod|function|funktion|module|modul|checkout|login|auth|webhook|health)\b/i.test(value);
+  // Plurals and Swedish inflection must keep the engineering catalog. `\btest\b`
+  // does not match "Tests", and "fungerar inte" does not match "fungerar X inte".
+  const failure = /\b(?:fail(?:s|ed|ing|ar)?|broken|regres\w*|crash(?:es|ed|ar)?|exception|stack\s*trace|typeerror|referenceerror|timeouts?|times?\s+out|500|404|ci\b|build\s+fail(?:s|ed|ing)?|tests?\s+fail(?:s|ed|ing)?|felar|kraschar|går\s+sönder|fungerar(?:\s+\S+){0,4}\s+inte|returnerar\s+\d{3}|ger\s+\d{3}|workflow\s+failed|checks?\s+(?:are\s+|is\s+)?red)\b/i.test(value);
+  const surface = /\b(?:tests?|testerna|tester|builds?|bygget|ci|apis?|endpoints?|routes?|handlers?|buttons?|knappar|knappen|forms?|formulär(?:et)?|pages?|sidan|server|workers?|deploy|npm|node|typescript|javascript|tsx?|mjs|css|html|files?|fil(?:en|er|erna)?|kod(?:en)?|functions?|funktion(?:en|er)?|modules?|modul(?:en|er)?|checkout|login|inloggning(?:en)?|auth|webhooks?|health|studio|missions?|leases?|writeback|alarms?|workflows?|pull\s+requests?|prs?)\b/i.test(value);
   return failure && surface;
 }
 
@@ -239,8 +262,8 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
-  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
-  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value) || isEngineeringRepairRequest(value)) return false;
+  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|felsök\w*|debug(?:ging)?|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
 
