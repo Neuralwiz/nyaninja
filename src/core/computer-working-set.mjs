@@ -10,7 +10,22 @@ const BROWSER_OBSERVE_TOOLS = new Set([
 ]);
 const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', 'browser_upload']);
 const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
-const LINUX_MUTATION_TOOLS = new Set(['terminal_exec', 'terminal_job', 'project_build', 'laboratory_wake', 'laboratory_repository']);
+const LINUX_MUTATION_TOOLS = new Set([
+  'terminal_exec', 'terminal_job', 'project_build', 'laboratory_wake', 'laboratory_repository',
+  'laboratory_verify', 'chat_asset_render_preview',
+  'mission_laboratory_checkout', 'mission_laboratory_construct', 'mission_laboratory_export'
+]);
+const LINUX_READ_TOOLS = new Set(['computer_observe', 'mission_laboratory_inspect', 'laboratory_world']);
+
+export function isLinuxComputerMutation(entry) {
+  if (entry?.kind !== 'tool' || !LINUX_MUTATION_TOOLS.has(entry.name)) return false;
+  if (entry.name === 'terminal_job') return ['start', 'stop'].includes(entry.input?.action ?? entry.input?.op);
+  return true;
+}
+
+export function isLinuxComputerRead(entry) {
+  return entry?.kind === 'tool' && LINUX_READ_TOOLS.has(entry.name);
+}
 
 function digestOf(output) {
   const digest = output?.observation?.digest ?? output?.worldState?.digest ?? output?.observationDigest ?? null;
@@ -196,6 +211,10 @@ export function linuxComputerObservation(entry) {
         restoredFromSnapshot ? 'restored, processes not preserved' : null,
         toolchainReused ? 'toolchain reused' : null,
         imageIdentity ? 'image ' + imageIdentity.slice(0, 12) : null,
+        typeof output.workerRevision === 'string' ? 'worker ' + output.workerRevision.slice(0, 12) : null,
+        typeof output.containerInstanceId === 'string' ? 'container ' + output.containerInstanceId.slice(0, 12) : null,
+        output.executionIdentity?.workerContainerMismatch === true ? 'worker/container mismatch' : null,
+        output.compatibility?.reason === 'EXECUTION_CAPABILITY_MISSING' ? 'missing capability' : null,
         environmentDigest ? 'genome ' + environmentDigest.slice(0, 12) : null,
         digest ? 'obs ' + digest.slice(0, 12) : null
       ].filter(Boolean).join(' '),
@@ -332,8 +351,7 @@ export function composeComputerKnowledge({ receipts = [] } = {}) {
 
   for (let i = 0; i < rows.length; i++) {
     const entry = rows[i];
-    if (entry?.kind === 'tool' && LINUX_MUTATION_TOOLS.has(entry.name) &&
-        (entry.name !== 'terminal_job' || ['start', 'stop'].includes(entry.input?.action ?? entry.input?.op))) {
+    if (isLinuxComputerMutation(entry)) {
       latestLinuxMutationIndex = i;
     }
     const linuxObs = linuxComputerObservation(entry);

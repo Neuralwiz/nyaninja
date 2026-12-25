@@ -15,6 +15,7 @@ import {
   PRODUCTION_MISSION_CAPABILITY_PROFILES,
   PRODUCTION_MISSION_TOOL_BINDINGS,
   PRODUCTION_MISSION_VERIFIER_BINDINGS,
+  createMissionRepositoryObserveTool,
   createMissionRunnerDispatchTool,
   createMissionWorkspaceListTool,
   createProductionMissionVerifierTools,
@@ -52,12 +53,15 @@ function workspaceCoordinator(files) {
 test('reviewed production bindings activate only when every Mission JSON surface is absent', () => {
   const defaults = resolveProductionMissionBindings({});
   assert.equal(defaults.source, 'reviewed_defaults');
-  assert.equal(defaults.executionBindings.length, 10);
-  assert.equal(defaults.verifierBindings.length, 10);
+  assert.equal(defaults.executionBindings.length, 11);
+  assert.equal(defaults.verifierBindings.length, 11);
   assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'laboratory.checkout' && binding.toolName === 'mission_laboratory_checkout'), true);
   assert.equal(defaults.verifierBindings.some(binding => binding.toolName === 'mission_verify_laboratory_verify'), true);
   assert.equal(defaults.executionBindings.some(binding => binding.capabilityId === 'workspace.list'), true);
   assert.equal(defaults.executionBindings.find(binding => binding.capabilityId === 'workspace.list').toolName, 'mission_workspace_list');
+  assert.equal(defaults.executionBindings.find(binding => binding.capabilityId === 'repository.observe').toolName, 'mission_repository_observe');
+  assert.equal(defaults.executionBindings.find(binding => binding.capabilityId === 'repository.observe').toolCapabilities[0], 'mission.repository.observe');
+  assert.equal(defaults.verifierBindings.find(binding => binding.capabilityId === 'repository.observe').toolName, 'mission_verify_repository_observe');
   assert.equal(defaults.executionBindings.every((binding, index) =>
     binding.toolName !== defaults.verifierBindings[index].toolName), true);
   const partial = resolveProductionMissionBindings({
@@ -643,4 +647,168 @@ test('runner settlement verifier binds claim, committed goal, write scope and ev
   job.task.instructions += '\n' + goal;
   job.missionTask.claimId = 'other-claim-1234567890';
   assert.equal((await verifier.execute(input)).status, 'failed');
+});
+
+function githubInspectFixture({ content = 'export async function runAgent() {}\n', commitSha = 'a'.repeat(40), path = 'src/core/agent-loop.mjs' } = {}) {
+  const contentSha256 = sha256(content);
+  return {
+    name: 'github_inspect_public_source',
+    description: 'Read public GitHub source',
+    risk: 'read',
+    version: '1.0.0',
+    capabilities: ['github.repositories.read'],
+    effects: ['network.read'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repository: { type: 'string' },
+        ref: { type: 'string' },
+        path: { type: 'string' },
+        startLine: { type: 'integer' },
+        lineCount: { type: 'integer' }
+      },
+      required: ['repository'],
+      additionalProperties: false
+    },
+    execute: async ({ repository, ref, path: requestedPath = path }) => ({
+      status: 'ok',
+      repository,
+      commitSha: typeof ref === 'string' && /^[a-f0-9]{40}$/i.test(ref) ? ref.toLowerCase() : commitSha,
+      path: requestedPath,
+      content,
+      sourceRead: true,
+      knowledgeState: 'source_read',
+      startLine: 1,
+      endLine: 1,
+      contentSha256,
+      cacheHit: false,
+      coalesced: false
+    })
+  };
+}
+
+test('repository observe returns a digest-bound record and independent verification re-reads the pinned commit', async () => {
+  const commitSha = 'a'.repeat(40);
+  const inspect = githubInspectFixture({ commitSha });
+  const registry = new ToolRegistry();
+  registry.register(inspect);
+  registry.register(createMissionRepositoryObserveTool({ inspect: registry.get('github_inspect_public_source') }));
+  for (const tool of createProductionMissionVerifierTools({
+    coordinator: { async readWorkspaceFile() { return null; } },
+    registry
+  })) registry.register(tool);
+
+  const observed = await registry.get('mission_repository_observe').execute({
+    repository: 'Neuralwiz/nyaninja',
+    ref: commitSha,
+    path: 'src/core/agent-loop.mjs'
+  });
+  assert.equal(observed.commitSha, commitSha);
+  assert.equal(observed.contentSha256, sha256('export async function runAgent() {}\n'));
+  assert.equal(Object.hasOwn(observed, 'content'), false);
+  const chatCatalog = registry.listForModel({ capabilities: ['github.repositories.read'] });
+  assert.equal(chatCatalog.some(tool => tool.name === 'github_inspect_public_source'), true);
+  assert.equal(chatCatalog.some(tool => tool.name === 'mission_repository_observe'), false);
+  assert.equal(chatCatalog.some(tool => tool.name === 'mission_verify_repository_observe'), false);
+
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-repo-observe', projectId: 'a'.repeat(32), maxParallelism: 1,
+      tasks: [{
+        id: 'observe', goal: 'Read the pinned source file.', capability: { id: 'repository.observe', version: '1.0.0' },
+        risk: 'read', permissions: ['github.repositories.read'], dependsOn: [],
+        context: { toolArguments: { repository: 'Neuralwiz/nyaninja', ref: commitSha, path: 'src/core/agent-loop.mjs' } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }]
+    },
+    capabilityProfiles: PRODUCTION_MISSION_CAPABILITY_PROFILES
+  });
+  const dispatcher = createMissionTaskDispatcher({
+    registry,
+    bindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: createRegistryMissionVerifier({
+      registry,
+      executionBindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+      verifierBindings: PRODUCTION_MISSION_VERIFIER_BINDINGS
+    })
+  });
+  const passed = await dispatcher.run({ compiledPlan, store: createMemoryMissionTaskStore() });
+  assert.equal(passed.status, 'completed');
+  assert.equal(passed.taskStates.observe.verification.status, 'passed');
+});
+
+test('repository observe verification rejects stale, missing, forged and mismatched evidence', async () => {
+  const commitSha = 'a'.repeat(40);
+  const inspect = githubInspectFixture({ commitSha });
+  const registry = new ToolRegistry();
+  registry.register(inspect);
+  for (const tool of createProductionMissionVerifierTools({
+    coordinator: { async readWorkspaceFile() { return null; } },
+    registry
+  })) registry.register(tool);
+  const verify = createRegistryMissionVerifier({
+    registry,
+    executionBindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+    verifierBindings: PRODUCTION_MISSION_VERIFIER_BINDINGS
+  });
+  const task = {
+    id: 'observe',
+    capability: { id: 'repository.observe', version: '1.0.0' },
+    context: { toolArguments: { repository: 'Neuralwiz/nyaninja', ref: commitSha, path: 'src/core/agent-loop.mjs' } }
+  };
+  const honest = {
+    status: 'ok',
+    repository: 'Neuralwiz/nyaninja',
+    commitSha,
+    path: 'src/core/agent-loop.mjs',
+    contentSha256: sha256('export async function runAgent() {}\n'),
+    sourceRead: true,
+    knowledgeState: 'source_read'
+  };
+
+  const substituted = { ...honest, contentSha256: 'c'.repeat(64) };
+  const substitutedOutcome = await verify({
+    task, result: substituted, resultDigest: digest(substituted),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  });
+  assert.equal(substitutedOutcome.status, 'failed');
+
+  const stale = { ...honest, commitSha: 'd'.repeat(40) };
+  const staleOutcome = await verify({
+    task, result: stale, resultDigest: digest(stale),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  });
+  assert.equal(staleOutcome.status, 'failed');
+
+  const missing = { ...honest, contentSha256: null, sourceRead: true };
+  const missingOutcome = await verify({
+    task, result: missing, resultDigest: digest(missing),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  });
+  assert.equal(missingOutcome.status, 'failed');
+
+  const forged = await verify({
+    task, result: honest, resultDigest: 'e'.repeat(64),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  });
+  assert.equal(forged.status, 'failed');
+
+  const unbound = createRegistryMissionVerifier({
+    registry: (() => {
+      const empty = new ToolRegistry();
+      empty.register(inspect);
+      for (const tool of createProductionMissionVerifierTools({
+        coordinator: { async readWorkspaceFile() { return null; } }
+      })) empty.register(tool);
+      return empty;
+    })(),
+    executionBindings: PRODUCTION_MISSION_TOOL_BINDINGS,
+    verifierBindings: PRODUCTION_MISSION_VERIFIER_BINDINGS
+  });
+  const unavailable = await unbound({
+    task, result: honest, resultDigest: digest(honest),
+    missionId: 'mission-1', projectId: 'a'.repeat(32), planDigest: 'b'.repeat(64)
+  });
+  assert.equal(unavailable.status, 'not_run');
 });

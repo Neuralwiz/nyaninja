@@ -309,6 +309,64 @@ export function rejectExternalSideEffectReuse(kind) {
 }
 
 /**
+ * Smallest shared computation identity for existing install/build/test reuse.
+ * Render caching stays inactive until artifact delivery is independently proven.
+ */
+export function composeComputationIdentity({
+  actionIdentity,
+  executionDigest,
+  compatibilityDigest,
+  repository = null,
+  commitSha = null
+} = {}) {
+  const canonical = recomputeActionIdentity(actionIdentity);
+  if (!SHA256.test(executionDigest ?? '')) fail('COMPUTATION_EXECUTION_DIGEST_INVALID');
+  if (!SHA256.test(compatibilityDigest ?? '')) fail('COMPUTATION_COMPATIBILITY_DIGEST_INVALID');
+  const body = {
+    schema: 'nyaninja/computation-identity/v1',
+    actionIdentity: canonical.identity,
+    kind: canonical.kind,
+    inputsDigest: canonical.inputsDigest,
+    environmentDigest: canonical.environmentDigest,
+    toolchainDigest: canonical.toolchainDigest,
+    policyDigest: canonical.policyDigest,
+    compatibilityDigest,
+    repository: typeof repository === 'string' && repository.includes('/') ? repository.slice(0, 200) : null,
+    commitSha: typeof commitSha === 'string' && /^[a-f0-9]{40}$/i.test(commitSha) ? commitSha.toLowerCase() : null,
+    renderCacheActive: false
+  };
+  return Object.freeze({ ...body, executionDigest, digest: digest(body) });
+}
+
+export function inspectComputationReuse(record, expected, artifacts = null) {
+  if (!isRecord(record) || !isRecord(expected)) {
+    return Object.freeze({ reuse: false, reason: 'COMPUTATION_RECORD_INVALID' });
+  }
+  let identity;
+  try { identity = composeComputationIdentity(expected); }
+  catch { return Object.freeze({ reuse: false, reason: 'COMPUTATION_IDENTITY_INVALID' }); }
+  if (record.compatibilityDigest !== identity.compatibilityDigest) {
+    return Object.freeze({ reuse: false, reason: 'COMPUTATION_COMPATIBILITY_CHANGED' });
+  }
+  if (record.digest !== identity.digest) {
+    return Object.freeze({ reuse: false, reason: 'COMPUTATION_IDENTITY_CHANGED' });
+  }
+  if (record.inputsDigest !== identity.inputsDigest) {
+    return Object.freeze({ reuse: false, reason: 'COMPUTATION_INPUTS_CHANGED' });
+  }
+  if (record.environmentDigest !== identity.environmentDigest || record.toolchainDigest !== identity.toolchainDigest) {
+    return Object.freeze({ reuse: false, reason: 'COMPUTATION_ENVIRONMENT_CHANGED' });
+  }
+  const action = inspectActionReuse(record.actionRecord, expected.actionIdentity, {
+    artifacts,
+    expectedProjectId: expected.actionIdentity?.projectId,
+    expectedTenantId: expected.actionIdentity?.tenantId
+  });
+  if (action.reuse !== true) return Object.freeze({ reuse: false, reason: action.reason });
+  return Object.freeze({ reuse: true, reason: null, identityDigest: identity.digest });
+}
+
+/**
  * Classify only exact, shell-free commands that Action Memory may consider.
  * Unknown commands, pipelines and secret-bearing calls stay unclassified.
  * Tests are classified so they can be recorded, but reuse still requires

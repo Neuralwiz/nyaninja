@@ -12,6 +12,7 @@ This change stays inside the existing Operator, Mission, GitHub inspect tools, j
 - Exact commit pins must resolve to the requested SHA. Mutable refs are resolved again and then pinned.
 - Concurrent identical pinned reads coalesce. Concurrent reads of the same mutable ref share one verified snapshot, then later mutable reads resolve again. Cache hits and coalesced loads are recorded separately.
 - Journal receipts compose a revision-pinned observation batch with per-file SHA-256, incomplete evidence and a stable batch digest.
+- Typed observations keep GitHub source, workspace files, computer state, terminal results and browser state on distinct identity and invalidation rules. Those types are not interchangeable, and GitHub reuse still requires a complete revision-pinned batch.
 - Conflicting hashes for the same repository, commit and path fail closed. Neither observation stays retained.
 - Adaptive ranking uses the goal, known paths, discovered imports, related tests, missing evidence and repeated failures. It does not invent files or treat a familiar filename as an architecture role.
 - After a source-read batch settles, the Operator journals the batch and injects the bounded observation feedback into the existing model context.
@@ -27,6 +28,6 @@ This change stays inside the existing Operator, Mission, GitHub inspect tools, j
 
 ## Not in this change
 
-- PR #595 source-inspection routing and named-file pre-read remain a separate candidate. The seven P0 baseline prompts are preserved for later live comparison.
-- Live model rounds, repeated reads, cache hits, duration, cost and answer quality on those prompts remain `not_run`.
+- PR #595 source-inspection routing and named-file pre-read remain a separate candidate.
+- A 2026-12-25 live baseline of the seven P0 prompts ran against production tag `7ccd35251b21cdd89c77212bca40e34609a3880b`. Six of seven runs ended `completed_with_caveat` after GitHub rate limits; named-file and compare prompts did not obtain a complete source read. That measurement is production evidence for the previously deployed Worker. It is not evidence that this candidate is live.
 - Production still serves the previously deployed Worker until a guarded release.

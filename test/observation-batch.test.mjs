@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeObservationBatch, formatObservationBatch, observationBatchEligibleForReuse, observationBatchRemainsIncomplete } from '../src/core/observation-batch.mjs';
+import { composeObservationBatch, composeTypedObservations, formatObservationBatch, formatTypedObservations, observationBatchEligibleForReuse, observationBatchRemainsIncomplete } from '../src/core/observation-batch.mjs';
 import { composeObservationWorkingSet } from '../src/core/investigation-target.mjs';
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 
@@ -211,4 +211,51 @@ test('the model-facing intelligence includes the bounded observation batch', () 
     runId: 'run-1'
   });
   assert.equal(again.decisionDigest, snapshot.decisionDigest);
+});
+
+test('typed observations keep GitHub, workspace and terminal identity distinct', () => {
+  const set = composeTypedObservations({
+    receipts: [
+      sourceReceipt({ id: 'r1', path: 'src/core/agent-loop.mjs', content: 'export async function runAgent', hash: '1'.repeat(64) }),
+      {
+        id: 'r2', kind: 'tool', name: 'workspace_read_file', status: 'ok',
+        input: { path: 'src/core/agent-loop.mjs' },
+        output: { path: 'src/core/agent-loop.mjs', content: 'workspace copy', sha256: '2'.repeat(64), workspaceRevision: 4 }
+      },
+      {
+        id: 'r3', kind: 'tool', name: 'terminal_exec', status: 'ok',
+        input: { command: 'npm test' },
+        output: { exitCode: 0, workspaceRevision: 4 }
+      },
+      {
+        id: 'r4', kind: 'tool', name: 'mission_repository_observe', status: 'ok',
+        input: { repository: 'Neuralwiz/nyaninja', ref: commit, path: 'src/core/journal.mjs' },
+        output: {
+          repository: 'Neuralwiz/nyaninja', commitSha: commit, path: 'src/core/journal.mjs',
+          contentSha256: '3'.repeat(64), sourceRead: true, knowledgeState: 'source_read'
+        }
+      }
+    ]
+  });
+  assert.equal(set.schema, 'nyaninja/typed-observation-set/v1');
+  assert.equal(set.interchangeable, false);
+  assert.equal(set.byType.github_source, 2);
+  assert.equal(set.byType.workspace_file, 1);
+  assert.equal(set.byType.terminal_command, 1);
+  assert.equal(set.observations.every(item => item.interchangeable === false), true);
+  assert.match(formatTypedObservations(set), /TYPED OBSERVATIONS/);
+  const batch = composeObservationBatch({
+    receipts: [
+      {
+        id: 'r4', kind: 'tool', name: 'mission_repository_observe', status: 'ok',
+        input: { repository: 'Neuralwiz/nyaninja', ref: commit, path: 'src/core/journal.mjs' },
+        output: {
+          repository: 'Neuralwiz/nyaninja', commitSha: commit, path: 'src/core/journal.mjs',
+          contentSha256: '3'.repeat(64), sourceRead: true, knowledgeState: 'source_read'
+        }
+      }
+    ]
+  });
+  assert.equal(batch.status, 'complete');
+  assert.equal(observationBatchEligibleForReuse(batch).eligible, true);
 });

@@ -4,14 +4,18 @@
  * inspection and writeback preparation. They are not a second Runner,
  * scheduler, journal or unrestricted terminal.
  */
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { composeBoundExecutionIdentity, inspectBoundExecutionIdentity } from '../core/execution-identity.mjs';
+import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { authorizeWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import { JSON_STAGING_MAX_FILES, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
 
 const SHA1 = /^[a-f0-9]{40}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const DIGEST = SHA256;
 const MAX_EVALUATOR_FILES = JSON_STAGING_MAX_FILES;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -145,13 +149,24 @@ function verdict(status, resultDigest, verifier) {
   return { status, resultDigest, verifier };
 }
 
-function boundResult(input) {
+function boundResult(input, context = {}) {
   if (!isRecord(input) || !DIGEST.test(input.resultDigest ?? '') ||
       !(isRecord(input.result) || Array.isArray(input.result))) {
     return { ok: false };
   }
   const digest = sha256(canonicalJson(input.result));
   if (digest !== input.resultDigest) return { ok: false };
+  if (typeof context?.taskId === 'string' && typeof input.task?.id === 'string' && context.taskId !== input.task.id) {
+    return { ok: false };
+  }
+  if (input.result?.boundExecutionIdentity) {
+    const inspected = inspectBoundExecutionIdentity(input.result.boundExecutionIdentity, {
+      missionId: input.missionId ?? null,
+      taskId: input.task?.id ?? context?.taskId ?? null,
+      commitSha: requestedCommit(input.task)
+    });
+    if (inspected.ok !== true) return { ok: false };
+  }
   return { ok: true };
 }
 
@@ -211,6 +226,66 @@ async function inspectCheckout(executionAgent, missionFence) {
   }
 }
 
+function requireCommittedLaboratoryIdentity(fence, context = {}) {
+  if (!fence) return { taskId: null, claimId: null };
+  const taskId = typeof context?.taskId === 'string' && TASK_ID.test(context.taskId) ? context.taskId : null;
+  const claimId = typeof context?.claimId === 'string' && TASK_ID.test(context.claimId) ? context.claimId : null;
+  if (!taskId || !claimId) throw new Error('LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED');
+  if (typeof context.missionId === 'string' && fence.missionId && context.missionId !== fence.missionId) {
+    throw new Error('LABORATORY_MISSION_IDENTITY_MISMATCH');
+  }
+  return { taskId, claimId };
+}
+
+async function bindLaboratoryExecution(executionAgent, fence, extra = {}) {
+  let observation = null;
+  if (executionAgent && typeof executionAgent.observeComputer === 'function') {
+    try { observation = await executionAgent.observeComputer(fence); }
+    catch { observation = null; }
+  }
+  const executionIdentity = observation?.executionIdentity ?? extra.executionIdentity ?? null;
+  let boundExecutionIdentity = null;
+  if (executionIdentity) {
+    try {
+      boundExecutionIdentity = composeBoundExecutionIdentity({
+        executionIdentity,
+        missionId: fence?.missionId ?? extra.missionId ?? null,
+        taskId: extra.taskId ?? null,
+        claimId: extra.claimId ?? null,
+        runId: fence?.runId ?? null,
+        attemptId: fence?.attemptId ?? null,
+        leaseGeneration: Number.isSafeInteger(fence?.generation) ? fence.generation : null,
+        repository: extra.repository ?? PRODUCT_REPOSITORY,
+        commitSha: extra.commitSha ?? null,
+        environmentGenomeDigest: extra.environmentGenomeDigest ?? observation?.capabilitySnapshot?.environmentDigest ?? null,
+        candidateId: extra.candidateId ?? null,
+        patchSha256: extra.patchSha256 ?? null,
+        artifactDigests: extra.artifactDigests ?? []
+      });
+    } catch {
+      boundExecutionIdentity = null;
+    }
+  }
+  if (fence) {
+    const inspected = inspectBoundExecutionIdentity(boundExecutionIdentity, {
+      missionId: fence.missionId ?? null,
+      taskId: extra.taskId ?? null,
+      claimId: extra.claimId ?? null,
+      requireCommittedTask: true
+    });
+    if (inspected.ok !== true) throw new Error(inspected.reason ?? 'BOUND_EXECUTION_IDENTITY_INVALID');
+  }
+  return {
+    executionIdentity,
+    boundExecutionIdentity,
+    environmentDigest: observation?.digest ?? executionIdentity?.digest ?? null
+  };
+}
+
+function laboratoryPatchCapturePath(commitSha) {
+  return '/workspace/self-repair/nyaninja-' + commitSha.slice(0, 12) + '.patch';
+}
+
 export function createLaboratoryMissionTools({
   executionAgent,
   projectCoordinator,
@@ -238,9 +313,10 @@ export function createLaboratoryMissionTools({
       required: ['commitSha'],
       additionalProperties: false
     }),
-    execute: async ({ commitSha } = {}) => {
+    execute: async ({ commitSha } = {}, context = {}) => {
       if (!SHA1.test(commitSha ?? '')) throw new Error('LABORATORY_COMMIT_REQUIRED');
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       if (typeof probeCommit === 'function') {
         const probed = await probeCommit({ repository: PRODUCT_REPOSITORY, commitSha });
         if (probed?.commitSha !== commitSha || String(probed?.repository ?? '').toLowerCase() !== PRODUCT_REPOSITORY.toLowerCase()) {
@@ -262,6 +338,12 @@ export function createLaboratoryMissionTools({
       const parsed = parseProductSourceCheckoutOutput(result.stdout);
       if (parsed.commitSha !== commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
       const inspected = await inspectCheckout(executionAgent, getMissionFence());
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha: parsed.commitSha,
+        executionIdentity: result?.executionIdentity ?? null,
+        taskId: committed.taskId,
+        claimId: committed.claimId
+      });
       return {
         status: 'checked_out',
         repository: PRODUCT_REPOSITORY,
@@ -272,7 +354,10 @@ export function createLaboratoryMissionTools({
         fileCount: inspected?.fileCount ?? null,
         acceptanceTestDigest: acceptanceDigest(inspected),
         workspaceImported: false,
-        studioProjection: true
+        studioProjection: true,
+        executionIdentity: bound.executionIdentity,
+        boundExecutionIdentity: bound.boundExecutionIdentity,
+        environmentDigest: bound.environmentDigest
       };
     }
   }));
@@ -296,21 +381,28 @@ export function createLaboratoryMissionTools({
       required: ['path', 'commitSha'],
       additionalProperties: false
     }),
-    execute: async ({ path, commitSha, offset = 0, maxChars = 12000 } = {}) => {
+    execute: async ({ path, commitSha, offset = 0, maxChars = 12000 } = {}, context = {}) => {
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       const inspected = await inspectCheckout(executionAgent, getMissionFence());
       if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha) {
         throw new Error('LABORATORY_CHECKOUT_IDENTITY_MISMATCH');
       }
       const file = await executionAgent.readProductSourceFile({ path, offset, maxChars }, getMissionFence());
       if (file?.status !== 'ok') throw new Error(file?.reason ?? 'LABORATORY_INSPECT_FAILED');
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha, taskId: committed.taskId, claimId: committed.claimId
+      });
       return {
         path: file.path,
         sha256: file.sha256,
         content: file.content,
         offset: file.offset,
         commitSha,
-        repository: PRODUCT_REPOSITORY
+        repository: PRODUCT_REPOSITORY,
+        executionIdentity: bound.executionIdentity,
+        boundExecutionIdentity: bound.boundExecutionIdentity,
+        environmentDigest: bound.environmentDigest
       };
     }
   }));
@@ -346,8 +438,9 @@ export function createLaboratoryMissionTools({
       required: ['commitSha', 'allowedWritePaths', 'edits'],
       additionalProperties: false
     }),
-    execute: async ({ commitSha, allowedWritePaths, edits } = {}) => {
+    execute: async ({ commitSha, allowedWritePaths, edits } = {}, context = {}) => {
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       if (!SHA1.test(commitSha ?? '') || !Array.isArray(edits) || edits.length < 1) {
         throw new Error('LABORATORY_CONSTRUCT_INPUT_INVALID');
       }
@@ -369,6 +462,12 @@ export function createLaboratoryMissionTools({
       if (Array.isArray(inspected?.untrackedPaths) && inspected.untrackedPaths.length) {
         throw new Error('PRODUCT_SOURCE_UNTRACKED_FILES');
       }
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha,
+        patchSha256: inspected?.patchSha256 ?? null,
+        taskId: committed.taskId,
+        claimId: committed.claimId
+      });
       return {
         status: 'applied',
         commitSha,
@@ -376,7 +475,10 @@ export function createLaboratoryMissionTools({
         files: applied.files,
         changedPaths: inspected?.changedPaths ?? applied.files.map(file => file.path),
         patchSha256: inspected?.patchSha256 ?? null,
-        allowedWritePaths
+        allowedWritePaths,
+        executionIdentity: bound.executionIdentity,
+        boundExecutionIdentity: bound.boundExecutionIdentity,
+        environmentDigest: bound.environmentDigest
       };
     }
   }));
@@ -401,8 +503,9 @@ export function createLaboratoryMissionTools({
       required: ['commitSha', 'allowedWritePaths', 'candidateId', 'acceptanceTests', 'verificationScope'],
       additionalProperties: false
     }),
-    execute: async ({ commitSha, allowedWritePaths, candidateId, acceptanceTests, verificationScope } = {}) => {
+    execute: async ({ commitSha, allowedWritePaths, candidateId, acceptanceTests, verificationScope } = {}, context = {}) => {
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       const inspected = await inspectCheckout(executionAgent, getMissionFence());
       if (inspected?.status !== 'ok') throw new Error('LABORATORY_CHECKOUT_MISSING');
       if (Array.isArray(inspected.untrackedPaths) && inspected.untrackedPaths.length) {
@@ -418,6 +521,14 @@ export function createLaboratoryMissionTools({
       } else if (Number.isSafeInteger(inspected.fileCount) && inspected.fileCount > MAX_EVALUATOR_FILES) {
         evaluation = { status: 'not_run', reason: 'LABORATORY_CANDIDATE_EXCEEDS_EVALUATOR_LIMIT' };
       }
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha: inspected.commitSha,
+        candidateId,
+        patchSha256: inspected.patchSha256 ?? null,
+        environmentGenomeDigest: evaluation?.environmentDigest ?? null,
+        taskId: committed.taskId,
+        claimId: committed.claimId
+      });
       return {
         status: 'inspected',
         candidateId,
@@ -437,7 +548,10 @@ export function createLaboratoryMissionTools({
         evaluationScope: evaluation?.verificationScope ?? verificationScope,
         claimedFullVerification: evaluation?.claimedFullVerification === true,
         reusedBaseExtract: evaluation?.reusedBaseExtract === true,
-        constructorMayVerify: false
+        constructorMayVerify: false,
+        executionIdentity: evaluation?.executionIdentity ?? bound.executionIdentity,
+        boundExecutionIdentity: evaluation?.boundExecutionIdentity ?? bound.boundExecutionIdentity,
+        environmentDigest: evaluation?.environmentDigest ?? bound.environmentDigest
       };
     }
   }));
@@ -456,29 +570,72 @@ export function createLaboratoryMissionTools({
       required: ['commitSha'],
       additionalProperties: false
     }),
-    execute: async ({ commitSha } = {}) => {
+    execute: async ({ commitSha } = {}, context = {}) => {
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
+      const capturePath = laboratoryPatchCapturePath(commitSha);
       const result = await executionAgent.executeTerminal({
-        command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true
+        command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true,
+        capturePaths: [capturePath]
       }, workspace, [], getMissionFence());
       if (result?.exitCode === 2) throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');
       if (result?.exitCode === 4) throw new Error('PRODUCT_SOURCE_UNTRACKED_FILES');
       if (result?.success !== true) throw new Error('PRODUCT_SOURCE_PATCH_FAILED');
       const parsed = parseProductSourcePatchOutput(result.stdout);
       if (parsed.commitSha !== commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha,
+        executionIdentity: result?.executionIdentity ?? null,
+        taskId: committed.taskId,
+        claimId: committed.claimId
+      });
       if (parsed.status === 'clean') {
-        return { status: 'clean', commitSha, saved: false, path: null, sha256: null, gitHubWrite: false };
+        return {
+          status: 'clean', commitSha, saved: false, path: null, sha256: null, gitHubWrite: false,
+          executionIdentity: bound.executionIdentity,
+          boundExecutionIdentity: bound.boundExecutionIdentity,
+          environmentDigest: bound.environmentDigest
+        };
       }
-      const file = Array.isArray(result.workspaceFiles) ? result.workspaceFiles.find(item => item.path === parsed.path) : null;
-      if (!file || typeof file.content !== 'string' || !file.content.trim()) throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
+      await assertMissionFence();
+      let content = null;
+      let capturedSha256 = null;
+      if (result?.captureManifest) {
+        const captureCheck = verifyDeclaredOutputCapture(result.captureManifest, { requiredPaths: [capturePath] });
+        const captured = Array.isArray(result?.capturedFiles) ? result.capturedFiles.find(file => file?.path === capturePath) : null;
+        if (captureCheck.ok !== true || !captured || typeof captured.contentBase64 !== 'string') {
+          throw new Error(captureCheck.reason === 'DECLARED_OUTPUT_MISSING' ? 'DECLARED_OUTPUT_MISSING' : 'PRODUCT_SOURCE_PATCH_UNVERIFIED');
+        }
+        const bytes = Buffer.from(captured.contentBase64, 'base64');
+        content = bytes.toString('utf8');
+        capturedSha256 = captured.sha256;
+        if (createHash('sha256').update(bytes).digest('hex') !== capturedSha256) {
+          throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
+        }
+      } else {
+        const file = Array.isArray(result.workspaceFiles) ? result.workspaceFiles.find(item => item.path === parsed.path) : null;
+        if (!file || typeof file.content !== 'string' || !file.content.trim()) throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
+        content = file.content;
+        capturedSha256 = sha256(file.content);
+      }
+      if (!content.trim()) throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
       const previous = workspace.files.find(item => item.path === parsed.path);
       const saved = await projectCoordinator.writeWorkspaceFile({
         path: parsed.path,
-        content: file.content,
+        content,
         mode: previous ? 'replace' : 'create',
         expectedSha256: previous?.sha256 ?? null,
         missionRunFence: getMissionFence()
+      });
+      if (capturedSha256 && saved.sha256 !== capturedSha256) throw new Error('PRODUCT_SOURCE_PATCH_UNVERIFIED');
+      const rebound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha,
+        executionIdentity: result?.executionIdentity ?? bound.executionIdentity,
+        patchSha256: saved.sha256,
+        artifactDigests: [saved.sha256],
+        taskId: committed.taskId,
+        claimId: committed.claimId
       });
       return {
         status: 'saved',
@@ -487,7 +644,11 @@ export function createLaboratoryMissionTools({
         sha256: saved.sha256,
         bytes: parsed.bytes,
         gitHubWrite: false,
-        pullRequest: false
+        pullRequest: false,
+        captureManifest: result?.captureManifest ?? null,
+        executionIdentity: rebound.executionIdentity,
+        boundExecutionIdentity: rebound.boundExecutionIdentity,
+        environmentDigest: rebound.environmentDigest
       };
     }
   }));
@@ -511,8 +672,9 @@ export function createLaboratoryMissionTools({
       required: ['accountId', 'commitSha', 'patchPath', 'patchSha256'],
       additionalProperties: false
     }),
-    execute: async ({ accountId, commitSha, patchPath, patchSha256 } = {}) => {
+    execute: async ({ accountId, commitSha, patchPath, patchSha256 } = {}, context = {}) => {
       await assertMissionFence();
+      const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       if (typeof prepareWriteback !== 'function') throw new Error('GITHUB_WRITEBACK_UNAVAILABLE');
       const prepared = await prepareWriteback({
         accountId, repository: PRODUCT_REPOSITORY, ref: commitSha, patchPath
@@ -524,11 +686,21 @@ export function createLaboratoryMissionTools({
       if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha || inspected.patchSha256 !== patchSha256) {
         throw new Error('GITHUB_WRITEBACK_CANDIDATE_CHANGED');
       }
+      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+        commitSha,
+        patchSha256,
+        artifactDigests: [patchSha256],
+        taskId: committed.taskId,
+        claimId: committed.claimId
+      });
       return {
         ...prepared,
         published: false,
         merged: false,
-        deployed: false
+        deployed: false,
+        executionIdentity: bound.executionIdentity,
+        boundExecutionIdentity: bound.boundExecutionIdentity,
+        environmentDigest: bound.environmentDigest
       };
     }
   }));
@@ -546,8 +718,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_checkout',
       description: 'Independently inspect the product-source checkout and require the committed repository and commit.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_checkout@1.0.0');
         const commitSha = requestedCommit(input.task);
         if (!commitSha) return verdict('failed', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
@@ -566,8 +738,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_inspect',
       description: 'Independently re-read the committed product-source path and compare digest and content.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_inspect@1.0.0');
         const path = requestedPath(input.task);
         const commitSha = requestedCommit(input.task);
@@ -596,8 +768,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_construct',
       description: 'Independently inspect changed files and require committed edits, hashes and write scope.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_construct@1.0.0');
         const edits = requestedEdits(input.task);
         const commitSha = requestedCommit(input.task);
@@ -633,8 +805,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_verify',
       description: 'Independently re-inspect candidate identity, write scope and frozen tests. Constructor receipts cannot unlock dependents.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_verify@1.0.0');
         const commitSha = requestedCommit(input.task);
         const allowedWritePaths = requestedWritePaths(input.task);
@@ -693,8 +865,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_export',
       description: 'Independently re-read the exported patch and require the committed base commit and digest.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_export@1.0.0');
         const commitSha = requestedCommit(input.task);
         if (!commitSha || input.result?.commitSha !== commitSha) {
@@ -728,8 +900,8 @@ export function createLaboratoryMissionVerifierTools({
     verifierTool({
       name: 'mission_verify_laboratory_writeback_prepare',
       description: 'Independently re-read the prepared writeback record and require base commit, patch digest and unpublished status.',
-      execute: async input => {
-        const bound = boundResult(input);
+      execute: async (input, context = {}) => {
+        const bound = boundResult(input, context);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_writeback_prepare@1.0.0');
         const commitSha = requestedCommit(input.task);
         const patchSha256 = input.task?.context?.toolArguments?.patchSha256;

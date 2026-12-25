@@ -9,7 +9,7 @@ import { composeCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { composeObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 
 export const ADAPTIVE_OBSERVATION_SCHEMA = 'nyaninja/adaptive-observation/v1';
-const SOURCE_TOOLS = new Set(['github_inspect_public_source', 'github_inspect_source']);
+const SOURCE_TOOLS = new Set(['github_inspect_public_source', 'github_inspect_source', 'mission_repository_observe']);
 const PATH_IN_TEXT = /(?:^|[\s"'`(])((?:[\w.-]+\/)*[\w.-]+\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|css|html))(?:$|[\s"'`).,;:])/g;
 const IMPORT_SPEC = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"](\.[^'"]+)['"]/g;
 const MAX_CANDIDATES = 8;
