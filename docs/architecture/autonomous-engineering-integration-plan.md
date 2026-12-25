@@ -35,7 +35,9 @@ Do not raise quotas or weaken protected-file rules to make a repository fit. Rep
 
 ## Priority 1: make the same Mission continue safely
 
-Complete the durable continuation work tracked by issue #134. Use the existing Durable Object alarm only as a wake-up mechanism, not as a second scheduler.
+Issue #134 remains the live-acceptance tracker. The source path now wakes an already committed Mission through the existing chat host or `/continuation/run`, rechecks the exact plan digest and run fence, and executes the next ready task through the Commander bridge. That wake does not replay the public chat-start request or the original chat body. Live Worker resume is still `not_run` until a deployed revision is observed.
+
+GitHub observation admission reuses the webhook and Durable Object store from the existing stewardship path. Self-events are filtered before admission. When owner policy enables engineering admission, the alarm commits a read-only observation Mission through `commitCommanderMissionPlan` and may continue it without chat. The webhook never grants mutation authority.
 
 A continuation must be bound to the exact project, Mission, committed plan digest, run ID, attempt ID, generation fence and settled Runner receipt. Before dispatch it must reload authoritative state and re-check:
 
@@ -47,7 +49,7 @@ A continuation must be bound to the exact project, Mission, committed plan diges
 - approval and capability requirements;
 - journal integrity and missing proof.
 
-The continuation must be idempotent across duplicate alarms and crashes at every persistence boundary. It must never replay the public chat-start request, raw chat body, paid tool call or an operation whose outcome is unknown. A pending owner approval remains paused. Production deployment, publishing, destructive operations and external writes remain separately authorized.
+The continuation must be idempotent across duplicate alarms and crashes at every persistence boundary. It must never replay the public chat-start request, raw chat body, paid tool call or an operation whose outcome is unknown. Continuation of a committed DAG does not require a paid model call. A pending owner approval remains paused. Production deployment, publishing, destructive operations and external writes remain separately authorized.
 
 ## Priority 2: prove one complete non-game engineering task
 
@@ -104,7 +106,7 @@ Report sample size and uncertainty. Never compare systems using model self-repor
 
 ## First implementation sequence
 
-1. Complete the trusted continuation adapter and live-host integration in issue #134 without replaying chat requests; reconcile the exact-identity security work before enabling automatic wakeups.
+1. Keep issue #134 live resume `not_run` until a deployed revision wakes a committed Mission without replaying chat; reconcile the exact-identity security work before treating automatic wakeups as live.
 2. Run the issue #59 non-game end-to-end acceptance scenario using the already implemented receipt-backed repository materializer.
 3. Resolve the production runtime composition in issue #137, including the actual production consumer or explicit dormant status of AgentModelGateway.
 4. Add the reproducible benchmark suite and use independently verified outcomes to choose the next engineering investment.
