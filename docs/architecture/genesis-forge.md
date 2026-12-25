@@ -44,7 +44,7 @@ Inspected on `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f`.
 | 2D game assets | [src/core/game-asset-plan.mjs](../../src/core/game-asset-plan.mjs), [src/core/game-asset-pipeline.mjs](../../src/core/game-asset-pipeline.mjs) | Connected 2D sprite and SVG path. The pipeline states that binary 3D ingestion is unsupported. See [Game asset production](game-asset-production.md). |
 | World experiment | [src/core/world-experiment-tool.mjs](../../src/core/world-experiment-tool.mjs) | Connected simulation receipt for a discrete arena fixture. It is not a world builder. |
 | Studio preview | [demo/studio/asset3d/asset-viewport.js](../../demo/studio/asset3d/asset-viewport.js) | Implemented WebGL inspection of stored GLB bytes. The inspected repository has no Three.js runtime. |
-| Mission bindings | [src/runner/mission-production-bindings.mjs](../../src/runner/mission-production-bindings.mjs) | Default production profiles are workspace read, list, write, and edit. Asset generation, `project_build`, playtest, and Godot export remain chat-tool capabilities. |
+| Mission bindings | [src/runner/mission-production-bindings.mjs](../../src/runner/mission-production-bindings.mjs) | Default production profiles are workspace read, list, write, edit, and revision-pinned repository observe. Asset generation, `project_build`, playtest, and Godot export remain chat-tool capabilities. |
 | MuJoCo | Container venv `mujoco==3.3.5` | Physics helper reachable by probe and terminal. Not connected to game production. |
 | Unreal, Rigel3D | No matching source in the inspected revision | Absent. |
 

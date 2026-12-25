@@ -16,7 +16,8 @@ const FUNCTION = /^([A-Za-z_$][\w$]{2,79})\s*\(/;
 const SOURCE_QUERY = /^[^\u0000-\u001f\u007f]{3,80}$/;
 const SOURCE_TOOLS = new Set([
   'github_inspect_public_source',
-  'github_inspect_source'
+  'github_inspect_source',
+  'mission_repository_observe'
 ]);
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);

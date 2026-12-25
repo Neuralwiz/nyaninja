@@ -127,7 +127,7 @@ import {
 import { chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
-import { createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
+import { createMissionRepositoryObserveTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
 import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousFailureClass, previousStrategyNote } from '../core/coworker-evaluation.mjs';
@@ -4985,7 +4985,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
-    for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator })) registry.register(tool);
+    const missionRepositoryObserve = createMissionRepositoryObserveTool({
+      inspect: registry.get('github_inspect_public_source')
+    });
+    if (missionRepositoryObserve) registry.register(missionRepositoryObserve);
+    for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator, registry })) registry.register(tool);
   }
 
 
