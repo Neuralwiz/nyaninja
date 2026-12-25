@@ -3278,7 +3278,7 @@ test('owner approval applies only the exact repair candidate through workspace C
 });
 
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
   const assetBudgetSource = await readFile(new URL('../src/core/mission-asset-cost-budget.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
@@ -3362,7 +3362,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
 });
 
 test('project build wires source, signed-artifact and Browser Run evidence into asset audit', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const browserContract = await readFile(new URL('../src/runner/artifact-browser-contract.mjs', import.meta.url), 'utf8');
   assert.match(source, /auditProjectAssetUsage\(/);
   assert.match(source, /const scopedProjectAssets = projectAssets\.filter/);
@@ -3532,7 +3532,7 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
 });
 
 test('mission activity writer persists mechanic-level gameplay and asset-audit evidence', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
   assert.match(activitySource, /details\.mechanicResults = event\.mechanicResults/);
   assert.match(activitySource, /details\.assetAudit = \{/);
@@ -3831,7 +3831,7 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
 });
 
 test('project_build and explore_signed_artifact run the live lane, and Studio cannot treat it as proof', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const activitySource = await readFile(new URL('../src/runner/chat-activity-projection.mjs', import.meta.url), 'utf8');
   const build = source.slice(source.indexOf("name: 'project_build'"), source.indexOf("name: 'explore_signed_artifact'"));
   assert.match(build, /runArtifactExploration\(/);

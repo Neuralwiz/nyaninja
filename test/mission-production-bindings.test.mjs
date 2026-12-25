@@ -139,7 +139,7 @@ test('independent workspace verifiers re-read the artifact and reject a substitu
 });
 
 test('chat Commander path stays unavailable when the coordinator cannot mint owner permits', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /typeof projectCoordinator\.createOwnerPermit === 'function'/);
   assert.match(source, /typeof projectCoordinator\.consumeOwnerPermit === 'function'/);
   assert.match(source, /createProductionMissionVerifierTools/);

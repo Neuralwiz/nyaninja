@@ -4,16 +4,17 @@ import { readFile } from 'node:fs/promises';
 import { chatAgentPolicy } from '../src/runner/worker-api.mjs';
 
 const workerSource = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+const chatRuntimeSource = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
 const promptSource = await readFile(new URL('../src/runner/chat-system-prompt.mjs', import.meta.url), 'utf8');
 const projectWorkflowSource = await readFile(new URL('../src/core/project-workflow-guidance.mjs', import.meta.url), 'utf8');
-const operatingSource = workerSource + '\n' + promptSource + '\n' + projectWorkflowSource;
+const operatingSource = workerSource + '\n' + chatRuntimeSource + '\n' + promptSource + '\n' + projectWorkflowSource;
 
 test('chat agent is outcome-driven and adapts when evidence changes the best route', () => {
   assert.match(operatingSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
   assert.match(operatingSource, /observe → decide → act → inspect → adapt/);
   assert.match(operatingSource, /choose a materially different safe recovery path/);
   assert.match(operatingSource, /never claim an operation without its actual result/);
-  assert.match(workerSource, /composeChatOperatorSystemPrompt\(/);
+  assert.match(chatRuntimeSource, /composeChatOperatorSystemPrompt\(/);
 });
 
 test('chat agent has broad bounded project autonomy with explicit approval boundaries', () => {

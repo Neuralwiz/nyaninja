@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
 
 test('chat runtime wires SubNinja model specialists into the shared Pattern Engine and agent tool registry', () => {
   assert.match(source, /createSubNinjaSpecialists, runSubNinjaReview/);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 test('Ninja build adapter is connected to the existing NyaNinja chat Operator', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const chatHttp = await readFile(new URL('../src/runner/chat-http-handler.mjs', import.meta.url), 'utf8');
   assert.match(source, /import \{ createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget \} from '\.\.\/build\/ninja-build-plan\.mjs'/);
   assert.match(source, /name: 'project_build'/);
@@ -26,7 +26,7 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
 });
 
 test('npm build runtime profile requires Node/npm but records Python and Git as optional capabilities', async () => {
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /observeComputer\(currentMissionRunFence\(\)\)/);
   assert.match(source, /runtimeProfileFromComputerObservation\(computerObservation\)/);
   assert.match(source, /composeEnvironmentGenome\(/);
