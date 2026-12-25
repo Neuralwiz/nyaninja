@@ -670,6 +670,8 @@ test("Usage details are removed from the global header and live with project too
   assert.match(creditsScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
   assert.match(creditsScript, /aria-label="Visa saldo"/);
   assert.match(creditsScript, /credits-label">Saldo/);
+  assert.match(creditsScript, /availableUsd/);
+  assert.match(markup, /rel="manifest" href="\/app.webmanifest" crossorigin="use-credentials"/);
   assert.match(html, /id="workspacePanel"/);
   assert.match(html, />Filer</);
   assert.match(html, />Diff</);

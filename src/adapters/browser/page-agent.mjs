@@ -575,7 +575,8 @@ export async function nyaninjaPage(op, input = {}) {
     const game = gameState();
     return {
       url: location.href, title: clean(document.title, 200), readyState: document.readyState,
-      textDigest: digest(text), textLength: text.length, scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0),
+      textDigest: digest(text), textLength: text.length, textPreview: clean(text, 400),
+      scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0),
       activeRef: active && active.getAttribute ? active.getAttribute(ATTR) : null,
       active: active && active !== document.body ? fieldState(active) : null,
       target: input.ref ? fieldState(target ? target.el : null) : null,
@@ -1147,12 +1148,13 @@ export function buildActProgram(action) {
  * demonstrably work. The risk policy and the verifier run inside the program, below the model:
  * an action the policy would pause or block is not performed and ends the sequence.
  */
-export function buildSequenceProgram(actions, { classify, verify, consequential, harmless, chrome = null }) {
+export function buildSequenceProgram(actions, { classify, verify, consequential, harmless, chrome = null, observedHttpError = null }) {
   const chromeSource = chrome?.source ?? '(?!)';
   const chromeFlags = chrome?.flags ?? 'u';
   return `async () => {${PRELUDE}${ENGINE}
   const RISK_LABELS = { consequential: new RegExp(${JSON.stringify(consequential.source)}, ${JSON.stringify(consequential.flags)}), harmless: new RegExp(${JSON.stringify(harmless.source)}, ${JSON.stringify(harmless.flags)}), chrome: new RegExp(${JSON.stringify(chromeSource)}, ${JSON.stringify(chromeFlags)}) };
   const classify = ${classify.toString()};
+  ${observedHttpError ? 'const observedNavigationHttpError = ' + observedHttpError.toString() + ';' : 'const observedNavigationHttpError = () => null;'}
   const verify = ${verify.toString()};
   const actions = ${JSON.stringify(actions)};
   const gate = ({ action, target, pageUrl }) => {

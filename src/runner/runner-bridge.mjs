@@ -72,7 +72,12 @@ export function projectRunnerJobToMissionTaskState(job) {
     DIGEST.test(identity.resultDigest ?? '') && DIGEST.test(identity.receiptDigest ?? '') &&
     validTime(job?.updatedAt);
   const missionArtifactDigest = job?.missionTask ? job.artifactDigest : null;
-  const projectedResult = { ...identity, ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}) };
+  const missionClaimId = typeof job?.missionTask?.claimId === 'string' ? job.missionTask.claimId : null;
+  const projectedResult = {
+    ...identity,
+    ...(missionArtifactDigest ? { artifactDigest: missionArtifactDigest } : {}),
+    ...(missionClaimId ? { claimId: missionClaimId } : {})
+  };
   // Bind the durable task projection itself, separately from the signed Runner result digest.
   const projectedResultDigest = sha256(canonicalJson(projectedResult));
   const artifactBound = !job?.missionTask ||
@@ -91,7 +96,11 @@ export function projectRunnerJobToMissionTaskState(job) {
       result: projectedResult,
       resultDigest: projectedResultDigest,
       verification: {
-        status: 'passed', resultDigest: projectedResultDigest, verifierId: verification.verifierId,
+        // Runner verification proves the isolated evaluator accepted the candidate.
+        // Mission acceptance still requires the committed-task verifier.
+        status: job?.missionTask ? 'not_run' : 'passed',
+        resultDigest: projectedResultDigest, verifierId: verification.verifierId,
+        ...(job?.missionTask ? { reason: 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION' } : {}),
         ...(verification.attestationRequired === true ? { attestationRequired: true } : {}),
         evaluatorSha256: verification.evaluatorSha256,
         evidenceDigest: verification.evidenceDigest,
@@ -154,20 +163,26 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       taskState.result?.receiptDigest !== job.receiptDigest ||
       !DIGEST.test(job.artifactDigest ?? '') ||
       taskState.result?.artifactDigest !== job.artifactDigest ||
-      taskState.verification?.artifactDigest !== job.artifactDigest ||
+      taskState.result?.claimId !== link.claimId ||
       verification.artifactDigest !== job.artifactDigest ||
-      taskState.verification?.status !== verification.status ||
-      taskState.verification?.attestationRequired !== verification.attestationRequired ||
-      taskState.verification?.verifierId !== verification.verifierId ||
-      taskState.verification?.evaluatorSha256 !== verification.evaluatorSha256 ||
-      taskState.verification?.evidenceDigest !== verification.evidenceDigest ||
-      (verification.attestationRequired === true && taskState.verification?.attestationRequired !== true) ||
+      (verification.status === 'not_run' && verification.reason !== 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION') ||
+      (verification.status !== 'not_run' && verification.status !== 'passed' && verification.status !== 'failed') ||
+      !['passed', 'failed'].includes(job.verification?.status) ||
+      (verification.status === 'not_run' && job.verification.status !== 'passed') ||
+      (verification.status === 'failed' && job.verification.status !== 'failed') ||
+      (taskState.verification?.status === 'not_run' && (
+        taskState.verification?.reason !== verification.reason ||
+        taskState.verification?.artifactDigest !== job.artifactDigest ||
+        taskState.verification?.verifierId !== verification.verifierId ||
+        taskState.verification?.evaluatorSha256 !== verification.evaluatorSha256 ||
+        taskState.verification?.evidenceDigest !== verification.evidenceDigest ||
+        taskState.verification?.attestationRequired !== verification.attestationRequired
+      )) ||
+      (taskState.verification?.status === 'passed' && taskState.verification?.resultDigest !== taskState.resultDigest) ||
+      !['not_run', 'passed', 'failed'].includes(taskState.verification?.status) ||
+      (verification.attestationRequired === true && taskState.verification?.status === 'not_run' &&
+        taskState.verification?.attestationRequired !== true) ||
       (verification.verifierProfileDigest && (
-        taskState.verification?.verifierProfileDigest !== verification.verifierProfileDigest ||
-        taskState.verification?.implementationSha256 !== verification.implementationSha256 ||
-        taskState.verification?.environmentSha256 !== verification.environmentSha256 ||
-        taskState.verification?.challengeDigest !== verification.challengeDigest ||
-        taskState.verification?.attestationDigest !== verification.attestationDigest ||
         !DIGEST.test(verification.verifierProfileDigest) ||
         !DIGEST.test(verification.implementationSha256 ?? '') ||
         !DIGEST.test(verification.environmentSha256 ?? '') ||
@@ -210,7 +225,9 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
     evaluatorSha256: verification.evaluatorSha256,
     verifierId: verification.verifierId,
     evidenceDigest: verification.evidenceDigest,
-    verificationStatus: verification.status,
+    // Runner settlement evidence records the independent Runner verdict.
+    // Mission acceptance remains a later committed-task verification.
+    verificationStatus: job.verification?.status ?? verification.status,
     missionRunFence: clone(job.missionFence),
     attestationRequired: verification.attestationRequired === true,
     verifierProfileDigest: verification.verifierProfileDigest ?? null,
@@ -242,7 +259,7 @@ export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskSt
       receiptDigest: job.receiptDigest,
       artifactDigest: evidenceIdentity.artifactDigest,
       missionRunFence: evidenceIdentity.missionRunFence,
-      verificationStatus: verification.status,
+      verificationStatus: evidenceIdentity.verificationStatus,
       verifierId: verification.verifierId,
       evaluatorId: job.evaluator.id,
       evaluatorSha256: verification.evaluatorSha256,

@@ -31,6 +31,8 @@ const TOOL_LABELS = Object.freeze({
   chat_asset_produce: 'Tar fram en 3D-modell', chat_asset_bind: 'Binder modellen till spelet',
   chat_asset_compile_graph: 'Konstruerar en 3D-modell', chat_asset_revise_graph: 'Förfinar 3D-modellen',
   chat_asset_inspect: 'Inspekterar 3D-modellen', chat_asset_render_evidence: 'Hämtar modellens renderade vyer',
+  creative_compute_plan: 'Planerar kreativ 3D-produktion', creative_compute_preflight: 'Kontrollerar CPU-laboratoriet',
+  creative_compute_produce: 'Producerar en 3D-kandidat', creative_compute_resume: 'Återupptar fryst kreativ miljö',
   github_connection_check: 'Kontrollerar GitHub-anslutningen', github_diagnose_source: 'Diagnostiserar källåtkomst', github_list_repositories: 'Listar GitHub-repon',
   github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
   product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
@@ -65,10 +67,18 @@ function isPublicReadUrl(url) {
 export function sourcesReadFromReceipts(receipts) {
   const seen = new Map();
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
-    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['web_read', 'browser_read', 'browser_snapshot', 'browser_act'].includes(receipt.name)) continue;
+    if (receipt?.kind !== 'tool' || !['web_read', 'browser_read', 'browser_snapshot', 'browser_act'].includes(receipt.name)) continue;
     const output = receipt.output ?? {};
-    const url = typeof output.url === 'string' ? output.url : typeof output.snapshot?.url === 'string' ? output.snapshot.url : null;
-    if (output.status !== 'ok' || typeof url !== 'string' || !isPublicReadUrl(url)) continue;
+    const observedHttpError = output.status === 'http_error' && Number.isInteger(output.httpStatus) && output.httpStatus >= 400;
+    const observedBrowserHttpError = receipt.name === 'browser_act' &&
+      (output.reason === 'HTTP_ERROR_OBSERVED' || output.status === 'http_error') &&
+      Number.isInteger(output.httpStatus) && output.httpStatus >= 400;
+    if (receipt.status !== 'ok' && !observedHttpError && !observedBrowserHttpError) continue;
+    const url = typeof output.url === 'string' ? output.url
+      : typeof output.requestedUrl === 'string' ? output.requestedUrl
+      : typeof output.snapshot?.url === 'string' ? output.snapshot.url
+      : typeof output.action?.url === 'string' ? output.action.url : null;
+    if (!(output.status === 'ok' || observedHttpError || observedBrowserHttpError) || typeof url !== 'string' || !isPublicReadUrl(url)) continue;
     seen.set(url, {
       title: String(output.title || output.snapshot?.title || new URL(url).hostname).slice(0, 180), url,
       via: receipt.name, receiptId: receipt.id ?? null, chars: Number.isSafeInteger(output.totalChars) ? output.totalChars : null
@@ -170,8 +180,45 @@ export function isConstructionExecutionRequest(message = '') {
     /\b(?:robot\w*|humanoid\w*|3d|modell\w*|model\w*|simulering\w*|simulation\w*|fysik|physics|animation\w*|rigg\w*|mesh\w*|glb|prototype|prototyp\w*)\b/i.test(value);
 }
 
+const FILE_LIKE_HOST = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
+
+/** True when the owner named a public URL or hostname that must be read, never answered from memory. */
+export function mentionsPublicUrlOrHost(message = '') {
+  const value = String(message ?? '');
+  if (/https?:\/\/[^\s]+/i.test(value)) return true;
+  return (value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []).some(host => !FILE_LIKE_HOST.test(host));
+}
+
+const INTERACTIVE_BROWSER_ACTION = /\b(?:go to|open|visit|navigate|browse|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby|webagenten)|med\s+webagenten|titta\s+på|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)/i;
+const LOCATE_BROWSER_ACTION = /\b(?:find|locate|discover)\b|hitta|leta\s+(?:upp|reda)/i;
+const INTERACTIVE_BROWSER_SURFACE = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i;
+const LOCATE_BROWSER_SURFACE = /\b(?:browser|webagent|web\s*agent|railway|chess|stockfish)\b|webbläsare|webby/i;
+
+/** Interactive website work: navigate, click, log in, or an explicit WebAgent run. */
+export function isInteractiveBrowserRequest(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value) return false;
+  const capabilityQuestion = /^(?:can|could|does|is)\s+(?:the\s+)?(?:webagent|web\s*agent|agent|nyaninja)\b/i.test(value) &&
+    !/\b(?:my|this|that|our)\b/i.test(value);
+  const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
+    !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
+  if (capabilityQuestion || swedishCapabilityQuestion) return false;
+  if (INTERACTIVE_BROWSER_ACTION.test(value) && (INTERACTIVE_BROWSER_SURFACE.test(value) || mentionsPublicUrlOrHost(value))) return true;
+  return LOCATE_BROWSER_ACTION.test(value) && LOCATE_BROWSER_SURFACE.test(value);
+}
+
+/** Read-only questions about a named URL or host: fetch the page, do not open a full browser mission. */
+export function isReadOnlyUrlInquiry(message = '') {
+  const value = String(message ?? '').trim();
+  if (!value || !mentionsPublicUrlOrHost(value)) return false;
+  if (isInteractiveBrowserRequest(value)) return false;
+  if (isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value)) return false;
+  return true;
+}
+
 function isStandalonePublicResearch(message = '') {
   const value = String(message ?? '');
+  if (isReadOnlyUrlInquiry(value)) return true;
   return /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(value) &&
     !/\b(?:logga\s+in|sign\s+in|log\s+in|klicka|click|spela|play|interagera|interact|fyll\s+i|fill\s+out|köp|buy|boka|book|ladda\s+(?:upp|ned)|upload|download|mina|mitt|min|my|our)\b/i.test(value) &&
     !isRepositoryEngineeringRequest(value) && !isSourceInspectionRequest(value) && !isGameTaskRequest(value);
@@ -204,28 +251,17 @@ export function isGameSimulationRequest(message = '', { ownerGoal = '' } = {}) {
 
 /** Public information research does not require interactive browser control. */
 export function isPublicResearchRequest(message = '', { ownerGoal = '' } = {}) {
-  if (isBrowserExecutionRequest(message) || isConstructionExecutionRequest(message)) return false;
-  if (!isStandalonePublicResearch(message)) return false;
+  if (isInteractiveBrowserRequest(message) || isConstructionExecutionRequest(message)) return false;
+  if (!isStandalonePublicResearch(message) && !isReadOnlyUrlInquiry(message)) return false;
   // A follow-up such as "jämför de två filerna" must not strip workspace, build,
   // browser or GitHub tools from an already bound game, repository or browser mission.
   if (missionKeepsEngineeringCatalog(ownerGoal)) return false;
   return true;
 }
 
-/** Browser tasks are execution requests when an action is aimed at a named site or browser surface. */
+/** Browser tasks are execution requests when an interactive action is aimed at a named site. */
 export function isBrowserExecutionRequest(message = '') {
-  const value = String(message ?? '').trim();
-  if (!value) return false;
-  const capabilityQuestion = /^(?:can|could|does|is)\s+(?:the\s+)?(?:webagent|web\s*agent|agent|nyaninja)\b/i.test(value) &&
-    !/\b(?:my|this|that|our)\b/i.test(value);
-  const swedishCapabilityQuestion = /^kan\s+(?:webagenten|webagent|agenten|nyaninja)\b/i.test(value) &&
-    !/\b(?:min|mitt|mina|denna|den\s+här)\b/i.test(value);
-  if (capabilityQuestion || swedishCapabilityQuestion) return false;
-  const action = /\b(?:go to|open|visit|navigate|browse|find|locate|inspect|investigate|check|list|discover|search|look up|log in(?:to)?|sign in(?:to)?|play|click|interact|fill out|use|watch|control|review|audit)\b|gå\s+(?:in\s+på|till)|öppna|besök|navigera|undersök\w*|granska\w*|kolla|spela\s+(?:en\s+)?(?:match|parti|omgång|spel)|klicka|interagera|logga\s+in|använd(?:a)?\s+(?:webbläsaren|webby)|titta\s+på/i.test(value);
-  const namedSurface = /\b(?:website|web\s*site|site|page|browser|webagent|web\s*agent|railway|chess|stockfish|url|domain|online)\b|hemsida|webbsida|webbplats|webby|webbläsare|sajt|webbsidan|webbplatsen|https?:\/\//i.test(value);
-  const fileLikeHost = /\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|markdown|css|html?|py|rb|go|rs|java|kt|kts|swift|ya?ml|toml|xml|svg|png|jpe?g|webp|gif|ico|txt|lock|map|wasm|vue|svelte|php|cs|cpp|cc|hpp|sh|sql|csv|pdf)$/i;
-  const hostTarget = (value.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []).some(host => !fileLikeHost.test(host));
-  return action && (namedSurface || hostTarget);
+  return isInteractiveBrowserRequest(message);
 }
 
 /** A standalone site task is independent of the currently selected game or app project. */
@@ -262,6 +298,7 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
+  if (mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) return false;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value) || isEngineeringRepairRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|felsök\w*|debug(?:ging)?|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
@@ -280,6 +317,7 @@ export function isSimpleConversation(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 160) return false;
   if (isDirectKnowledgeQuestion(value)) return true;
+  if (mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) return false;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion|inspect|investigate|debug)\b/i.test(value)) return false;
@@ -339,6 +377,7 @@ export function composeAdaptiveResourcePlan({
   const tightBudget = remaining != null && remaining <= 0.25;
   const constrainedDelivery = remaining != null && remaining <= 1;
   const simple = webSearch !== true &&
+    !mentionsPublicUrlOrHost(policyMessage) &&
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
   const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage) &&

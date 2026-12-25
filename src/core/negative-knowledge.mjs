@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
+import { classifyExecutionFailure } from './preview-failure-scope.mjs';
 
 export const NEGATIVE_KNOWLEDGE_SCHEMA = 'nyaninja/negative-knowledge/v1';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -55,6 +56,9 @@ function failureClass(entry) {
   if (INFRA.test(text)) return 'infrastructure';
   if (entry?.output?.effectState === 'not_applied' || entry?.output?.recoveryReason === 'EFFECT_NOT_APPLIED') return null;
   if (entry?.output?.reason === 'NEGATIVE_STRATEGY_DISPROVEN') return null;
+  const classified = classifyExecutionFailure(entry);
+  if (classified === 'authorization' || classified === 'unknown_side_effect') return classified;
+  if (classified === 'infrastructure' || classified === 'resource_exhaustion') return 'infrastructure';
   if (classifyToolOutcome(entry) === 'failure') return 'strategy';
   return null;
 }
@@ -91,7 +95,7 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
       tool: entry.name,
       receiptId: typeof entry.id === 'string' ? entry.id : null,
       failureClass: klass,
-      disproven: klass === 'strategy',
+      disproven: klass === 'strategy' || klass === 'authorization' || klass === 'unknown_side_effect',
       applicabilityDigest: applicability(entry, {
         ...context,
         workspaceRevision: recordedRevision,

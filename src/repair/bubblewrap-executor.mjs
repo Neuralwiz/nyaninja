@@ -83,7 +83,7 @@ function bindHostNodeBinary(argv) {
   argv.push('--ro-bind', execPath, execPath);
 }
 
-function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, frozenIntrinsics = true }) {
+function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, frozenIntrinsics = true, instructionsPath = null }) {
   const argv = [
     '--die-with-parent',
     '--new-session',
@@ -112,7 +112,11 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
     '--size', '67108864',
     '--tmpfs', '/tmp',
     '--ro-bind', workspacePath, '/workspace',
-    '--chdir', '/workspace',
+    '--chdir', '/workspace');
+  if (typeof instructionsPath === 'string' && instructionsPath.startsWith('/')) {
+    argv.push('--dir', '/run', '--ro-bind', instructionsPath, '/run/nyaninja-task-instructions.txt');
+  }
+  argv.push(
     '--setenv', 'PATH', cleanEnvironment().PATH,
     '--setenv', 'HOME', '/tmp',
     '--setenv', 'TMPDIR', '/tmp',
@@ -293,8 +297,8 @@ export function createBubblewrapRepairExecutor({
     return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
   }
 
-  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true, signal = null) {
-    const argv = buildBubblewrapArgs({ workspacePath, nodeArgs, frozenIntrinsics });
+  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true, signal = null, instructionsPath = null) {
+    const argv = buildBubblewrapArgs({ workspacePath, nodeArgs, frozenIntrinsics, instructionsPath });
     return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes, signal });
   }
 
@@ -340,7 +344,7 @@ export function createBubblewrapRepairExecutor({
     environment,
     supportsBoundedDiagnostics: true,
     probeBoundary,
-    async executeCommand({ workspacePath, argv, signal = null } = {}) {
+    async executeCommand({ workspacePath, argv, signal = null, instructionsPath = null } = {}) {
       if (typeof workspacePath !== 'string' || !workspacePath ||
           !Array.isArray(argv) || argv.length < 2 || argv.length > 24 ||
           !['node', process.execPath].includes(argv[0]) ||
@@ -349,8 +353,18 @@ export function createBubblewrapRepairExecutor({
             arg.startsWith('--inspect') || arg.startsWith('--debug'))) {
         throw new Error('REPAIR_SANDBOX_COMMAND_INVALID');
       }
+      if (instructionsPath != null) {
+        if (typeof instructionsPath !== 'string' || !instructionsPath.startsWith('/') ||
+            instructionsPath === workspacePath || instructionsPath.startsWith(workspacePath + '/')) {
+          throw new Error('REPAIR_SANDBOX_INSTRUCTIONS_PATH_INVALID');
+        }
+        const info = await lstat(instructionsPath);
+        if (!info.isFile() || info.isSymbolicLink() || info.size > 16 * 1024) {
+          throw new Error('REPAIR_SANDBOX_INSTRUCTIONS_PATH_INVALID');
+        }
+      }
       const startedAt = new Date().toISOString();
-      const execution = await runSandboxNode(workspacePath, argv.slice(1), timeoutMs, true, signal);
+      const execution = await runSandboxNode(workspacePath, argv.slice(1), timeoutMs, true, signal, instructionsPath);
       return {
         ...execution,
         argv: [...argv],

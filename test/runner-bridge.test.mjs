@@ -515,11 +515,14 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
 
   const artifactDigest = digest('candidate-artifact');
   const missionBound = projectRunnerJobToMissionTaskState({
-    ...base, state: 'completed', missionTask: { taskId: 'build' }, artifactDigest,
+    ...base, state: 'completed', missionTask: { taskId: 'build', claimId: 'claim-1234567890123456' }, artifactDigest,
     verification: { ...base.verification, artifactDigest }
   });
   assert.equal(missionBound.status, 'completed');
   assert.equal(missionBound.result.artifactDigest, artifactDigest);
+  assert.equal(missionBound.result.claimId, 'claim-1234567890123456');
+  assert.equal(missionBound.verification.status, 'not_run');
+  assert.equal(missionBound.verification.reason, 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION');
   assert.equal(missionBound.verification.artifactDigest, artifactDigest);
   assert.equal(missionBound.resultDigest, digest(canonicalJson(missionBound.result)));
   assert.equal(missionBound.verification.resultDigest, missionBound.resultDigest);
@@ -560,18 +563,20 @@ test('Runner settlement evidence projects only after exact task claim and all pr
     evaluator: { id: 'frozen-evaluator', sha256: digest('evaluator') },
     missionFence: { missionId: 'mission-1', runId: 'run-1', attemptId: 'attempt-1', generation: 2 },
     missionTask: { taskId: link.taskId, planDigest: link.planDigest, claimId: link.claimId },
-    artifactDigest, state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
-  };
-  const state = {
+    artifactDigest, state: 'completed', updatedAt: '2026-12-11T07:00:00.000Z',
+    resultDigest: digest('result-2'), receiptDigest: digest('receipt-2'),
     verification: {
       status: 'passed', verifierId: 'independent-verifier', evaluatorSha256: digest('evaluator'),
       evidenceDigest: digest('evidence'), artifactDigest, attestationRequired: false
     }
   };
+  const projected = projectRunnerJobToMissionTaskState(job);
+  const state = projected;
   const taskState = {
     status: 'completed', claimId: link.claimId,
-    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest, artifactDigest },
-    verification: { ...state.verification }
+    result: projected.result,
+    resultDigest: projected.resultDigest,
+    verification: { ...projected.verification }
   };
   const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
   assert.equal(event.type, 'mission.task_activity');
@@ -597,6 +602,14 @@ test('Runner settlement evidence projects only after exact task claim and all pr
     job: { ...job, evaluator: { ...job.evaluator, sha256: digest('different-evaluator') } },
     link, state, taskState
   }), null);
+  const missionVerified = buildRunnerMissionTaskSettlementEvent({
+    job, link, state,
+    taskState: {
+      ...taskState,
+      verification: { status: 'passed', resultDigest: taskState.resultDigest, verifier: 'mission_verify_runner_settlement@1.0.0' }
+    }
+  });
+  assert.equal(missionVerified.payload.evidenceDigest, state.verification.evidenceDigest);
 });
 
 

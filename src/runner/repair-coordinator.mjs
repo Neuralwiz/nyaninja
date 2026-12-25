@@ -45,6 +45,7 @@ const CONTINUATION_WAKE_RETRY_REASONS = new Set([
   'RUNNER_SETTLEMENT_NOT_RECONCILED',
   'MISSION_TASKS_STILL_RUNNING',
   'MISSION_DEPENDENCIES_NOT_READY',
+  'MISSION_TASK_REQUIRES_VERIFICATION',
   'MISSION_CONTINUATION_WAKE_FAILED',
   'MISSION_CONTINUATION_COORDINATOR_UNAVAILABLE'
 ]);
@@ -729,7 +730,7 @@ export class RepairCoordinator extends DurableObject {
       runFence: lease, runnerSettlement,
       budget: input.budget, now
     });
-    if (decision.status !== 'continue') {
+    if (decision.status !== 'continue' && decision.status !== 'verify') {
       return { claimed: false, reason: decision.reason, decision };
     }
     return this.missionRunLeaseStore.claimContinuation({

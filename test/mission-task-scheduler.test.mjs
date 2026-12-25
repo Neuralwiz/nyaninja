@@ -471,6 +471,43 @@ test('deferred Runner work remains running until the exact claim is independentl
   assert.equal(resumed.taskStates['remote-build'].verification.status, 'passed');
 });
 
+test('Runner settlement awaiting Mission verification does not unlock dependents until rechecked', async () => {
+  const compiled = plan([task('remote-build'), task('release', ['remote-build'])]);
+  const store = createMemoryMissionTaskStore();
+  const first = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => ({ deferred: true, runnerJobId: 'c'.repeat(32) }),
+    verifyTask: async () => { throw new Error('deferred work must not be verified by the request worker'); }
+  });
+  const claimId = first.taskStates['remote-build'].claimId;
+  const result = { runnerJobId: 'c'.repeat(32), claimId };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  await store.settleTask({
+    missionId: compiled.missionId, projectId: compiled.projectId, planDigest: compiled.planDigest,
+    taskId: 'remote-build', claimId,
+    state: {
+      status: 'completed', result, resultDigest, completedAt: new Date().toISOString(),
+      verification: { status: 'not_run', reason: 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION', resultDigest }
+    },
+    now: Date.now()
+  });
+  let released = 0;
+  let verified = 0;
+  const resumed = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async ({ task }) => { released++; return { taskId: task.id }; },
+    verifyTask: async ({ task, resultDigest: digestValue }) => {
+      verified++;
+      if (task.id === 'remote-build') assert.equal(released, 0);
+      return { status: 'passed', resultDigest: digestValue, verifierId: 'mission' };
+    }
+  });
+  assert.equal(resumed.status, 'completed');
+  assert.equal(verified >= 1, true);
+  assert.equal(released, 1);
+  assert.equal(resumed.taskStates['remote-build'].verification.status, 'passed');
+});
+
 test('deferred task leases can only be renewed by the exact active claim', async () => {
   const compiled = plan([task('remote')]);
   const store = createMemoryMissionTaskStore();
@@ -871,4 +908,108 @@ test('cancelled resumed verification preserves persisted output and permits late
   assert.equal(resumed.taskStates.build.resultDigest, initial.taskStates.build.resultDigest);
   assert.equal(resumed.taskStates.build.claimId, initial.taskStates.build.claimId);
   assert.deepEqual(executions, ['build','review']);
+});
+
+test('dependents cannot consume stale, foreign, tampered or expired verification results', async () => {
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'm-iso', projectId: 'p1', maxParallelism: 1,
+      tasks: [
+        { id: 'write', goal: 'Write', capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn: [], context: {}, resultSchema: 'nyaninja/task-result/v1' },
+        { id: 'next', goal: 'Consume', capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn: ['write'],
+          context: { toolArguments: { from: 'placeholder' }, inputBindings: [{ fromTaskId: 'write', fromPath: '/value', toPath: '/from' }] },
+          resultSchema: 'nyaninja/task-result/v1' }
+      ]
+    },
+    capabilityProfiles: profiles
+  });
+  const store = createMemoryMissionTaskStore();
+  const first = await runMissionTaskGraph({
+    compiledPlan, store, authorizeTask: allow,
+    executeTask: async () => ({ value: 'ok' }),
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(first.status, 'completed');
+
+  const tampered = createMemoryMissionTaskStore();
+  const tamperNow = Date.now();
+  await tampered.claimTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-tampered-0001', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(tamperNow + 60_000).toISOString(), now: tamperNow
+  });
+  await tampered.settleTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-tampered-0001', now: tamperNow + 1,
+    state: { status: 'completed', result: { value: 'ok' }, resultDigest: 'a'.repeat(64), verification: { status: 'passed', resultDigest: 'a'.repeat(64) } }
+  });
+  let consumed = 0;
+  const blocked = await runMissionTaskGraph({
+    compiledPlan, store: tampered, authorizeTask: allow,
+    executeTask: async () => { consumed++; return { value: 'nope' }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.notEqual(blocked.status, 'completed');
+  assert.equal(consumed, 0);
+
+  const foreign = createMemoryMissionTaskStore();
+  const otherPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'm-other', projectId: 'p1', maxParallelism: 1,
+      tasks: [{ id: 'write', goal: 'Write', capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn: [], context: {}, resultSchema: 'nyaninja/task-result/v1' }]
+    },
+    capabilityProfiles: profiles
+  });
+  await runMissionTaskGraph({
+    compiledPlan: otherPlan, store: foreign, authorizeTask: allow,
+    executeTask: async () => ({ value: 'foreign' }),
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  const isolated = await foreign.getTaskStates({ missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest });
+  assert.equal(isolated.write, undefined);
+
+  const expired = createMemoryMissionTaskStore();
+  const expiredNow = Date.now() - 120_000;
+  await expired.claimTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-expired-0001', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(expiredNow + 1_000).toISOString(), now: expiredNow
+  });
+  let expiredConsumed = 0;
+  const expiredRun = await runMissionTaskGraph({
+    compiledPlan, store: expired, authorizeTask: allow, now: () => Date.now(),
+    executeTask: async () => { expiredConsumed++; return { value: 'replay' }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.notEqual(expiredRun.status, 'completed');
+  assert.equal(expiredConsumed, 0);
+  assert.notEqual(expiredRun.taskStates.next?.status, 'completed');
+  const expiredClaim = await expired.claimTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-expired-0002', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(), now: Date.now()
+  });
+  assert.equal(expiredClaim.claimed, false);
+  assert.equal((await expired.getTaskStates({ missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest })).write.status, 'unknown');
+
+  const failedDep = createMemoryMissionTaskStore();
+  const failedNow = Date.now();
+  await failedDep.claimTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-failed-0001', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(failedNow + 60_000).toISOString(), now: failedNow
+  });
+  await failedDep.settleTask({
+    missionId: 'm-iso', projectId: 'p1', planDigest: compiledPlan.planDigest, taskId: 'write',
+    claimId: 'claim-failed-0001', now: failedNow + 1,
+    state: { status: 'failed', reason: 'VERIFICATION_FAILED' }
+  });
+  let failedConsumed = 0;
+  const failedRun = await runMissionTaskGraph({
+    compiledPlan, store: failedDep, authorizeTask: allow,
+    executeTask: async () => { failedConsumed++; return { value: 'nope' }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.notEqual(failedRun.status, 'completed');
+  assert.equal(failedConsumed, 0);
 });

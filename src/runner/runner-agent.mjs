@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { lstat, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { authorizeProjectWorkspaceWrite, WRITE_POLICY_SCHEMA, normalizeProjectPath } from '../policy/write-scope.mjs';
 import { materializeWorkspaceSnapshot } from './workspace-snapshot.mjs';
@@ -142,6 +142,7 @@ export async function runRunnerOnce({
   }
 
   let workspace;
+  let instructionsPath = null;
   const executionController = new AbortController();
   const abortFromParent = () => executionController.abort(signal?.reason ?? new Error('RUNNER_AGENT_ABORTED'));
   if (signal?.aborted) abortFromParent();
@@ -201,11 +202,18 @@ export async function runRunnerOnce({
 
     let execution;
     try {
+      const instructions = typeof job.task?.instructions === 'string' ? job.task.instructions : '';
+      if (instructions.trim()) {
+        if (instructions.length > 8000) fail('RUNNER_AGENT_INSTRUCTIONS_TOO_LARGE');
+        instructionsPath = join(dirname(workspace.workspacePath), job.jobId + '-instructions.txt');
+        await writeFile(instructionsPath, instructions, { encoding: 'utf8', mode: 0o444, flag: 'wx' });
+      }
       execution = await executeCommand({
         workspacePath: workspace.workspacePath,
         argv: job.evaluator.argv,
         timeoutMs: config.timeoutMs,
-        signal: executionController.signal
+        signal: executionController.signal,
+        ...(instructionsPath ? { instructionsPath } : {})
       });
     } catch (error) {
       await stopHeartbeat();
@@ -260,6 +268,7 @@ export async function runRunnerOnce({
     });
   } finally {
     await stopHeartbeat();
+    if (instructionsPath) await rm(instructionsPath, { force: true });
     await workspace?.cleanup();
     signal?.removeEventListener('abort', abortFromParent);
   }

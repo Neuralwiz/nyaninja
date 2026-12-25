@@ -2,7 +2,14 @@ import { Agent } from "agents";
 import { createHash, randomUUID } from "node:crypto";
 import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-scope.mjs";
 import { bindCandidateVerificationEvidence, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
+import {
+  REVISION_APPLY_SCRIPT, REVISION_COPY_SCRIPT, REVISION_EXTRACT_MAX_BYTES, REVISION_EXTRACT_MAX_FILES,
+  REVISION_EXTRACT_SCRIPT, REVISION_FILE_MAX_BYTES, REVISION_PATCH_MAX_BYTES, REVISION_TREE_SCRIPT,
+  assertPatchDoesNotModifyAcceptanceTests, assertPatchWriteScope, bindRevisionVerificationEvidence,
+  classifyUnifiedDiff, resolveLaboratoryVerificationClaim, verifyRevisionVerificationContract
+} from "../core/laboratory-revision-verification.mjs";
 
+const BASE_EXTRACT_KEY = "nyaninja:repair-sandbox:base-extract:v1";
 const NETWORK_POLICY_KEY = "nyaninja:repair-sandbox:network-policy:v1";
 const NETWORK_POLICY = "deny-public-egress-v1";
 const HOST_SENTINEL = "/tmp/nyaninja-repair-host-only-probe";
@@ -489,6 +496,256 @@ export class NyaNinjaRepairSandbox extends Agent {
       ], null, 5).catch(() => undefined);
       await runBounded(container, ["python3", "-c",
         "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").unlink(missing_ok=True)"
+      ], null, 5).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Independently reconstruct a revision-pinned candidate from a trusted base
+   * archive and patch. The constructor workspace is not authoritative.
+   * A reused extract never reuses a previous acceptance verdict.
+   */
+  async evaluateRevisionCandidate({
+    contract, archiveBase64, patchBase64, timeoutMs = 30_000
+  } = {}) {
+    if (!verifyRevisionVerificationContract(contract)) throw new Error("LABORATORY_CONTRACT_INVALID");
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
+      throw new Error("REPAIR_SANDBOX_CANDIDATE_INPUT_INVALID");
+    }
+    if (typeof archiveBase64 !== "string" || typeof patchBase64 !== "string") {
+      throw new Error("REPAIR_SANDBOX_CANDIDATE_INPUT_INVALID");
+    }
+    const archiveBytes = Uint8Array.from(atob(archiveBase64), char => char.charCodeAt(0));
+    const patchBytes = Uint8Array.from(atob(patchBase64), char => char.charCodeAt(0));
+    if (sha256(archiveBytes) !== contract.archiveSha256) throw new Error("LABORATORY_ARCHIVE_DIGEST_MISMATCH");
+    if (sha256(patchBytes) !== contract.patchSha256) throw new Error("LABORATORY_PATCH_DIGEST_MISMATCH");
+    if (patchBytes.byteLength < 1 || patchBytes.byteLength > REVISION_PATCH_MAX_BYTES) {
+      throw new Error("LABORATORY_PATCH_TOO_LARGE");
+    }
+    let patchText;
+    try { patchText = new TextDecoder("utf-8", { fatal: true }).decode(patchBytes); }
+    catch { throw new Error("LABORATORY_PATCH_INVALID"); }
+    const classified = classifyUnifiedDiff(patchText);
+    const patchPaths = classified.paths;
+    assertPatchWriteScope(patchPaths, contract.allowedWritePaths);
+    assertPatchDoesNotModifyAcceptanceTests(patchPaths, contract.acceptanceTests);
+    const claim = resolveLaboratoryVerificationClaim({
+      verificationScope: contract.verificationScope,
+      claimedFullVerification: false
+    });
+
+    const container = await this.ensureIsolatedContainer();
+    const archivePath = "/tmp/nyaninja-repair-archive-" + randomUUID() + ".tar.gz";
+    const writeArchive = await runBounded(container, ["python3", "-c",
+      "import base64, hashlib, pathlib, sys, json; p=json.load(sys.stdin); data=base64.b64decode(p['archiveBase64'], validate=True); pathlib.Path(p['path']).write_bytes(data); print(hashlib.sha256(data).hexdigest())"
+    ], { path: archivePath, archiveBase64 }, 20);
+    if (writeArchive.exitCode !== 0 || writeArchive.stdout.trim() !== contract.archiveSha256) {
+      throw new Error("LABORATORY_ARCHIVE_WRITE_FAILED");
+    }
+
+    const toolchain = await runBounded(container, ["python3", "-c",
+      "import json, subprocess; node=subprocess.check_output(['/usr/local/bin/node','--version'], text=True).strip(); git=subprocess.check_output(['git','--version'], text=True).strip(); print(json.dumps({'node': node, 'git': git}, separators=(',', ':')))"
+    ], null, 5);
+    let toolchainIdentity = null;
+    try { toolchainIdentity = JSON.parse(toolchain.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+    if (toolchain.exitCode !== 0 || typeof toolchainIdentity?.node !== "string" || typeof toolchainIdentity?.git !== "string") {
+      throw new Error("REPAIR_SANDBOX_TOOLCHAIN_UNVERIFIED");
+    }
+    const cached = await this.ctx.storage.get(BASE_EXTRACT_KEY);
+    const reuseEligible = cached?.repository === contract.repository &&
+      cached?.commitSha === contract.commitSha &&
+      cached?.treeSha === contract.treeSha &&
+      cached?.archiveSha256 === contract.archiveSha256 &&
+      cached?.evaluatorId === "NyaNinjaRepairSandbox" &&
+      cached?.networkPolicy === NETWORK_POLICY &&
+      cached?.securityProfile === "repair_egress_denied" &&
+      cached?.nodeVersion === toolchainIdentity.node &&
+      cached?.gitVersion === toolchainIdentity.git &&
+      typeof cached?.root === "string" && cached.root.startsWith("/tmp/nyaninja-repair-base-") &&
+      typeof cached?.treeDigest === "string";
+    let baseRoot = reuseEligible ? cached.root : "/tmp/nyaninja-repair-base-" + contract.commitSha;
+    let reusedBaseExtract = false;
+    let baseTreeDigest = reuseEligible ? cached.treeDigest : null;
+    let lockfileSha256 = reuseEligible ? cached.lockfileSha256 ?? null : null;
+    if (reuseEligible) {
+      const rehashed = await runBounded(container, ["python3", "-c", REVISION_TREE_SCRIPT], {
+        root: cached.root
+      }, 20);
+      let receipt = null;
+      try { receipt = JSON.parse(rehashed.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+      reusedBaseExtract = rehashed.exitCode === 0 && !rehashed.outputTruncated &&
+        receipt?.treeDigest === cached.treeDigest &&
+        (cached.lockfileSha256 == null || receipt?.lockfileSha256 === cached.lockfileSha256);
+      if (reusedBaseExtract) {
+        baseTreeDigest = receipt.treeDigest;
+        lockfileSha256 = receipt.lockfileSha256 ?? null;
+      }
+    }
+    if (!reusedBaseExtract) {
+      baseRoot = "/tmp/nyaninja-repair-base-" + randomUUID();
+      const extracted = await runBounded(container, ["python3", "-c", REVISION_EXTRACT_SCRIPT], {
+        archivePath,
+        root: baseRoot,
+        maxFiles: REVISION_EXTRACT_MAX_FILES,
+        maxBytes: REVISION_EXTRACT_MAX_BYTES,
+        maxFileBytes: REVISION_FILE_MAX_BYTES
+      }, 30);
+      if (extracted.exitCode !== 0 || extracted.outputTruncated) {
+        throw new Error("REPAIR_SANDBOX_STAGE_FAILED");
+      }
+      const receipt = JSON.parse(extracted.stdout.trim().split(/\r?\n/).at(-1));
+      baseTreeDigest = receipt.treeDigest;
+      lockfileSha256 = receipt.lockfileSha256 ?? null;
+      await this.ctx.storage.put(BASE_EXTRACT_KEY, {
+        repository: contract.repository,
+        commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
+        archiveSha256: contract.archiveSha256,
+        evaluatorId: "NyaNinjaRepairSandbox",
+        networkPolicy: NETWORK_POLICY,
+        securityProfile: "repair_egress_denied",
+        nodeVersion: toolchainIdentity.node,
+        gitVersion: toolchainIdentity.git,
+        lockfileSha256,
+        root: baseRoot,
+        treeDigest: baseTreeDigest,
+        fileCount: receipt.written
+      });
+    }
+
+    const workspaceRoot = "/tmp/nyaninja-repair-" + randomUUID();
+    const hostSentinel = "/tmp/nyaninja-repair-host-" + randomUUID();
+    try {
+      const copied = await runBounded(container, ["python3", "-c", REVISION_COPY_SCRIPT], {
+        source: baseRoot, root: workspaceRoot
+      }, 20);
+      if (copied.exitCode !== 0) throw new Error("REPAIR_SANDBOX_STAGE_FAILED");
+      const applied = await runBounded(container, ["python3", "-c", REVISION_APPLY_SCRIPT], {
+        root: workspaceRoot,
+        patchHex: [...patchBytes].map(byte => byte.toString(16).padStart(2, "0")).join(""),
+        patchSha256: contract.patchSha256,
+        acceptanceTests: contract.acceptanceTests,
+        presentPaths: classified.present,
+        deletedPaths: classified.deleted
+      }, 20);
+      if (applied.exitCode !== 0 || applied.outputTruncated) {
+        const reason = String(applied.stderr + applied.stdout);
+        if (reason.includes("LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS")) {
+          throw new Error("LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS");
+        }
+        if (reason.includes("LABORATORY_ACCEPTANCE_TESTS_MISSING")) {
+          throw new Error("LABORATORY_ACCEPTANCE_TESTS_MISSING");
+        }
+        return { status: "failed", errorCode: "LABORATORY_PATCH_APPLY_FAILED", independent: true };
+      }
+      const candidate = JSON.parse(applied.stdout.trim().split(/\r?\n/).at(-1));
+      for (const testPath of contract.acceptanceTests) {
+        if (!candidate.acceptanceTestHashes?.[testPath]) throw new Error("LABORATORY_ACCEPTANCE_TESTS_MISSING");
+      }
+      const hostSetup = await runBounded(container, ["python3", "-c",
+        "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").write_text('host-only')"
+      ], null, 5);
+      if (hostSetup.exitCode !== 0) throw new Error("REPAIR_SANDBOX_HOST_SENTINEL_SETUP_FAILED");
+      const probeSource = BOUNDARY_PROBE_SOURCE.replace("__HOST_SENTINEL__", JSON.stringify(hostSentinel));
+      const probe = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/python3", "-c", probeSource
+      ]), null, 5);
+      let boundaryProbe = null;
+      try { boundaryProbe = JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+      const boundaryPassed = probe.exitCode === 0 && !probe.timedOut && !probe.outputTruncated &&
+        boundaryProbe?.hostHidden === true && boundaryProbe?.workspaceReadOnly === true &&
+        boundaryProbe?.networkBlocked === true;
+      if (!boundaryPassed) {
+        return { status: "failed", exitCode: null, errorCode: "REPAIR_SANDBOX_BOUNDARY_NOT_PROVEN",
+          sandbox: { boundaryProbe, networkPolicy: NETWORK_POLICY } };
+      }
+      const testsToRun = contract.verificationScope === "full"
+        ? (Array.isArray(candidate.testPaths) ? candidate.testPaths : [])
+        : contract.acceptanceTests;
+      if (!testsToRun.length || testsToRun.length > 100 && contract.verificationScope !== "full") {
+        return { status: "not_run", reason: "LABORATORY_ACCEPTANCE_TESTS_INVALID", independent: true };
+      }
+      if (contract.verificationScope === "full" && testsToRun.length > 100) {
+        return {
+          status: "not_run",
+          reason: "LABORATORY_FULL_VERIFICATION_EXCEEDS_RUN_LIMIT",
+          independent: true,
+          verificationScope: "full",
+          claimedFullVerification: false,
+          testsDiscovered: testsToRun.length
+        };
+      }
+      const testRun = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
+        "/usr/local/bin/node", "--frozen-intrinsics", "--test",
+        ...testsToRun.map(path => "/workspace/" + path)
+      ]), null, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
+      const logsDigest = sha256(testRun.stdout + "\n" + testRun.stderr);
+      const evidence = {
+        evaluatorId: "NyaNinjaRepairSandbox",
+        contractDigest: contract.digest,
+        archiveSha256: contract.archiveSha256,
+        patchSha256: contract.patchSha256,
+        commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
+        verificationScope: contract.verificationScope,
+        claimedFullVerification: claim.claimedFullVerification,
+        baseTreeDigest,
+        candidateTreeDigest: candidate.treeDigest,
+        missionId: contract.missionId ?? null,
+        status: testRun.exitCode === 0 && !testRun.timedOut && !testRun.outputTruncated ? "passed" : "failed",
+        testPassed: testRun.exitCode === 0 && !testRun.timedOut && !testRun.outputTruncated,
+        logsDigest,
+        stale: false,
+        reusedBaseExtract
+      };
+      const bound = bindRevisionVerificationEvidence(contract, evidence);
+      return {
+        status: bound.status === "accepted" ? "passed" : "failed",
+        independent: true,
+        evaluatorId: "NyaNinjaRepairSandbox",
+        contractDigest: contract.digest,
+        archiveSha256: contract.archiveSha256,
+        patchSha256: contract.patchSha256,
+        commitSha: contract.commitSha,
+        treeSha: contract.treeSha,
+        archiveProvenance: contract.archiveProvenance,
+        baseTreeDigest,
+        candidateTreeDigest: candidate.treeDigest,
+        verificationScope: contract.verificationScope,
+        claimedFullVerification: claim.claimedFullVerification && bound.status === "accepted",
+        dependencyImpact: claim.dependencyImpact,
+        reusedBaseExtract,
+        reuseEligible,
+        lockfileSha256,
+        nodeVersion: toolchainIdentity.node,
+        candidateFileCount: candidate.fileCount,
+        patchPaths,
+        logsDigest,
+        testPassed: evidence.testPassed,
+        verification: bound,
+        sandbox: {
+          networkPolicy: NETWORK_POLICY,
+          boundaryProbe,
+          testSuite: {
+            passed: evidence.testPassed,
+            exitCode: testRun.exitCode,
+            files: testsToRun,
+            stdout: testRun.stdout.slice(-4000),
+            stderr: testRun.stderr.slice(-4000)
+          }
+        }
+      };
+    } finally {
+      await runBounded(container, ["python3", "-c",
+        "import pathlib, shutil, sys; p=pathlib.Path(sys.argv[1]); shutil.rmtree(p, ignore_errors=True) if str(p).startswith('/tmp/nyaninja-repair-') and not str(p).startswith('/tmp/nyaninja-repair-base-') else None",
+        workspaceRoot
+      ], null, 5).catch(() => undefined);
+      await runBounded(container, ["python3", "-c",
+        "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").unlink(missing_ok=True)"
+      ], null, 5).catch(() => undefined);
+      await runBounded(container, ["python3", "-c",
+        "from pathlib import Path; Path(" + JSON.stringify(archivePath) + ").unlink(missing_ok=True)"
       ], null, 5).catch(() => undefined);
     }
   }

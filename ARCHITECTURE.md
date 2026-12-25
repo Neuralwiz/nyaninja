@@ -22,7 +22,7 @@ The canonical product/repository ownership and selective-reuse rules live in [Ec
 
 ## Implemented orchestration slice
 
-`src/core/agent-loop.mjs` provides a provider-neutral bounded loop. `ToolRegistry` is the explicit tool surface; `authorizeTool` is mandatory; external-risk actions are held for approval; and `answerPolicy` must validate final prose against the current run's receipts, with one no-tool repair attempt. Exact tool arguments receive deterministic idempotency keys. A tool timeout is recorded as `unknown`, and that action is not automatically repeated. `RunJournal` appends sequence-numbered SHA-256 chained receipts and can hydrate/verify a compatible store. The in-memory store is a reference/fallback adapter. `src/runner/runtime-factory.mjs` composes a remote Durable Object journal, hydrates it before appending, and conditionally binds checkpoint, task, workspace and project-memory stores. `worker-api.mjs` selects durable or ephemeral runtime composition and reports the mode. Production availability still requires the corresponding coordinator methods and configuration.
+`src/core/agent-loop.mjs` provides a provider-neutral bounded loop. `ToolRegistry` is the explicit tool surface; `authorizeTool` is mandatory; external-risk actions are held for approval; and `answerPolicy` must validate final prose against the current run's receipts, with one no-tool repair attempt. Exact tool arguments receive deterministic idempotency keys. A tool timeout is recorded as `unknown`, and that action is not automatically repeated. `RunJournal` appends sequence-numbered SHA-256 chained receipts and can hydrate/verify a compatible store. The in-memory store is a reference/fallback adapter. `src/runner/runtime-factory.mjs` composes a remote Durable Object journal, hydrates it before appending, and conditionally binds checkpoint, task, workspace and project-memory stores. `src/runner/chat-runtime.mjs` selects durable or ephemeral runtime composition for chat and reports the mode. `worker-api.mjs` routes HTTP and re-exports the public chat contract. Production availability still requires the corresponding coordinator methods and configuration.
 
 ## Evidence ledger boundary
 
@@ -42,6 +42,7 @@ This file records the small set of system-wide architecture invariants. It is no
 - `docs/operations/production-worker.md` is authoritative for production Worker identity, bindings and live checks.
 - `docs/architecture/development-fast-lane.md` is authoritative for CI, test tiers and release gates.
 - `docs/architecture/mission-task-execution.md` is the detailed Mission/task lifecycle contract.
+- `docs/architecture/mission-integrity-invariants.md` owns the executable Mission integrity checks and the minimal Reliability Laboratory.
 - `docs/architecture/closed-loop.md` owns the engineering loop contract; `closed-loop-intelligence-map.md` is its source-navigation companion, not another loop.
 - `docs/architecture/cognitive-skill-engine-v1.md` owns skill admission and reuse; `cognitive-flywheel-v1.md` explains the feedback integration.
 - `docs/architecture/product-reality-loop.md` owns product observation and repair proof boundaries; `adaptive-product-intelligence.md` describes the adaptive implementation.

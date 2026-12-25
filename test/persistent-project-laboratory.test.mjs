@@ -225,7 +225,7 @@ test('repair computer independently evaluates a laboratory candidate against fro
   } finally { cleanup(); }
 });
 
-test('complete laboratory mission restores the world, reuses actions and rejects injected faults', { skip: !npmUsable }, async () => {
+test('complete laboratory mission restores the world, reuses actions and rejects injected faults', { skip: !npmUsable || !bwrapUsable }, async () => {
   const computer = localComputer();
   const repair = bwrapUsable ? localRepairComputer() : null;
   const { agent, workspace } = computer;

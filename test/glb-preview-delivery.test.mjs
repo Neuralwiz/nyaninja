@@ -187,15 +187,56 @@ test('preview delivery accepts the rendered files even when terminal redaction r
   assert.equal(acceptGlbPreviewDelivery({ candidateSha256, manifestFile: file(manifestBytes), encodedFile: null }).reason, 'GLB_PREVIEW_FILE_MISSING');
 });
 
+test('preview delivery accepts PNG bytes captured from the same execution', () => {
+  const candidateSha256 = 'a'.repeat(64);
+  const manifest = {
+    schema: 'nyaninja/glb-preview/v1',
+    glbSha256: candidateSha256,
+    imageSha256: createHash('sha256').update(PNG).digest('hex'),
+    sourceSha256: createHash('sha256').update(PNG).digest('hex'),
+    sourcePath: 'assets/preview/' + candidateSha256 + '/preview.png',
+    imageBytes: PNG.length,
+    contentType: 'image/png'
+  };
+  const file = bytes => ({
+    contentBase64: bytes.toString('base64'),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.length
+  });
+  const accepted = acceptGlbPreviewDelivery({
+    candidateSha256,
+    manifestFile: file(Buffer.from(JSON.stringify(manifest))),
+    imageFile: file(PNG)
+  });
+  assert.equal(accepted.status, 'rendered');
+  assert.equal(accepted.imageSha256, manifest.imageSha256);
+  assert.equal(accepted.contentType, 'image/png');
+  const truncated = file(PNG);
+  truncated.size = PNG.length + 1;
+  assert.equal(acceptGlbPreviewDelivery({
+    candidateSha256,
+    manifestFile: file(Buffer.from(JSON.stringify(manifest))),
+    imageFile: truncated
+  }).reason, 'GLB_PREVIEW_FILE_MISSING');
+  const corrupted = Buffer.from(PNG);
+  corrupted[20] ^= 0xff;
+  assert.equal(acceptGlbPreviewDelivery({
+    candidateSha256,
+    manifestFile: file(Buffer.from(JSON.stringify(manifest))),
+    imageFile: file(corrupted)
+  }).reason, 'GLB_PREVIEW_OUTPUT_INVALID');
+});
+
 test('preview publication captures rendered files inside the same terminal execution', async () => {
-  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const api = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const agent = await readFile(new URL('../src/runner/nyaninja-execution-agent.mjs', import.meta.url), 'utf8');
-  assert.match(api, /capturePaths: \[previewRoot \+ 'manifest\.json', previewRoot \+ 'preview\.b64'\]/);
+  assert.match(api, /capturePaths = \[previewRoot \+ 'manifest\.json', previewRoot \+ 'preview\.png'\]/);
+  assert.match(api, /preview\.png/);
   assert.match(api, /result\?\.capturedFiles/);
   assert.doesNotMatch(api, /readContainerFileQueued/);
   assert.match(agent, /validateCapturePaths\(input\?\.capturePaths\)/);
   assert.match(agent, /capturedFiles\.push\(\{ \.\.\.captured, path \}\)/);
-  assert.match(agent, /capturePaths\.length \? \{ capturedFiles, captureError \}/);
+  assert.match(agent, /capturePaths\.length \? \{ capturedFiles, captureError, captureManifest \}/);
   assert.doesNotMatch(agent, /readContainerFileQueued/);
   assert.match(api, /capturedFiles, captureError, \.\.\.publicResult/);
 });

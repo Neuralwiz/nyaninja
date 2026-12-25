@@ -141,7 +141,7 @@ export async function acquireMissionCapability({
   environmentGenome = null,
   previousGenome = null,
   budget = { maxCostUnits: 8, remainingCostUnits: 8 },
-  authorize = async () => ({ allowed: true }),
+  authorize = async () => ({ allowed: false, reason: 'AUTHORIZATION_REQUIRED' }),
   evaluateCandidate = defaultIndependentEvaluate,
   readSourceFile = null,
   auditSource = null,

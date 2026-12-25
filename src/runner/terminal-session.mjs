@@ -5,6 +5,9 @@
  * scripts inside the isolated Linux container; nothing here touches Worker secrets.
  */
 import { redactSensitiveText } from '../core/secret-redaction.mjs';
+import { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM } from '../core/mission-concurrency-budget.mjs';
+
+export { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM };
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -14,10 +17,8 @@ export const MAX_TERMINAL_TIMEOUT_SECONDS = 900;
 export const TERMINAL_HEAD_CHARS = 2_000;
 const TERMINAL_TAIL_CHARS = MAX_TERMINAL_OUTPUT_CHARS - TERMINAL_HEAD_CHARS;
 export const MAX_JOB_WAIT_SECONDS = 300;
-export const MAX_RUNNING_JOBS = 6;
 // A diagnostic wave may contain six tasks; the executor schedules at most four at once.
 export const MAX_TERMINAL_BATCH_COMMANDS = 6;
-export const MAX_TERMINAL_BATCH_PARALLELISM = 4;
 export const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 1024 * 1024;
 export const RESERVED_PREVIEW_PORTS = new Set([22]);
@@ -269,7 +270,7 @@ print(json.dumps(result, separators=(',', ':')))
 `;
 /** Bounded Linux computer observation for the Operator working set. No process command lines. */
 export const COMPUTER_OBSERVE_SCRIPT = String.raw`
-import json, os, platform, re, shutil, subprocess, sys
+import hashlib, json, os, platform, re, shutil, subprocess, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
@@ -394,11 +395,22 @@ if not toolchain_reused:
         probe('blender', ['blender', '--version']),
         probe('mujoco', ['/opt/mujoco/bin/python', '-I', '-c', 'import mujoco; print(mujoco.__version__)'])
     ]
+def file_digest(path):
+    try:
+        hashed = hashlib.sha256()
+        with open(path, 'rb') as stream:
+            for chunk in iter(lambda: stream.read(65536), b''):
+                hashed.update(chunk)
+        return hashed.hexdigest()
+    except Exception:
+        return None
 result = {
     'schema': 'nyaninja/linux-computer-observation/v1',
     'toolchainReused': toolchain_reused,
     'os': (platform.system() + ' ' + platform.release()).strip()[:80],
     'arch': platform.machine()[:40],
+    'hostname': (platform.node() or '')[:80] or None,
+    'previewScriptSha256': file_digest('/usr/local/bin/glb-preview.py'),
     'cpuSlots': cpu_count,
     'activeCpuProcesses': max(0, active - 1),
     'availableMemoryBytes': available,

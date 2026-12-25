@@ -123,7 +123,8 @@ test('bounded acquisition verifies, registers, reuses and revokes the audit capa
   }).missing, true);
   const acquired = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry, journal, sourceRevision: 'rev-1', expectedRevision: 'rev-1'
+    registry, journal, sourceRevision: 'rev-1', expectedRevision: 'rev-1',
+    authorize: async () => ({ allowed: true })
   });
   assert.equal(acquired.status, 'acquired');
   assert.equal(registry.get('capability_connection_audit').availability, true);
@@ -134,7 +135,8 @@ test('bounded acquisition verifies, registers, reuses and revokes the audit capa
   assert.equal(first.status, 'completed');
   const reused = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry, journal, sourceRevision: 'rev-1', expectedRevision: 'rev-1'
+    registry, journal, sourceRevision: 'rev-1', expectedRevision: 'rev-1',
+    authorize: async () => ({ allowed: true })
   });
   assert.equal(reused.status, 'reused');
   const second = await registry.get('capability_connection_audit').execute({
@@ -158,7 +160,8 @@ test('acquisition fails closed for stale revision, corruption, environment, perm
     const registry = new ToolRegistry();
     const result = await acquireMissionCapability({
       requiredName: 'capability_connection_audit',
-      registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1', inject
+      registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1', inject,
+      authorize: async () => ({ allowed: true })
     });
     assert.equal(result.reason, reason);
     assert.equal(registry.get('capability_connection_audit'), null);
@@ -166,16 +169,23 @@ test('acquisition fails closed for stale revision, corruption, environment, perm
   const registry = new ToolRegistry();
   const denied = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry, sourceRevision: 'rev-1', permissions: ['workspace.write']
+    registry, sourceRevision: 'rev-1', permissions: ['workspace.write'],
+    authorize: async () => ({ allowed: true })
   });
   assert.equal(denied.reason, 'PERMISSION_EXPANSION_DENIED');
+  const missingAuthorize = await acquireMissionCapability({
+    requiredName: 'capability_connection_audit',
+    registry: new ToolRegistry(), sourceRevision: 'rev-1'
+  });
+  assert.equal(missingAuthorize.reason, 'PERMISSION_DENIED');
 });
 
 test('rollback disables an acquired capability without deleting the registry entry', async () => {
   const registry = new ToolRegistry();
   const acquired = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1'
+    registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1',
+    authorize: async () => ({ allowed: true })
   });
   const rolled = rollbackMissionCapability({ registry, name: acquired.name });
   assert.equal(rolled.status, 'rolled_back');
@@ -333,7 +343,8 @@ test('Operator acquires the missing audit capability and returns a real reposito
   });
   const registry = new ToolRegistry();
   registry.register(createCapabilityAcquisitionTool({
-    registry, getJournal: () => runtime.journal
+    registry, getJournal: () => runtime.journal,
+    authorize: async () => ({ allowed: true })
   }));
   const { graph, sourceFiles } = await repositoryAuditInput();
   let step = 0;
@@ -389,7 +400,8 @@ test('Operator acquires the missing audit capability and returns a real reposito
   assert.ok(audit.output.descriptiveOnlyCount >= 1);
   const reused = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry, journal: runtime.journal, sourceRevision: 'adaptive-local', expectedRevision: 'adaptive-local'
+    registry, journal: runtime.journal, sourceRevision: 'adaptive-local', expectedRevision: 'adaptive-local',
+    authorize: async () => ({ allowed: true })
   });
   assert.equal(reused.status, 'reused');
 });

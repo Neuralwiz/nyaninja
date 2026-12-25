@@ -32,13 +32,22 @@ function boundedRecord(value, code) {
   return JSON.parse(encoded);
 }
 
+function verificationRetryDelayMs(state) {
+  const retries = state?.verificationRetries ?? 0;
+  const awaitingMissionVerification = state?.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION';
+  return awaitingMissionVerification && retries === 0 && !state?.lastRecheckAt ? 0 : 30000 * 2 ** retries;
+}
+
 function retryable(state, at) {
   const retries = state?.verificationRetries ?? 0;
   const previous = Date.parse(state?.lastRecheckAt ?? state?.completedAt);
+  const awaitingMissionVerification = state?.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION';
+  const transient = ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state?.verification?.reason);
+  const delayMs = verificationRetryDelayMs(state);
   if (!Number.isInteger(retries) || retries < 0 || !Number.isFinite(previous) ||
-      !Number.isFinite(at) || at - previous < 30000 * 2 ** retries) return false;
+      !Number.isFinite(at) || at - previous < delayMs) return false;
   return state?.status === 'completed' && state.verification?.status === 'not_run' &&
-    ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state.verification.reason) &&
+    (transient || awaitingMissionVerification) &&
     (state.verificationRetries ?? 0) < 3 && typeof state.claimId === 'string' &&
     isRecord(state.result) && digest(canonicalJson(state.result)) === state.resultDigest &&
     (state.verification.resultDigest === undefined || state.verification.resultDigest === state.resultDigest);
@@ -144,7 +153,7 @@ export async function runMissionTaskGraph({
           const collected = collectVerifiedDependencyResults(task, states);
           return verifyTask({ ...identity, task: clone(task),
             dependencyResults: clone(collected.ok ? collected.dependencyResults : {}),
-            result: clone(result), resultDigest, signal: controller.signal });
+            result: clone(result), resultDigest, claimId, signal: controller.signal });
         }), stopped]);
         verification = raw?.resultDigest === resultDigest && ['passed', 'failed', 'not_run'].includes(raw.status)
           ? boundedRecord(raw, 'MISSION_TASK_VERIFICATION_INVALID')
@@ -165,7 +174,7 @@ export async function runMissionTaskGraph({
     }
     if (unverified) {
       const state = states[unverified.taskId];
-      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + 30000 * 2 ** (state.verificationRetries ?? 0);
+      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + verificationRetryDelayMs(state);
       const canRecheck = typeof store.recheckTask === 'function' && retryable(state, next);
       return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness,
         ...(canRecheck ? { verificationTaskId: unverified.taskId, recheckEligibleAt: next } : {}) };
@@ -312,7 +321,7 @@ export async function runMissionTaskGraph({
                 task: clone(task), result: clone(result), resultDigest,
                 dependencyResults: clone(dependencyResults),
                 missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
-                planDigest: compiledPlan.planDigest, signal: controller.signal
+                planDigest: compiledPlan.planDigest, claimId, signal: controller.signal
               });
             }), timeout, aborted]);
             if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {

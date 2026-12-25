@@ -104,7 +104,7 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       ? runnerExecutor.executeTask(input)
       : { preparedFromRunnerArtifact: true, artifactDigest },
     verifyTask: async ({ resultDigest, task }) => {
-      if (task.id === 'implement-and-test') throw new Error('Deferred Runner work must be verified by the Runner evaluator.');
+      if (task.id === 'implement-and-test') throw new Error('Deferred Runner work must not be verified by the request worker.');
       return { status: 'passed', resultDigest, verifier: 'independent-preparation-verifier' };
     }
   });
@@ -182,7 +182,7 @@ test('Superior Engineering Loop proves plan → Runner → durable settlement �
       status: 'passed', resultDigest, verifier: 'independent-preparation-verifier'
     })
   });
-  assert.equal(continued.status, 'completed', 'the dependent task may run only after Runner settlement verification');
+  assert.equal(continued.status, 'completed', 'the dependent task may run only after Mission verification of the settled Runner result');
 
   const settledStates = await taskStore.getTaskStates({
     projectId, missionId, planDigest: compiledPlan.planDigest

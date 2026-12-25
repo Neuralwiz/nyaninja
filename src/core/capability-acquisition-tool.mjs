@@ -1,7 +1,7 @@
 import { acquireMissionCapability, identifyMissingCapability, revokeMissionCapability } from './capability-acquisition.mjs';
 
 export function createCapabilityAcquisitionTool({
-  registry, getJournal, getSkills = async () => [], authorize = async () => ({ allowed: true }),
+  registry, getJournal, getSkills = async () => [], authorize = async () => ({ allowed: false, reason: 'AUTHORIZATION_REQUIRED' }),
   evaluateCandidate = null, readSourceFile = null
 } = {}) {
   if (!registry || typeof registry.get !== 'function') throw new Error('CAPABILITY_ACQUISITION_REGISTRY_REQUIRED');

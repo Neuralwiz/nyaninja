@@ -447,6 +447,7 @@ test('public GitHub inspection reads a confirmed-public repository without sendi
   });
   const probe = await provider.probePublicRepository({ repository: 'Neuralwiz/nyaninja' });
   assert.equal(probe.commitSha, 'a'.repeat(40));
+  assert.equal(probe.treeSha, 'b'.repeat(40));
   assert.equal(probe.private, false);
   const snapshot = await provider.createSnapshot({ repository: 'Neuralwiz/nyaninja' });
   const result = await provider.readSnapshotFile({ snapshot, path: 'src/answer.mjs' });

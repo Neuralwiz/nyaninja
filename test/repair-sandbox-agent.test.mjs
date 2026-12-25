@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const [agent, config, dockerfile, worker, workerApi, workerEnvironment, liveSmoke] = await Promise.all([
+const [agent, config, dockerfile, worker, workerApi, chatRuntime, workerEnvironment, liveSmoke] = await Promise.all([
   readFile(new URL("../src/runner/repair-sandbox-agent.mjs", import.meta.url), "utf8"),
   readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
   readFile(new URL("../container/Dockerfile", import.meta.url), "utf8"),
   readFile(new URL("../src/runner/worker.mjs", import.meta.url), "utf8"),
   readFile(new URL("../src/runner/worker-api.mjs", import.meta.url), "utf8"),
+  readFile(new URL("../src/runner/chat-runtime.mjs", import.meta.url), "utf8"),
   readFile(new URL("../src/runner/worker-environment.mjs", import.meta.url), "utf8"),
   readFile(new URL("../scripts/smoke-live-execution.mjs", import.meta.url), "utf8")
 ]);
@@ -33,6 +34,11 @@ test("repair sandbox boundary probe requires host isolation, read-only workspace
   assert.match(agent, /probeIsolation\(\)/);
   assert.match(agent, /async evaluateCandidate\(/);
   assert.match(agent, /async evaluateLaboratoryCandidate\(/);
+  assert.match(agent, /async evaluateRevisionCandidate\(/);
+  assert.match(agent, /REVISION_TREE_SCRIPT/);
+  assert.match(agent, /receipt\?\.treeDigest === cached\.treeDigest/);
+  assert.match(agent, /constructor workspace is not authoritative|Constructor workspace is not authoritative|evaluateRevisionCandidate/);
+  assert.doesNotMatch(agent, /enableInternet:\s*true/);
   assert.match(agent, /async probeCandidateExecution\(/);
   assert.match(agent, /LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS/);
   assert.match(agent, /--unshare-net/);
@@ -56,8 +62,8 @@ test("owner-authenticated production probe exercises the real isolated Durable O
   assert.match(workerApi, /sandbox\.probeCandidateExecution\(\)/);
   assert.match(workerApi, /getByName\(projectId\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
-  assert.match(workerApi, /attachRepairSandboxEvidence\(rawRepairContext, env, requestedProjectId\)/);
-  assert.match(workerApi, /sandboxBoundaryStatus: repairContext\.sandboxBoundary\?\.status/);
+  assert.match(chatRuntime, /attachRepairSandboxEvidence\(rawRepairContext, env, requestedProjectId\)/);
+  assert.match(chatRuntime, /sandboxBoundaryStatus: repairContext\.sandboxBoundary\?\.status/);
   assert.match(liveSmoke, /\/repair-sandbox\/probe/);
   assert.match(liveSmoke, /sandboxProbe\?\.sandbox\?\.status !== "verified"/);
 });

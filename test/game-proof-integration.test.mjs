@@ -166,7 +166,7 @@ test('closing retest: the run rebuilds and replays only stale game source, and t
 });
 
 test('the reserved closing build belongs to the run, not the model', () => {
-  const source = readFileSync(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;/);
   assert.match(source, /buildsRemaining: \(\) => Math\.max\(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts\)\n/);
   assert.match(source, /if \(buildTool && !result\?\.dispatchPaused && !missionLeaseLost/);

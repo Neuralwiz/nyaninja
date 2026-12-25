@@ -5,6 +5,7 @@ import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { consolidateMissionExperience, deriveVerifiedExperienceLesson } from '../src/reality/experience-consolidation.mjs';
 import { createDurableObjectProjectMemoryStore } from '../src/core/project-memory.mjs';
+import { composeMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 
 const observed = [{ kind: 'observed', ref: 'journal:r7', digest: 'a'.repeat(64) }];
 const signal = (id, overrides = {}) => ({
@@ -194,6 +195,46 @@ test('verified experience is derived only from digest-bound independent passes',
   assert.equal(lesson.metadata.verificationStatus, 'passed');
   assert.equal(lesson.metadata.independentVerifier, true);
   assert.equal(lesson.metadata.resultDigest, 'e'.repeat(64));
+});
+
+test('a subsequent mission retrieves a verified engineering lesson without treating the journal record as learning by itself', async () => {
+  const rows = new Map();
+  const storage = {
+    kv: {
+      get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+      put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { return rows.delete(key); },
+      list({ prefix = '' } = {}) {
+        return [...rows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
+      }
+    },
+    transactionSync(callback) { return callback(); }
+  };
+  const memory = createDurableObjectProjectMemoryStore({ storage });
+  const projectId = 'a'.repeat(32);
+  const runtime = createNyaNinjaRuntime({
+    runId: 'verified-experience-reuse', projectId, missionId: 'mission-repair', projectMemoryStore: memory
+  });
+  await runtime.journal.append({
+    kind: 'verification', name: 'independent.workspace_edit', status: 'passed',
+    output: { status: 'passed', resultDigest: 'c'.repeat(64) }
+  });
+  const consolidated = await runtime.consolidateMissionExperience();
+  assert.equal(consolidated.projectMemoryPersistence.status, 'persisted');
+  const lessons = (await memory.list({ projectId })).filter(record =>
+    record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1'
+  );
+  assert.equal(lessons.length, 1);
+  const snapshot = composeMissionIntelligence({
+    receipts: [],
+    goal: 'Repair the same workspace verification defect.',
+    projectId,
+    missionId: 'mission-followup',
+    priorVerifiedLessons: lessons
+  });
+  assert.equal(snapshot.learn.priorVerifiedLessons.length, 1);
+  assert.equal(snapshot.learn.priorVerifiedLessons[0].resultDigest, 'c'.repeat(64));
 });
 
 test('runtime persists a verified experience lesson only after independent verification', async () => {
