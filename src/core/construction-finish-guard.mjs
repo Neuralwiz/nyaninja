@@ -2,8 +2,11 @@ import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
 export function isModelDeliveryRequest(goal = '') {
   const value = String(goal ?? '');
+  // Owner delivery requests include animation and stored assets, not only GLB nouns.
+  // A how-to question is not a request to produce the artifact in this turn.
+  if (/\b(?:hur skapar|how (?:do|does|can|to)|what is|vad är)\b/i.test(value)) return false;
   return /\b(?:skapa|bygg|konstruera|modellera|generate|create|construct|build|make)\b/i.test(value) &&
-    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh)\b/i.test(value);
+    /\b(?:3d[- ]?(?:modell\w*|model\w*)|glb|gltf|riggad modell|rigged model|animated model|animerad modell|mesh|animation(?:en|er)?|animering(?:en|ar)?|sprite(?:n|s)?|asset(?:s|et)?)\b/i.test(value);
 }
 // Explicit visual ambitions require actual pixels, not just structural validity.
 export function requiresVisualReview(goal = '') {
@@ -45,7 +48,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     return null;
   }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
-    ? 'The owner requested an actual 3D model, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a model exists without a receipt.'
+    ? 'The owner requested an actual stored model, animation or asset, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a deliverable exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
 }
 
@@ -82,7 +85,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
   const hasSuppliedViews = suppliedVisualInputs(state);
   const preferred = failure
-    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph'] : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
+    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
+      : failure.reason === 'ASSET_GRAPH_INVALID' || /ASSET_GRAPH_INVALID/.test(failure.diagnostic)
+        ? ['chat_asset_repair_draft',failure.tool,'chat_asset_compile_graph']
+        : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']
+        : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
     : !state.inspection ? ['chat_asset_inspect'] : [...(hasSuppliedViews ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',

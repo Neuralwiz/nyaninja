@@ -98,6 +98,11 @@ test('graph read tool resolves current revision and preserves explicit historica
  const tool=createChatAssetTools({projectId,projectCoordinator:coordinator,bucket,getMissionRunFence:()=> 'test-fence'}).find(t=>t.name==='chat_asset_compile_graph');
  const first=await tool.execute({graph:graph()});assert.equal(first.status,'candidate_stored');assert.equal(first.graphSha256,files.get(first.graphPath).sha256);
  const second=await tool.execute({graph:graph()});assert.equal(second.assetId,first.assetId);assert.equal(writes,1);
+ const missing=await tool.execute({graph:graph(),baselineId:'candidate-missing-baseline'});
+ assert.equal(missing.status,'not_run');
+ assert.equal(missing.reason,'CHAT_ASSET_BASELINE_NOT_FOUND');
+ assert.equal(missing.continueMission,true);
+ assert.equal(assets.size,1);
  });
 
  test('revision comparison records clip and motion observations without claiming improvement', async()=>{

@@ -18,6 +18,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'slot.math_started', 'slot.math_completed', 'game.saved',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
+  'execution.computer_observe_started', 'execution.computer_observe_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
   'build.plan_ready', 'build.command_started', 'build.command_completed', 'build.plan_started', 'build.genre_gate_blocked', 'build.genre_gate_passed',
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
@@ -240,7 +241,12 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'agent.tool_started': label = swedishToolLabel(toolName); break;
     case 'agent.tool_blocked': label = 'Verktyget stoppades' + (toolName ? ': ' + toolName : ''); tone = 'warning'; break;
     case 'agent.tool_reused': label = 'Återanvänder ett resultat från tidigare i körningen'; tone = 'success'; break;
-    case 'agent.tool_completed': label = swedishToolLabel(toolName) + ' · klart'; tone = 'success'; break;
+    case 'agent.tool_completed': {
+      const outcome = event.output ? toolOutcomeTone(event.output) : 'success';
+      tone = outcome === 'error' ? 'error' : outcome === 'warning' ? 'warning' : 'success';
+      label = swedishToolLabel(toolName) + (tone === 'success' ? ' · klart' : tone === 'error' ? ' · misslyckades' : ' · gav inte avsett resultat');
+      break;
+    }
     case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
     case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
     case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
@@ -286,6 +292,8 @@ export function projectChatAgentActivityFromEvent(event, {
     case 'workspace.asset_budget_updated': label = 'Bildbudgeten uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
     case 'execution.terminal_started': label = 'Kör ett kommando'; break;
+    case 'execution.computer_observe_started': label = event.restoredFromSnapshot === true ? 'Återställer Linux-datorn' : 'Läser av Linux-datorn'; break;
+    case 'execution.computer_observe_completed': label = event.toolchainReused === true ? 'Linux-datorn är redan känd · återanvänder verifierad verktygskedja' : 'Linux-datorn är avläst'; tone = 'success'; break;
     case 'execution.terminal_output':
     case 'execution.terminal_completed':
       label = 'Linux-steget avslutat' + (Number.isSafeInteger(event.exitCode) ? ' · exit ' + event.exitCode : '');

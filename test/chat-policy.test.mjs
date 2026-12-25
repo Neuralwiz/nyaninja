@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
-  sourcesReadFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
+  sourcesReadFromReceipts, searchCandidatesFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
   isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest,
   isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan,
@@ -115,6 +115,15 @@ test('defect reports keep the engineering catalog without requiring an explicit 
   assert.equal(isRepositoryEngineeringRequest('Kontrollera min anslutna GitHub-identitet och hämta senaste commit på main i Neuralwiz/nyaninja.'), true);
   assert.equal(isRepositoryEngineeringRequest('Fetch latest commit from GitHub'), true);
   assert.equal(isRepositoryEngineeringRequest('Lista mina spel'), false);
+  assert.equal(isRepositoryEngineeringRequest('Tests fail after the last change'), true);
+  assert.equal(isRepositoryEngineeringRequest('Knappen fungerar inte'), true);
+  assert.equal(isRepositoryEngineeringRequest('Spara-knappen ger 500'), true);
+  assert.equal(isRepositoryEngineeringRequest('Efter deploy fungerar inloggningen inte'), true);
+  assert.equal(isRepositoryEngineeringRequest('Auth webhook times out'), true);
+  assert.equal(isRepositoryEngineeringRequest('Kan du felsöka varför testerna failar?'), true);
+  assert.equal(isOrdinaryChatQuestion('Kan du felsöka varför testerna failar?'), false);
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Kan du felsöka varför testerna failar?' }).toolScope, 'full');
+  assert.equal(isOrdinaryChatQuestion('Vad är DNS?'), true);
   const followUp = composeAdaptiveResourcePlan({
     message: 'The checkout button returns 500',
     ownerGoal: 'Audit NyaNinja for unnecessary paid API calls and security bugs',
@@ -153,6 +162,15 @@ test('read-source projection accepts only successful read receipts and bounds ou
   ];
   assert.deepEqual(sourcesReadFromReceipts(receipts), [
     { title: 'A', url: 'https://example.com/a', via: 'web_read', receiptId: null, chars: 12 }
+  ]);
+  assert.deepEqual(searchCandidatesFromReceipts([
+    { kind: 'tool', status: 'ok', name: 'search_web', output: { sources: [
+      { title: 'Docs', url: 'https://example.com/docs' },
+      { title: 'Local', url: 'http://localhost/secret' }
+    ] } },
+    { kind: 'tool', status: 'failed', name: 'search_web', output: { sources: [{ url: 'https://example.com/failed' }] } }
+  ]), [
+    { title: 'Docs', url: 'https://example.com/docs', via: 'search_web', receiptId: null, read: false }
   ]);
 });
 

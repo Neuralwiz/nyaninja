@@ -24,11 +24,13 @@ const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
   project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', game_world_experiment: 'Simulerar och jämför spelvärldens regler', mission_discovery_cycle: 'Prövar hypoteser och väljer nästa svaghet', mission_perception_experiment: 'Undersöker hur förväntningar och evidens formar tolkningar', mission_active_experiment_select: 'Väljer experimentet med störst förväntad informationsvinst', game_ecosystem_experiment: 'Kör ett evolutionärt ekosystemexperiment', mission_habitat_experiment: 'Stressprovar en Marsbasmodell', mission_failure_cascade_experiment: 'Simulerar felkedjor och reparationsköer', mission_model_adequacy_review: 'Granskar modellens kunskapsgränser', mission_autonomous_research_plan: 'Designar forskningsloop', mission_research_lifecycle_transition: 'Uppdaterar forskningsstatus', mission_research_independent_verify: 'Verifierar forskningsresultat', mission_research_memory_update: 'Lär av forskningsresultat', mission_research_role_protocol: 'Samordnar forskningsroller', mission_research_role_run: 'Kör specialiserade forskningsroller', mission_intelligence_cycle: 'Kör en evidensdriven intelligenscykel', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_plan: 'Planerar spelets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
-  browser_snapshot: 'Läser av webbsidan', browser_site_audit: 'Granskar webbplatsens sidor', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', computer_observe: 'Läser av Linux-datorn', laboratory_world: 'Etablerar projektets laboratorievärld', laboratory_wake: 'Väcker laboratoriet och startar om tjänster', laboratory_verify: 'Verifierar kandidaten oberoende', laboratory_repository: 'Behåller det stora repot i laboratoriet', browser_handoff: 'Förbereder mänsklig övertagning',
+  browser_snapshot: 'Läser av webbsidan', browser_site_audit: 'Granskar webbplatsens sidor', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', computer_observe: 'Läser av Linux-datorn', engine_runtime_probe: 'Kontrollerar tillgängliga motorer', laboratory_world: 'Etablerar projektets laboratorievärld', laboratory_wake: 'Väcker laboratoriet och startar om tjänster', laboratory_verify: 'Verifierar kandidaten oberoende', laboratory_repository: 'Behåller det stora repot i laboratoriet', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång', workspace_reconcile: 'Stämmer av två bokföringsunderlag', finance_review: 'Granskar bokföringsunderlagen',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil',
   chat_asset_produce: 'Tar fram en 3D-modell', chat_asset_bind: 'Binder modellen till spelet',
+  chat_asset_compile_graph: 'Konstruerar en 3D-modell', chat_asset_revise_graph: 'Förfinar 3D-modellen',
+  chat_asset_inspect: 'Inspekterar 3D-modellen', chat_asset_render_evidence: 'Hämtar modellens renderade vyer',
   github_connection_check: 'Kontrollerar GitHub-anslutningen', github_diagnose_source: 'Diagnostiserar källåtkomst', github_list_repositories: 'Listar GitHub-repon',
   github_inspect_source: 'Läser GitHub-källkod', github_inspect_public_source: 'Läser publik GitHub-källkod',
   product_source_checkout: 'Hämtar källkoden till den isolerade miljön', product_source_save_patch: 'Sparar ändringarna som en patch',
@@ -75,6 +77,27 @@ export function sourcesReadFromReceipts(receipts) {
   return [...seen.values()].slice(-40);
 }
 
+/** Search hits are candidates only. A listed URL is not evidence that the page was read. */
+export function searchCandidatesFromReceipts(receipts) {
+  const seen = new Map();
+  for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || !['search_web', 'x_search'].includes(receipt.name)) continue;
+    const sources = Array.isArray(receipt.output?.sources) ? receipt.output.sources : [];
+    for (const source of sources) {
+      const url = typeof source?.url === 'string' ? source.url : null;
+      if (!url || !isPublicReadUrl(url) || seen.has(url)) continue;
+      seen.set(url, {
+        title: String(source.title || new URL(url).hostname).slice(0, 180),
+        url,
+        via: receipt.name,
+        receiptId: receipt.id ?? null,
+        read: false
+      });
+    }
+  }
+  return [...seen.values()].slice(-40);
+}
+
 function isGameTaskRequest(message = '') {
   return isGameWorkIntent(String(message));
 }
@@ -113,8 +136,10 @@ function isGameEngineeringIntent(value = '') {
 /** Defect reports that clearly involve code/runtime surfaces, even without an explicit repo noun. */
 function isEngineeringDefectReport(message = '') {
   const value = String(message ?? '');
-  const failure = /\b(?:failing|fails|failed|broken|regres\w*|crash(?:es|ed)?|exception|stack\s*trace|typeerror|referenceerror|timeout|500|404|ci\b|build\s+fail|test\s+fail|felar|kraschar|går\s+sönder|fungerar\s+inte|returnerar\s+\d{3})\b/i.test(value);
-  const surface = /\b(?:test|build|ci|api|endpoint|route|handler|button|form|page|server|worker|deploy|npm|node|typescript|javascript|tsx?|mjs|css|html|file|fil(?:en|er)?|kod|function|funktion|module|modul|checkout|login|auth|webhook|health)\b/i.test(value);
+  // Plurals and Swedish inflection must keep the engineering catalog. `\btest\b`
+  // does not match "Tests", and "fungerar inte" does not match "fungerar X inte".
+  const failure = /\b(?:fail(?:s|ed|ing|ar)?|broken|regres\w*|crash(?:es|ed|ar)?|exception|stack\s*trace|typeerror|referenceerror|timeouts?|times?\s+out|500|404|ci\b|build\s+fail(?:s|ed|ing)?|tests?\s+fail(?:s|ed|ing)?|felar|kraschar|går\s+sönder|fungerar(?:\s+\S+){0,4}\s+inte|returnerar\s+\d{3}|ger\s+\d{3}|workflow\s+failed|checks?\s+(?:are\s+|is\s+)?red)\b/i.test(value);
+  const surface = /\b(?:tests?|testerna|tester|builds?|bygget|ci|apis?|endpoints?|routes?|handlers?|buttons?|knappar|knappen|forms?|formulär(?:et)?|pages?|sidan|server|workers?|deploy|npm|node|typescript|javascript|tsx?|mjs|css|html|files?|fil(?:en|er|erna)?|kod(?:en)?|functions?|funktion(?:en|er)?|modules?|modul(?:en|er)?|checkout|login|inloggning(?:en)?|auth|webhooks?|health|studio|missions?|leases?|writeback|alarms?|workflows?|pull\s+requests?|prs?)\b/i.test(value);
   return failure && surface;
 }
 
@@ -237,8 +262,8 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
-  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
-  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
+  if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value) || isEngineeringRepairRequest(value)) return false;
+  if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|felsök\w*|debug(?:ging)?|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;
   return /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) || /[?？]\s*$/.test(value);
 }
 
@@ -373,7 +398,7 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
-    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact',
+    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),
     omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect' || resourcePlan.toolScope === 'compact',
     // Keep working while the plan is open. The stall stop remains the no-progress brake.
     maxOpenPlanContinuations: directKnowledge ? 2 : 6
