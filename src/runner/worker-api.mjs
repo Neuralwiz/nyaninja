@@ -5538,6 +5538,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : (isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null);
   const sourceDiagnoseFirst = registry.get('github_diagnose_source')?.availability === true &&
     Boolean(knownInspectRepository) &&
+    !isConstructionExecutionRequest(policyMessage) &&
     (isOwnProductSourceRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
       isBoundedSourceInspectRequest(policyMessage) || isSourceInspectionRequest(policyMessage));
   const priorInspectReceipts = [];
