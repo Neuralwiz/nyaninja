@@ -343,6 +343,30 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['DELAYED_CHECK_FAILURE_OVERWROTE_SUCCESS', projection.checks[SHA]?.conclusion] };
   }));
 
+  scenarios.push(await recordScenario('delayed_sha_less_delete_cannot_erase_recreated_branch', async () => {
+    const created = observe('push', 'lab-sha-less-delete-create', {
+      ref: 'refs/heads/feat', before: 'a'.repeat(40), after: SHA, commits: [], sender: { login: 'octocat' }
+    }, 10);
+    const deleted = observe('delete', 'lab-sha-less-delete-gone', {
+      ref: 'feat', ref_type: 'branch', sender: { login: 'octocat' }
+    }, 20);
+    const recreated = observe('push', 'lab-sha-less-delete-recreate', {
+      ref: 'refs/heads/feat', before: '0'.repeat(40), after: NEXT, commits: [], created: true,
+      sender: { login: 'octocat' }
+    }, 30);
+    const delayed = observe('delete', 'lab-sha-less-delete-late', {
+      ref: 'feat', ref_type: 'branch', sender: { login: 'octocat' }
+    }, 99);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [created, deleted, recreated, delayed]
+    });
+    return projection.branches.feat?.deleted === false &&
+      projection.branches.feat?.sha === NEXT &&
+      projection.needsReconciliation === true
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['DELAYED_SHA_LESS_DELETE_ERASED_RECREATED_BRANCH'] };
+  }));
+
   return scenarios;
 }
 

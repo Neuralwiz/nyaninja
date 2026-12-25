@@ -174,8 +174,63 @@ test('a SHA-less delete followed by a proven recreation restores the branch', ()
       ref: 'feat', ref_type: 'branch'
     }, 40)]
   });
-  assert.equal(deletedAgain.branches.feat.deleted, true);
+  assert.equal(deletedAgain.branches.feat.deleted, false);
   assert.equal(deletedAgain.branches.feat.sha, shaC);
+  assert.equal(deletedAgain.needsReconciliation, true);
+  const confirmed = rebuildRepositoryProjection({
+    repository: repo.full_name,
+    observations: [created, deleted, recreated, observe('delete', 'delivery-sha-less-recreate-delete-2', {
+      ref: 'feat', ref_type: 'branch'
+    }, 40)],
+    githubState: {
+      available: true,
+      branches: { feat: { sha: null, deleted: true } }
+    }
+  });
+  assert.equal(confirmed.branches.feat.deleted, true);
+  assert.equal(confirmed.branches.feat.sha, shaC);
+});
+
+test('a delayed SHA-less delete cannot erase a recreated branch', () => {
+  const created = observe('push', 'delivery-delayed-sha-less-create', {
+    ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
+  }, 10);
+  const deleted = observe('delete', 'delivery-delayed-sha-less-delete', {
+    ref: 'feat', ref_type: 'branch'
+  }, 20);
+  const recreated = observe('push', 'delivery-delayed-sha-less-recreate', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+  }, 30);
+  const delayedDelete = observe('delete', 'delivery-delayed-sha-less-late', {
+    ref: 'feat', ref_type: 'branch'
+  }, 99);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [created, deleted, recreated, delayedDelete]
+  });
+  assert.equal(projection.branches.feat.deleted, false);
+  assert.equal(projection.branches.feat.sha, shaC);
+  assert.equal(projection.needsReconciliation, true);
+  const live = applyObservationToProjection(
+    applyObservationToProjection(
+      applyObservationToProjection(applyObservationToProjection(null, created), deleted),
+      recreated
+    ),
+    delayedDelete
+  );
+  assert.equal(live.branches.feat.deleted, false);
+  assert.equal(live.branches.feat.sha, shaC);
+  assert.equal(live.needsReconciliation, true);
+  const reconciled = rebuildRepositoryProjection({
+    repository: repo.full_name,
+    observations: [created, deleted, recreated, delayedDelete],
+    githubState: {
+      available: true,
+      branches: { feat: { sha: shaC, deleted: false } }
+    }
+  });
+  assert.equal(reconciled.branches.feat.deleted, false);
+  assert.equal(reconciled.branches.feat.sha, shaC);
+  assert.equal(reconciled.needsReconciliation, false);
 });
 
 test('an out-of-order stale delete cannot erase a recreated branch', () => {

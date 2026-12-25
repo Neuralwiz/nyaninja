@@ -243,6 +243,14 @@ function applyDelete(projection, observation, name) {
   const deletedSha = observation.afterSha && observation.afterSha !== ZERO_SHA
     ? observation.afterSha
     : observation.beforeSha;
+  const priorDeletes = Array.isArray(prior.seenDeleteDeliveryIds) ? prior.seenDeleteDeliveryIds : [];
+  // After a branch has already been deleted once, a later SHA-less delete cannot
+  // be distinguished from a delayed earlier delete. Keep the current generation
+  // and require GitHub reconciliation.
+  if (!deletedSha && priorDeletes.length > 0) {
+    noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+    return;
+  }
   if (!deletedSha || deletedSha === prior.sha) {
     projection.branches[name] = {
       ...prior,
