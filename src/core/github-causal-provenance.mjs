@@ -25,12 +25,19 @@ function receiptMatches(observation, receipt) {
   return false;
 }
 
+function untrustedSelfHint(observation) {
+  return observation?.writebackBranch === true ||
+    (typeof observation?.causalTrailer === 'string' && observation.causalTrailer) ||
+    (typeof observation?.causalId === 'string' && observation.causalId);
+}
+
 function localStatus(observation, receipts) {
   if (!observation) return 'unknown';
-  if (observation.selfGenerated === true) return 'self';
   if ((Array.isArray(receipts) ? receipts : []).some(receipt => receiptMatches(observation, receipt))) {
     return 'self';
   }
+  if (observation.trustedActor === true || observation.selfGenerated === true) return 'self';
+  if (untrustedSelfHint(observation)) return 'unknown';
   if (ORIGIN_EVENTS.has(observation.event) && observation.senderNormalized) return 'external';
   if (ORIGIN_EVENTS.has(observation.event) && observation.sender) return 'external';
   return 'unknown';

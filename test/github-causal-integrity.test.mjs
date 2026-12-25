@@ -92,7 +92,8 @@ test('check_run and workflow_run extract branch and revision metadata', () => {
   });
   assert.equal(check.branch, 'nyaninja/abc123def456');
   assert.equal(check.afterSha, sha);
-  assert.equal(check.selfGenerated, true);
+  assert.equal(check.selfGenerated, false);
+  assert.equal(check.writebackBranch, true);
   assert.equal(workflow.branch, 'feature/login');
   assert.equal(workflow.afterSha, sha);
 });

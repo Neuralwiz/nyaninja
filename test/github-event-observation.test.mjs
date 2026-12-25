@@ -34,7 +34,9 @@ test('steward writeback branches stay observable and causally marked', () => {
       commits: [{ id: 'c'.repeat(40), message: 'repair\n\nNyaNinja-Causal-Id: mission-1' }]
     }
   });
-  assert.equal(observation.selfGenerated, true);
+  assert.equal(observation.selfGenerated, false);
+  assert.equal(observation.writebackBranch, true);
+  assert.equal(observation.causalTrailer, 'mission-1');
   assert.equal(observation.causalId, 'mission-1');
 });
 
@@ -56,7 +58,8 @@ test('check_run and workflow_run keep the head branch for causal matching', () =
   });
   assert.equal(check.branch, 'nyaninja/repair-1');
   assert.equal(check.headRef, 'nyaninja/repair-1');
-  assert.equal(check.selfGenerated, true);
+  assert.equal(check.selfGenerated, false);
+  assert.equal(check.writebackBranch, true);
 
   const workflow = observeGitHubWebhook({
     event: 'workflow_run',
@@ -74,7 +77,8 @@ test('check_run and workflow_run keep the head branch for causal matching', () =
     }
   });
   assert.equal(workflow.branch, 'nyaninja/repair-1');
-  assert.equal(workflow.selfGenerated, true);
+  assert.equal(workflow.selfGenerated, false);
+  assert.equal(workflow.writebackBranch, true);
 });
 
 test('check_suite extracts branch and revision metadata', () => {
