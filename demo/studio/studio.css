@@ -1609,7 +1609,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
     .attach-screenshot span { display: inline; }
     .send { grid-row: 2; }
     @container conversation (min-width: 560px) {
-      .composer-hint { grid-area: 2 / 2; display: block; align-self: center; justify-self: end; margin-right: 10px; color: var(--text-4); font-size: 11px; letter-spacing: .01em; }
+      .composer-hint { grid-area: 2 / 2; display: block; align-self: center; justify-self: end; margin-right: 10px; color: var(--text-4); font-size: var(--fs-xs); letter-spacing: .01em; }
     }
   }
 }
