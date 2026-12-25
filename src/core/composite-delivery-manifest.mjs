@@ -1,0 +1,226 @@
+/**
+ * Independently verified composite delivery for multi-task Missions.
+ * Task verification is not whole-delivery verification. Distinct intermediate
+ * task results bind through this manifest; they are never collapsed into one
+ * task digest.
+ */
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { boundTaskArtifactDigest } from './requirement-coverage.mjs';
+
+export const COMPOSITE_DELIVERY_MANIFEST_SCHEMA = 'nyaninja/composite-delivery-manifest/v1';
+export const COMPOSITE_DELIVERY_EVALUATOR = 'nyaninja/composite-delivery-evaluator/v1';
+export const COMPOSITE_DELIVERY_VERIFICATION_NAME = 'independent.composite_delivery';
+
+const DIGEST = /^[a-f0-9]{64}$/;
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digestOf = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const clipId = (value, max = 128) =>
+  typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+
+function sortedIds(values) {
+  return [...new Set((Array.isArray(values) ? values : [])
+    .filter(value => typeof value === 'string' && value.trim())
+    .map(value => value.trim()))].sort();
+}
+
+function taskDependsOn(task) {
+  return sortedIds(task?.dependsOn);
+}
+
+export function digestCompositeDeliveryManifest(manifest) {
+  if (!isRecord(manifest)) return null;
+  const { digest: _ignored, ...body } = manifest;
+  return digestOf({ ...body, schema: COMPOSITE_DELIVERY_MANIFEST_SCHEMA });
+}
+
+function finalArtifactDigest(tasks) {
+  const artifacts = tasks
+    .map(task => DIGEST.test(task.artifactDigest ?? '') ? task.artifactDigest : task.resultDigest)
+    .filter(value => DIGEST.test(value ?? ''));
+  if (artifacts.length === 1) return artifacts[0];
+  if (artifacts.length > 1 && artifacts.every(value => value === artifacts[0])) return artifacts[0];
+  return digestOf(tasks.map(task => ({
+    taskId: task.taskId,
+    artifactDigest: task.artifactDigest,
+    resultDigest: task.resultDigest
+  })));
+}
+
+export function composeCompositeDeliveryManifest({
+  compiledPlan,
+  taskStates,
+  requirementContract = null
+} = {}) {
+  if (!verifyCompiledMissionPlan(compiledPlan)) {
+    return { ok: false, reason: 'COMPOSITE_DELIVERY_PLAN_INVALID' };
+  }
+  if (!isRecord(taskStates)) {
+    return { ok: false, reason: 'COMPOSITE_DELIVERY_TASK_STATES_MISSING' };
+  }
+  const requiredTaskIds = compiledPlan.tasks.map(task => task.id);
+  const tasks = [];
+  for (const task of compiledPlan.tasks) {
+    const state = taskStates[task.id];
+    if (state?.status !== 'completed' || state.verification?.status !== 'passed' ||
+        !DIGEST.test(state.resultDigest ?? '')) {
+      return { ok: false, reason: 'COMPOSITE_DELIVERY_REQUIRED_TASK_INCOMPLETE', taskId: task.id };
+    }
+    const artifactDigest = boundTaskArtifactDigest(state.result);
+    const evaluatorDigest = DIGEST.test(state.verification?.evaluatorDigest ?? '')
+      ? state.verification.evaluatorDigest : null;
+    tasks.push({
+      taskId: task.id,
+      resultDigest: state.resultDigest,
+      artifactDigest: DIGEST.test(artifactDigest ?? '') ? artifactDigest : null,
+      evaluatorDigest,
+      dependsOn: taskDependsOn(task)
+    });
+  }
+  const requirementDigest = DIGEST.test(requirementContract?.digest ?? '')
+    ? requirementContract.digest : null;
+  const sourceDigest = DIGEST.test(requirementContract?.sourceDigest ?? '')
+    ? requirementContract.sourceDigest : null;
+  const body = {
+    schema: COMPOSITE_DELIVERY_MANIFEST_SCHEMA,
+    projectId: compiledPlan.projectId,
+    missionId: compiledPlan.missionId,
+    planDigest: compiledPlan.planDigest,
+    requirementDigest,
+    sourceDigest,
+    requiredTaskIds,
+    tasks,
+    finalArtifactDigest: finalArtifactDigest(tasks),
+    integrationEvaluator: COMPOSITE_DELIVERY_EVALUATOR
+  };
+  return { ok: true, manifest: Object.freeze({ ...body, digest: digestOf(body) }) };
+}
+
+function requirementEvidencePresent(journalEntries, {
+  projectId, missionId, planDigest, requirementContract, task, state
+}) {
+  if (!requirementContract) return true;
+  const requirementIds = Array.isArray(task.requirementIds) ? task.requirementIds : [];
+  if (requirementIds.length === 0) return true;
+  const artifactDigest = boundTaskArtifactDigest(state?.result);
+  const evaluatorDigest = state?.verification?.evaluatorDigest;
+  if (!DIGEST.test(artifactDigest ?? '') || !DIGEST.test(evaluatorDigest ?? '')) return false;
+  const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  return requirementIds.every(requirementId => entries.some(entry => {
+    const evidence = entry?.input?.evidence;
+    if (entry?.kind !== 'evidence' || !isRecord(evidence) || evidence.status !== 'passed') return false;
+    if (evidence.projectId !== projectId || evidence.missionId !== missionId) return false;
+    if (evidence.subject?.type !== 'requirement' || evidence.subject?.id !== requirementId) return false;
+    if (evidence.digests?.source !== requirementContract.sourceDigest) return false;
+    if (evidence.digests?.artifact !== artifactDigest || evidence.digests?.evaluator !== evaluatorDigest) return false;
+    const refs = Array.isArray(evidence.references) ? evidence.references : [];
+    return refs.some(ref => ref.kind === 'mission_plan' && ref.id === planDigest && ref.digest === planDigest) &&
+      refs.some(ref => ref.kind === 'mission_task' && ref.id === task.id && ref.digest === state.resultDigest);
+  }));
+}
+
+export function evaluateCompositeDeliveryManifest(manifest, {
+  compiledPlan,
+  taskStates,
+  requirementContract = null,
+  journalEntries = [],
+  projectId = null,
+  missionId = null,
+  planDigest = null,
+  revision = null
+} = {}) {
+  if (!isRecord(manifest) || manifest.schema !== COMPOSITE_DELIVERY_MANIFEST_SCHEMA) {
+    return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_MANIFEST_MISSING' };
+  }
+  const expectedDigest = digestCompositeDeliveryManifest(manifest);
+  if (!DIGEST.test(manifest.digest ?? '') || manifest.digest !== expectedDigest) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_MANIFEST_DIGEST_MISMATCH' };
+  }
+  if (!verifyCompiledMissionPlan(compiledPlan)) {
+    return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_PLAN_INVALID' };
+  }
+  if (projectId && manifest.projectId !== projectId) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_PROJECT_MISMATCH' };
+  }
+  if (missionId && manifest.missionId !== missionId) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_MISSION_MISMATCH' };
+  }
+  if (planDigest && manifest.planDigest !== planDigest) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_PLAN_MISMATCH' };
+  }
+  if (manifest.projectId !== compiledPlan.projectId || manifest.missionId !== compiledPlan.missionId ||
+      manifest.planDigest !== compiledPlan.planDigest) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_PLAN_IDENTITY_MISMATCH' };
+  }
+  if (requirementContract) {
+    if (!DIGEST.test(requirementContract.digest ?? '') || manifest.requirementDigest !== requirementContract.digest) {
+      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIREMENT_DIGEST_MISSING' };
+    }
+    if (DIGEST.test(requirementContract.sourceDigest ?? '') &&
+        manifest.sourceDigest !== requirementContract.sourceDigest) {
+      return { status: 'failed', reason: 'COMPOSITE_DELIVERY_SOURCE_DIGEST_MISMATCH' };
+    }
+  }
+  const requiredTaskIds = compiledPlan.tasks.map(task => task.id);
+  if (canonicalJson(manifest.requiredTaskIds) !== canonicalJson(requiredTaskIds)) {
+    return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIRED_TASK_SET_MISMATCH' };
+  }
+  if (!Array.isArray(manifest.tasks) || manifest.tasks.length !== requiredTaskIds.length) {
+    return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIRED_TASK_SET_INCOMPLETE' };
+  }
+  if (!isRecord(taskStates)) {
+    return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_STATES_MISSING' };
+  }
+  for (const task of compiledPlan.tasks) {
+    const recorded = manifest.tasks.find(row => row.taskId === task.id);
+    const state = taskStates[task.id];
+    if (!recorded || !state) {
+      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIRED_TASK_MISSING', taskId: task.id };
+    }
+    if (canonicalJson(recorded.dependsOn ?? []) !== canonicalJson(taskDependsOn(task))) {
+      return { status: 'failed', reason: 'COMPOSITE_DELIVERY_DEPENDENCY_MISMATCH', taskId: task.id };
+    }
+    if (state.status !== 'completed' || state.verification?.status !== 'passed' ||
+        state.resultDigest !== recorded.resultDigest) {
+      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_RESULT_UNBOUND', taskId: task.id };
+    }
+    if (revision && clipId(state.result?.commitSha ?? state.revision, 64) &&
+        clipId(state.result?.commitSha ?? state.revision, 64) !== revision) {
+      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id };
+    }
+    if (!requirementEvidencePresent(journalEntries, {
+      projectId: compiledPlan.projectId,
+      missionId: compiledPlan.missionId,
+      planDigest: compiledPlan.planDigest,
+      requirementContract,
+      task,
+      state
+    })) {
+      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIREMENT_EVIDENCE_MISSING', taskId: task.id };
+    }
+  }
+  const recomputed = composeCompositeDeliveryManifest({ compiledPlan, taskStates, requirementContract });
+  if (!recomputed.ok || recomputed.manifest.digest !== manifest.digest) {
+    return { status: 'failed', reason: recomputed.reason ?? 'COMPOSITE_DELIVERY_RECOMPUTE_MISMATCH' };
+  }
+  return {
+    status: 'passed',
+    reason: null,
+    digest: manifest.digest,
+    finalArtifactDigest: manifest.finalArtifactDigest,
+    evaluator: COMPOSITE_DELIVERY_EVALUATOR
+  };
+}
+
+export function findCompositeDeliveryReceipt(receipts) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const entry = rows[index];
+    if (entry?.kind !== 'verification' || entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) continue;
+    const manifest = entry.output?.manifest;
+    const digest = DIGEST.test(entry.output?.resultDigest ?? '') ? entry.output.resultDigest : null;
+    return { entry, manifest, digest };
+  }
+  return null;
+}

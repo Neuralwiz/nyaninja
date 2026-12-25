@@ -23,6 +23,8 @@ A requirement is verified only when every mapped task is completed, its independ
 
 The journal chain is verified before any evidence is counted. An evidence entry with a failed, unknown or not-run status never satisfies a requirement. A task completion receipt alone is not proof of the requirement. A later workspace edit that changes a verified file digest invalidates the previous pass on restore and progress.
 
+Whole-delivery verification is a separate composition. Distinct intermediate task result digests are not required to equal one another. After every required task is independently verified, the Commander records a `nyaninja/composite-delivery-manifest/v1` that binds the requirement digest, committed plan, required task set, each task result, dependency edges, final artifact identity and the independent composite evaluator. Outcome verification may pass for that Mission only when the composite digest is independently verified and every required task receipt matches the manifest. Task verification alone remains insufficient.
+
 ## Operational artifact trace versus requirement proof
 
 The chat-run Mission activity stream also records a compact, hash-bound build provenance item when a completed build can be bound to an exact workspace revision, compiled plan digest and content-addressed artifact digest. It carries the build-integrity, preview, Browser Run and asset-audit outcomes into the same Mission run history. This is operational traceability: it helps explain which artifact a chat build inspected, but it is not itself requirement proof and does not change a requirement's coverage status.

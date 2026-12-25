@@ -9,6 +9,11 @@ import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './prod
 import { inspectProjectIntelligence } from './project-intelligence.mjs';
 import { inspectProductExperience } from './product-experience-intelligence.mjs';
 import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './adaptive-experiment-contract.mjs';
+import {
+  COMPOSITE_DELIVERY_VERIFICATION_NAME,
+  composeCompositeDeliveryManifest,
+  evaluateCompositeDeliveryManifest
+} from './composite-delivery-manifest.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -797,6 +802,51 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
 
+      let deliveryDigest = null;
+      if (result?.status === 'completed' && isRecord(result.taskStates) &&
+          runtime.journal && typeof runtime.journal.append === 'function') {
+        const composed = composeCompositeDeliveryManifest({
+          compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null
+        });
+        if (!composed.ok) {
+          return {
+            ...result, status: 'blocked', reason: composed.reason, missionId, projectId,
+            planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
+          };
+        }
+        const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+          compiledPlan, taskStates: result.taskStates,
+          requirementContract: mission.requirementContract ?? null,
+          journalEntries: runtime.journal.entries,
+          projectId, missionId, planDigest: compiledPlan.planDigest
+        });
+        if (evaluated.status !== 'passed') {
+          return {
+            ...result, status: 'blocked', reason: evaluated.reason ?? 'COMPOSITE_DELIVERY_NOT_VERIFIED',
+            missionId, projectId, planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
+          };
+        }
+        await runtime.journal.append({
+          kind: 'verification',
+          name: COMPOSITE_DELIVERY_VERIFICATION_NAME,
+          status: 'passed',
+          input: {
+            planDigest: compiledPlan.planDigest,
+            requirementDigest: composed.manifest.requirementDigest,
+            requiredTaskIds: composed.manifest.requiredTaskIds
+          },
+          output: {
+            status: 'passed',
+            resultDigest: composed.manifest.digest,
+            deliveryDigest: composed.manifest.digest,
+            finalArtifactDigest: composed.manifest.finalArtifactDigest,
+            evaluator: evaluated.evaluator,
+            manifest: composed.manifest
+          }
+        });
+        deliveryDigest = composed.manifest.digest;
+      }
+
       if (result?.status === 'awaiting_approval') {
         const decision = approvalDecisions.get(result.taskId);
         if (decision) {
@@ -844,7 +894,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
-        ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}) };
+        ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
+        ...(deliveryDigest ? { deliveryDigest } : {}) };
     }
   });
 }

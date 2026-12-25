@@ -298,6 +298,11 @@ test('Commander appends digest-bound requirement evidence only after independent
   assert.equal(evidence.digests.evaluator, 'c'.repeat(64));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_plan' && ref.digest === plan.planDigest));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_task' && ref.digest === 'b'.repeat(64)));
+  assert.match(result.deliveryDigest, /^[a-f0-9]{64}$/);
+  const composite = journal.entries.find(entry => entry.kind === 'verification' &&
+    entry.name === 'independent.composite_delivery');
+  assert.equal(composite.output.resultDigest, result.deliveryDigest);
+  assert.equal(composite.output.manifest.requiredTaskIds[0], 'build-search');
 });
 
 test('Commander refuses a plan that silently omits a registered owner requirement', async () => {

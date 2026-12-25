@@ -4933,6 +4933,22 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         typeof projectCoordinator?.listEvents === 'function') {
       registry.register(createMissionAgentMessageTool({ coordinator: projectCoordinator, projectId, missionId, agentId: 'operator', emit, assertMissionRunFence: assertCurrentMissionRunFence }));
     }
+    const committedMissionDirectWriteBlock = async () => {
+      if (!missionId || typeof projectCoordinator?.getMission !== 'function') return null;
+      try {
+        const mission = await projectCoordinator.getMission({ projectId, missionId });
+        if (!mission?.compiledPlan || typeof mission.planDigest !== 'string') return null;
+        if (['completed', 'failed', 'cancelled'].includes(mission.state)) return null;
+        return {
+          status: 'blocked',
+          reason: 'COMMITTED_MISSION_REQUIRES_DAG_EXECUTION',
+          planDigest: mission.planDigest,
+          recommendation: 'mission_execute_committed'
+        };
+      } catch {
+        return { status: 'blocked', reason: 'COMMITTED_MISSION_STATE_UNAVAILABLE' };
+      }
+    };
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
@@ -4951,6 +4967,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'mode', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, mode, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.write_started', path, mode });
         const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5010,6 +5028,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.append_started', path });
         const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5038,6 +5058,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'version', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, version, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.restore_started', path, version });
         const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5065,6 +5087,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         const result = await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() });
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
@@ -5074,7 +5098,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return result;
       }
     });
-    registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    {
+      const applyEdits = createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence });
+      registry.register({
+        ...applyEdits,
+        execute: async (input, context) => {
+          if (input?.dry_run !== true) {
+            const blocked = await committedMissionDirectWriteBlock();
+            if (blocked) return blocked;
+          }
+          return applyEdits.execute(input, context);
+        }
+      });
+    }
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
     const productionBindingsForTools = resolveProductionMissionBindings(env);
@@ -5571,6 +5607,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             missionId: result.missionId,
             planDigest: result.planDigest,
             taskStates: result.taskStates ?? {},
+            deliveryDigest: result.deliveryDigest ?? null,
             subninjaReview
           };
         }
@@ -6253,7 +6290,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
         if (engineeringNudge) return engineeringNudge;
         const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
-          (isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
+          (engineering === true ||
+            isRepositoryEngineeringRequest(policyMessage) || isRepositoryEngineeringRequest(ownerGoal) ||
+            isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
             isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
         if (!substantialRepair) return null;
         try {
@@ -6547,10 +6586,33 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'CHAT_ASSET_IDENTITY_VERIFY_FAILED').slice(0, 120) });
     }
   }
+  let chainIntegrity = null;
+  try {
+    const journal = result.journal ?? runtime?.journal;
+    if (journal && typeof journal.verify === 'function') {
+      chainIntegrity = (await journal.verify()) ? 'verified' : 'failed';
+    }
+  } catch {
+    chainIntegrity = 'failed';
+  }
+  let planDigest = null;
+  let requiredTaskIds = null;
+  let committedDelivery = false;
+  if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function') {
+    try {
+      const mission = await projectCoordinator.getMission({ projectId, missionId });
+      planDigest = typeof mission?.planDigest === 'string' ? mission.planDigest : null;
+      requiredTaskIds = Array.isArray(mission?.compiledPlan?.tasks)
+        ? mission.compiledPlan.tasks.map(task => task.id).filter(id => typeof id === 'string')
+        : null;
+      committedDelivery = Boolean(mission?.compiledPlan);
+    } catch {}
+  }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
-    missionId, revision: result.workspaceRevision ?? null,
+    missionId, planDigest, revision: result.workspaceRevision ?? null,
+    chainIntegrity, requiredTaskIds, committedDelivery,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
