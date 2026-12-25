@@ -5,10 +5,12 @@ import { isTestCommand, engineeringFeedback } from './engineering-proof-integrat
 import { claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation } from '../adapters/browser/index.mjs';
 import { checkAnswerSources, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
 import { composeSourceKnowledgeState, unsubstantiatedSourceClaim } from '../core/investigation-target.mjs';
+import { mentionsPublicUrlOrHost } from './chat-policy.mjs';
 
 const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
 export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
-  const researchEvidence = () => { try { const evidence = sourceEvidence?.(); return evidence?.applies ? evidence : null; } catch { return null; } };
+  const rawSourceEvidence = () => { try { return sourceEvidence?.() ?? null; } catch { return null; } };
+  const researchEvidence = () => { const evidence = rawSourceEvidence(); return evidence?.applies ? evidence : null; };
   const mutationVerbs = new Set([
     'edited', 'changed', 'created', 'written', 'saved',
     'ändrat', 'skapat', 'skrivit', 'sparat'
@@ -52,14 +54,32 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     return last?.status === 'ok' && last.output?.verification === 'passed' &&
       (last.output.status == null || last.output.status === 'passed') && /^[a-f0-9]{64}$/.test(last.output.artifactDigest ?? '');
   };
+  const observedHttpError = receipt => {
+    const output = receipt?.output ?? {};
+    const status = Number.isInteger(output.httpStatus) ? output.httpStatus : null;
+    return (output.status === 'http_error' || output.reason === 'HTTP_ERROR_OBSERVED') && status >= 400;
+  };
   const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && (
-      (['browser_snapshot', 'browser_site_audit', 'browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_read', 'slot_playtest'].includes(receipt.name) && receipt.output?.status === 'ok') ||
+      (['browser_snapshot', 'browser_site_audit', 'browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_read', 'slot_playtest'].includes(receipt.name) &&
+        (receipt.output?.status === 'ok' || observedHttpError(receipt))) ||
       (receipt.name === 'project_build' &&
         ['inspected', 'failed'].includes(receipt.output?.browserEvidence?.status) &&
         /^[a-f0-9]{64}$/.test(receipt.output?.browserEvidence?.artifactDigest ?? ''))
     )
   );
+  const pagesRead = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'web_read' &&
+    (receipt.output?.status === 'ok' || observedHttpError(receipt)) && receipt.output?.url
+  );
+  const mentionsAskedUrlWithoutRead = (text, receipts) => {
+    const evidence = rawSourceEvidence();
+    const asked = Array.isArray(evidence?.userTexts) ? evidence.userTexts.join('\n') : '';
+    if (!asked || !mentionsPublicUrlOrHost(asked)) return false;
+    if (pagesRead(receipts).length || browserRuns(receipts).length || (evidence?.pages?.length ?? 0) > 0) return false;
+    if (/\b(?:kunde inte|lästes inte|not read|unread|unverified|overifierad|kan inte bekräfta|cannot confirm)\b/i.test(String(text ?? ''))) return false;
+    return true;
+  };
   const testedCurrentSource = receipts => {
     const current = receipts.slice(receipts.findLastIndex(projectMutation) + 1);
     const attempt = current.findLast(row => row?.kind === 'tool' && row.status !== 'duplicate' &&
@@ -142,6 +162,9 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     if (evidence) violations.push(...sourceViolations(checkAnswerSources(text, evidence)));
     const sourceClaim = unsubstantiatedSourceClaim(text, receipts);
     if (sourceClaim) violations.push(sourceClaim);
+    if (mentionsAskedUrlWithoutRead(text, receipts)) {
+      violations.push('URL_SOURCE_NOT_READ');
+    }
     if (/\b(?:verifierad|verifierat|verified)\b/i.test(text)) {
       const built = projectBuildRuns(receipts).some(receipt =>
         receipt.output?.status === 'commands_passed' && receipt.output?.workspaceIntegrityStatus === 'verified' &&
@@ -164,16 +187,24 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       }
       const visits = browserRuns(receipts).filter(receipt => ['browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_snapshot', 'browser_site_audit', 'browser_read'].includes(receipt.name))
         .map(receipt => receipt.output?.url ?? receipt.output?.snapshot?.url).filter(Boolean);
-      const pagesRead = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
-        receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'web_read' && receipt.output?.status === 'ok' && receipt.output?.url)
-        .map(receipt => receipt.output.url);
+      const readPages = pagesRead(receipts).map(receipt => {
+        const status = Number.isInteger(receipt.output?.httpStatus) ? ' (HTTP ' + receipt.output.httpStatus + ')' : '';
+        return receipt.output.url + status;
+      });
+      const httpErrors = (Array.isArray(receipts) ? receipts : []).filter(observedHttpError)
+        .map(receipt => (receipt.output?.action?.url || receipt.output?.url || receipt.output?.requestedUrl) +
+          (Number.isInteger(receipt.output?.httpStatus) ? ' HTTP ' + receipt.output.httpStatus : ''));
+      if (httpErrors.length) {
+        return 'Observerade HTTP-svar: ' + [...new Set(httpErrors)].slice(0, 6).join(', ') +
+          '. Det är det verifierade resultatet för de adresserna.';
+      }
       if (visits.length) {
         return 'Webbläsaren arbetade på: ' + [...new Set(visits)].slice(0, 4).join(', ') +
           (hasDeliveredScreenshot(receipts) ? '. Skärmdumparna i chatten är bevisen.' : '. Ingen skärmdump nådde chatten, så jag kan inte visa bildbevis.') +
           ' Jag kan inte styrka mer än det de verifierade webbstegen visar.';
       }
-      if (pagesRead.length) {
-        return 'Lästa källor: ' + [...new Set(pagesRead)].slice(0, 6).join(', ') +
+      if (readPages.length) {
+        return 'Lästa källor: ' + [...new Set(readPages)].slice(0, 6).join(', ') +
           '. Jag kan inte styrka andra åtgärder än att dessa sidor hämtades och lästes.';
       }
       const writes = workspaceWrites(receipts);

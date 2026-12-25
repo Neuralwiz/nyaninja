@@ -123,6 +123,11 @@
       const applied = applySnapshot(snapshot, { followActive: adoptActive && shared });
       const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
       if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== adoptTarget) {
+        if (document.getElementById("commandForm")?.classList.contains("busy")) {
+          bootSettled = true;
+          rememberActive();
+          return claimed;
+        }
         try { sessionStorage.setItem(RELOAD_FLAG, adoptTarget); } catch {}
         reloadAdopted(claimed.active);
         return claimed;
@@ -246,12 +251,21 @@
       return;
     }
     lastActive = signature;
-    api("/v1/workspace/active", {
+    const publish = () => api("/v1/workspace/active", {
       method: "PUT",
       body: JSON.stringify({ projectId, missionId })
     }).then(payload => {
       snapshot = { ...payload, devices: snapshot?.devices, account: snapshot?.account === true || payload.account === true };
-    }).catch(() => {
+    });
+    publish().catch(async error => {
+      // A freshly created project is not in the workspace until claim finishes.
+      if (error?.status === 400) {
+        try {
+          await claimLocal();
+          await publish();
+          return;
+        } catch {}
+      }
       if (lastActive === signature) lastActive = "";
     });
   }
@@ -304,6 +318,7 @@
       snapshot = { ...payload, devices, account: snapshot.account === true || payload.account === true };
       const applied = applySnapshot(payload, { followActive: false });
       if (applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
+        if (document.getElementById("commandForm")?.classList.contains("busy")) return;
         try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
         location.reload();
         return;

@@ -20,6 +20,10 @@ const usd=value=>{
  const digits=value>0&&value<0.1?3:2;
  return "$"+value.toLocaleString("sv-SE",{minimumFractionDigits:digits,maximumFractionDigits:digits});
 };
+const shownBalance=snapshot=>{
+ const available=Number.isFinite(snapshot?.availableUsd)?snapshot.availableUsd:snapshot?.remainingUsd;
+ return Number.isFinite(available)?available:null;
+};
 
 /* ── What the current mission has cost ─────────────────────────────────────── */
 function readLedger(missionId){
@@ -68,10 +72,10 @@ function render(){
  const mission=missionTotal();
  const value=$("creditsValue"),run=$("creditsRun");
  if(!snapshot)value.textContent="…";
- else if(snapshot.connected&&Number.isFinite(snapshot.remainingUsd))value.textContent=usd(snapshot.remainingUsd);
+ else if(snapshot.connected&&Number.isFinite(shownBalance(snapshot)))value.textContent=usd(shownBalance(snapshot));
  else if(snapshot.connected)value.textContent="– kvar";
  else value.textContent="ej kopplat";
- chip.dataset.state=!snapshot?"loading":snapshot.connected?(snapshot.remainingUsd<=1&&Number.isFinite(snapshot.remainingUsd)?"low":"ok"):"off";
+ chip.dataset.state=!snapshot?"loading":snapshot.connected?(shownBalance(snapshot)<=1&&Number.isFinite(shownBalance(snapshot))?"low":"ok"):"off";
  // While something runs, what it has cost so far is right next to the balance.
  const showRun=running&&mission&&mission.total>0;
  run.hidden=!showRun;if(showRun)run.textContent=(mission.estimated?"~":"")+usd(mission.total);
@@ -80,14 +84,18 @@ function render(){
  const today=$("creditsChipToday");
  const showToday=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd);
  today.hidden=!showToday;if(showToday)today.textContent="· Idag "+usd(snapshot.spentTodayUsd);
- $("creditsRemaining").textContent=snapshot?.connected&&Number.isFinite(snapshot.remainingUsd)?usd(snapshot.remainingUsd)+(snapshot.overdrawn?" (förbrukat över förbetalt)":""):"–";
+ $("creditsRemaining").textContent=snapshot?.connected&&Number.isFinite(shownBalance(snapshot))
+  ?usd(shownBalance(snapshot))+(snapshot.overdrawn?" (förbrukat över förbetalt)":"")+(Number.isFinite(snapshot.pendingUsd)&&snapshot.pendingUsd>0?" · väntande "+usd(snapshot.pendingUsd):"")
+  :"–";
  $("creditsToday").textContent=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd)?usd(snapshot.spentTodayUsd)+(snapshot.spentTodayIncomplete?" (ofullständig)":""):"–";
  $("creditsMission").textContent=mission&&mission.total>0
   ?(mission.estimated?"~":"")+usd(mission.total)+" · modell "+usd(mission.model)+(mission.image>0?" · bilder "+usd(mission.image):"")
   :"$0,00 hittills";
  const note=$("creditsNote");
  if(!snapshot)note.textContent="Hämtar saldot från xAI …";
- else if(snapshot.connected)note.textContent="Läses från xAI av servern"+(snapshot.asOf?" · "+new Date(snapshot.asOf).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"}):"")+". Att läsa saldot kostar ingenting och startar inget. Uppdragets belopp är summan av varje anrops kostnad; ~ betyder uppskattat från tokens.";
+ else if(snapshot.connected)note.textContent="Förbetalt saldo från xAI"+(snapshot.asOf?" · "+new Date(snapshot.asOf).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"}):"")+
+  (Number.isFinite(snapshot.remainingUsd)?" · bokfört kvar "+usd(snapshot.remainingUsd):"")+
+  ". Väntande förbrukning dras när xAI bokför den. Att läsa saldot kostar ingenting och startar inget. Uppdragets belopp är summan av varje anrops kostnad; ~ betyder uppskattat från tokens.";
  else if(snapshot.reason==="MANAGEMENT_KEY_MISSING")note.textContent="Saldot är inte kopplat. Skapa en Management Key på console.x.ai → Settings → Management Keys och lägg den som hemligheten XAI_MANAGEMENT_KEY i Cloudflare-workern. Kostnaden per uppdrag visas ändå.";
  else if(snapshot.reason==="MANAGEMENT_KEY_REJECTED")note.textContent="xAI avvisade management-nyckeln. Skapa en ny på console.x.ai med behörighet för fakturering och uppdatera XAI_MANAGEMENT_KEY.";
  else if(snapshot.reason==="TEAM_ID_MISSING")note.textContent="Nyckeln pekar inte ut ett team. Lägg team-ID:t (console.x.ai/team/default/settings/team) som XAI_TEAM_ID.";
@@ -124,6 +132,7 @@ window.addEventListener("nyaninja:run",event=>{
  if(was&&!running)setTimeout(refresh,1500);
 });
 window.addEventListener("nyaninja:cost",event=>{addCost(event.detail||{});render();});
+window.addEventListener("nyaninja:cost",()=>{if(document.visibilityState==="visible")refresh();});
 // The visible header balance must remain current even when the detail panel is closed.
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")refresh();});
 setInterval(()=>{if(document.visibilityState==="visible")refresh();},120_000);

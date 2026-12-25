@@ -22,7 +22,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -1043,8 +1043,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
-  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message);
-  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true;
+  const boundedExternalRead = isPublicResearchRequest(body.message) || isReadOnlyUrlInquiry(body.message) || isIndependentWebMission(body.message);
+  const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message) || boundedExternalRead;
+  const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true &&
+    !mentionsPublicUrlOrHost(body.message);
   if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
       // Curated memory from a previous game must not shape a brand-new creative identity.
@@ -1652,6 +1654,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       evidencePages.set(doc.url, { url: doc.url, text: doc.text + (doc.structured?.length ? '\n' + JSON.stringify(doc.structured) : '') });
     }
   };
+  const rememberHttpObservation = output => {
+    const url = typeof output?.url === 'string' ? output.url : typeof output?.requestedUrl === 'string' ? output.requestedUrl : typeof output?.action?.url === 'string' ? output.action.url : null;
+    const status = Number.isInteger(output?.httpStatus) ? output.httpStatus : null;
+    if (!url || !status || status < 400) return;
+    const text = ['HTTP ' + status, output.title, output.textPreview, output.text].filter(value => typeof value === 'string' && value).join('\n');
+    rememberPage({ url, text: text || ('HTTP ' + status) });
+  };
   const rememberSearch = result => {
     if (result?.cached === true) return result;
     const text = String(result?.answer ?? '');
@@ -1691,7 +1700,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     concurrency: 'parallel',
     execute: async ({ url, offset = 0, maxChars, find = '' }, context) => {
       const output = await readWebPage({ url, offset, maxChars, find, signal: context.signal, blockedHosts: ownHosts, cache: webReadCache });
-      if (output?.status === 'ok') rememberPage(webReadCache.get(output.url) ?? null);
+      if (output?.status === 'ok' || (output?.status === 'http_error' && Number.isInteger(output.httpStatus))) {
+        rememberPage(webReadCache.get(output.url) ?? {
+          url: output.url, text: 'HTTP ' + output.httpStatus + (output.title ? ' · ' + output.title : '') + (output.text ? '\n' + output.text : '')
+        });
+      }
       return output;
     },
     toModelOutput: ({ output }) => [{ type: 'input_text', text: 'web_read ' + (output?.status ?? 'failed') + '.\n' + readerModelText(output, fenceUntrusted) }],
@@ -6226,7 +6239,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
       ? namedFileTarget : null,
     toolCapabilities: (() => {
-      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read'] : resourcePlan.toolScope === 'source_inspect' ? [
+      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : resourcePlan.toolScope === 'source_inspect' ? [
         ...sourceInspectCapabilities({ connectionValidationRequired: true }),
         ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
       ] : resourcePlan.toolScope === 'compact' ? [
@@ -6234,7 +6247,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
         ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
         'mission.plan.commit'
-      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read'] : [
+      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : [
         ...(subNinjaEnabled ? ['agent.review'] : []),
         'web.search',
         'web.read',
@@ -6821,10 +6834,12 @@ function previewCorsHeaders(request) {
   const headers = { 'vary': 'Origin', 'cross-origin-resource-policy': 'cross-origin' };
   if (origin === 'null') {
     headers['access-control-allow-origin'] = 'null';
+    headers['access-control-allow-credentials'] = 'true';
     headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
     headers['access-control-allow-headers'] = 'content-type';
   } else if (origin && origin === new URL(request.url).origin) {
     headers['access-control-allow-origin'] = origin;
+    headers['access-control-allow-credentials'] = 'true';
     headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
     headers['access-control-allow-headers'] = 'content-type';
   }
@@ -7054,6 +7069,12 @@ async function serveProjectPreview(projectId, request, env) {
   if (html == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
   html = html.replace(/((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
     (_match, prefix) => prefix + previewFileBase);
+  html = html.replace(/<(script|link)\b([^>]*)>/gi, (match, tag, attrs) => {
+    if (/\bcrossorigin=/i.test(attrs)) return match;
+    const url = attrs.match(/\b(?:src|href)=["']([^"']+)["']/i)?.[1] ?? '';
+    if (!url || (/^https?:\/\//i.test(url) && !url.includes('/preview-file/'))) return match;
+    return '<' + tag + attrs + ' crossorigin="use-credentials">';
+  });
   const baseTag = '<base href="' + previewFileBase + '">';
   if (/<base\b/i.test(html)) html = html.replace(/<base\b[^>]*>/i, baseTag);
   else if (/<head(?:\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);

@@ -500,6 +500,49 @@ test('an Access login opens the same workspace on every device and retires pairi
 });
 
 
+test('active project publish rejects an unclaimed project, then succeeds after claim; stale settings conflict', async () => {
+  const env = harness();
+  const created = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/session', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}'
+  }), env);
+  const cookie = cookieFrom(created);
+  const projectId = '1'.repeat(32);
+  const projectKey = '2'.repeat(64);
+  const unknown = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/active', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ projectId, missionId: null })
+  }), env);
+  assert.equal(unknown.status, 400);
+  assert.equal((await unknown.json()).error, 'OWNER_WORKSPACE_PROJECT_UNKNOWN');
+  const claimed = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/claim', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ projects: [{ projectId, projectKey, title: '', createdAt: Date.now() }] })
+  }), env);
+  assert.equal(claimed.status, 200);
+  const active = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/active', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ projectId, missionId: null })
+  }), env);
+  assert.equal(active.status, 200);
+  const snapshot = await active.json();
+  const stale = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ railOpen: true, expectedRevision: snapshot.revision - 1 })
+  }), env);
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error, 'OWNER_WORKSPACE_REVISION_CONFLICT');
+  const fresh = await handleOwnerWorkspaceRequest(new Request('https://nyaninja.example/v1/workspace/settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ railOpen: true, expectedRevision: snapshot.revision })
+  }), env);
+  assert.equal(fresh.status, 200);
+});
+
 test('reopening an authenticated account reuses the existing browser session', async () => {
   const env = harness();
   enableAccess(env);
