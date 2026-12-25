@@ -195,18 +195,27 @@ test('computer observe reports capacity, disk, jobs and toolchain without proces
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('container file moves write only to downloads or /tmp and read bounded files', { skip: !hasPython }, () => {
+test('container file moves write only to downloads, /tmp or the artifact bus and read bounded files', { skip: !hasPython }, () => {
   const dir = mkdtempSync(path.join('/tmp', 'nyaninja-files-'));
+  const artifact = '/workspace/.artifacts/nyaninja-test-report.csv';
   try {
     const target = path.join(dir, 'report.csv');
     const written = python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: target, contentBase64: Buffer.from('a,b\n1,2\n').toString('base64') });
     assert.equal(written.size, 8);
     assert.equal(readFileSync(target, 'utf8'), 'a,b\n1,2\n');
+    const artifactWritten = python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: artifact, contentBase64: Buffer.from('a,b\n1,2\n').toString('base64') });
+    assert.equal(artifactWritten.path, artifact);
+    assert.equal(artifactWritten.size, 8);
     assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: '/workspace/x.bin', contentBase64: 'AA==' }).error, 'CONTAINER_PATH_NOT_ALLOWED');
+    assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: '/workspace/.artifacts/../secret.bin', contentBase64: 'AA==' }).error, 'CONTAINER_PATH_NOT_ALLOWED');
     assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: '/etc/passwd', contentBase64: 'AA==' }).error, 'CONTAINER_PATH_NOT_ALLOWED');
     assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 4 }).error, 'CONTAINER_FILE_TOO_LARGE');
     assert.equal(Buffer.from(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 100 }).contentBase64, 'base64').toString(), 'a,b\n1,2\n');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+    assert.equal(Buffer.from(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: artifact, maxBytes: 100 }).contentBase64, 'base64').toString(), 'a,b\n1,2\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(artifact, { force: true });
+  }
 });
 
 test('background waitFor treats model-provided markers as literal text, never executable regex', { skip: !hasPython }, () => {
