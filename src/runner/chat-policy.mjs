@@ -337,6 +337,7 @@ export function composeAdaptiveResourcePlan({
   }) || String(message ?? '');
   const remaining = Number.isFinite(remainingUsd) ? remainingUsd : null;
   const tightBudget = remaining != null && remaining <= 0.25;
+  const constrainedDelivery = remaining != null && remaining <= 1;
   const simple = webSearch !== true &&
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
@@ -351,13 +352,14 @@ export function composeAdaptiveResourcePlan({
     /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg)\b/i.test(policyMessage);
   const compact = tightBudget && !simple && !inspect && !research && !repairLike;
   const expert = chatModelForMessage({ message: policyMessage }) === 'grok-4.7';
-  const model = simple || inspect || research || compact || tightBudget ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
+  const construction = isConstructionExecutionRequest(policyMessage);
+  const model = simple || inspect || research || compact || tightBudget || (construction && constrainedDelivery) ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
   const promptScope = simple ? 'simple' : inspect ? 'inspect' : compact ? 'compact' : 'full';
   const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : compact ? 'compact' : 'full';
-  const maxOutputTokens = simple || compact ? 1024 : inspect || tightBudget ? 4096 : model === 'grok-4.7' ? 8192 : 4096;
+  const maxOutputTokens = simple || compact ? 1024 : inspect ? 4096 : tightBudget || (construction && constrainedDelivery) ? 2048 : model === 'grok-4.7' ? 8192 : 4096;
   // Full repair keeps its tool chain, but the outbound history stays under the
   // long-context threshold once tool schemas and the system prompt are counted.
-  const maxContextChars = simple || compact ? 48_000 : inspect || research || tightBudget ? 96_000 : 160_000;
+  const maxContextChars = simple || compact ? 48_000 : inspect || research || tightBudget || (construction && constrainedDelivery) ? 96_000 : 160_000;
   return Object.freeze({
     schema: 'nyaninja/adaptive-resource-plan/v1',
     complexity: simple ? 'simple' : inspect || research || compact ? 'bounded' : expert ? 'complex' : 'standard',

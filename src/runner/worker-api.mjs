@@ -4099,7 +4099,42 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (typeof projectCoordinator.listProjectAssets === 'function' && typeof projectCoordinator.putProjectAsset === 'function') {
         for (const tool of createChatAssetTools({
           projectCoordinator, projectId, ownerGoal, bucket: env.GAME_ASSETS, emit,
-          getMissionRunFence: currentMissionRunFence
+          getMissionRunFence: currentMissionRunFence,
+          renderStoredGlbPreview: executionAgent && projectCoordinator ? async ({ candidate, candidateSha256, view }) => {
+            if (!/^public\/assets\/[A-Za-z0-9._-]{1,80}\.glb$/.test(candidate?.path ?? '') || !/^[a-f0-9]{64}$/.test(candidateSha256) ||
+                !['front', 'side', 'three-quarter'].includes(view)) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_INPUT_INVALID' };
+            }
+            await assertCurrentMissionRunFence();
+            const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+            if (!snapshot || !Array.isArray(snapshot.files)) return { status: 'failed', reason: 'PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE' };
+            // Hydrate every product asset. Stored chat GLBs are often absent from workspace source references.
+            const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, projectId, {
+              workspaceFiles: null, assetScope: 'product'
+            });
+            if (!binaryAssets.some(asset => asset.path === candidate.path && asset.sha256 === candidateSha256)) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_SOURCE_NOT_HYDRATED' };
+            }
+            const command = 'blender --background --factory-startup --python-exit-code 1 --python /usr/local/bin/glb-preview.py -- --glb /workspace/' +
+              candidate.path + ' --sha256 ' + candidateSha256 + ' --output /workspace/assets/preview/' + candidateSha256 + ' --view ' + view;
+            const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: false }, snapshot, binaryAssets, currentMissionRunFence());
+            if (result?.timedOut === true || result?.exitCode === 124) return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT' };
+            if (result?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400) };
+            let manifest = null;
+            try { manifest = JSON.parse(String(result.stdout || '').trim().split('\n').filter(Boolean).at(-1) || 'null'); } catch { manifest = null; }
+            const encoded = Array.isArray(result.workspaceFiles)
+              ? result.workspaceFiles.find(file => file.path === 'assets/preview/' + candidateSha256 + '/preview.b64')
+              : null;
+            if (!manifest || manifest.schema !== 'nyaninja/glb-preview/v1' || manifest.glbSha256 !== candidateSha256 ||
+                typeof manifest.imageSha256 !== 'string' || !encoded || encoded.sha256 !== manifest.sourceSha256) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_OUTPUT_INVALID' };
+            }
+            return {
+              status: 'rendered', imageBase64: encoded.content, imageSha256: manifest.imageSha256,
+              frame: manifest.frame, camera: manifest.camera, renderEngine: manifest.renderEngine,
+              blenderVersion: manifest.blenderVersion, width: manifest.width, height: manifest.height
+            };
+          } : null
         })) registry.register(tool);
       }
       // Durable reservations and inventory can change without a workspace edit.
@@ -6011,8 +6046,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const construction = constructionFeedback(rows, policyMessage, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
-        'chat_asset_inspect','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
-      ].filter(name => registry.get(name)));
+        'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
+      ].filter(name => registry.get(name)), { remainingUsd });
       if (!base && !current && !construction) return null;
       if (!current && !construction) return base;
       const { observationChain, ...rest } = base ?? { revision };

@@ -14,7 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Keep the graphics dependency layer separate from the general Linux toolchain.
-RUN apt-get update && apt-get install -y --no-install-recommends blender \
+# Blender's glTF importer needs NumPy. The Blender package recommends it, but
+# --no-install-recommends leaves GLB import failing with ModuleNotFoundError.
+RUN apt-get update && apt-get install -y --no-install-recommends blender python3-numpy \
     && rm -rf /var/lib/apt/lists/*
 
 RUN blender --background --factory-startup --version
@@ -36,6 +38,9 @@ RUN python3 -m py_compile /usr/local/bin/cinematic-assemble.py && ffmpeg -versio
 
 COPY cinematic-preview.py /usr/local/bin/cinematic-preview.py
 RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
+
+COPY glb-preview.py /usr/local/bin/glb-preview.py
+RUN python3 -m py_compile /usr/local/bin/glb-preview.py
 
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace

@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createChatAssetTools } from '../src/core/chat-asset-tools.mjs';
+import { createMissionReplaySnapshot } from '../src/core/mission-replay-projection.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
+import { composeAdaptiveResourcePlan } from '../src/runner/chat-policy.mjs';
+import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+function coordinatorFor(assets) {
+  return {
+    async listProjectAssets() { return assets; },
+    async getProjectAsset({ assetId }) { return assets.find(asset => asset.assetId === assetId) ?? null; },
+    async putProjectAsset(input) {
+      const row = {
+        ...input,
+        sha256: createHash('sha256').update(input.bytes).digest('hex'),
+        size: input.bytes.byteLength,
+        version: 1,
+        objectKey: 'obj-' + input.assetId
+      };
+      assets.push(row);
+      return row;
+    }
+  };
+}
+
+test('stored GLB preview publishes exact PNG bytes without changing the candidate hash', async () => {
+  const glb = Buffer.from('glTF-preview-fixture');
+  const candidateSha256 = createHash('sha256').update(glb).digest('hex');
+  const candidateId = 'candidate-previewfixture000000000001';
+  const assets = [{
+    assetId: candidateId, path: 'public/assets/' + candidateId + '.glb',
+    contentType: 'model/gltf-binary', sha256: candidateSha256, size: glb.length,
+    objectKey: 'obj-candidate', scope: 'product'
+  }];
+  const imageSha256 = createHash('sha256').update(PNG).digest('hex');
+  const tools = createChatAssetTools({
+    projectId: 'a'.repeat(32),
+    projectCoordinator: coordinatorFor(assets),
+    bucket: {
+      async get(objectKey) {
+        const asset = assets.find(item => item.objectKey === objectKey);
+        const bytes = asset?.assetId === candidateId ? glb : PNG;
+        return { async arrayBuffer() { return bytes; } };
+      }
+    },
+    renderStoredGlbPreview: async ({ candidateSha256: requested, view }) => {
+      assert.equal(requested, candidateSha256);
+      assert.equal(view, 'three-quarter');
+      return {
+        status: 'rendered',
+        imageBase64: PNG.toString('base64'),
+        imageSha256,
+        frame: 1,
+        camera: 'PreviewCamera',
+        renderEngine: 'CYCLES',
+        blenderVersion: '4.0.0',
+        width: 384,
+        height: 384
+      };
+    }
+  });
+  const preview = tools.find(tool => tool.name === 'chat_asset_render_preview');
+  const result = await preview.execute({ candidateId, candidateSha256 });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.candidateSha256, candidateSha256);
+  assert.equal(result.candidateUnchanged, true);
+  assert.equal(result.sha256, imageSha256);
+  assert.equal(result.renderingProvenance, 'blender_glb_import');
+  assert.equal(result.visualQuality, 'not_run');
+  assert.equal(assets.find(asset => asset.assetId === candidateId).sha256, candidateSha256);
+  const evidence = tools.find(tool => tool.name === 'chat_asset_render_evidence');
+  const verified = await evidence.execute({ candidateId, candidateSha256, viewIds: [result.assetId] });
+  assert.equal(verified.inputEvidence, 'verified');
+  assert.deepEqual(verified.suppliedViewIds, [result.assetId]);
+});
+
+test('render evidence still fails closed when no raster view is stored', async () => {
+  const glb = Buffer.from('glTF-preview-fixture');
+  const candidateSha256 = createHash('sha256').update(glb).digest('hex');
+  const candidateId = 'candidate-previewfixture000000000002';
+  const assets = [{
+    assetId: candidateId, path: 'public/assets/' + candidateId + '.glb',
+    contentType: 'model/gltf-binary', sha256: candidateSha256, size: glb.length,
+    objectKey: 'obj-candidate', scope: 'product'
+  }];
+  const tools = createChatAssetTools({
+    projectId: 'a'.repeat(32),
+    projectCoordinator: coordinatorFor(assets),
+    bucket: { async get() { return { async arrayBuffer() { return glb; } }; } }
+  });
+  await assert.rejects(
+    () => tools.find(tool => tool.name === 'chat_asset_render_evidence').execute({
+      candidateId, candidateSha256, viewIds: ['render-missing']
+    }),
+    /RENDER_VIEW_UNAVAILABLE/
+  );
+});
+
+test('Mission Replay exposes a failed tool code and safe asset identity', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-tool-failure-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'tool', name: 'chat_asset_render_evidence', status: 'failed',
+    input: {
+      missionId: 'mission-alpha',
+      candidateId: 'candidate-fc7d7a1f044aa20f683d8fd01b625208',
+      candidateSha256: 'b'.repeat(64),
+      viewIds: ['front'],
+      secretNote: 'must-not-leak'
+    },
+    output: { error: 'RENDER_VIEW_UNAVAILABLE', failureCode: 'RENDER_VIEW_UNAVAILABLE', classification: 'execution_failed' }
+  });
+  const snapshot = await createMissionReplaySnapshot({ journal: runtime.journal, missionId: 'mission-alpha' });
+  assert.deepEqual(snapshot.items[0].diagnostic, {
+    failureCode: 'RENDER_VIEW_UNAVAILABLE',
+    candidateId: 'candidate-fc7d7a1f044aa20f683d8fd01b625208',
+    candidateSha256: 'b'.repeat(64),
+    viewIds: ['front']
+  });
+  assert.equal(JSON.stringify(snapshot).includes('must-not-leak'), false);
+});
+
+test('construction budget pressure keeps preview tools and drops unrelated catalog entries', () => {
+  const tools = [
+    { name: 'chat_asset_render_preview', description: 'preview', capabilities: ['process.execute'] },
+    { name: 'chat_asset_inspect', description: 'inspect', capabilities: ['workspace.read'] },
+    { name: 'browser_act', description: 'browser', capabilities: ['browser.act'] },
+    { name: 'github_inspect_public_source', description: 'github', capabilities: ['github.read'] },
+    { name: 'game_asset_generate', description: 'image', capabilities: ['image.generate'] }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Create an original animated creature and a rendered preview',
+    budgetPressure: true
+  });
+  assert.deepEqual(focused.map(tool => tool.name).sort(), ['chat_asset_inspect', 'chat_asset_render_preview']);
+});
+
+test('constrained construction delivery uses the economy model without raising the ceiling', () => {
+  const plan = composeAdaptiveResourcePlan({
+    message: 'Create an original animated 3D creature with a rendered preview.',
+    remainingUsd: 0.54
+  });
+  assert.equal(plan.model, 'grok-4.3');
+  assert.equal(plan.maxOutputTokens, 2048);
+  assert.equal(plan.raisesBudgetCeiling, false);
+  const hints = constructionFeedback([
+    { kind: 'tool', name: 'chat_asset_compile_graph', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'a', sha256: 'a'.repeat(64) } } },
+    { kind: 'tool', name: 'chat_asset_inspect', status: 'ok', output: { assetId: 'a', sha256: 'a'.repeat(64) } }
+  ], 'Skapa en interaktiv 3D-modell med gånganimation och rendered preview', ['chat_asset_render_preview', 'chat_asset_revision_brief'], { remainingUsd: 0.54 });
+  assert.deepEqual(hints.toolHints, ['chat_asset_render_preview']);
+});
