@@ -20,6 +20,7 @@ import { constructionFeedback, constructionFinishGuard, constructionProductUnder
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
+import { createCreativeComputeTools } from './creative-compute-tools.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
@@ -4141,6 +4142,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             };
           } : null
         })) registry.register(tool);
+        for (const tool of createCreativeComputeTools({
+          projectCoordinator, projectId, bucket: env.GAME_ASSETS, emit,
+          falKey: env.FAL_KEY, voyagerKey: env.VOYAGER_API_KEY,
+          reserveSpend: typeof reserveGameAssetSpend === 'function' ? reserveGameAssetSpend : null,
+          settleSpend: typeof settleGameAssetSpend === 'function' ? settleGameAssetSpend : null,
+          getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
+            ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
+            : null,
+          executionAgent,
+          getMissionRunFence: currentMissionRunFence,
+          loadBinaryAssets: () => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, projectId, {
+            workspaceFiles: null, assetScope: 'product'
+          })
+        })) registry.register(tool);
       }
       // Durable reservations and inventory can change without a workspace edit.
       // These small, read-only snapshots must reflect the current call.
@@ -6128,7 +6143,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       const construction = constructionFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], constructionGoal, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
-        'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief'
+        'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief',
+        'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume'
       ].filter(name => registry.get(name)), { remainingUsd });
       if (!base && !current && !construction) return null;
       if (!current && !construction) return base;

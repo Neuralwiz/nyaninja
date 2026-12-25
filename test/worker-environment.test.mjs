@@ -38,6 +38,7 @@ test('HTTP edge exposes only the explicit repair-control environment allowlist',
     'MISSION_TASK_VERIFIER_BINDINGS_JSON', 'MISSION_TOOL_BINDINGS_JSON',
     'OPERATOR_API_TOKEN', 'RECEIPT_SIGNING_KEY_CONFIGURED', 'REPAIR_COORDINATOR',
     'RUNNER_CREDENTIALS_JSON', 'VERIFIER_CREDENTIALS_JSON', 'XAI_API_KEY',
+    'FAL_KEY', 'VOYAGER_API_KEY',
     'XAI_MANAGEMENT_KEY', 'XAI_TEAM_ID'
   ].sort());
   assert.equal(exposed.ACCESS_TEAM_DOMAIN, 'blue-paper-daba.cloudflareaccess.com');

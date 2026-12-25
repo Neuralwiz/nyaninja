@@ -1300,6 +1300,19 @@ export class NyaNinjaExecutionAgent extends Agent {
     return result;
   }
 
+  /** Existing terminal snapshot handle. Does not create a second snapshot store. */
+  async readStoredContainerSnapshot() {
+    const stored = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
+    const snapshot = snapshotRecord(stored);
+    if (!snapshot) return null;
+    return {
+      schema: TERMINAL_SNAPSHOT_SCHEMA,
+      id: snapshot.id,
+      imageIdentity: snapshot.imageIdentity ?? null,
+      capturedAt: Number.isFinite(stored?.capturedAt) ? stored.capturedAt : null
+    };
+  }
+
   /** Read one bounded file from the container (for a browser upload). */
   async readContainerFile({ path, maxBytes = MAX_UPLOAD_BYTES } = {}) {
     if (typeof path !== "string" || !/^\/(root\/downloads|workspace|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
