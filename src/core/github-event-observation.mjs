@@ -7,12 +7,13 @@ import { canonicalJson } from './journal.mjs';
 
 export const GITHUB_EVENT_OBSERVATION_SCHEMA = 'nyaninja/github-event-observation/v1';
 export const SUPPORTED_GITHUB_EVENTS = Object.freeze([
-  'ping', 'push', 'pull_request', 'check_run', 'workflow_run', 'create', 'delete'
+  'ping', 'push', 'pull_request', 'check_run', 'check_suite', 'workflow_run', 'create', 'delete'
 ]);
 
 const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const SHA1 = /^[a-f0-9]{40}$/i;
 const DELIVERY = /^[A-Za-z0-9._:-]{8,80}$/;
+const CAUSAL_TRAILER = /NyaNinja-Causal-Id:\s*([A-Za-z0-9._:-]{8,80})/;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
@@ -26,6 +27,15 @@ function sha(value) {
 function intId(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
+function sourceTime(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function normalizeGitHubActor(value) {
+  return typeof value === 'string' && value.trim() ? value.trim().toLowerCase().slice(0, 80) : null;
+}
 
 export function githubEventSemanticKey(observation) {
   return digest({
@@ -38,33 +48,160 @@ export function githubEventSemanticKey(observation) {
     beforeSha: observation.beforeSha,
     pullNumber: observation.pullNumber,
     checkRunId: observation.checkRunId,
+    checkSuiteId: observation.checkSuiteId,
     workflowRunId: observation.workflowRunId,
     conclusion: observation.conclusion
   });
 }
 
-function causalIdentity({ branch, commits, sender, writebackBranches }) {
-  const names = [];
-  if (typeof branch === 'string') names.push(branch.replace(/^refs\/heads\//, ''));
+function firstSha(...values) {
+  for (const value of values) {
+    const resolved = sha(value);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+function firstText(...values) {
+  for (const value of values) {
+    const resolved = clip(value, 240);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+function branchName(value) {
+  const text = clip(value, 240);
+  return text ? text.replace(/^refs\/heads\//, '') : null;
+}
+
+function pullNumbersFrom(payload) {
+  const numbers = [];
+  const direct = intId(payload.pull_request?.number) ?? intId(payload.number);
+  if (direct) numbers.push(direct);
+  for (const row of [
+    ...(Array.isArray(payload.check_run?.pull_requests) ? payload.check_run.pull_requests : []),
+    ...(Array.isArray(payload.check_suite?.pull_requests) ? payload.check_suite.pull_requests : []),
+    ...(Array.isArray(payload.workflow_run?.pull_requests) ? payload.workflow_run.pull_requests : [])
+  ]) {
+    const number = intId(row?.number);
+    if (number && !numbers.includes(number)) numbers.push(number);
+  }
+  return numbers;
+}
+
+export function extractGitHubEventIdentity(event, payload) {
+  const pullNumbers = pullNumbersFrom(payload);
+  const pullNumber = pullNumbers[0] ?? null;
+  const checkRun = isRecord(payload.check_run) ? payload.check_run : null;
+  const checkSuite = isRecord(payload.check_suite) ? payload.check_suite
+    : (isRecord(checkRun?.check_suite) ? checkRun.check_suite : null);
+  const workflowRun = isRecord(payload.workflow_run) ? payload.workflow_run : null;
+  const pull = isRecord(payload.pull_request) ? payload.pull_request : null;
+
+  const ref = firstText(
+    payload.ref,
+    pull?.head?.ref,
+    checkSuite?.head_branch,
+    workflowRun?.head_branch,
+    checkRun?.check_suite?.head_branch
+  );
+  const afterSha = firstSha(
+    payload.after,
+    pull?.head?.sha,
+    checkRun?.head_sha,
+    checkSuite?.head_sha,
+    workflowRun?.head_sha
+  );
+  const headRef = branchName(firstText(pull?.head?.ref, checkSuite?.head_branch, workflowRun?.head_branch, ref));
+  const baseRef = branchName(pull?.base?.ref);
+  const branch = branchName(ref) ?? headRef;
+  return {
+    ref: ref && !String(ref).startsWith('refs/') && branch ? 'refs/heads/' + branch : ref,
+    branch,
+    beforeSha: sha(payload.before),
+    afterSha,
+    baseSha: sha(pull?.base?.sha),
+    headRef,
+    baseRef,
+    pullNumber,
+    pullNumbers,
+    checkRunId: intId(checkRun?.id),
+    checkSuiteId: intId(checkSuite?.id) ?? intId(checkRun?.check_suite?.id),
+    workflowRunId: intId(workflowRun?.id),
+    runAttempt: intId(workflowRun?.run_attempt) ?? intId(checkRun?.run_attempt) ?? intId(checkSuite?.run_attempt),
+    conclusion: clip(checkRun?.conclusion ?? checkSuite?.conclusion ?? workflowRun?.conclusion, 40),
+    status: clip(checkRun?.status ?? checkSuite?.status ?? workflowRun?.status, 40),
+    // Application identity is taken from the event actor/app object only.
+    // installation.app_id is the installed GitHub App, not the human or bot that caused the event.
+    appId: intId(checkRun?.app?.id) ?? intId(checkSuite?.app?.id) ?? intId(workflowRun?.app?.id),
+    appSlug: normalizeGitHubActor(checkRun?.app?.slug ?? checkSuite?.app?.slug ?? workflowRun?.app?.slug),
+    forced: payload.forced === true,
+    created: payload.created === true,
+    deleted: payload.deleted === true || sha(payload.after) === '0'.repeat(40),
+    pullMerged: pull?.merged === true,
+    pullState: clip(pull?.state, 40),
+    sourceUpdatedAt: sourceTime(
+      pull?.updated_at ??
+      checkRun?.completed_at ?? checkRun?.started_at ??
+      checkSuite?.updated_at ??
+      workflowRun?.updated_at ?? workflowRun?.run_started_at ??
+      payload.head_commit?.timestamp ??
+      payload.repository?.pushed_at
+    )
+  };
+}
+
+function causalTrailer(commits) {
   for (const commit of Array.isArray(commits) ? commits : []) {
     const message = typeof commit?.message === 'string' ? commit.message : '';
-    const match = /NyaNinja-Causal-Id:\s*([A-Za-z0-9._:-]{8,80})/.exec(message);
-    if (match) names.push(match[1]);
+    const match = CAUSAL_TRAILER.exec(message);
+    if (match) return match[1];
   }
-  const stewardBranch = names.find(name => name.startsWith('nyaninja/') ||
-    (Array.isArray(writebackBranches) && writebackBranches.includes(name)));
-  const causalId = names.find(name => !name.startsWith('nyaninja/') && name.includes('-')) ??
-    (stewardBranch ? 'writeback:' + stewardBranch : null);
-  const senderLogin = typeof sender === 'string' ? sender.toLowerCase() : '';
+  return null;
+}
+
+export function causalIdentity({
+  branch, commits, sender, senderId, appId, appSlug, writebackBranches = [], trustedApp = {}
+} = {}) {
+  const actor = normalizeGitHubActor(sender);
+  const slug = normalizeGitHubActor(appSlug);
+  const trustedLogins = new Set(
+    ['nyaninja[bot]', 'nyaninja-repair-control', ...(trustedApp.logins ?? [])]
+      .map(normalizeGitHubActor)
+      .filter(Boolean)
+  );
+  const trustedIds = new Set(
+    [trustedApp.senderId, trustedApp.appId, ...(trustedApp.ids ?? [])]
+      .filter(value => Number.isSafeInteger(value) && value > 0)
+  );
+  const writeback = typeof branch === 'string' && (
+    branch.startsWith('nyaninja/') ||
+    (Array.isArray(writebackBranches) && writebackBranches.includes(branch))
+  );
+  const trailer = causalTrailer(commits);
+  const hasActorIdentity = Boolean(
+    actor || slug ||
+    (Number.isSafeInteger(senderId) && senderId > 0) ||
+    (Number.isSafeInteger(appId) && appId > 0)
+  );
+  const trustedActor = hasActorIdentity && Boolean(
+    (actor && trustedLogins.has(actor)) ||
+    (slug && trustedLogins.has(slug)) ||
+    (Number.isSafeInteger(senderId) && trustedIds.has(senderId)) ||
+    (Number.isSafeInteger(appId) && trustedIds.has(appId))
+  );
   return {
-    causalId,
-    selfGenerated: Boolean(stewardBranch) || senderLogin === 'nyaninja[bot]' ||
-      senderLogin === 'nyaninja-repair-control'
+    causalId: trailer ?? (writeback ? 'writeback:' + branch : null),
+    selfGenerated: Boolean(writeback || trailer || trustedActor),
+    actor,
+    trustedActor,
+    writebackBranch: writeback === true
   };
 }
 
 export function observeGitHubWebhook({
-  event, deliveryId, payload, receivedAt = Date.now(), writebackBranches = []
+  event, deliveryId, payload, receivedAt = Date.now(), writebackBranches = [], trustedApp = {}
 } = {}) {
   if (!SUPPORTED_GITHUB_EVENTS.includes(event)) fail('GITHUB_EVENT_UNSUPPORTED');
   if (typeof deliveryId !== 'string' || !DELIVERY.test(deliveryId)) fail('GITHUB_DELIVERY_ID_INVALID');
@@ -77,24 +214,11 @@ export function observeGitHubWebhook({
   if (event !== 'ping' && installationId == null) fail('GITHUB_INSTALLATION_INVALID');
 
   const sender = clip(payload.sender?.login, 80);
+  const senderId = intId(payload.sender?.id);
+  const senderType = clip(payload.sender?.type, 40);
   const action = clip(payload.action, 40);
-  let ref = clip(payload.ref, 240);
-  let beforeSha = sha(payload.before);
-  let afterSha = sha(payload.after) ?? sha(payload.pull_request?.head?.sha) ??
-    sha(payload.check_run?.head_sha) ?? sha(payload.workflow_run?.head_sha);
-  let pullNumber = intId(payload.pull_request?.number) ?? intId(payload.number) ??
-    intId(payload.check_run?.pull_requests?.[0]?.number) ??
-    intId(payload.workflow_run?.pull_requests?.[0]?.number);
-  let checkRunId = intId(payload.check_run?.id);
-  let workflowRunId = intId(payload.workflow_run?.id);
-  let conclusion = clip(payload.check_run?.conclusion ?? payload.workflow_run?.conclusion, 40);
-  let status = clip(payload.check_run?.status ?? payload.workflow_run?.status, 40);
-  let baseSha = sha(payload.pull_request?.base?.sha);
-  let headRef = clip(payload.pull_request?.head?.ref, 240) ??
-    clip(payload.check_run?.check_suite?.head_branch, 240) ??
-    clip(payload.workflow_run?.head_branch, 240);
-  let baseRef = clip(payload.pull_request?.base?.ref, 240);
-  let defaultBranch = clip(payload.repository?.default_branch, 120);
+  const identity = extractGitHubEventIdentity(event, payload);
+  const defaultBranch = clip(payload.repository?.default_branch, 120);
   const commits = Array.isArray(payload.commits) ? payload.commits.slice(0, 20).map(commit => ({
     sha: sha(commit?.id),
     message: clip(commit?.message, 240)
@@ -102,18 +226,30 @@ export function observeGitHubWebhook({
 
   if (event === 'create' || event === 'delete') {
     if (!['branch', 'tag'].includes(payload.ref_type)) fail('GITHUB_REF_TYPE_UNSUPPORTED');
-    ref = clip(payload.ref, 240);
     if (payload.ref_type !== 'branch') fail('GITHUB_REF_TYPE_UNSUPPORTED');
   }
-  if (event === 'push' && (!afterSha || !ref)) fail('GITHUB_PUSH_IDENTITY_INVALID');
-  if (event === 'pull_request' && (pullNumber == null || !afterSha || !baseSha)) {
+  if (event === 'push' && (!identity.afterSha || !identity.ref)) fail('GITHUB_PUSH_IDENTITY_INVALID');
+  if (event === 'pull_request' && (identity.pullNumber == null || !identity.afterSha || !identity.baseSha)) {
     fail('GITHUB_PULL_REQUEST_IDENTITY_INVALID');
   }
-  if (event === 'check_run' && (checkRunId == null || !afterSha)) fail('GITHUB_CHECK_RUN_IDENTITY_INVALID');
-  if (event === 'workflow_run' && (workflowRunId == null || !afterSha)) fail('GITHUB_WORKFLOW_RUN_IDENTITY_INVALID');
+  if (event === 'check_run' && (identity.checkRunId == null || !identity.afterSha)) fail('GITHUB_CHECK_RUN_IDENTITY_INVALID');
+  if (event === 'check_suite' && (identity.checkSuiteId == null || !identity.afterSha)) {
+    fail('GITHUB_CHECK_SUITE_IDENTITY_INVALID');
+  }
+  if (event === 'workflow_run' && (identity.workflowRunId == null || !identity.afterSha)) {
+    fail('GITHUB_WORKFLOW_RUN_IDENTITY_INVALID');
+  }
 
-  const branch = (ref ?? headRef ?? '').replace(/^refs\/heads\//, '');
-  const causal = causalIdentity({ branch, commits, sender, writebackBranches });
+  const causal = causalIdentity({
+    branch: identity.branch,
+    commits,
+    sender,
+    senderId,
+    appId: identity.appId,
+    appSlug: identity.appSlug,
+    writebackBranches,
+    trustedApp
+  });
   const observation = {
     schema: GITHUB_EVENT_OBSERVATION_SCHEMA,
     event,
@@ -122,25 +258,42 @@ export function observeGitHubWebhook({
     repository: repository ?? clip(payload.repository?.full_name, 200),
     repositoryId: intId(payload.repository?.id),
     installationId,
-    ref,
-    branch: branch || null,
-    beforeSha,
-    afterSha,
-    baseSha,
-    headRef,
-    baseRef,
+    ref: identity.ref,
+    branch: identity.branch,
+    beforeSha: identity.beforeSha,
+    afterSha: identity.afterSha,
+    baseSha: identity.baseSha,
+    headRef: identity.headRef,
+    baseRef: identity.baseRef,
     defaultBranch,
-    pullNumber,
-    checkRunId,
-    workflowRunId,
-    conclusion,
-    status,
+    pullNumber: identity.pullNumber,
+    pullNumbers: identity.pullNumbers,
+    checkRunId: identity.checkRunId,
+    checkSuiteId: identity.checkSuiteId,
+    workflowRunId: identity.workflowRunId,
+    runAttempt: identity.runAttempt,
+    conclusion: identity.conclusion,
+    status: identity.status,
     sender,
+    senderNormalized: causal.actor,
+    senderId,
+    senderType,
+    appId: identity.appId,
+    appSlug: identity.appSlug,
+    forced: identity.forced === true,
+    created: identity.created === true,
+    deleted: identity.deleted === true,
+    pullMerged: identity.pullMerged === true,
+    pullState: identity.pullState,
+    sourceUpdatedAt: identity.sourceUpdatedAt,
     selfGenerated: causal.selfGenerated,
     causalId: causal.causalId,
     receivedAt,
     payloadDigest: digest({
-      event, deliveryId, repository, installationId, action, ref, afterSha, pullNumber, checkRunId, workflowRunId
+      event, deliveryId, repository, installationId, action, ref: identity.ref,
+      afterSha: identity.afterSha, pullNumber: identity.pullNumber,
+      checkRunId: identity.checkRunId, checkSuiteId: identity.checkSuiteId,
+      workflowRunId: identity.workflowRunId
     })
   };
   observation.semanticKey = githubEventSemanticKey(observation);

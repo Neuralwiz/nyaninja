@@ -92,21 +92,59 @@ export function createGitHubEventAdmissionStore({ storage, now = () => Date.now(
       const projection = storage.kv.get(projectionKey(projectId));
       return projection ? structuredClone(projection) : null;
     },
-    recordAdmission({ projectId, admissionId, missionId } = {}) {
+    claimAdmission({ projectId, admissionId, missionId, findingId } = {}) {
+      if (!PROJECT_ID.test(projectId ?? '') || typeof admissionId !== 'string' || typeof missionId !== 'string') {
+        throw new Error('GITHUB_EVENT_ADMISSION_RECORD_INVALID');
+      }
+      let result;
+      storage.transactionSync(() => {
+        const key = admissionKey(projectId, admissionId);
+        const existing = storage.kv.get(key);
+        if (existing) {
+          result = { created: false, duplicate: true, record: structuredClone(existing) };
+          return;
+        }
+        const record = {
+          admissionId,
+          missionId,
+          findingId: findingId ?? null,
+          status: 'claimed',
+          claimedAt: now(),
+          recordedAt: now()
+        };
+        storage.kv.put(key, record);
+        result = { created: true, duplicate: false, record: structuredClone(record) };
+      });
+      return result;
+    },
+    recordAdmission({ projectId, admissionId, missionId, findingId } = {}) {
       if (!PROJECT_ID.test(projectId ?? '') || typeof admissionId !== 'string' || typeof missionId !== 'string') {
         throw new Error('GITHUB_EVENT_ADMISSION_RECORD_INVALID');
       }
       let created = false;
       storage.transactionSync(() => {
         const key = admissionKey(projectId, admissionId);
-        if (storage.kv.get(key)) return;
-        storage.kv.put(key, { admissionId, missionId, recordedAt: now() });
+        const existing = storage.kv.get(key);
+        if (existing?.status === 'admitted') return;
+        storage.kv.put(key, {
+          admissionId,
+          missionId: existing?.missionId ?? missionId,
+          findingId: findingId ?? existing?.findingId ?? null,
+          status: 'admitted',
+          claimedAt: existing?.claimedAt ?? now(),
+          recordedAt: now()
+        });
         const metrics = storage.kv.get(metricsKey(projectId)) ?? emptyMetrics();
         metrics.missionsAdmitted += 1;
         storage.kv.put(metricsKey(projectId), metrics);
-        created = true;
+        created = existing?.status !== 'admitted';
       });
       return { created };
+    },
+    getAdmission({ projectId, admissionId } = {}) {
+      if (!PROJECT_ID.test(projectId ?? '') || typeof admissionId !== 'string') return null;
+      const record = storage.kv.get(admissionKey(projectId, admissionId));
+      return record ? structuredClone(record) : null;
     },
     listAdmissionIds({ projectId } = {}) {
       if (!PROJECT_ID.test(projectId ?? '')) return [];

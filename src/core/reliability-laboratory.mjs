@@ -28,6 +28,7 @@ import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from './
 import { projectCapabilityExperience } from './capability-experience.mjs';
 import { applyCognitiveDelta, proveIncrementalAgainstClean } from './cognitive-delta.mjs';
 import { laboratoryExceedsStudioLimits, STUDIO_MAX_FILES } from './repository-laboratory.mjs';
+import { runStewardshipReliabilityScenarios } from './stewardship-reliability-laboratory.mjs';
 
 export const RELIABILITY_LABORATORY_SCHEMA = 'nyaninja/reliability-laboratory/v1';
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -494,6 +495,8 @@ export async function runReliabilityLaboratory() {
       ? { status: 'passed', reasons: [] }
       : { status: 'failed', reasons: ['LARGE_REPOSITORY_PREFLIGHT_DID_NOT_FAIL_CLOSED'] };
   }));
+
+  scenarios.push(...await runStewardshipReliabilityScenarios(recordScenario));
 
   const failed = scenarios.filter(row => row.status !== 'passed');
   const body = {
