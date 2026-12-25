@@ -116,7 +116,8 @@ function branchRecord(observation, prior, sha, deleted) {
     causalId: observation.causalId,
     deliveryId: observation.deliveryId,
     seenShas: rememberShas(prior, prior?.sha, observation.beforeSha, sha),
-    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior)
+    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior),
+    deletionSourceUpdatedAt: prior?.deletionSourceUpdatedAt ?? null
   };
 }
 
@@ -124,12 +125,28 @@ function provenBranchRecreation(observation) {
   return observation.created === true || observation.beforeSha === ZERO_SHA;
 }
 
+function recreationOccurredAfterDeletion(prior, observation) {
+  if (!provenBranchRecreation(observation) || !observation.afterSha || observation.afterSha === ZERO_SHA) {
+    return false;
+  }
+  if (Number.isSafeInteger(observation.sourceUpdatedAt) &&
+      Number.isSafeInteger(prior?.deletionSourceUpdatedAt)) {
+    if (observation.sourceUpdatedAt > prior.deletionSourceUpdatedAt) return true;
+    if (observation.sourceUpdatedAt < prior.deletionSourceUpdatedAt) return false;
+  }
+  // A creation-shaped push is a new generation only when its commit was never
+  // observed on this branch. A late redelivery of the original create-push
+  // reuses a SHA already in seenShas and must not revive the deleted branch.
+  return !rememberShas(prior, prior?.sha).includes(observation.afterSha);
+}
+
 function keepDeletedBranch(projection, name, prior, observation) {
   projection.branches[name] = {
     ...prior,
     deleted: true,
     seenShas: rememberShas(prior, prior?.sha, observation.beforeSha, observation.afterSha),
-    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
+    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId),
+    deletionSourceUpdatedAt: observation.sourceUpdatedAt ?? prior?.deletionSourceUpdatedAt ?? null
   };
 }
 
@@ -140,12 +157,14 @@ function applyPush(projection, observation, name) {
   if (observation.deliveryId && prior?.deliveryId === observation.deliveryId) return;
 
   // A deleted branch stays deleted unless this push is a proven recreation
-  // (created flag or before SHA of zeros). Replays of earlier pushes, including
-  // the second rebuild pass, must never flip deleted:true back to false.
+  // that occurred after the deletion. A late redelivery of the original
+  // create-push (`before = 0000…0`, `created: true`) is not a new generation.
   if (prior?.deleted === true) {
-    if (!deleted && observation.afterSha && observation.afterSha !== ZERO_SHA &&
-        provenBranchRecreation(observation)) {
-      projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
+    if (!deleted && recreationOccurredAfterDeletion(prior, observation)) {
+      projection.branches[name] = {
+        ...branchRecord(observation, prior, observation.afterSha, false),
+        deletionSourceUpdatedAt: prior.deletionSourceUpdatedAt ?? null
+      };
       return;
     }
     if (deleted) {
@@ -213,7 +232,15 @@ function applyCreate(projection, observation, name) {
     return;
   }
   if (prior.deleted === true) {
-    if (observation.afterSha && observation.afterSha !== prior.sha) {
+    // A late `create` event has no commit SHA. Keep the branch deleted unless a
+    // SHA-bearing create is proven newer than the deletion.
+    if (observation.afterSha && observation.afterSha !== ZERO_SHA &&
+        recreationOccurredAfterDeletion(prior, {
+          created: true,
+          beforeSha: ZERO_SHA,
+          afterSha: observation.afterSha,
+          sourceUpdatedAt: observation.sourceUpdatedAt
+        })) {
       projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
       return;
     }
@@ -232,7 +259,8 @@ function applyDelete(projection, observation, name) {
       ...branchRecord(
         observation, prior, observation.afterSha ?? observation.beforeSha ?? null, true
       ),
-      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
+      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId),
+      deletionSourceUpdatedAt: observation.sourceUpdatedAt ?? null
     };
     return;
   }
@@ -256,7 +284,8 @@ function applyDelete(projection, observation, name) {
       ...prior,
       deleted: true,
       receivedAt: observation.receivedAt,
-      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
+      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId),
+      deletionSourceUpdatedAt: observation.sourceUpdatedAt ?? prior.deletionSourceUpdatedAt ?? null
     };
     if (name === projection.defaultBranch) projection.mainRevision = prior.sha;
     return;

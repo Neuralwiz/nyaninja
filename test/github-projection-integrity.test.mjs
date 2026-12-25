@@ -191,6 +191,55 @@ test('a SHA-less delete followed by a proven recreation restores the branch', ()
   assert.equal(confirmed.branches.feat.sha, shaC);
 });
 
+test('a late redelivery of the original create-push cannot revive a deleted branch', () => {
+  const createPush = observe('push', 'delivery-late-create-push-original', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaB, commits: [], created: true
+  }, 10);
+  const pushed = observe('push', 'delivery-late-create-push-next', {
+    ref: 'refs/heads/feat', before: shaB, after: shaC, commits: []
+  }, 20);
+  const deleted = observe('delete', 'delivery-late-create-push-gone', {
+    ref: 'feat', ref_type: 'branch'
+  }, 30);
+  const lateCreatePush = observe('push', 'delivery-late-create-push-redelivery', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaB, commits: [], created: true
+  }, 99);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [createPush, pushed, deleted, lateCreatePush]
+  });
+  assert.equal(projection.branches.feat.deleted, true);
+  assert.equal(projection.branches.feat.sha, shaC);
+  const live = applyObservationToProjection(
+    applyObservationToProjection(
+      applyObservationToProjection(applyObservationToProjection(null, createPush), pushed),
+      deleted
+    ),
+    lateCreatePush
+  );
+  assert.equal(live.branches.feat.deleted, true);
+  assert.equal(live.branches.feat.sha, shaC);
+});
+
+test('a late create event cannot revive a deleted branch', () => {
+  const createPush = observe('push', 'delivery-late-create-event-original', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaB, commits: [], created: true
+  }, 10);
+  const pushed = observe('push', 'delivery-late-create-event-next', {
+    ref: 'refs/heads/feat', before: shaB, after: shaC, commits: []
+  }, 20);
+  const deleted = observe('delete', 'delivery-late-create-event-gone', {
+    ref: 'feat', ref_type: 'branch'
+  }, 30);
+  const lateCreate = observe('create', 'delivery-late-create-event-late', {
+    ref: 'feat', ref_type: 'branch'
+  }, 99);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [createPush, pushed, deleted, lateCreate]
+  });
+  assert.equal(projection.branches.feat.deleted, true);
+  assert.equal(projection.branches.feat.sha, shaC);
+});
+
 test('a delayed SHA-less delete cannot erase a recreated branch', () => {
   const created = observe('push', 'delivery-delayed-sha-less-create', {
     ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
