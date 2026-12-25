@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { observeGitHubWebhook } from '../src/core/github-event-observation.mjs';
-import { rebuildRepositoryProjection, invalidateProjectionAssumptions } from '../src/core/repository-projection.mjs';
+import {
+  applyObservationToProjection, rebuildRepositoryProjection, invalidateProjectionAssumptions
+} from '../src/core/repository-projection.mjs';
 import {
   analyzeRepositoryProjection, changedFileOverlap, findingStillPresent
 } from '../src/core/repository-deterministic-analysis.mjs';
@@ -61,6 +63,19 @@ test('failed default-branch checks become actionable findings; overlap is not ob
   assert.equal(overlap.obsolete, false);
   assert.equal(changedFileOverlap(['a'], ['a']).obsolete, false);
   assert.equal(findingStillPresent(analysis.findings.find(item => item.kind === 'main_check_failed'), projection), true);
+});
+
+test('a delayed older default-branch push cannot rewind the projected main revision', () => {
+  const later = observation('push', 'delivery-later-main', 40, {
+    ref: 'refs/heads/main', before: 'b'.repeat(40), after: 'c'.repeat(40), commits: []
+  });
+  const delayed = observation('push', 'delivery-delayed-main', 15, {
+    ref: 'refs/heads/main', before: 'a'.repeat(40), after: 'b'.repeat(40), commits: []
+  });
+  const current = applyObservationToProjection(null, later);
+  const afterDelay = applyObservationToProjection(current, delayed);
+  assert.equal(afterDelay.mainRevision, 'c'.repeat(40));
+  assert.equal(afterDelay.branches.main.sha, 'c'.repeat(40));
 });
 
 test('a later main revision invalidates prior projection assumptions', () => {

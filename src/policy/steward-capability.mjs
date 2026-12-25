@@ -19,7 +19,9 @@ const FORBIDDEN_TOOL_NAMES = Object.freeze([
   'project_secret_put',
   'project_secret_get',
   'github_writeback_publish',
-  'cloudflare_ops'
+  'cloudflare_ops',
+  'verification_rules_write',
+  'mission_verification_rules_write'
 ]);
 
 const STEWARD_READ_CAPABILITIES = Object.freeze([
@@ -59,7 +61,8 @@ export function authorizeStewardTool({ tool, autonomyLevel = 0 } = {}) {
   if (capabilities.some(capability =>
     typeof capability === 'string' && (
       capability.startsWith('credentials.') || capability.startsWith('secrets.') ||
-      capability.startsWith('autonomy.') || capability.startsWith('verification.rules') ||
+      capability.startsWith('autonomy.') || capability.startsWith('verification.rules.') ||
+      capability.startsWith('budget.') || capability.startsWith('deployment.') ||
       capability.includes('writeback.publish')
     ))) {
     return { allowed: false, approved: false, reason: 'STEWARD_CAPABILITY_FORBIDDEN' };

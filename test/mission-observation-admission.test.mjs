@@ -65,7 +65,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   const { observation, projection, finding } = fixtures();
   const first = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   const later = observeGitHubWebhook({
     event: 'workflow_run', deliveryId: 'delivery-workflow-1', receivedAt: 30,
@@ -81,7 +82,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   });
   const second = decideObservationMissionAdmission({
     projectId, observation: later, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   assert.equal(first.decision, 'admit');
   assert.equal(second.decision, 'admit');
@@ -89,7 +91,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   const duplicate = decideObservationMissionAdmission({
     projectId, observation: later, finding, projection,
     policy: { stage: 'engineering', admitMissions: true },
-    admittedIdentities: [first.admissionId]
+    admittedIdentities: [first.admissionId],
+    provenance: { status: 'external' }
   });
   assert.equal(duplicate.decision, 'duplicate');
 });
@@ -98,7 +101,8 @@ test('engineering admission creates an ordinary Mission proposal without executi
   const { observation, projection, finding } = fixtures();
   const decision = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   assert.equal(decision.decision, 'admit');
   assert.equal(decision.grantsExecution, false);
@@ -107,7 +111,8 @@ test('engineering admission creates an ordinary Mission proposal without executi
   const duplicate = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
     policy: { stage: 'engineering', admitMissions: true },
-    admittedIdentities: [decision.admissionId]
+    admittedIdentities: [decision.admissionId],
+    provenance: { status: 'external' }
   });
   assert.equal(duplicate.decision, 'duplicate');
 });

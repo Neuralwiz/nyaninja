@@ -137,7 +137,7 @@ test('steward capability cannot change autonomy policy, verification rules or cr
   assert.equal(authorizeStewardTool({
     tool: { name: 'verification_rules_write', risk: 'write', capabilities: ['verification.rules.write'] },
     autonomyLevel: 2
-  }).reason, 'STEWARD_CAPABILITY_FORBIDDEN');
+  }).reason, 'STEWARD_TOOL_FORBIDDEN');
 });
 
 test('engineering admission commits a read-only observation Mission through the existing Commander path', async () => {

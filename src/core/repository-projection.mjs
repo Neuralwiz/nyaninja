@@ -53,7 +53,7 @@ export function applyObservationToProjection(projection, observation) {
   const name = branchName(observation);
   if (observation.event === 'push' && name && observation.afterSha) {
     const prior = next.branches[name];
-    if (!prior || (observation.receivedAt ?? 0) >= (prior.receivedAt ?? 0) || observation.afterSha !== prior.sha) {
+    if (!prior || (observation.receivedAt ?? 0) >= (prior.receivedAt ?? 0)) {
       next.branches[name] = {
         sha: observation.afterSha,
         beforeSha: observation.beforeSha,
@@ -63,7 +63,8 @@ export function applyObservationToProjection(projection, observation) {
         causalId: observation.causalId
       };
     }
-    if (name === next.defaultBranch && observation.afterSha !== '0'.repeat(40)) {
+    if (name === next.defaultBranch && observation.afterSha !== '0'.repeat(40) &&
+        next.branches[name]?.sha === observation.afterSha) {
       next.mainRevision = observation.afterSha;
     }
   }
@@ -82,17 +83,21 @@ export function applyObservationToProjection(projection, observation) {
   }
   if (observation.event === 'pull_request' && observation.pullNumber) {
     const closed = observation.action === 'closed';
-    next.pullRequests[String(observation.pullNumber)] = {
-      number: observation.pullNumber,
-      headSha: observation.afterSha,
-      baseSha: observation.baseSha,
-      headRef: observation.headRef,
-      baseRef: observation.baseRef,
-      state: closed ? 'closed' : 'open',
-      receivedAt: observation.receivedAt
-    };
+    const prior = next.pullRequests[String(observation.pullNumber)];
+    if (!prior || (observation.receivedAt ?? 0) >= (prior.receivedAt ?? 0)) {
+      next.pullRequests[String(observation.pullNumber)] = {
+        number: observation.pullNumber,
+        headSha: observation.afterSha,
+        baseSha: observation.baseSha,
+        headRef: observation.headRef,
+        baseRef: observation.baseRef,
+        state: closed ? 'closed' : 'open',
+        receivedAt: observation.receivedAt
+      };
+    }
   }
-  if ((observation.event === 'check_run' || observation.event === 'workflow_run') && observation.afterSha) {
+  if ((observation.event === 'check_run' || observation.event === 'check_suite' ||
+      observation.event === 'workflow_run') && observation.afterSha) {
     const key = observation.afterSha;
     const prior = next.checks[key];
     const incomingAt = observation.receivedAt ?? 0;

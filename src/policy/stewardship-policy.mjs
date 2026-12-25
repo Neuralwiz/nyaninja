@@ -22,8 +22,11 @@ const STEWARD_PROTECTED_PATHS = Object.freeze([
   String.raw`(^|\/)src\/core\/durable-object-mission-(?:cost|work)-budget-store\.mjs$`,
   String.raw`(^|\/)src\/core\/durable-object-game-asset-budget-store\.mjs$`,
   String.raw`(^|\/)src\/runner\/(?:project-connection-vault|project-secret-vault|github-connection-credentials)\.mjs$`,
+  String.raw`(^|\/)src\/policy\/(?:steward-capability|stewardship-policy|write-scope)\.mjs$`,
+  String.raw`(^|\/)src\/core\/(?:requirement-contract|mission-integrity-invariants)\.mjs$`,
   String.raw`(^|\/)docs\/operations\/production-worker\.md$`,
-  String.raw`(^|\/)scripts\/(?:deploy|await-github-ci)\.mjs$`
+  String.raw`(^|\/)scripts\/(?:deploy|await-github-ci)\.mjs$`,
+  String.raw`(^|\/)\.github\/workflows(?:\/|$)`
 ].map(pattern => new RegExp(pattern, 'i')));
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);

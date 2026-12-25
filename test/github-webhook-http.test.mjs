@@ -68,6 +68,30 @@ test('webhook acknowledges only after durable observation admission', async () =
   assert.equal(admitted[0].observation.event, 'push');
 });
 
+test('webhook rejects invalid signatures and unbound repositories', async () => {
+  admitted.length = 0;
+  const body = JSON.stringify(pushPayload);
+  const denied = await handleRepairControlRequest(new Request('https://nyaninja.cryptchat.chat/api/github/webhook', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-github-event': 'push',
+      'x-github-delivery': 'delivery-http-bad',
+      'x-hub-signature-256': 'sha256=' + 'ab'.repeat(32)
+    },
+    body
+  }), env());
+  assert.equal(denied.status, 401);
+  const unbound = await handleRepairControlRequest(signedRequest({
+    ...pushPayload, installation: { id: 99 }
+  }, { delivery: 'delivery-http-unbound' }), env());
+  const unboundBody = await unbound.json();
+  assert.equal(unbound.status, 202);
+  assert.equal(unboundBody.accepted, false);
+  assert.equal(unboundBody.reason, 'GITHUB_INSTALLATION_UNBOUND');
+  assert.equal(admitted.length, 0);
+});
+
 test('duplicate webhook delivery stays idempotent at the admission boundary', async () => {
   admitted.length = 0;
   await handleRepairControlRequest(signedRequest(pushPayload, { delivery: 'delivery-http-2' }), env());
@@ -75,4 +99,35 @@ test('duplicate webhook delivery stays idempotent at the admission boundary', as
   const body = await second.json();
   assert.equal(second.status, 202);
   assert.equal(body.duplicate, true);
+});
+
+test('webhook rejects oversized bodies before signature or admission', async () => {
+  admitted.length = 0;
+  const oversized = 'x'.repeat(1024 * 1024 + 1);
+  const response = await handleRepairControlRequest(new Request('https://nyaninja.cryptchat.chat/api/github/webhook', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'content-length': String(oversized.length),
+      'x-github-event': 'push',
+      'x-github-delivery': 'delivery-http-oversize',
+      'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(oversized).digest('hex')
+    },
+    body: oversized
+  }), env());
+  const body = await response.json();
+  assert.equal(response.status, 413);
+  assert.equal(body.error, 'GITHUB_WEBHOOK_BODY_TOO_LARGE');
+  assert.equal(admitted.length, 0);
+});
+
+test('webhook responses never echo the configured secret', async () => {
+  admitted.length = 0;
+  const unsigned = await handleRepairControlRequest(signedRequest(pushPayload, { signature: false }), env());
+  const accepted = await handleRepairControlRequest(signedRequest(pushPayload, { delivery: 'delivery-http-secret' }), env());
+  const texts = [await unsigned.text(), await accepted.text()];
+  for (const text of texts) {
+    assert.equal(text.includes(secret), false);
+    assert.equal(text.includes('GITHUB_WEBHOOK_SECRET'), false);
+  }
 });

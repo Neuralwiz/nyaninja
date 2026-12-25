@@ -35,7 +35,8 @@ import { createGitHubWritebackStore } from './github-writeback-store.mjs';
 import { createGitHubEventAdmissionStore } from './github-event-admission-store.mjs';
 import { rebuildRepositoryProjection } from '../core/repository-projection.mjs';
 import { analyzeRepositoryProjection, coalesceFindings } from '../core/repository-deterministic-analysis.mjs';
-import { decideObservationMissionAdmission } from '../core/mission-observation-admission.mjs';
+import { decideObservationMissionAdmission, findingAdmissionIdentity } from '../core/mission-observation-admission.mjs';
+import { correlateCausalProvenance, findingProvenance } from '../core/github-causal-provenance.mjs';
 import { parseStewardshipPolicy } from '../policy/stewardship-policy.mjs';
 import { commitAndExecuteObservationMission } from './observation-mission-commit.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
@@ -419,81 +420,99 @@ export class RepairCoordinator extends DurableObject {
       ...(typeof this.env?.GITHUB_STEWARDSHIP_POLICY_JSON === 'string'
         ? safePolicy(this.env.GITHUB_STEWARDSHIP_POLICY_JSON) : {})
     });
+    const receipts = typeof this.githubWritebackStore?.list === 'function'
+      ? this.githubWritebackStore.list({ projectId: activeProjectId }) : [];
+    const provenanceById = correlateCausalProvenance({ observations, receipts });
     let admitted = 0;
     const identities = this.githubEventAdmissionStore.listAdmissionIds({ projectId: activeProjectId });
     for (const finding of findings) {
       const relevant = [...observations].reverse().filter(item => item.repository === finding.repository);
-      const chosen = (
+      const observation = (
         (finding.kind === 'main_check_failed' || finding.kind === 'pull_request_check_failed')
           ? relevant.find(item =>
-            (item.event === 'check_run' || item.event === 'workflow_run') &&
+            (item.event === 'check_run' || item.event === 'check_suite' || item.event === 'workflow_run') &&
             item.afterSha === finding.revision)
           : null
       ) ?? (finding.pullNumber
         ? relevant.find(item => item.event === 'pull_request' && item.pullNumber === finding.pullNumber)
         : null
-      ) ?? relevant[0] ?? observations.at(-1);
-      const correlatedSelfGenerated = observations.some(item =>
-        item.repository === finding.repository && item.selfGenerated === true && (
-          (typeof finding.revision === 'string' && item.afterSha === finding.revision) ||
-          (finding.pullNumber != null && item.pullNumber === finding.pullNumber) ||
-          (typeof finding.branch === 'string' && finding.branch && item.branch === finding.branch)
-        ));
-      const observation = correlatedSelfGenerated && chosen
-        ? Object.freeze({ ...chosen, selfGenerated: true })
-        : chosen;
+      ) ?? relevant.find(item => item.afterSha === finding.revision) ?? relevant[0] ?? observations.at(-1);
+      const provenance = findingProvenance(finding, observations, provenanceById);
+      const admissionId = findingAdmissionIdentity({ projectId: activeProjectId, finding });
       const decision = decideObservationMissionAdmission({
         projectId: activeProjectId,
         observation,
         finding,
         projection,
         policy,
-        admittedIdentities: identities
+        admittedIdentities: identities,
+        provenance
       });
-      const missionId = decision.admissionId
-        ? 'steward-' + decision.admissionId.slice(0, 24)
-        : null;
-      if (decision.decision === 'duplicate' && missionId) {
-        const existing = await this.getMission({ projectId: activeProjectId, missionId });
-        if (existing && !existing.compiledPlan && typeof finding.revision === 'string') {
-          await commitAndExecuteObservationMission({
-            env: this.env, coordinator: this, projectId: activeProjectId, missionId,
-            goal: existing.goal ?? decision.mission?.goal ?? finding.problem,
-            repository: finding.repository, revision: finding.revision,
-            admissionId: decision.admissionId
+      const missionId = 'steward-' + admissionId.slice(0, 24);
+      const recover = async claimedMissionId => {
+        const existing = await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
+        if (!existing) {
+          await this.missionStore.append({
+            projectId: activeProjectId,
+            missionId: claimedMissionId,
+            type: 'mission.accepted',
+            actor: { kind: 'system', id: 'repository-steward' },
+            correlationId: admissionId,
+            causationId: finding.findingId,
+            idempotencyKey: 'observation-admission:' + admissionId,
+            payload: {
+              goal: finding.problem,
+              admission: {
+                schema: 'nyaninja/observation-mission-admission/v1',
+                admissionId,
+                findingId: finding.findingId,
+                repository: finding.repository,
+                revision: finding.revision ?? null,
+                pullNumber: finding.pullNumber ?? null,
+                riskClass: 'R1',
+                verificationRequired: true,
+                mutationAuthorized: false
+              }
+            }
           });
         }
+        const current = existing ?? await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
+        if (current && !current.compiledPlan && typeof finding.revision === 'string') {
+          await commitAndExecuteObservationMission({
+            env: this.env, coordinator: this, projectId: activeProjectId, missionId: claimedMissionId,
+            goal: current.goal ?? finding.problem,
+            repository: finding.repository, revision: finding.revision,
+            admissionId
+          });
+        }
+        this.githubEventAdmissionStore.recordAdmission({
+          projectId: activeProjectId, admissionId, missionId: claimedMissionId, findingId: finding.findingId
+        });
+      };
+      if (decision.decision === 'duplicate' || identities.includes(admissionId)) {
+        const claimed = this.githubEventAdmissionStore.getAdmission({ projectId: activeProjectId, admissionId });
+        await recover(claimed?.missionId ?? missionId);
         continue;
       }
       if (decision.decision !== 'admit') {
         if (prior?.projectionDigest !== projection.projectionDigest &&
             (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED' ||
-             decision.reason === 'GITHUB_SELF_EVENT_FILTERED')) {
+             decision.reason === 'GITHUB_SELF_EVENT_FILTERED' ||
+             decision.reason === 'GITHUB_PROVENANCE_UNKNOWN')) {
           this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
         }
         continue;
       }
-      await this.missionStore.append({
-        projectId: activeProjectId,
-        missionId,
-        type: 'mission.accepted',
-        actor: decision.mission.actor,
-        correlationId: decision.mission.correlationId,
-        causationId: decision.mission.causationId,
-        idempotencyKey: decision.mission.idempotencyKey,
-        payload: decision.mission.payload
+      const claim = this.githubEventAdmissionStore.claimAdmission({
+        projectId: activeProjectId, admissionId, missionId, findingId: finding.findingId
       });
-      if (typeof finding.revision === 'string') {
-        await commitAndExecuteObservationMission({
-          env: this.env, coordinator: this, projectId: activeProjectId, missionId,
-          goal: decision.mission.goal, repository: finding.repository,
-          revision: finding.revision, admissionId: decision.admissionId
-        });
+      if (claim.duplicate) {
+        await recover(claim.record?.missionId ?? missionId);
+        identities.push(admissionId);
+        continue;
       }
-      this.githubEventAdmissionStore.recordAdmission({
-        projectId: activeProjectId, admissionId: decision.admissionId, missionId
-      });
-      identities.push(decision.admissionId);
+      await recover(missionId);
+      identities.push(admissionId);
       admitted += 1;
     }
     return { processed: observations.length, findings: findings.length, admitted, projectionDigest: projection.projectionDigest };

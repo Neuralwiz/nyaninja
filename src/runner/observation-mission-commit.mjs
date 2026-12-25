@@ -3,6 +3,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { commitCommanderMissionPlan } from '../core/mission-commander-bridge.mjs';
 import { assertStewardAction } from '../policy/steward-capability.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
+import { observationVerificationStatus } from '../core/observation-verification-status.mjs';
 
 const SHA1 = /^[a-f0-9]{40}$/;
 const PROJECT_ID = /^[a-f0-9]{32}$/;
@@ -43,6 +44,8 @@ async function append(coordinator, { projectId, missionId, type, payload, idempo
  * runs it through the existing Commander bridge. This is not a scheduler and
  * it does not simulate chat. Mutation stays unauthorized.
  */
+export { observationVerificationStatus };
+
 export async function commitAndExecuteObservationMission({
   env, coordinator, projectId, missionId, goal, repository, revision, admissionId
 } = {}) {
@@ -56,9 +59,17 @@ export async function commitAndExecuteObservationMission({
   const existing = await coordinator.getMission({ projectId, missionId });
   if (!existing) return { committed: false, reason: 'OBSERVATION_MISSION_MISSING' };
   if (existing.compiledPlan && existing.planDigest === existing.compiledPlan.planDigest) {
+    const taskStates = typeof coordinator.getMissionTaskStates === 'function'
+      ? await coordinator.getMissionTaskStates({
+        projectId, missionId, planDigest: existing.planDigest
+      }) : {};
     return {
       committed: true, reused: true, missionId, planDigest: existing.planDigest,
-      executionStatus: existing.state === 'completed' ? 'completed' : 'unknown'
+      executionStatus: existing.state === 'completed' ? 'completed' : 'unknown',
+      verification: observationVerificationStatus({
+        executed: { status: existing.state === 'completed' ? 'completed' : 'unknown', taskStates },
+        taskStates
+      })
     };
   }
 
@@ -131,12 +142,16 @@ export async function commitAndExecuteObservationMission({
     if (executionStatus !== 'completed' && typeof coordinator.enqueueMissionContinuationWake === 'function') {
       await coordinator.enqueueMissionContinuationWake({ projectId, missionId });
     }
+    const taskStates = typeof coordinator.getMissionTaskStates === 'function'
+      ? await coordinator.getMissionTaskStates({
+        projectId, missionId, planDigest: committed.planDigest
+      }) : (executed?.taskStates ?? {});
     return {
       committed: true,
       missionId,
       planDigest: committed.planDigest,
       executionStatus,
-      verification: 'not_run'
+      verification: observationVerificationStatus({ executed, taskStates })
     };
   } catch (error) {
     const current = await coordinator.getMission({ projectId, missionId }).catch(() => null);
@@ -151,7 +166,8 @@ export async function commitAndExecuteObservationMission({
       committed: Boolean(current?.planDigest),
       reason: String(error?.message ?? 'OBSERVATION_MISSION_COMMIT_FAILED').slice(0, 120),
       missionId,
-      planDigest: current?.planDigest ?? null
+      planDigest: current?.planDigest ?? null,
+      verification: 'not_run'
     };
   }
 }
