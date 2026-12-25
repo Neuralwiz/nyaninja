@@ -31,7 +31,16 @@ function localComputer() {
       const mappedArgv = argv.map(arg => typeof arg === 'string' ? arg.replaceAll('/workspace', workspace) : arg);
       const mappedCwd = !cwd || cwd === '/workspace' ? workspace : cwd.startsWith('/workspace/') ? workspace + cwd.slice('/workspace'.length) : cwd;
       const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mappedCwd, env });
-      if (stdin) Readable.fromWeb(stdin).pipe(child.stdin); else child.stdin.end();
+      if (stdin) {
+        const reader = stdin.getReader();
+        const chunks = [];
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) chunks.push(Buffer.from(value));
+        }
+        child.stdin.end(Buffer.concat(chunks).toString('utf8').replaceAll('/workspace', workspace));
+      } else child.stdin.end();
       const exitCode = new Promise(resolve => child.on('close', code => resolve(code ?? 1)));
       const collect = stream => new Promise(resolve => { const parts = []; stream.on('data', part => parts.push(part)); stream.on('end', () => resolve(new Uint8Array(Buffer.concat(parts)))); });
       let streams = null;
@@ -308,8 +317,9 @@ test('a fresh container image invalidates a stale toolchain cache', { skip: !usa
   } finally { cleanup(); }
 });
 
-test('files move between the browser and the computer only through downloads and /tmp', { skip: !usable }, async () => {
+test('files move between the browser and the computer through the artifact bus, downloads and /tmp', { skip: !usable }, async () => {
   const { agent, root, cleanup } = localComputer();
+  const artifact = '/workspace/.artifacts/' + path.basename(root) + '-report.csv';
   try {
     const file = path.join('/tmp', path.basename(root) + '-report.csv');
     const written = await agent.writeContainerFile({ path: file, contentBase64: Buffer.from('a,b\n').toString('base64') });
@@ -317,8 +327,32 @@ test('files move between the browser and the computer only through downloads and
     const read = await agent.readContainerFile({ path: file });
     assert.equal(written.size, 4);
     assert.equal(Buffer.from(read.contentBase64, 'base64').toString(), 'a,b\n1,2\n');
+    const saved = await agent.writeContainerFile({ path: artifact, contentBase64: Buffer.from([0, 1, 2, 255]).toString('base64') });
+    assert.equal(saved.size, 4);
+    const artifactRead = await agent.readContainerFile({ path: artifact });
+    assert.deepEqual([...Buffer.from(artifactRead.contentBase64, 'base64')], [0, 1, 2, 255]);
     await assert.rejects(agent.writeContainerFile({ path: '/workspace/app.bin', contentBase64: 'AA==' }), /CONTAINER_FILE_INPUT_INVALID/);
     await assert.rejects(agent.writeContainerFile({ path: '/tmp/../etc/x', contentBase64: 'AA==' }), /CONTAINER_FILE_INPUT_INVALID/);
     rmSync(file, { force: true });
+  } finally {
+    rmSync(artifact, { force: true });
+    cleanup();
+  }
+});
+
+test('workspace export ignores artifact-bus binaries and still fails closed on workspace binaries', { skip: !usable }, async () => {
+  const { agent, workspace, cleanup } = localComputer();
+  try {
+    writeFileSync(path.join(workspace, 'app.js'), 'export const n = 1;\n');
+    mkdirSync(path.join(workspace, '.artifacts'), { recursive: true });
+    writeFileSync(path.join(workspace, '.artifacts', 'blob.bin'), Buffer.from([0, 1, 2, 255]));
+    const clean = await agent.collectWorkspace(agent.ctx.container);
+    assert.equal(clean.complete, true);
+    assert.equal(clean.files.some(file => file.path === 'app.js'), true);
+    assert.equal(clean.files.some(file => file.path.includes('.artifacts')), false);
+    assert.equal(clean.artifacts.some(file => file.path === '.artifacts/blob.bin' && file.size === 4), true);
+    writeFileSync(path.join(workspace, 'photo.bin'), Buffer.from([0, 9, 8]));
+    const dirty = await agent.collectWorkspace(agent.ctx.container);
+    assert.equal(dirty.complete, false);
   } finally { cleanup(); }
 });

@@ -426,30 +426,54 @@ result = {
 }
 print(json.dumps(result, ensure_ascii=False, separators=(',', ':')))
 `;
-/** Bounded files moved between the browser and the container live outside the project workspace. */
+/** Bounded files moved between the browser and the container. Writes may land in the shared artifact bus. */
 export const CONTAINER_FILE_SCRIPT = String.raw`
 import json, os, sys, base64, hashlib
 data = json.load(sys.stdin)
-target = os.path.realpath(data['path'])
-# Binary files inside /workspace would make the text workspace export incomplete, so writes go to downloads or /tmp.
-allowed = ('/root/downloads/', '/tmp/') if data['op'] == 'write' else ('/root/downloads/', '/workspace/', '/tmp/')
-if not any(target.startswith(prefix) for prefix in allowed):
+workspace = os.path.realpath(os.environ.get('NYANINJA_WORKSPACE', '/workspace'))
+logical = data['path'] if isinstance(data.get('path'), str) else ''
+parts = logical.split('/')
+def logical_under(prefix):
+    return logical == prefix.rstrip('/') or logical.startswith(prefix)
+# Validate the caller path first so a sandbox workspace under /tmp cannot widen writes.
+unsafe = (not logical.startswith('/')) or any(part in ('', '.', '..') for part in parts[1:])
+write_logical = (not unsafe) and (logical_under('/workspace/.artifacts/') or logical_under('/root/downloads/') or logical_under('/tmp/'))
+read_logical = write_logical or ((not unsafe) and logical_under('/workspace/'))
+if data['op'] == 'write' and not write_logical:
     print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
-if data['op'] == 'write':
-    raw = base64.b64decode(data['contentBase64'])
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    mode = 'ab' if data.get('append') else 'wb'
-    with open(target, mode) as f: f.write(raw)
-    with open(target, 'rb') as f: whole = f.read()
-    print(json.dumps({'path': target, 'size': len(whole), 'sha256': hashlib.sha256(whole).hexdigest()}))
-elif data['op'] == 'read':
-    if not os.path.isfile(target):
-        print(json.dumps({'error': 'CONTAINER_FILE_NOT_FOUND'})); sys.exit(0)
-    size = os.path.getsize(target)
-    if size > data['maxBytes']:
-        print(json.dumps({'error': 'CONTAINER_FILE_TOO_LARGE', 'size': size})); sys.exit(0)
-    with open(target, 'rb') as f: raw = f.read()
-    print(json.dumps({'path': target, 'size': size, 'sha256': hashlib.sha256(raw).hexdigest(), 'contentBase64': base64.b64encode(raw).decode('ascii')}))
+if data['op'] == 'read' and not read_logical:
+    print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
+requested = logical
+if logical == '/workspace' or logical.startswith('/workspace/'):
+    requested = workspace + logical[len('/workspace'):]
+target = os.path.realpath(requested)
+def under(root):
+    resolved = os.path.realpath(root)
+    return target == resolved or target.startswith(resolved.rstrip('/') + '/')
+write_ok = under(os.path.join(workspace, '.artifacts')) or under('/root/downloads') or under('/tmp')
+read_ok = write_ok or under(workspace)
+if data['op'] == 'write' and not write_ok:
+    print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
+if data['op'] == 'read' and not read_ok:
+    print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
+try:
+    if data['op'] == 'write':
+        raw = base64.b64decode(data['contentBase64'])
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        mode = 'ab' if data.get('append') else 'wb'
+        with open(target, mode) as f: f.write(raw)
+        with open(target, 'rb') as f: whole = f.read()
+        print(json.dumps({'path': data['path'], 'size': len(whole), 'sha256': hashlib.sha256(whole).hexdigest()}))
+    elif data['op'] == 'read':
+        if not os.path.isfile(target):
+            print(json.dumps({'error': 'CONTAINER_FILE_NOT_FOUND'})); sys.exit(0)
+        size = os.path.getsize(target)
+        if size > data['maxBytes']:
+            print(json.dumps({'error': 'CONTAINER_FILE_TOO_LARGE', 'size': size})); sys.exit(0)
+        with open(target, 'rb') as f: raw = f.read()
+        print(json.dumps({'path': data['path'], 'size': size, 'sha256': hashlib.sha256(raw).hexdigest(), 'contentBase64': base64.b64encode(raw).decode('ascii')}))
+except Exception:
+    print(json.dumps({'error': 'CONTAINER_FILE_IO_FAILED'})); sys.exit(0)
 `;
 
 /**

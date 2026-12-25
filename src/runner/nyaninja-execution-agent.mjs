@@ -14,6 +14,8 @@ import {
   TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
+import { isContainerReadPath, isContainerWritePath } from "./workspace-artifact-bus.mjs";
+import { CONTAINER_SNAPSHOT_NAME, createContainerSnapshotScheduler } from "./container-snapshot-scheduler.mjs";
 import { resolveBuildHtmlEntrypoint } from "./artifact-browser-contract.mjs";
 import { executeReadOnlyTerminalBatch } from "./terminal-batch-executor.mjs";
 import { createBrowserTabScopeStore } from "./browser-tab-scope-store.mjs";
@@ -234,7 +236,18 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "excluded_binary_paths = set(data.get('excludePaths', []))",
   "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
   "sensitive = {'.env', '.npmrc', '.pypirc', '.netrc', 'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'authorized_keys', 'known_hosts'}",
-  "files, total, complete = [], 0, True",
+  "files, artifacts, total, complete = [], [], 0, True",
+  "artifact_root = root / '.artifacts'",
+  "if artifact_root.is_dir() and not artifact_root.is_symlink():",
+  "    for base, dirs, names in os.walk(artifact_root, followlinks=False):",
+  "        dirs[:] = [d for d in dirs if not (pathlib.Path(base) / d).is_symlink()]",
+  "        for name in names:",
+  "            path = pathlib.Path(base) / name",
+  "            if path.is_symlink() or not path.is_file() or len(artifacts) >= 40: continue",
+  "            try: raw = path.read_bytes()",
+  "            except Exception: continue",
+  "            if len(raw) > 8388608: continue",
+  "            artifacts.append({'path': path.relative_to(root).as_posix(), 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)})",
   "for base, dirs, names in os.walk(root, followlinks=False):",
   "    dirs[:] = [d for d in dirs if d not in excluded and not d.startswith('.') and not (pathlib.Path(base) / d).is_symlink()]",
   "    for name in names:",
@@ -253,7 +266,7 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "            complete = False; continue",
   "        files.append({'path': rel, 'content': text, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)})",
   "        total += len(raw)",
-  "print(json.dumps({'files': files, 'totalBytes': total, 'complete': complete}, ensure_ascii=False, separators=(',', ':')))"
+  "print(json.dumps({'files': files, 'artifacts': artifacts, 'totalBytes': total, 'complete': complete}, ensure_ascii=False, separators=(',', ':')))"
 ].join("\n");
 
 
@@ -439,6 +452,33 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (ctx.container?.running) {
       void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS));
     }
+    this.ensureSnapshotScheduler();
+  }
+
+  ensureSnapshotScheduler() {
+    if (this.snapshotScheduler) return this.snapshotScheduler;
+    this.snapshotScheduler = createContainerSnapshotScheduler({
+      takeSnapshot: async () => {
+        const container = this.ctx.container;
+        if (!container?.running) throw new Error("CONTAINER_NOT_RUNNING");
+        return container.snapshotContainer({ name: CONTAINER_SNAPSHOT_NAME });
+      },
+      persistSnapshot: async snapshot => {
+        const cache = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+        await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
+          schema: TERMINAL_SNAPSHOT_SCHEMA,
+          id: snapshot.id,
+          imageIdentity: typeof cache?.imageIdentity === "string" ? cache.imageIdentity : null,
+          capturedAt: Date.now()
+        });
+      },
+      waitUntil: typeof this.ctx?.waitUntil === "function" ? promise => this.ctx.waitUntil(promise) : null
+    });
+    return this.snapshotScheduler;
+  }
+
+  async flushContainerSnapshot() {
+    return this.ensureSnapshotScheduler().flushIfDirty();
   }
 
   async deriveAdaptiveShellBudget(planMaxParallelism = 4) {
@@ -485,6 +525,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
         Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
         (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
+      await this.flushContainerSnapshot();
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
           !Number.isInteger(observed.cpuSlots) || observed.cpuSlots < 1 ||
@@ -1012,6 +1053,11 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
     result.files = safeFiles;
     result.rejectedPaths = rejectedPaths;
+    result.artifacts = Array.isArray(result.artifacts)
+      ? result.artifacts.filter(item => typeof item?.path === "string" && item.path.startsWith(".artifacts/") &&
+        typeof item.sha256 === "string" && /^[a-f0-9]{64}$/.test(item.sha256) &&
+        Number.isSafeInteger(item.size) && item.size >= 0).slice(0, 40)
+      : [];
     if (rejectedPaths.length) result.complete = false;
     return result;
   }
@@ -1151,16 +1197,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     let workspacePersistence = "unknown";
     let snapshotSize = null;
     try {
-      const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
-      const cache = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
-      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, {
-        schema: TERMINAL_SNAPSHOT_SCHEMA,
-        id: snapshot.id,
-        imageIdentity: typeof cache?.imageIdentity === "string" ? cache.imageIdentity : null,
-        capturedAt: Date.now()
-      });
-      workspacePersistence = "durable";
-      snapshotSize = snapshot.size;
+      const persisted = await this.ensureSnapshotScheduler().afterMutation();
+      workspacePersistence = persisted.workspacePersistence ?? "unknown";
+      snapshotSize = persisted.snapshotSize ?? null;
     } catch {
       workspacePersistence = "snapshot_failed";
     }
@@ -1289,14 +1328,15 @@ export class NyaNinjaExecutionAgent extends Agent {
     };
   }
 
-  /** Write bounded bytes into the container (downloads, /tmp); never into the text workspace. */
+  /** Write bounded bytes into the artifact bus, legacy downloads, or /tmp. */
   async writeContainerFile({ path, contentBase64, append = false } = {}) {
     const decoded = decodeCanonicalBase64(String(contentBase64 ?? ""), MAX_DOWNLOAD_BYTES);
-    if (!decoded.ok || typeof path !== "string" || !/^\/(root\/downloads|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
+    if (!decoded.ok || !isContainerWritePath(path)) throw new Error("CONTAINER_FILE_INPUT_INVALID");
     const container = await this.ensureContainer();
     const result = JSON.parse(await runPython(container, CONTAINER_FILE_SCRIPT, { op: "write", path, contentBase64, append: append === true }));
     if (result.error) throw new Error(result.error);
     if (result.size > MAX_DOWNLOAD_BYTES) throw new Error("CONTAINER_FILE_TOO_LARGE");
+    this.ensureSnapshotScheduler().markDirty();
     return result;
   }
 
@@ -1315,7 +1355,7 @@ export class NyaNinjaExecutionAgent extends Agent {
 
   /** Read one bounded file from the container (for a browser upload). */
   async readContainerFile({ path, maxBytes = MAX_UPLOAD_BYTES } = {}) {
-    if (typeof path !== "string" || !/^\/(root\/downloads|workspace|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
+    if (!isContainerReadPath(path)) throw new Error("CONTAINER_FILE_INPUT_INVALID");
     const container = await this.ensureContainer();
     const result = JSON.parse(await runPython(container, CONTAINER_FILE_SCRIPT, { op: "read", path, maxBytes: Math.min(MAX_UPLOAD_BYTES, maxBytes) }));
     if (result.error) throw new Error(result.error);
@@ -1931,6 +1971,7 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   async stopLaboratoryContainer() {
+    try { await this.flushContainerSnapshot(); } catch {}
     const container = this.ctx.container;
     if (container?.running && typeof container.stop === "function") await container.stop();
     else if (container) container.running = false;

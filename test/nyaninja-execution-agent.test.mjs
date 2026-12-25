@@ -110,12 +110,15 @@ test('Linux workspace snapshots are restored after the container stops and refre
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(source, /TERMINAL_SNAPSHOT_KEY/);
   assert.match(source, /containerSnapshot: \{ id: snapshot.id \}/);
-  assert.match(source, /snapshotContainer\(\{ name: "nyaninja-workspace" \}\)/);
+  assert.match(source, /snapshotContainer\(\{ name: CONTAINER_SNAPSHOT_NAME \}\)/);
+  assert.match(source, /afterMutation\(\)/);
+  assert.match(source, /flushContainerSnapshot/);
   assert.match(source, /nyaninja\/linux-container-snapshot\/v1/);
   assert.match(source, /processesPreserved: false/);
   assert.match(source, /TOOLCHAIN_CACHE_KEY/);
-  assert.match(source, /workspacePersistence = "durable"/);
+  assert.match(source, /workspacePersistence = persisted.workspacePersistence/);
   assert.match(source, /workspacePersistence = "snapshot_failed"/);
+  assert.match(await read('../src/runner/container-snapshot-scheduler.mjs'), /workspacePersistence: 'durable'/);
 });
 
 
@@ -290,7 +293,7 @@ test('terminal execution is exposed only when the durable project workspace is a
   assert.match(api, /workspace\.snapshot_ready/);
   assert.match(api, /workspace\.sync_started/);
   assert.match(api, /workspaceSyncComplete: sync\.complete/);
-  assert.match(await read('../src/runner/chat-http-handler.mjs'), /event\.workspaceSyncComplete && event\.workspacePersistence === 'durable'/);
+  assert.match(await read('../src/runner/chat-http-handler.mjs'), /event\.workspacePersistence === 'durable' \|\| event\.workspacePersistence === 'deferred'/);
 });
 
 

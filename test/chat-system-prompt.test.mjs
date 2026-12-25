@@ -91,6 +91,8 @@ test('a full operational turn compiles a decision-local prompt instead of the sp
   assert.match(prompt, /observe → decide → act → inspect → adapt/);
   assert.match(prompt, /capability_acquire/);
   assert.match(prompt, /Stop for owner approval/);
+  assert.match(prompt, /\/workspace\/\.artifacts/);
+  assert.match(prompt, /preview\.internal/);
   assert.doesNotMatch(prompt, new RegExp(GAME_BIBLE));
   assert.doesNotMatch(prompt, new RegExp(WEB_BIBLE));
   assert.doesNotMatch(prompt, /browser_site_audit/);
