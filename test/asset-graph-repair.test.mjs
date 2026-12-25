@@ -122,6 +122,16 @@ test('construction capability note stays compact and contract-shaped', () => {
   assert.ok(compactConstructionCapabilityNote('No stored chat model is in focus yet.').length < 4000);
 });
 
+test('mixed Euler units stay unrepaired and are not guessed', () => {
+  const graph = productionDragon();
+  graph.cell = 0.15;
+  graph.clips[0].tracks[0].euler = [[0, 0, 12], [0, 0, 1.57], [0, 0, 12]];
+  const normalized = normalizeCompileGraphArguments({ graph });
+  assert.deepEqual(normalized.arguments.graph.clips[0].tracks[0].euler, [[0, 0, 12], [0, 0, 1.57], [0, 0, 12]]);
+  assert.equal(normalized.repairs.some(item => item.kind === 'euler_degrees_to_radians'), false);
+  assert.ok(normalized.repairs.some(item => item.kind === 'euler_units_ambiguous'));
+});
+
 test('numeric strings and omitted blend weights normalize before schema validation', () => {
   const graph = productionDragon();
   graph.cell = '0.15';

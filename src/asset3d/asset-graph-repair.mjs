@@ -47,27 +47,54 @@ function parseGraph(value) {
   }
 }
 
+function clipEulerValues(clip) {
+  const values = [];
+  for (const track of Array.isArray(clip?.tracks) ? clip.tracks : []) {
+    for (const key of Array.isArray(track?.euler) ? track.euler : []) {
+      if (Array.isArray(key)) for (const n of key) if (typeof n === 'number') values.push(n);
+    }
+  }
+  return values;
+}
+
+function convertClipDegreeEulers(clip) {
+  const values = clipEulerValues(clip);
+  if (!values.length) return false;
+  const nonZero = values.filter(n => Math.abs(n) > 1e-6);
+  const outsideRadians = nonZero.some(n => Math.abs(n) > RADIAN_LIMIT + 1e-6);
+  const withinRadians = nonZero.some(n => Math.abs(n) <= RADIAN_LIMIT + 1e-6);
+  const withinDegrees = values.every(n => Math.abs(n) <= DEGREE_LIMIT + 1e-6);
+  // Mixed or otherwise ambiguous units must stay unrepaired so the compiler can reject them.
+  if (!outsideRadians || withinRadians || !withinDegrees) return false;
+  for (const track of Array.isArray(clip?.tracks) ? clip.tracks : []) {
+    if (!Array.isArray(track?.euler)) continue;
+    track.euler = track.euler.map(key => Array.isArray(key) ? key.map(n => typeof n === 'number' ? n * Math.PI / 180 : n) : key);
+  }
+  return true;
+}
+
 function convertDegreeEulers(graph, repairs) {
   if (!Array.isArray(graph.clips)) return;
-  const values = [];
+  let converted = 0;
+  let ambiguous = 0;
   for (const clip of graph.clips) {
-    for (const track of Array.isArray(clip?.tracks) ? clip.tracks : []) {
-      for (const key of Array.isArray(track?.euler) ? track.euler : []) {
-        if (Array.isArray(key)) for (const n of key) if (typeof n === 'number') values.push(n);
-      }
+    if (!clip || typeof clip !== 'object') continue;
+    const values = clipEulerValues(clip);
+    const nonZero = values.filter(n => Math.abs(n) > 1e-6);
+    const mixed = nonZero.some(n => Math.abs(n) > RADIAN_LIMIT + 1e-6) &&
+      nonZero.some(n => Math.abs(n) <= RADIAN_LIMIT + 1e-6);
+    if (mixed) {
+      ambiguous += 1;
+      continue;
     }
+    if (convertClipDegreeEulers(clip)) converted += 1;
   }
-  if (!values.length) return;
-  const outsideRadians = values.some(n => Math.abs(n) > RADIAN_LIMIT + 1e-6);
-  const withinDegrees = values.every(n => Math.abs(n) <= DEGREE_LIMIT + 1e-6);
-  if (!outsideRadians || !withinDegrees) return;
-  for (const clip of graph.clips) {
-    for (const track of Array.isArray(clip?.tracks) ? clip.tracks : []) {
-      if (!Array.isArray(track?.euler)) continue;
-      track.euler = track.euler.map(key => Array.isArray(key) ? key.map(n => typeof n === 'number' ? n * Math.PI / 180 : n) : key);
-    }
+  if (converted) {
+    repairs.push({ kind: 'euler_degrees_to_radians', reason: 'Clip Euler keys exceeded ±2π and fitted a degree range.' });
   }
-  repairs.push({ kind: 'euler_degrees_to_radians', reason: 'Clip Euler keys exceeded ±2π and fitted a degree range.' });
+  if (ambiguous) {
+    repairs.push({ kind: 'euler_units_ambiguous', reason: 'Mixed radian-range and degree-range Euler keys were left unchanged.' });
+  }
 }
 
 export function normalizeCompileGraphArguments(input) {
@@ -172,7 +199,7 @@ export function compactConstructionCapabilityNote(focusLine) {
     'CHAT 3D CONSTRUCTION CONTRACT.',
     'Deliver a stored original candidate as soon as the brief is sufficient. Do not ask permission to start work the owner already requested.',
     'Graph path: chat_asset_compile_graph with schema nyaninja.asset-graph/v1, name, cell 0.025-0.25, materials[{name,color RGB 0-1,metallic,roughness}], joints[{name,head XYZ,parent -1 for the first joint}], primitives[{kind capsule|ellipsoid|box, joint, material, k 0-0.06, plus kind fields}], clips[{name,duration,tracks[{joint,euler radians}]}]. Empty clips are allowed. Indices are zero-based. No fixed anatomy.',
-    'Euler keys are radians in [-2π,2π]. Values such as 12 are treated as degrees only when every key is outside the radian range and within ±360.',
+    'Euler keys are radians in [-2π,2π]. A clip is treated as degrees only when every non-zero key is outside the radian range and every key is within ±360. Mixed or ambiguous units are left unchanged.',
     'Stay within 128 primitives, 96 joints, 32 materials and 400000 voxels. Start coarse. If compilation reports a cell suggestion, the compiler may raise cell once and disclose provisional fidelity.',
     'A rejected graph has no asset ID. Repair it with chat_asset_repair_draft using the returned draft hash, or resubmit a corrected graph. Omit baselineId for a new asset. Revise a stored asset with chat_asset_read_graph then chat_asset_revise_graph, keeping the same identity.',
     'If the graph envelope cannot express the brief, use the existing Linux computer: write original Blender Python, run blender --background --factory-startup --python-exit-code 1 --python, save the .blend source, export GLB, render an actual preview, package with /usr/local/bin/engine-export-glb.py, then import through chat_asset_import_chunks. Reuse computer_observe or a capability snapshot instead of repeating version checks.',

@@ -18,7 +18,7 @@ The system is built around **one Operator, one Mission/task model, policy-govern
 - **Evidence and safety:** hash-bound receipts, explicit uncertain states, protected evaluation surfaces and owner approval for consequential actions.
 - **Preserved specialist slices:** game, asset, finance and related modules remain in the repository as earlier proving grounds; they are not the active expansion target while the engineering core is unfinished.
 
-See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state.
+See the [engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md), the [mission and collaboration charter](docs/strategy/mission-and-collaboration-charter.md), the [autonomous development north star](docs/strategy/autonomous-development-north-star-2026-12-24.md) and the [autonomous engineering integration plan](docs/architecture/autonomous-engineering-integration-plan.md) for direction and acceptance criteria. Those documents describe intended progression; they do not override the current code or deployment state. The north star does not replace the active engineering-core queue.
 
 ## Architecture principles
 
@@ -113,6 +113,7 @@ Keep the documentation set small and authoritative:
 - [Production Worker operations](docs/operations/production-worker.md) — canonical Cloudflare resources, bindings and production checks.
 - [Development and verification](docs/architecture/development-fast-lane.md) — CI, test tiers and release gates.
 - [Mission task execution](docs/architecture/mission-task-execution.md) — the detailed contract for the Mission scheduler and verified task lifecycle.
+- [Assessment audit 2026-12-24](docs/strategy/assessment-audit-2026-12-24.md) — dated evidence-bound review of the 2026-12-24 assessment against inspected SHAs; not live status.
 
 Other files under `docs/` are focused technical references, dated audits or design proposals—not additional top-level sources of truth. Their stated audit date and source commit matter; older snapshots must not be used as live status. Keep a reference only while it explains a distinct implementation or acceptance contract, and update it in place rather than creating another document.
 
