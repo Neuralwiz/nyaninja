@@ -21,7 +21,7 @@ import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImag
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
 export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, composeAdaptiveResourcePlan, isQuickBoundedGameRequest, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -111,6 +111,7 @@ import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
 import { composeEnvironmentGenome, dependencyPreparationIdentity, environmentReuseEligible, runtimeProfileFromComputerObservation, verifiedBuildIdentity } from '../core/environment-genome.mjs';
+import { composeRuntimeCapabilitySnapshot, engineProbeFromCapabilitySnapshot } from '../core/runtime-capability-snapshot.mjs';
 import { createActionIdentity } from '../core/action-memory.mjs';
 import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impact.mjs';
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
@@ -1852,7 +1853,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => {
         await assertCurrentMissionRunFence();
-        return executionAgent.observeComputer(currentMissionRunFence());
+        emit({ type: 'execution.computer_observe_started' });
+        const observation = await executionAgent.observeComputer(currentMissionRunFence());
+        const capabilitySnapshot = composeRuntimeCapabilitySnapshot(observation);
+        emit({
+          type: 'execution.computer_observe_completed',
+          imageIdentity: observation.imageIdentity ?? null,
+          toolchainReused: observation.toolchainReused === true,
+          restoredFromSnapshot: observation.restoredFromSnapshot === true
+        });
+        return { ...observation, capabilitySnapshot };
       },
       toReceiptOutput: ({ output }) => ({
         schema: output?.schema ?? null,
@@ -1869,7 +1879,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         imageIdentity: output?.imageIdentity ?? null,
         toolchainReused: output?.toolchainReused === true,
         restoredFromSnapshot: output?.restoredFromSnapshot === true,
-        processesPreserved: output?.processesPreserved === true
+        processesPreserved: output?.processesPreserved === true,
+        capabilitySnapshot: output?.capabilitySnapshot?.schema === 'nyaninja/runtime-capability-snapshot/v1'
+          ? {
+              schema: output.capabilitySnapshot.schema,
+              imageIdentity: output.capabilitySnapshot.imageIdentity ?? null,
+              reuseEligible: output.capabilitySnapshot.reuseEligible === true,
+              rendering: output.capabilitySnapshot.rendering ?? null,
+              physics: output.capabilitySnapshot.physics ?? null,
+              engines: output.capabilitySnapshot.engines ?? null
+            }
+          : null
       })
     });
   }
@@ -2130,9 +2150,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }, required: ['executable'], additionalProperties: false },
       execute: async ({ executable }) => {
         if (typeof executable !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(executable)) throw Error('ENGINE_EXECUTABLE_INVALID');
+        await assertCurrentMissionRunFence();
+        try {
+          const observation = await executionAgent.observeComputer(currentMissionRunFence());
+          const reused = engineProbeFromCapabilitySnapshot(composeRuntimeCapabilitySnapshot(observation), executable);
+          if (reused) return reused;
+        } catch {}
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
-        await assertCurrentMissionRunFence();
         const command = executable === 'inventory'
           ? "for engine in blender python3; do printf '\\n%s: ' \"$engine\"; if command -v \"$engine\" >/dev/null 2>&1; then timeout 5s \"$engine\" --version; printf 'exit=%s\\n' \"$?\"; else printf 'not_found\\n'; fi; done; printf '\\nmujoco: '; timeout 8s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'; printf 'exit=%s\\n' \"$?\""
           : executable === 'mujoco'
@@ -5534,7 +5559,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : currentProjectTask?.statusRequest ? currentProjectTask.inspection
     : currentProjectTask?.kind === 'product' || currentProjectTask?.kind === 'mixed' ? 'workspace_analyze_project'
     : isGameWorkIntent(gameGoal) && /\b(?:improve|continue|fix|repair|expand|develop|fortsätt|vidare|utveckla|förbättra|reparera|fixa)\b/i.test(policyMessage)
-      ? 'game_inspect_project' : null;
+      ? 'game_inspect_project'
+    : executionAgent && registry.get('computer_observe') &&
+      (isModelDeliveryRequest(policyMessage) || isConstructionExecutionRequest(policyMessage))
+      ? 'computer_observe' : null;
   // A successful inspect at this workspace revision is still current — do not force another.
   const initialInspectionName = typeof initialInspection === 'string' ? initialInspection : initialInspection?.name ?? null;
   if (initialInspectionName && initialInspectionName !== 'github_diagnose_source' &&
@@ -5641,10 +5669,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       role: 'system',
       content: renderCurrentProjectTask(currentProjectTask, { revision: chatWorkspaceRevision, fileCount: chatWorkspaceFileCount })
     }] : []),
-    ...(typeof env.GAME_ASSETS?.put === 'function' ? [{
-      role: 'system',
-      content: chatAssetCapabilityNote(chatProjectAssets, body.message)
-    }] : []),
+    ...(() => {
+      if (typeof env.GAME_ASSETS?.put !== 'function') return [];
+      const constructionTurn = isModelDeliveryRequest(policyMessage) || isConstructionExecutionRequest(policyMessage);
+      const note = chatAssetCapabilityNote(chatProjectAssets, body.message, { construction: constructionTurn });
+      return note ? [{ role: 'system', content: note }] : [];
+    })(),
     // Brand-new creative games must not inherit prior-mission chat turns from another identity.
     ...(newGameCreation ? []
       : (projectCoordinator ? missionContext.history : (Array.isArray(body.history) ? body.history.slice(-8) : []))),
