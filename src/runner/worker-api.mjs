@@ -16,7 +16,8 @@ import {
   requireMappedCredential,
   requireRunnerCredential,
   requireSingleCredential,
-  response
+  response,
+  statusFor
 } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT, chatEvent, chatSseResponse, validChatImage, validHistoryContent } from './chat-http-contract.mjs';
 import { missionHistoryFromEvents, projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
@@ -7642,7 +7643,7 @@ export async function handleRepairControlRequest(request, env) {
           return response(200, rotated);
         } catch (error) {
           const code = String(error?.message ?? 'PROJECT_SECRET_ROTATION_FAILED');
-          return response(statusForError(code), { ok: false, error: code });
+          return response(statusFor(code), { ok: false, error: code });
         }
       }
       if (parts.length === 5 && request.method === 'PUT') {
@@ -7665,7 +7666,7 @@ export async function handleRepairControlRequest(request, env) {
           return response(200, { ok: true, secret: stored });
         } catch (error) {
           const code = String(error?.message ?? 'PROJECT_SECRET_WRITE_FAILED');
-          return response(statusForError(code), { ok: false, error: code });
+          return response(statusFor(code), { ok: false, error: code });
         }
       }
       if (parts.length === 5 && request.method === 'DELETE') {
@@ -7675,7 +7676,7 @@ export async function handleRepairControlRequest(request, env) {
           return response(200, { ok: true, ...deleted });
         } catch (error) {
           const code = String(error?.message ?? 'PROJECT_SECRET_DELETE_FAILED');
-          return response(statusForError(code), { ok: false, error: code });
+          return response(statusFor(code), { ok: false, error: code });
         }
       }
       return response(404, { ok: false, error: 'PROJECT_SECRET_ROUTE_NOT_FOUND' });

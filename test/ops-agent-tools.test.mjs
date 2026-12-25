@@ -306,3 +306,23 @@ test('ToolRegistry validates ops tools schemas and worker-api project secrets HT
   assert.equal(delRes.status, 200);
   assert.equal((await delRes.json()).deleted, true);
 });
+
+test('project secret HTTP write failures keep the vault error code and mapped status', async () => {
+  const coordinator = createMockCoordinator(KEY);
+  const projectKey = 'b'.repeat(64);
+  const stub = {
+    ...coordinator,
+    authorizeProjectAccess: async ({ projectKey: key }) => ({ authorized: key === projectKey, projectId: PROJECT_ID })
+  };
+  const env = { REPAIR_COORDINATOR: { getByName: () => stub } };
+  const putRes = await handleRepairControlRequest(
+    new Request('https://nyaninja.cryptchat.chat/v1/projects/' + PROJECT_ID + '/secrets/CF_API_TOKEN', {
+      method: 'PUT',
+      headers: { 'x-nyaninja-project-key': projectKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ value: '' })
+    }),
+    env
+  );
+  assert.equal(putRes.status, 400);
+  assert.deepEqual(await putRes.json(), { ok: false, error: 'PROJECT_SECRET_VALUE_INVALID' });
+});
