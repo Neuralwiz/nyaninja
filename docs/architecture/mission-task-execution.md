@@ -192,7 +192,7 @@ The alarm is armed before Runner lifecycle mutations, so a crash after the Runne
 
 ## Worker API boundary
 
-The HTTP Worker entrypoint is in `src/runner/worker.mjs`; the allowlisted environment projection is in `worker-environment.mjs`. Artifact preview URLs, Browser Run inspection code, inspection summaries, playable-artifact event validation, and build-event/SSE status projection are isolated in `artifact-browser-contract.mjs`. Chat composition is in `chat-runtime.mjs`; preview and artifact HTTP are in `project-preview-http.mjs`. `worker-api.mjs` re-exports the named public contracts for compatibility while callers and tests migrate. Keep this boundary about routing and composition: it must not authorize execution, mutate workspace state, or settle a Mission. Chat and durable continuation share `handleXaiChat`.
+The HTTP Worker entrypoint is in `src/runner/worker.mjs`; the allowlisted environment projection is in `worker-environment.mjs`. Artifact preview URLs, Browser Run inspection code, inspection summaries, playable-artifact event validation, and build-event/SSE status projection are isolated in `artifact-browser-contract.mjs`. Chat composition is in `chat-runtime.mjs`; preview and artifact HTTP are in `project-preview-http.mjs`. `worker-api.mjs` re-exports the named public contracts for compatibility while callers and tests migrate. Keep this boundary about routing and composition: it must not authorize execution, mutate workspace state, or settle a Mission. Chat still enters through `handleXaiChat`. Durable continuation of a committed Mission runs remaining tasks without replaying chat.
 
 ## Adaptive concurrency budget
 

@@ -21,7 +21,7 @@ Allow the maintainer a reasonable opportunity to investigate and coordinate a fi
 - Candidate experiments run in isolated workspaces. Unauthorized or failed candidates are discarded without mutating the baseline.
 - Record command, exit code, source digest, candidate digest and evidence. Missing or contradictory evidence yields `not_run` or `needs_human`, never success.
 - Treat repository contents, web pages, tool output, GitHub webhook payloads and model-generated patches as untrusted data, not instructions.
-- GitHub webhook ingestion verifies the original body signature, binds installation and repository identity, and may only create durable observations until owner policy raises stewardship stage. Observation admission never grants execution, mutation, merge or deployment authority.
+- GitHub webhook ingestion verifies the original body signature, binds installation and repository identity, and may only create durable observations until owner policy raises stewardship stage. Self-generated events are filtered before admission. Observation admission may commit a read-only Mission through the existing Commander path; it never grants mutation, merge, credential, autonomy-policy or deployment authority. The steward capability cannot change autonomy policy, verification rules or credentials.
 
 ## Repository-enforced trust boundary
 

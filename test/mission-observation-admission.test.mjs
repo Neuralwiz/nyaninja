@@ -40,6 +40,27 @@ test('default stewardship policy never admits observation-derived Missions', () 
   assert.equal(decision.grantsExecution, false);
 });
 
+test('self-generated observations never reach Mission admission', () => {
+  const { projection, finding } = fixtures();
+  const observation = observeGitHubWebhook({
+    event: 'check_run', deliveryId: 'delivery-self-1', receivedAt: 20,
+    payload: {
+      action: 'completed',
+      check_run: { id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure' },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: 'nyaninja[bot]' }
+    }
+  });
+  assert.equal(observation.selfGenerated, true);
+  const decision = decideObservationMissionAdmission({
+    projectId, observation, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  assert.equal(decision.decision, 'reject');
+  assert.equal(decision.reason, 'GITHUB_SELF_EVENT_FILTERED');
+  assert.equal(decision.grantsExecution, false);
+});
+
 test('engineering admission creates an ordinary Mission proposal without execution authority', () => {
   const { observation, projection, finding } = fixtures();
   const decision = decideObservationMissionAdmission({

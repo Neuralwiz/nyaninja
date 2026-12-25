@@ -49,6 +49,7 @@ export function decideObservationMissionAdmission({
   }
   if (!isRecord(finding) || finding.schema !== REPOSITORY_FINDING_SCHEMA) return reject('FINDING_INVALID');
   if (finding.repository !== observation.repository) return reject('REPOSITORY_SCOPE_MISMATCH');
+  if (observation.selfGenerated === true) return reject('GITHUB_SELF_EVENT_FILTERED');
   if (finding.actionable !== true) return reject('FINDING_NOT_ACTIONABLE');
   if (!findingStillPresent(finding, projection)) {
     return Object.freeze({

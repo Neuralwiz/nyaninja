@@ -1,5 +1,6 @@
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
 import { handleGitHubWebhookRequest } from './github-webhook-http.mjs';
+import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 export { chatAnswerPolicy };
 import { CHAT_BODY_LIMIT, chatModelConfigured } from './chat-http-handler.mjs';
@@ -1396,7 +1397,6 @@ export async function handleRepairControlRequest(request, env) {
           return response(409, { ok: false, error: 'MISSION_CONTINUATION_PREVIOUS_RUN_NOT_SETTLED' });
         }
         const budgetSnapshot = await project.getMissionModelCostBudget({ missionId });
-        const requiresPaidModel = env.MODEL_PROVIDER !== 'ollama';
         const budget = {
           remainingRunMs: authorization.maxRunMs,
           remainingToolCalls: authorization.maxToolCalls,
@@ -1404,7 +1404,7 @@ export async function handleRepairControlRequest(request, env) {
             authorization.maxModelCostMicroUsd,
             Number.isSafeInteger(budgetSnapshot?.remainingMicroUsd) ? budgetSnapshot.remainingMicroUsd : 0
           ),
-          requiresPaidModel
+          requiresPaidModel: false
         };
         const claimId = randomUUID();
         const runId = 'mission-' + randomUUID();
@@ -1420,75 +1420,44 @@ export async function handleRepairControlRequest(request, env) {
           decision: claim?.decision ?? null
         });
         pendingClaim = { missionId, claimId, runId, attemptId, generation: claim.generation };
-        const handoff = await project.issueMissionContinuationHandoff({
-          projectId, missionId, authorizationId: authorization.authorizationId,
-          planDigest: mission.planDigest, claimId, runId, attemptId,
-          generation: claim.generation, now
-        });
-        if (!handoff?.issued) {
+        if (!mission.compiledPlan || mission.compiledPlan.planDigest !== mission.planDigest) {
           await project.settleMissionRun({
             missionId, runId, attemptId, generation: claim.generation,
             status: 'unknown', now: Date.now()
           });
           pendingClaim = null;
-          return response(503, { ok: false, error: handoff?.reason || 'MISSION_CONTINUATION_HANDOFF_ISSUE_FAILED' });
+          return response(409, { ok: false, error: 'MISSION_CONTINUATION_PLAN_NOT_CURRENT' });
         }
-        const events = await project.listMissionEvents({ projectId, missionId });
-        const originalGoal = events.find(event =>
-          event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string'
-        )?.payload.goal ?? mission.goal;
-        if (typeof originalGoal !== 'string' || !originalGoal.trim() || originalGoal.length > 4000) {
-          await project.revokeMissionContinuationHandoff({ projectId, claimId });
-          await project.settleMissionRun({
-            missionId, runId, attemptId, generation: claim.generation,
-            status: 'unknown', now: Date.now()
-          });
-          pendingClaim = null;
-          return response(409, { ok: false, error: 'MISSION_CONTINUATION_ORIGINAL_GOAL_UNAVAILABLE' });
-        }
-        const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-        let hosted;
         try {
-          hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/continue', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              url: request.url,
-              headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': access.projectKey },
-              body: {
-                projectId, missionId, message: originalGoal,
-                clientMessageId: 'mission-continuation-' + claimId
-              },
-              handoff: {
-                projectId, missionId, token: handoff.token,
-                authorizationId: authorization.authorizationId,
-                planDigest: mission.planDigest, claimId, runId, attemptId,
-                generation: claim.generation
-              }
-            })
+          const executed = await executeCommittedMissionWithoutChat({
+            env, coordinator: project, projectId, missionId, runId, attemptId,
+            generation: claim.generation, autonomyLevel: 2,
+            maxRunMs: authorization.maxRunMs
+          });
+          const settleStatus = executed?.status === 'completed' ? 'completed' : 'unknown';
+          await settleContinuationLease(project, {
+            missionId, runId, attemptId, generation: claim.generation, status: settleStatus
+          });
+          pendingClaim = null;
+          return response(200, {
+            ok: true,
+            continued: true,
+            chatReplayed: false,
+            missionId,
+            planDigest: mission.planDigest,
+            runId, attemptId, generation: claim.generation,
+            status: executed?.status ?? 'unknown',
+            reason: executed?.reason ?? null
           });
         } catch (error) {
-          await project.revokeMissionContinuationHandoff({ projectId, claimId });
-          await project.settleMissionRun({
-            missionId, runId, attemptId, generation: claim.generation,
-            status: 'unknown', now: Date.now()
+          await settleContinuationLease(project, {
+            missionId, runId, attemptId, generation: claim.generation, status: 'unknown'
           });
           pendingClaim = null;
           return response(503, {
-            ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_HOST_UNAVAILABLE').slice(0, 120)
+            ok: false, error: String(error?.message ?? 'MISSION_CONTINUATION_DISPATCH_FAILED').slice(0, 120)
           });
         }
-        if (!hosted.ok) {
-          await project.revokeMissionContinuationHandoff({ projectId, claimId });
-          await project.settleMissionRun({
-            missionId, runId, attemptId, generation: claim.generation,
-            status: 'unknown', now: Date.now()
-          });
-        }
-        pendingClaim = null;
-        const result = new Response(hosted.body, hosted);
-        if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, access.projectKey));
-        return result;
       } catch (error) {
         if (pendingClaim) {
           try { await project.revokeMissionContinuationHandoff({ projectId, claimId: pendingClaim.claimId }); } catch {}
