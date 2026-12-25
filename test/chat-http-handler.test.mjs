@@ -12,8 +12,9 @@ import { handleXaiChat as exportedHandleXaiChat } from '../src/runner/worker-api
 
 test('chat HTTP handler stays bound to the existing worker export', async () => {
   const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
-  assert.match(api, /createChatHttpHandler\(\{\s*runChat: runNyaNinjaChat,/);
-  assert.match(api, /export async function handleXaiChat\(request, env, options\)/);
+  const runtime = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
+  assert.match(runtime, /createChatHttpHandler\(\{\s*runChat: runNyaNinjaChat,/);
+  assert.match(api, /export \{ chatMessageIdempotencyKey, handleXaiChat, repairWouldRun \}/);
   assert.match(api, /if \(url\.pathname === '\/api\/chat'\) return await routeChat\(request, env\);/);
   assert.equal(typeof exportedHandleXaiChat, 'function');
   assert.equal(CHAT_BODY_LIMIT, 4 * 1024 * 1024);

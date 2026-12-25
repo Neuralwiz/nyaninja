@@ -228,7 +228,7 @@ test('preview delivery accepts PNG bytes captured from the same execution', () =
 });
 
 test('preview publication captures rendered files inside the same terminal execution', async () => {
-  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const api = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const agent = await readFile(new URL('../src/runner/nyaninja-execution-agent.mjs', import.meta.url), 'utf8');
   assert.match(api, /capturePaths = \[previewRoot \+ 'manifest\.json', previewRoot \+ 'preview\.png'\]/);
   assert.match(api, /preview\.png/);

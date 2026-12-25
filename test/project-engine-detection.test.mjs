@@ -29,7 +29,7 @@ test('reports invalid and unknown snapshots without guessing an engine', () => {
 
 test('production project_build gates root Godot projects before the generic build runner', async () => {
   const { readFile } = await import('node:fs/promises');
-  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   const godotGate = source.indexOf("if (projectEngine.engine === 'godot')");
   const assetHydration = source.indexOf('loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS', godotGate);
   const genericBuild = source.indexOf('result = await runNinjaBuildPlan({', godotGate);

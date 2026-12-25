@@ -44,7 +44,7 @@ test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped c
 test('Mission scheduler is wired to live project-container resource telemetry', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const terminal = await read('../src/runner/terminal-session.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(terminal, /export const EXECUTION_CAPACITY_SCRIPT/);
   assert.match(agent, /async getMissionConcurrencyTelemetry\(context = \{\}\)/);
   assert.match(agent, /EXECUTION_CAPACITY_SCRIPT/);
@@ -69,7 +69,7 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
 });
 
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
-  const source = await read('../src/runner/worker-api.mjs');
+  const source = await read('../src/runner/chat-runtime.mjs');
   assert.match(source, /name: 'terminal_exec'/);
   assert.match(source, /executionAgent\.executeBrowserScoped\(\{ missionFence: currentMissionRunFence\(\), code \}\)/);
   assert.match(source, /createBrowserTools/);
@@ -110,19 +110,22 @@ test('Linux workspace snapshots are restored after the container stops and refre
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(source, /TERMINAL_SNAPSHOT_KEY/);
   assert.match(source, /containerSnapshot: \{ id: snapshot.id \}/);
-  assert.match(source, /snapshotContainer\(\{ name: "nyaninja-workspace" \}\)/);
+  assert.match(source, /snapshotContainer\(\{ name: CONTAINER_SNAPSHOT_NAME \}\)/);
+  assert.match(source, /afterMutation\(\)/);
+  assert.match(source, /flushContainerSnapshot/);
   assert.match(source, /nyaninja\/linux-container-snapshot\/v1/);
   assert.match(source, /processesPreserved: false/);
   assert.match(source, /TOOLCHAIN_CACHE_KEY/);
-  assert.match(source, /workspacePersistence = "durable"/);
+  assert.match(source, /workspacePersistence = persisted.workspacePersistence/);
   assert.match(source, /workspacePersistence = "snapshot_failed"/);
+  assert.match(await read('../src/runner/container-snapshot-scheduler.mjs'), /workspacePersistence: 'durable'/);
 });
 
 
 test('terminal and project workspace share a content-addressed sync bridge', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const coordinator = await read('../src/runner/repair-coordinator.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(agent, /importWorkspace\(container, snapshot, binaryAssets = \[\]\)/);
   assert.match(agent, /collectWorkspace\(container, excludedBinaryPaths = \[\]\)/);
   assert.match(agent, /WORKSPACE_SYNC_PATHS_KEY/);
@@ -134,7 +137,7 @@ test('terminal and project workspace share a content-addressed sync bridge', asy
 });
 
 test('powerful execution sessions are scoped by a client-held project capability', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/worker-api.mjs') + '\n' + await read('../src/runner/chat-runtime.mjs');
   const html = await read('../demo/studio/studio.js');
   assert.match(api, /x-nyaninja-project-key/);
   assert.match(api, /executionNamespaceId/);
@@ -144,7 +147,7 @@ test('powerful execution sessions are scoped by a client-held project capability
 });
 
 test('terminal execution uses serializable RPC payloads and syncs files before reporting success', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(api, /execute: async \(input\)/);
   // The chat terminal is a persistent session; build commands keep running fresh.
   assert.match(api, /executeTerminal\(\{ \.\.\.input, session: true \}, snapshot, binaryAssets, currentMissionRunFence\(\)\)/);
@@ -155,7 +158,7 @@ test('terminal execution uses serializable RPC payloads and syncs files before r
 
 test('remote execution revalidates Mission lease and kills terminal process groups on lease loss', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(source, /REPAIR_COORDINATOR\?\.getByName\(fence\.projectId\)/);
   assert.match(source, /createMissionFenceGuard\(fence, pollMs = 1000\)/);
   assert.match(source, /setInterval\(async \(\) =>/);
@@ -175,7 +178,7 @@ test('remote execution revalidates Mission lease and kills terminal process grou
 
 test('Mission browser scope preflight and page action are serialized inside the execution Durable Object', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(source, /browserQueue = Promise\.resolve\(\)/);
   assert.match(source, /runBrowserExclusive\(operation\)/);
   assert.match(source, /executeBrowserScoped\(\{ code, missionFence \} = \{\}\)/);
@@ -205,7 +208,7 @@ test('Mission browser scope preflight and page action are serialized inside the 
 
 test('Live View handoff is restored and filtered inside the Mission browser queue', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(source, /getBrowserLiveView\(\{ missionFence \} = \{\}\)/);
   assert.match(source, /return this\.runBrowserExclusive\(async \(\) =>/);
   assert.match(source, /browserTabScopeStore\.get\(\{ missionFence \}\)/);
@@ -223,7 +226,7 @@ test('Linux computer image includes the runtimes and development utilities NyaNi
 
 
 test('browser screenshots are routed to Grok vision and rendered in the chat stream', async () => {
- const api=await read('../src/runner/worker-api.mjs');
+ const api=await read('../src/runner/chat-runtime.mjs');
  const ui=await read('../demo/studio/studio.js');
  const loop=await read('../src/core/agent-loop.mjs');
  assert.match(api,/toModelOutput: \(\{ output \}\) =>/);
@@ -283,20 +286,20 @@ test('Linux workspace import/export uses the same user-project path policy as th
 });
 
 test('terminal execution is exposed only when the durable project workspace is available', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(api, /if \(executionAgent && projectCoordinator\) \{\s*registry\.register\(\{\s*name: 'terminal_exec'/);
   assert.match(api, /PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE/);
   assert.match(api, /workspace\.snapshot_started/);
   assert.match(api, /workspace\.snapshot_ready/);
   assert.match(api, /workspace\.sync_started/);
   assert.match(api, /workspaceSyncComplete: sync\.complete/);
-  assert.match(await read('../src/runner/chat-http-handler.mjs'), /event\.workspaceSyncComplete && event\.workspacePersistence === 'durable'/);
+  assert.match(await read('../src/runner/chat-http-handler.mjs'), /event\.workspacePersistence === 'durable' \|\| event\.workspacePersistence === 'deferred'/);
 });
 
 
 test('one-time live smoke exercises the real chat, Linux build, artifact capture and Browser Run path', async () => {
   const smoke = await read('../scripts/smoke-live-execution.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(smoke, /x-nyaninja-project-key/);
   assert.match(smoke, /clientMessageId: "live-e2e-" \+ randomUUID\(\)/);
   assert.match(smoke, /CHAT_MESSAGE_LIMIT = 4000/);
@@ -312,7 +315,7 @@ test('one-time live smoke exercises the real chat, Linux build, artifact capture
 
 test('terminal export rejects paths blocked by the shared write policy before syncing them into the durable project', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(agent, /const rejectedPaths = \[\]/);
   assert.match(agent, /if \(!safeWorkspacePath\(file\.path\)\)/);
   assert.match(agent, /result\.rejectedPaths = rejectedPaths/);
@@ -323,7 +326,7 @@ test('terminal export rejects paths blocked by the shared write policy before sy
 
 
 test('terminal stdout and stderr are returned to the owner as safe live chat output', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   const ui = await read('../demo/studio/studio.js');
   assert.match(api, /type: 'execution\.terminal_output'/);
   const chatHttp = await read('../src/runner/chat-http-handler.mjs');
@@ -351,7 +354,7 @@ test('terminal export failure cannot throw on an out-of-scope collector variable
 
 
 test('chat agent has a larger bounded action horizon and outcome-driven tool recovery guidance', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   const prompt = await read('../src/runner/chat-system-prompt.mjs');
   const policy = await read('../src/runner/chat-policy.mjs');
   assert.match(policy, /maxSteps:\s*quickGame \? 36 : directKnowledge \? 4 : resourcePlan\.promptScope === 'inspect' \|\| resourcePlan\.promptScope === 'compact' \? 24 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : directKnowledge \? 2 : resourcePlan\.promptScope === 'inspect' \|\| resourcePlan\.promptScope === 'compact' \? 16 : 300,[\s\S]*maxCallsPerStep:\s*6/);
@@ -370,7 +373,7 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
 test('successful build output is captured as a bounded project-scoped content-addressed artifact', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const build = await read('../src/build/ninja-build-plan.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   assert.match(agent, /CAPTURE_BUILD_ARTIFACTS_SCRIPT/);
   assert.match(agent, /captureBuildArtifactsSerial/);
   assert.match(agent, /BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:"/);
@@ -395,7 +398,7 @@ test('successful build output is captured as a bounded project-scoped content-ad
 
 
 test('project_build attaches structured repair evidence on build failures and Browser Run defects', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
+  const api = await read('../src/runner/chat-runtime.mjs');
   const bridge = await read('../src/repair/build-repair-bridge.mjs');
   assert.match(api, /createBuildRepairContext\(/);
   assert.match(api, /decideRepairAction\(repairContext\)/);
@@ -445,11 +448,12 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(agent, /async listSavedGames\(\)/);
   assert.match(agent, /async getSavedGameThumbnail\(/);
   const api = await read('../src/runner/worker-api.mjs');
+  const runtime = await read('../src/runner/chat-runtime.mjs');
   assert.match(api, /parts\[3\] === 'games' && parts\[5\] === 'thumbnail'/);
   assert.match(api, /parts\[3\] === 'asset' && request\.method === 'GET'/);
   assert.match(api, /createBuildArtifactPreviewCapability\(\{ projectId, executionNamespaceId, artifactDigest: game\.artifactDigest \}\)/);
-  assert.match(api, /executionAgent\.saveBuildArtifactGame\(\{/);
-  assert.match(api, /emit\(\{ type: 'game\.saved'/);
+  assert.match(runtime, /executionAgent\.saveBuildArtifactGame\(\{/);
+  assert.match(runtime, /emit\(\{ type: 'game\.saved'/);
 });
 
 

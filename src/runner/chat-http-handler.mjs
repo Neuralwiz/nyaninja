@@ -512,9 +512,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             else if (event.type === 'workspace.sync_started') send('status', { phase: 'workspace_sync', tone: 'working', label: 'Synkroniserar Linux-ändringar tillbaka till projektet' });
             else if (event.type === 'execution.terminal_completed') send('status', {
               phase: 'terminal_completed',
-              tone: !event.success ? 'error' : event.workspaceSyncComplete && event.workspacePersistence === 'durable' ? 'success' : 'warning',
+              tone: !event.success ? 'error' : event.workspaceSyncComplete && (event.workspacePersistence === 'durable' || event.workspacePersistence === 'deferred') ? 'success' : 'warning',
               label: !event.success ? 'Linux-kommandot avslutades med felkod ' + event.exitCode
-                : event.workspaceSyncComplete ? event.workspacePersistence === 'durable' ? 'Linux klart · projektfiler synkade · datorns snapshot sparat' : 'Linux klart · projektfiler synkade · datorns snapshot behöver återställas'
+                : event.workspaceSyncComplete ? event.workspacePersistence === 'durable' ? 'Linux klart · projektfiler synkade · datorns snapshot sparat' : event.workspacePersistence === 'deferred' ? 'Linux klart · projektfiler synkade · datorns snapshot schemalagt' : 'Linux klart · projektfiler synkade · datorns snapshot behöver återställas'
                 : 'Linux-kommandot klart · projektets filsynkronisering är ofullständig'
             });
             else if (event.type === 'workspace.sync_completed') send('status', {

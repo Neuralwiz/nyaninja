@@ -375,12 +375,12 @@ try {
   const report = node(snap, item => item.name === 'Ladda ned rapporten');
   const downloaded = report ? await tools.browser_download.execute({ ref: report.ref }) : null;
   const csv = fs.readFileSync(path.join(fixtures, 'data.csv'));
-  check('a linked file downloads into /root/downloads with the right bytes', downloaded?.status === 'ok' && downloaded.path === '/root/downloads/data.csv' &&
+  check('a linked file downloads into /workspace/.artifacts with the right bytes', downloaded?.status === 'ok' && downloaded.path === '/workspace/.artifacts/data.csv' &&
     downloaded.sha256 === createHash('sha256').update(csv).digest('hex'), downloaded && JSON.stringify({ status: downloaded.status, reason: downloaded.reason, path: downloaded.path, size: downloaded.size }));
   const attach = node(snap, item => item.role === 'textbox' && /Bifoga fil/.test(item.name)) ?? node(snap, item => /Bifoga fil/.test(item.name));
-  const uploadGate = attach ? await authorizeBrowserUpload({ args: { ref: attach.ref, path: '/root/downloads/data.csv' }, runBrowser, permits: permitsDenied, projectId: 'p', missionId: 'm' }) : null;
+  const uploadGate = attach ? await authorizeBrowserUpload({ args: { ref: attach.ref, path: '/workspace/.artifacts/data.csv' }, runBrowser, permits: permitsDenied, projectId: 'p', missionId: 'm' }) : null;
   check('uploading to a site needs owner approval', Boolean(uploadGate?.approvalRequest), uploadGate && JSON.stringify(uploadGate.decision));
-  const uploaded = attach ? await tools.browser_upload.execute({ ref: attach.ref, path: '/root/downloads/data.csv' }) : null;
+  const uploaded = attach ? await tools.browser_upload.execute({ ref: attach.ref, path: '/workspace/.artifacts/data.csv' }) : null;
   check('the file reaches the page through the file input', uploaded?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Bifogad: data.csv (502 rader)'), uploaded && uploaded.status + ' ' + uploaded.reason);
 
   // Slow app data: the action waits until the request finished and the page settled

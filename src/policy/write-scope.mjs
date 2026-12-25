@@ -11,7 +11,7 @@ export const PROTECTED_PATHS = Object.freeze([
   String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
   String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
   ...SENSITIVE_PATHS,
-  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|adapter-contract|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api)\.mjs$`,
+  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|adapter-contract|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api|chat-runtime|project-preview-http|owner-project-http|capability-projection|direct-chat-dispatch|agent-run-budget|agent-checkpoint-runtime|agent-completion-guards|capability-experience|tool-schema-exposure|deterministic-first-read|mission-fence|creative-compute-contract|creative-compute-doctor|creative-compute-pipeline|creative-laboratory-receipt|creative-snapshot-binding|creative-compute-tools)\.mjs$`,
 ]);
 const PROTECTED = PROTECTED_PATHS.map(pattern => new RegExp(pattern, 'i'));
 export function getProtectedPaths() { return [...PROTECTED_PATHS]; }
@@ -90,7 +90,7 @@ export function authorizeWriteSet(paths,policy={}) {
 }
 
 const HIGH_RISK_PATH = /(^|\/)(?:\.github\/workflows|security|policy|schemas?|migrations?)(?:\/|$)|(^|\/)(?:wrangler\.(?:toml|jsonc?)|SECURITY\.md)$/i;
-const CRITICAL_PATH = /(^|\/)(?:security|policy)(?:\/|$)|(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|change-capsule|journal|adapter-contract|evidence-ledger|runner-bridge|durable-object-store|worker-api)\.mjs$/i;
+const CRITICAL_PATH = /(^|\/)(?:security|policy)(?:\/|$)|(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|change-capsule|journal|adapter-contract|evidence-ledger|runner-bridge|durable-object-store|worker-api|chat-runtime|project-preview-http|owner-project-http)\.mjs$/i;
 const HIGH_RISK_CAPABILITIES = new Set(['network', 'external-api', 'secrets', 'database-write', 'deployment', 'destructive']);
 const CRITICAL_CAPABILITIES = new Set(['physical-control', 'signing-key', 'trust-core', 'security-policy']);
 const HIGH_RISK_EFFECTS = new Set(['external-side-effect', 'schema-change', 'permission-change', 'persistent-data-change']);

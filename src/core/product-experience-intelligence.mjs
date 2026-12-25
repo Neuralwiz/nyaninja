@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { normalizeProjectPath, isSensitiveProjectPath } from '../policy/write-scope.mjs';
+import { analyzeDesignSource } from './design-source-analysis.mjs';
+import { discoverFrontendLaboratoryTools } from './frontend-laboratory-tools.mjs';
 
 const SCHEMA = 'nyaninja/product-experience-intelligence/v1';
 const MAX_FILES = 2400;
@@ -196,7 +198,11 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       'Dynamic components, CSS-in-JS, generated routes and runtime content may not be visible in bounded source reads.',
       'Token, breakpoint and semantic counts do not measure aesthetic quality or establish WCAG conformance.',
       'Use the exact compiled artifact in Browser Run for viewport, runtime and interaction evidence.'
-    ]
+    ],
+    designSource: analyzeDesignSource({ files: readContents.map(file => ({ path: file.path, content: file.content })) }),
+    frontendTools: discoverFrontendLaboratoryTools({
+      packageJson: readContents.find(file => /(^|\/)package\.json$/i.test(file.path))?.content ?? null
+    })
   };
   return Object.freeze({ ...body, profileDigest: sha256(JSON.stringify(body)) });
 }

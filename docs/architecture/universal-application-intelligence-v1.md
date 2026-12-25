@@ -1,7 +1,7 @@
 # Universal Application Intelligence v1
 
 Status: implemented on the candidate branch; ordinary-chat acceptance, production deploy and live Worker verification `not_run`  
-Inspected baseline: `main` at `75559fa8f9b51b7839a62a46bc8c0147848e707c`  
+Inspected baseline: `main` at `1b1d378f071ec23c04fed69158768c49b9b79da2`  
 Date: 2026-12-25 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission lifecycle, one ToolRegistry, one Laboratory, one evidence system and one verification authority. This slice extends those paths so the Operator can discover, observe and control real applications. It does not add a NativeAgent, a second scheduler, a creature generator or a competing asset store.
@@ -10,7 +10,7 @@ NyaNinja keeps one Operator, one Mission lifecycle, one ToolRegistry, one Labora
 
 The existing chat path remains:
 
-`Studio chat → runNyaNinjaChat → ToolRegistry → runAgent + focusMissionTools`
+`Studio chat → runNyaNinjaChat` (`src/runner/chat-runtime.mjs`) `→ ToolRegistry → runAgent + focusMissionTools`
 
 New tools on that registry:
 
@@ -48,4 +48,4 @@ Successful operations may propose a Skill Engine technique candidate. Candidates
 
 ## Verification boundary
 
-Local headless Blender 4.0.2 acceptance constructed an original six-limbed crawler, bound a 6-bone rig, stored a `Stride` action, rendered front, side and three-quarter views, exported a 426936-byte GLB (`cfa7e081f7d95e66507ef43e201155f8d1b537244d64c6640da49b75f0168bea`, 6310 triangles, doctor passed), and restored the same scene digest from chunks after the `.blend` file was removed. That run used 7 application operations, 6 Blender invocations, 0 model calls and $0. Elapsed time was about 7.7 seconds. Visual quality, Studio delivery and ordinary-chat acceptance remain `not_run`. Production deploy and merge remain unauthorized.
+Local headless Blender 4.0.2 acceptance constructed an original six-limbed crawler, bound a 6-bone rig, stored a `Stride` action, rendered front, side and three-quarter views, exported a 426936-byte GLB (`5e355ccafc0e40d0a7ae96b0f17c13db755c6ea682078144ae93dd10c0caa581`, 6310 triangles, doctor passed), and restored the same scene digest from chunks after the `.blend` file was removed. That run used 7 application operations, 6 Blender invocations, 0 model calls and $0. Elapsed time was about 8.3 seconds. Visual quality, Studio delivery and ordinary-chat acceptance remain `not_run`. Production deploy and merge remain unauthorized.

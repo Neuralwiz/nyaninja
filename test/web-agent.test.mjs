@@ -628,7 +628,7 @@ test('large payloads ride a placeholder envelope that is never shown as a screen
   assert.match(output.text, /Order 1042 levererad/);
 });
 
-test('downloads are fetched in chunks into /root/downloads and fail honestly', async () => {
+test('downloads are fetched in chunks into /workspace/.artifacts and fail honestly', async () => {
   const writes = [];
   const files = { write: async input => { writes.push(input); const size = writes.reduce((sum, item) => sum + Buffer.from(item.contentBase64, 'base64').length, 0); return { path: input.path, size, sha256: 'f'.repeat(64) }; }, read: async () => ({}) };
   const chunks = [Buffer.from('a,b\n'), Buffer.from('1,2\n')];
@@ -641,7 +641,7 @@ test('downloads are fetched in chunks into /root/downloads and fail honestly', a
   const tools = Object.fromEntries(createBrowserTools({ runBrowser, files }).map(tool => [tool.name, tool]));
   const output = await tools.browser_download.execute({ url: 'https://example.com/r?id=1' });
   assert.equal(output.status, 'ok');
-  assert.equal(output.path, '/root/downloads/Rapport_Q3.csv');
+  assert.equal(output.path, '/workspace/.artifacts/Rapport_Q3.csv');
   assert.deepEqual(writes.map(item => item.append), [false, true]);
   const failed = await Object.fromEntries(createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'download', error: 'DOWNLOAD_HTTP_403' } } }), files }).map(tool => [tool.name, tool])).browser_download.execute({ ref: 'e4' });
   assert.equal(failed.status, 'failed');
@@ -708,12 +708,23 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   await assert.rejects(tools.browser_find.execute({}), /BROWSER_FIND_QUERY_REQUIRED/);
   reply = carried({ kind: 'table', caption: 'Försäljning', header: ['Region', 'Belopp'], rows: [['Väst, Norr', '800']], totalRows: 1, url: 'https://example.com/' });
   const table = await tools.browser_extract.execute({ kind: 'table', ref: 'e3', saveAs: 'sales.csv' });
-  assert.equal(table.saved.path, '/root/downloads/sales.csv');
+  assert.equal(table.saved.path, '/workspace/.artifacts/sales.csv');
   assert.equal(Buffer.from(writes[0].contentBase64, 'base64').toString(), 'Region,Belopp\r\n"Väst, Norr",800\r\n');
+  const savedModel = tools.browser_extract.toModelOutput({ output: table })[0].text;
+  assert.match(savedModel, /saved to \/workspace\/\.artifacts\/sales\.csv/);
+  assert.match(savedModel, /sha256/);
+  assert.ok(savedModel.length < 800, 'saveAs returns metadata instead of the full extract payload');
+  assert.equal(table.saved.preview.rowCount, 1);
   await assert.rejects(tools.browser_extract.execute({ kind: 'list' }), /BROWSER_EXTRACT_REF_REQUIRED/);
   reply = carried({ kind: 'devtools', url: 'https://example.com/', consoleErrors: [{ text: 'boom' }], pageErrors: [], failedRequests: [{ url: '/api/x', status: 500 }], apiCalls: [], dialogs: [], pending: [] });
   const devtools = await tools.browser_devtools.execute({});
   assert.equal(devtools.status, 'ok');
+  assert.equal(devtools.diagnostics.path, '/workspace/.artifacts/browser-diagnostics.json');
+  assert.equal(devtools.diagnostics.consoleErrors, 1);
+  assert.match(tools.browser_devtools.toModelOutput({ output: devtools })[0].text, /browser-diagnostics\.json/);
+  assert.equal(tools.browser_snapshot.concurrency, 'parallel');
+  assert.equal(tools.browser_devtools.concurrency, 'parallel');
+  assert.equal(tools.browser_extract.concurrency ?? 'serial', 'serial');
   assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://example.com/', consoleErrors: 1, pageErrors: 0, pageErrorDetails: [], failedRequests: 1 });
   assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });

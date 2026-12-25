@@ -2,6 +2,10 @@ const fail = code => { throw new Error(code); };
 const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 64;
 const MAX_TELEMETRY_AGE_MS = 15_000;
 
+/** Hard execution caps shared by Mission scheduling and the Linux terminal adapter. */
+export const MAX_RUNNING_JOBS = 6;
+export const MAX_TERMINAL_BATCH_PARALLELISM = 4;
+
 /**
  * Derive a conservative task concurrency cap from trusted runtime telemetry.
  * Missing CPU occupancy, identity or a fresh observation is an error.

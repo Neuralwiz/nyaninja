@@ -7,17 +7,17 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 test('a run killed by a deploy is resumable only with a host-bound termination proof', async () => {
   const host = await read('../src/runner/chat-run-host.mjs');
   const live = await read('../src/core/chat-live-run.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
+  const runtime = await read('../src/runner/chat-runtime.mjs');
   const lease = await read('../src/core/durable-object-mission-run-lease-store.mjs');
   assert.match(host, /hostedRunEpoch: epoch, hostDeadlineAt, hostedRunRecoveryProof: recoveryProof/);
   assert.match(live, /schema: 'nyaninja\/live-run-termination-proof\/v1'[\s\S]{0,400}previousHostEpoch: record\.epoch[\s\S]{0,300}hostObservedIdle: pump === null && starting === null/);
-  assert.match(api, /hostedRunRecoveryProof: hostedRun === true \? hostedRunRecoveryProof : null/);
-  assert.match(api, /proof\.previousHostEpoch === priorLease\.hostEpoch/);
-  assert.match(api, /previousRunId: priorLease\.runId, previousAttemptId: priorLease\.attemptId/);
-  assert.match(api, /MISSION_RUN_TERMINATION_UNPROVEN/);
+  assert.match(runtime, /hostedRunRecoveryProof: hostedRun === true \? hostedRunRecoveryProof : null/);
+  assert.match(runtime, /proof\.previousHostEpoch === priorLease\.hostEpoch/);
+  assert.match(runtime, /previousRunId: priorLease\.runId, previousAttemptId: priorLease\.attemptId/);
+  assert.match(runtime, /MISSION_RUN_TERMINATION_UNPROVEN/);
   assert.match(lease, /validTakeoverProof\(input\.takeoverProof, prior, input\.missionId, input\.now\)/);
   assert.match(lease, /prior\.generation !== input\.generation/);
-  assert.doesNotMatch(api, /takeoverSameRun|takeoverOrphanLease/);
+  assert.doesNotMatch(runtime, /takeoverSameRun|takeoverOrphanLease/);
 });
 
 test('chat recovery reuses privately persisted image attachments and exposes missing ones honestly', async () => {

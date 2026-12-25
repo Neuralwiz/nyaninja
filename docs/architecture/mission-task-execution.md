@@ -87,7 +87,7 @@ These adapters are intentionally explicit. The scheduler itself does not create 
 
 ## Source navigation and availability
 
-Start with `src/core/mission-task-scheduler.mjs` for claims and verification gating, `src/core/mission-task-dispatcher.mjs` for dispatch, and `src/runner/runtime-factory.mjs` for conditional remote store composition. `src/runner/worker-api.mjs` contains the conditional Commander tool registration and passes Runner bindings into the runtime. Registration, configured execution authority, independent verifier availability and live settlement are separate checks. Inspect the actual environment and receipts before declaring the DAG operational. See [Mission Core integration map](mission-core-integration-map.md) for ownership and [Production Worker operations](../operations/production-worker.md) for release evidence.
+Start with `src/core/mission-task-scheduler.mjs` for claims and verification gating, `src/core/mission-task-dispatcher.mjs` for dispatch, and `src/runner/runtime-factory.mjs` for conditional remote store composition. `src/runner/chat-runtime.mjs` contains the conditional Commander tool registration and passes Runner bindings into the runtime. Registration, configured execution authority, independent verifier availability and live settlement are separate checks. Inspect the actual environment and receipts before declaring the DAG operational. See [Mission Core integration map](mission-core-integration-map.md) for ownership and [Production Worker operations](../operations/production-worker.md) for release evidence.
 
 ## Observable events
 
@@ -192,7 +192,7 @@ The alarm is armed before Runner lifecycle mutations, so a crash after the Runne
 
 ## Worker API boundary
 
-The HTTP Worker entrypoint is in `src/runner/worker.mjs`; the allowlisted environment projection is in `worker-environment.mjs`. Artifact preview URLs, Browser Run inspection code, inspection summaries, playable-artifact event validation, and build-event/SSE status projection are isolated in `artifact-browser-contract.mjs`. `worker-api.mjs` re-exports these named contracts for compatibility while callers and tests migrate. Keep this boundary pure: it must not authorize execution, mutate workspace state, or settle a Mission. The next extractions should target request parsing/route dispatch and then chat orchestration, with explicit dependency injection and unchanged authorization, SSE, idempotency, and receipt semantics.
+The HTTP Worker entrypoint is in `src/runner/worker.mjs`; the allowlisted environment projection is in `worker-environment.mjs`. Artifact preview URLs, Browser Run inspection code, inspection summaries, playable-artifact event validation, and build-event/SSE status projection are isolated in `artifact-browser-contract.mjs`. Chat composition is in `chat-runtime.mjs`; preview and artifact HTTP are in `project-preview-http.mjs`. `worker-api.mjs` re-exports the named public contracts for compatibility while callers and tests migrate. Keep this boundary about routing and composition: it must not authorize execution, mutate workspace state, or settle a Mission. Chat and durable continuation share `handleXaiChat`.
 
 ## Adaptive concurrency budget
 
