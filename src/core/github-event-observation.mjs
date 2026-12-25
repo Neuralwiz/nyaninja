@@ -55,9 +55,11 @@ function causalIdentity({ branch, commits, sender, writebackBranches }) {
     (Array.isArray(writebackBranches) && writebackBranches.includes(name)));
   const causalId = names.find(name => !name.startsWith('nyaninja/') && name.includes('-')) ??
     (stewardBranch ? 'writeback:' + stewardBranch : null);
+  const senderLogin = typeof sender === 'string' ? sender.toLowerCase() : '';
   return {
     causalId,
-    selfGenerated: Boolean(stewardBranch) || sender === 'nyaninja[bot]' || sender === 'nyaninja-repair-control'
+    selfGenerated: Boolean(stewardBranch) || senderLogin === 'nyaninja[bot]' ||
+      senderLogin === 'nyaninja-repair-control'
   };
 }
 
@@ -80,13 +82,17 @@ export function observeGitHubWebhook({
   let beforeSha = sha(payload.before);
   let afterSha = sha(payload.after) ?? sha(payload.pull_request?.head?.sha) ??
     sha(payload.check_run?.head_sha) ?? sha(payload.workflow_run?.head_sha);
-  let pullNumber = intId(payload.pull_request?.number) ?? intId(payload.number);
+  let pullNumber = intId(payload.pull_request?.number) ?? intId(payload.number) ??
+    intId(payload.check_run?.pull_requests?.[0]?.number) ??
+    intId(payload.workflow_run?.pull_requests?.[0]?.number);
   let checkRunId = intId(payload.check_run?.id);
   let workflowRunId = intId(payload.workflow_run?.id);
   let conclusion = clip(payload.check_run?.conclusion ?? payload.workflow_run?.conclusion, 40);
   let status = clip(payload.check_run?.status ?? payload.workflow_run?.status, 40);
   let baseSha = sha(payload.pull_request?.base?.sha);
-  let headRef = clip(payload.pull_request?.head?.ref, 240);
+  let headRef = clip(payload.pull_request?.head?.ref, 240) ??
+    clip(payload.check_run?.check_suite?.head_branch, 240) ??
+    clip(payload.workflow_run?.head_branch, 240);
   let baseRef = clip(payload.pull_request?.base?.ref, 240);
   let defaultBranch = clip(payload.repository?.default_branch, 120);
   const commits = Array.isArray(payload.commits) ? payload.commits.slice(0, 20).map(commit => ({

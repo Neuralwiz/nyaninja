@@ -40,6 +40,60 @@ test('default stewardship policy never admits observation-derived Missions', () 
   assert.equal(decision.grantsExecution, false);
 });
 
+test('self-generated observations never reach Mission admission', () => {
+  const { projection, finding } = fixtures();
+  const observation = observeGitHubWebhook({
+    event: 'check_run', deliveryId: 'delivery-self-1', receivedAt: 20,
+    payload: {
+      action: 'completed',
+      check_run: { id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure' },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: 'nyaninja[bot]' }
+    }
+  });
+  assert.equal(observation.selfGenerated, true);
+  const decision = decideObservationMissionAdmission({
+    projectId, observation, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  assert.equal(decision.decision, 'reject');
+  assert.equal(decision.reason, 'GITHUB_SELF_EVENT_FILTERED');
+  assert.equal(decision.grantsExecution, false);
+});
+
+test('admission identity stays bound to the finding across later webhook deliveries', () => {
+  const { observation, projection, finding } = fixtures();
+  const first = decideObservationMissionAdmission({
+    projectId, observation, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  const later = observeGitHubWebhook({
+    event: 'workflow_run', deliveryId: 'delivery-workflow-1', receivedAt: 30,
+    payload: {
+      action: 'completed',
+      workflow_run: {
+        id: 21, head_sha: 'b'.repeat(40), head_branch: 'main',
+        status: 'completed', conclusion: 'failure'
+      },
+      repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 7 }, sender: { login: 'octocat' }
+    }
+  });
+  const second = decideObservationMissionAdmission({
+    projectId, observation: later, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true }
+  });
+  assert.equal(first.decision, 'admit');
+  assert.equal(second.decision, 'admit');
+  assert.equal(second.admissionId, first.admissionId);
+  const duplicate = decideObservationMissionAdmission({
+    projectId, observation: later, finding, projection,
+    policy: { stage: 'engineering', admitMissions: true },
+    admittedIdentities: [first.admissionId]
+  });
+  assert.equal(duplicate.decision, 'duplicate');
+});
+
 test('engineering admission creates an ordinary Mission proposal without execution authority', () => {
   const { observation, projection, finding } = fixtures();
   const decision = decideObservationMissionAdmission({

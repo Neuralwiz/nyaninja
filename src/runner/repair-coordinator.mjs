@@ -37,6 +37,7 @@ import { rebuildRepositoryProjection } from '../core/repository-projection.mjs';
 import { analyzeRepositoryProjection, coalesceFindings } from '../core/repository-deterministic-analysis.mjs';
 import { decideObservationMissionAdmission } from '../core/mission-observation-admission.mjs';
 import { parseStewardshipPolicy } from '../policy/stewardship-policy.mjs';
+import { commitAndExecuteObservationMission } from './observation-mission-commit.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
@@ -421,7 +422,26 @@ export class RepairCoordinator extends DurableObject {
     let admitted = 0;
     const identities = this.githubEventAdmissionStore.listAdmissionIds({ projectId: activeProjectId });
     for (const finding of findings) {
-      const observation = [...observations].reverse().find(item => item.repository === finding.repository) ?? observations.at(-1);
+      const relevant = [...observations].reverse().filter(item => item.repository === finding.repository);
+      const chosen = (
+        (finding.kind === 'main_check_failed' || finding.kind === 'pull_request_check_failed')
+          ? relevant.find(item =>
+            (item.event === 'check_run' || item.event === 'workflow_run') &&
+            item.afterSha === finding.revision)
+          : null
+      ) ?? (finding.pullNumber
+        ? relevant.find(item => item.event === 'pull_request' && item.pullNumber === finding.pullNumber)
+        : null
+      ) ?? relevant[0] ?? observations.at(-1);
+      const correlatedSelfGenerated = observations.some(item =>
+        item.repository === finding.repository && item.selfGenerated === true && (
+          (typeof finding.revision === 'string' && item.afterSha === finding.revision) ||
+          (finding.pullNumber != null && item.pullNumber === finding.pullNumber) ||
+          (typeof finding.branch === 'string' && finding.branch && item.branch === finding.branch)
+        ));
+      const observation = correlatedSelfGenerated && chosen
+        ? Object.freeze({ ...chosen, selfGenerated: true })
+        : chosen;
       const decision = decideObservationMissionAdmission({
         projectId: activeProjectId,
         observation,
@@ -430,14 +450,29 @@ export class RepairCoordinator extends DurableObject {
         policy,
         admittedIdentities: identities
       });
+      const missionId = decision.admissionId
+        ? 'steward-' + decision.admissionId.slice(0, 24)
+        : null;
+      if (decision.decision === 'duplicate' && missionId) {
+        const existing = await this.getMission({ projectId: activeProjectId, missionId });
+        if (existing && !existing.compiledPlan && typeof finding.revision === 'string') {
+          await commitAndExecuteObservationMission({
+            env: this.env, coordinator: this, projectId: activeProjectId, missionId,
+            goal: existing.goal ?? decision.mission?.goal ?? finding.problem,
+            repository: finding.repository, revision: finding.revision,
+            admissionId: decision.admissionId
+          });
+        }
+        continue;
+      }
       if (decision.decision !== 'admit') {
         if (prior?.projectionDigest !== projection.projectionDigest &&
-            (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED')) {
+            (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED' ||
+             decision.reason === 'GITHUB_SELF_EVENT_FILTERED')) {
           this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
         }
         continue;
       }
-      const missionId = 'steward-' + decision.admissionId.slice(0, 24);
       await this.missionStore.append({
         projectId: activeProjectId,
         missionId,
@@ -448,6 +483,13 @@ export class RepairCoordinator extends DurableObject {
         idempotencyKey: decision.mission.idempotencyKey,
         payload: decision.mission.payload
       });
+      if (typeof finding.revision === 'string') {
+        await commitAndExecuteObservationMission({
+          env: this.env, coordinator: this, projectId: activeProjectId, missionId,
+          goal: decision.mission.goal, repository: finding.repository,
+          revision: finding.revision, admissionId: decision.admissionId
+        });
+      }
       this.githubEventAdmissionStore.recordAdmission({
         projectId: activeProjectId, admissionId: decision.admissionId, missionId
       });

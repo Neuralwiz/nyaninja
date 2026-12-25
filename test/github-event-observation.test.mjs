@@ -38,6 +38,55 @@ test('steward writeback branches stay observable and causally marked', () => {
   assert.equal(observation.causalId, 'mission-1');
 });
 
+test('check_run and workflow_run keep the head branch for causal matching', () => {
+  const check = observeGitHubWebhook({
+    event: 'check_run',
+    deliveryId: 'delivery-check-branch',
+    receivedAt: 13,
+    payload: {
+      action: 'completed',
+      check_run: {
+        id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure',
+        check_suite: { head_branch: 'nyaninja/repair-1' }
+      },
+      repository: { id: 11, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 99 },
+      sender: { login: 'github-actions[bot]' }
+    }
+  });
+  assert.equal(check.branch, 'nyaninja/repair-1');
+  assert.equal(check.headRef, 'nyaninja/repair-1');
+  assert.equal(check.selfGenerated, true);
+
+  const workflow = observeGitHubWebhook({
+    event: 'workflow_run',
+    deliveryId: 'delivery-workflow-branch',
+    receivedAt: 14,
+    payload: {
+      action: 'completed',
+      workflow_run: {
+        id: 21, head_sha: 'b'.repeat(40), head_branch: 'nyaninja/repair-1',
+        status: 'completed', conclusion: 'failure'
+      },
+      repository: { id: 11, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
+      installation: { id: 99 },
+      sender: { login: 'github-actions[bot]' }
+    }
+  });
+  assert.equal(workflow.branch, 'nyaninja/repair-1');
+  assert.equal(workflow.selfGenerated, true);
+});
+
+test('NyaNinja bot sender matching is case-insensitive', () => {
+  const observation = observeGitHubWebhook({
+    event: 'push',
+    deliveryId: 'delivery-case-bot',
+    receivedAt: 15,
+    payload: { ...payload, sender: { login: 'NyaNinja[bot]' } }
+  });
+  assert.equal(observation.selfGenerated, true);
+});
+
 test('unsupported or unbound identities fail closed', () => {
   assert.throws(() => observeGitHubWebhook({
     event: 'issues', deliveryId: 'delivery-0003', payload, receivedAt: 12

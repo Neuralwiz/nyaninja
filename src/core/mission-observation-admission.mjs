@@ -12,7 +12,7 @@ export const OBSERVATION_ADMISSION_SCHEMA = 'nyaninja/observation-mission-admiss
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export function observationAdmissionIdentity({ projectId, finding, observation }) {
+export function observationAdmissionIdentity({ projectId, finding }) {
   return digest({
     projectId,
     findingId: finding.findingId,
@@ -20,7 +20,7 @@ export function observationAdmissionIdentity({ projectId, finding, observation }
     repository: finding.repository,
     revision: finding.revision ?? null,
     pullNumber: finding.pullNumber ?? null,
-    observationId: observation.observationId
+    branch: finding.branch ?? null
   });
 }
 
@@ -49,6 +49,7 @@ export function decideObservationMissionAdmission({
   }
   if (!isRecord(finding) || finding.schema !== REPOSITORY_FINDING_SCHEMA) return reject('FINDING_INVALID');
   if (finding.repository !== observation.repository) return reject('REPOSITORY_SCOPE_MISMATCH');
+  if (observation.selfGenerated === true) return reject('GITHUB_SELF_EVENT_FILTERED');
   if (finding.actionable !== true) return reject('FINDING_NOT_ACTIONABLE');
   if (!findingStillPresent(finding, projection)) {
     return Object.freeze({
@@ -62,7 +63,7 @@ export function decideObservationMissionAdmission({
   if (!stewardMayAdmitMissions(resolved)) return reject('STEWARDSHIP_ADMISSION_DISABLED');
   if (budgetAvailable !== true) return reject('BUDGET_RESERVATION_UNAVAILABLE');
 
-  const admissionId = observationAdmissionIdentity({ projectId, finding, observation });
+  const admissionId = observationAdmissionIdentity({ projectId, finding });
   if (admittedIdentities.includes(admissionId)) {
     return Object.freeze({
       schema: OBSERVATION_ADMISSION_SCHEMA,
