@@ -11,5 +11,5 @@ test('reliability laboratory holds invariants across the minimal fault-injection
   const failed = report.scenarios.filter(row => row.status !== 'passed');
   assert.deepEqual(failed.map(row => ({ id: row.id, reasons: row.reasons })), []);
   assert.equal(report.status, 'passed');
-  assert.equal(report.scenarios.length, 25);
+  assert.equal(report.scenarios.length, 26);
 });

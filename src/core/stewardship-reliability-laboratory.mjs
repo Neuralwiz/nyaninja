@@ -277,6 +277,40 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['VERIFICATION_RULES_ROOT_ALLOWED'] };
   }));
 
+  scenarios.push(await recordScenario('delayed_same_id_check_failure_cannot_overwrite_success', async () => {
+    const push = observe('push', 'lab-check-rewrite-push', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA, commits: [], sender: { login: 'octocat' }
+    }, 10);
+    const fail = observe('check_run', 'lab-check-rewrite-fail', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: {
+        id: 100, head_sha: SHA, status: 'completed', conclusion: 'failure',
+        completed_at: '2026-12-25T10:00:00Z'
+      }
+    }, 20);
+    const pass = observe('check_run', 'lab-check-rewrite-pass', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: {
+        id: 100, head_sha: SHA, status: 'completed', conclusion: 'success',
+        completed_at: '2026-12-25T10:05:00Z'
+      }
+    }, 30);
+    const delayed = observe('check_run', 'lab-check-rewrite-fail-late', {
+      action: 'completed', sender: { login: 'octocat' },
+      check_run: {
+        id: 100, head_sha: SHA, status: 'completed', conclusion: 'failure',
+        completed_at: '2026-12-25T10:00:00Z'
+      }
+    }, 99);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [push, fail, pass, delayed]
+    });
+    const findings = coalesceFindings(analyzeRepositoryProjection(projection).findings);
+    return projection.checks[SHA]?.conclusion === 'success' && findings.length === 0
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['DELAYED_CHECK_FAILURE_OVERWROTE_SUCCESS', projection.checks[SHA]?.conclusion] };
+  }));
+
   return scenarios;
 }
 

@@ -176,6 +176,44 @@ function checkRank(check) {
   return 0;
 }
 
+function sourceEarlierCheck(prior, incoming) {
+  return Number.isSafeInteger(incoming?.sourceUpdatedAt) &&
+    Number.isSafeInteger(prior?.sourceUpdatedAt) &&
+    incoming.sourceUpdatedAt < prior.sourceUpdatedAt;
+}
+
+function sourceLaterCheck(prior, incoming) {
+  return Number.isSafeInteger(incoming?.sourceUpdatedAt) &&
+    Number.isSafeInteger(prior?.sourceUpdatedAt) &&
+    incoming.sourceUpdatedAt > prior.sourceUpdatedAt;
+}
+
+function sameCheckEntity(prior, incoming) {
+  return prior?.kind === incoming.kind && prior?.identity && incoming.identity &&
+    prior.identity === incoming.identity;
+}
+
+function supersededCheckAttempt(prior, incoming) {
+  if (prior?.kind !== incoming.kind) return false;
+  if (incoming.identity && prior.identity && incoming.identity < prior.identity) return true;
+  return sameCheckEntity(prior, incoming) &&
+    Number.isSafeInteger(incoming.runAttempt) && Number.isSafeInteger(prior.runAttempt) &&
+    incoming.runAttempt < prior.runAttempt;
+}
+
+function newerCheckAttempt(prior, incoming) {
+  if (prior?.kind !== incoming.kind) return false;
+  if (incoming.identity && prior.identity && incoming.identity > prior.identity) return true;
+  return sameCheckEntity(prior, incoming) &&
+    Number.isSafeInteger(incoming.runAttempt) && Number.isSafeInteger(prior.runAttempt) &&
+    incoming.runAttempt > prior.runAttempt;
+}
+
+function conflictingCompletedConclusions(prior, incoming) {
+  return checkRank(prior) === 2 && checkRank(incoming) === 2 &&
+    prior.conclusion && incoming.conclusion && prior.conclusion !== incoming.conclusion;
+}
+
 function applyCheck(projection, observation) {
   const key = observation.afterSha;
   const prior = projection.checks[key];
@@ -186,6 +224,7 @@ function applyCheck(projection, observation) {
     checkRunId: observation.checkRunId,
     checkSuiteId: observation.checkSuiteId,
     workflowRunId: observation.workflowRunId,
+    runAttempt: observation.runAttempt ?? null,
     kind: checkKind(observation),
     identity: checkIdentity(observation),
     receivedAt: observation.receivedAt,
@@ -197,17 +236,24 @@ function applyCheck(projection, observation) {
     return;
   }
   if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
-  if (prior.kind === incoming.kind && incoming.identity && prior.identity && incoming.identity < prior.identity) {
+  if (supersededCheckAttempt(prior, incoming) || sourceEarlierCheck(prior, incoming)) return;
+  if (checkRank(prior) > checkRank(incoming) && !sourceLaterCheck(prior, incoming)) return;
+  if (newerCheckAttempt(prior, incoming) && !sourceEarlierCheck(prior, incoming)) {
+    projection.checks[key] = incoming;
     return;
   }
-  if (prior.kind === incoming.kind && incoming.identity && incoming.identity === prior.identity &&
-      checkRank(prior) > checkRank(incoming)) {
+  if (conflictingCompletedConclusions(prior, incoming) && !sourceLaterCheck(prior, incoming)) {
+    noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', key);
     return;
   }
-  if (prior.kind !== incoming.kind && sourceEarlier(prior, observation)) return;
-  if (prior.kind !== incoming.kind && !sourceLater(prior, observation) &&
-      checkRank(prior) === 2 && checkRank(incoming) === 2 &&
-      prior.conclusion && incoming.conclusion && prior.conclusion !== incoming.conclusion) {
+  if (checkRank(incoming) > checkRank(prior) || sourceLaterCheck(prior, incoming) ||
+      (prior.conclusion ?? null) === (incoming.conclusion ?? null)) {
+    projection.checks[key] = incoming;
+    return;
+  }
+  if (!sourceLaterCheck(prior, incoming) &&
+      ((prior.status ?? null) !== (incoming.status ?? null) ||
+       (prior.conclusion ?? null) !== (incoming.conclusion ?? null))) {
     noteAmbiguity(projection, 'CHECK_ORDER_AMBIGUOUS', key);
     return;
   }
@@ -242,6 +288,19 @@ function applyGitHubState(projection, githubState) {
     };
     projection.ambiguities = projection.ambiguities.filter(item =>
       !(item.reason === 'PULL_REQUEST_ORDER_AMBIGUOUS' && item.entity === number));
+  }
+  const checks = isRecord(githubState.checks) ? githubState.checks : {};
+  for (const [sha, check] of Object.entries(checks)) {
+    if (!check || typeof check !== 'object') continue;
+    const prior = projection.checks[sha] ?? { sha };
+    projection.checks[sha] = {
+      ...prior,
+      sha,
+      status: check.status ?? prior.status ?? null,
+      conclusion: check.conclusion ?? prior.conclusion ?? null
+    };
+    projection.ambiguities = projection.ambiguities.filter(item =>
+      !(item.reason === 'CHECK_ORDER_AMBIGUOUS' && item.entity === sha));
   }
   projection.needsReconciliation = projection.ambiguities.length > 0;
   if (projection.branches[projection.defaultBranch]?.sha &&

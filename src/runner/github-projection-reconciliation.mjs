@@ -32,6 +32,7 @@ export async function reconcileRepositoryProjectionFromGitHub({
 
   const branches = {};
   const pullRequests = {};
+  const checks = {};
   let reads = 0;
   const branchNames = [...new Set(ambiguities
     .filter(item => item.reason === 'BRANCH_ORDER_AMBIGUOUS')
@@ -75,9 +76,27 @@ export async function reconcileRepositoryProjectionFromGitHub({
         baseSha: typeof body.base?.sha === 'string' ? body.base.sha.toLowerCase() : null
       };
     }
+    const checkShas = [...new Set(ambiguities
+      .filter(item => item.reason === 'CHECK_ORDER_AMBIGUOUS')
+      .map(item => item.entity)
+      .filter(sha => typeof sha === 'string' && sha))];
+    for (const sha of checkShas.slice(0, 4)) {
+      if (reads >= MAX_READS) break;
+      reads += 1;
+      const body = await readJson(
+        fetchImpl,
+        'https://api.github.com/repos/' + repository + '/commits/' + encodeURIComponent(sha) + '/status'
+      );
+      const state = typeof body?.state === 'string' ? body.state : null;
+      if (!state) return { available: false, reason: 'GITHUB_STATE_UNAVAILABLE', reads };
+      checks[sha] = {
+        status: state === 'pending' ? 'in_progress' : 'completed',
+        conclusion: state === 'success' ? 'success' : state === 'pending' ? null : 'failure'
+      };
+    }
   } catch {
     return { available: false, reason: 'GITHUB_STATE_UNAVAILABLE', reads };
   }
 
-  return { available: true, branches, pullRequests, reads };
+  return { available: true, branches, pullRequests, checks, reads };
 }

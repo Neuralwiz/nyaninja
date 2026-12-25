@@ -129,6 +129,7 @@ export function extractGitHubEventIdentity(event, payload) {
     checkRunId: intId(checkRun?.id),
     checkSuiteId: intId(checkSuite?.id) ?? intId(checkRun?.check_suite?.id),
     workflowRunId: intId(workflowRun?.id),
+    runAttempt: intId(workflowRun?.run_attempt) ?? intId(checkRun?.run_attempt) ?? intId(checkSuite?.run_attempt),
     conclusion: clip(checkRun?.conclusion ?? checkSuite?.conclusion ?? workflowRun?.conclusion, 40),
     status: clip(checkRun?.status ?? checkSuite?.status ?? workflowRun?.status, 40),
     // Application identity is taken from the event actor/app object only.
@@ -270,6 +271,7 @@ export function observeGitHubWebhook({
     checkRunId: identity.checkRunId,
     checkSuiteId: identity.checkSuiteId,
     workflowRunId: identity.workflowRunId,
+    runAttempt: identity.runAttempt,
     conclusion: identity.conclusion,
     status: identity.status,
     sender,
