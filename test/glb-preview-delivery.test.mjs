@@ -8,6 +8,8 @@ import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 import { composeAdaptiveResourcePlan } from '../src/runner/chat-policy.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
 import { parseGlbPreviewManifest } from '../src/runner/glb-preview-manifest.mjs';
+import { acceptGlbPreviewDelivery } from '../src/runner/glb-preview-delivery.mjs';
+import { redactSensitiveText } from '../src/core/secret-redaction.mjs';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -145,6 +147,43 @@ test('construction budget pressure keeps preview tools and drops unrelated catal
     budgetPressure: true
   });
   assert.deepEqual(focused.map(tool => tool.name).sort(), ['chat_asset_inspect', 'chat_asset_render_preview']);
+});
+
+test('preview delivery accepts the rendered files even when terminal redaction rewrites the manifest path', () => {
+  const png = PNG;
+  const encoded = png.toString('base64');
+  const candidateSha256 = 'b'.repeat(64);
+  const manifest = {
+    schema: 'nyaninja/glb-preview/v1',
+    glbSha256: candidateSha256,
+    imageSha256: createHash('sha256').update(png).digest('hex'),
+    sourceSha256: createHash('sha256').update(encoded).digest('hex'),
+    sourcePath: 'assets/preview/' + candidateSha256 + '/preview.b64',
+    frame: 1,
+    camera: 'PreviewCamera',
+    renderEngine: 'CYCLES',
+    blenderVersion: '3.4.1',
+    width: 1,
+    height: 1
+  };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest));
+  const encodedBytes = Buffer.from(encoded);
+  const file = bytes => ({
+    contentBase64: bytes.toString('base64'),
+    sha256: createHash('sha256').update(bytes).digest('hex')
+  });
+  const accepted = acceptGlbPreviewDelivery({
+    candidateSha256,
+    manifestFile: file(manifestBytes),
+    encodedFile: file(encodedBytes)
+  });
+  assert.equal(accepted.status, 'rendered');
+  assert.equal(accepted.imageSha256, manifest.imageSha256);
+  assert.equal(accepted.imageBase64, encoded);
+  const redacted = redactSensitiveText(JSON.stringify(manifest));
+  assert.notEqual(redacted, JSON.stringify(manifest));
+  assert.equal(parseGlbPreviewManifest(redacted + '\nBlender quit\n')?.sourceSha256, manifest.sourceSha256);
+  assert.equal(acceptGlbPreviewDelivery({ candidateSha256, manifestFile: file(manifestBytes), encodedFile: null }).reason, 'GLB_PREVIEW_FILE_MISSING');
 });
 
 test('preview manifest parser ignores the Blender quit trailer', () => {
