@@ -294,7 +294,7 @@ function isReadOnlyDiagnosisRequest(message = '') {
 /** Read-only repository inspection can stay on the source tools without the full production catalog. */
 export function isBoundedSourceInspectRequest(message = '') {
   const value = String(message ?? '');
-  if (isEngineeringRepairRequest(value)) return false;
+  if (isEngineeringRepairRequest(value) || isConstructionExecutionRequest(value)) return false;
   const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source)\b/.test(value);
   const diagnosis = sourceTool ||
     /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value);
@@ -341,7 +341,7 @@ export function composeAdaptiveResourcePlan({
     (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
     (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
   const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage) &&
-    !isWorkspaceMissionWorkRequest(policyMessage);
+    !isWorkspaceMissionWorkRequest(policyMessage) && !isConstructionExecutionRequest(policyMessage);
   const research = !simple && !inspect && isPublicResearchRequest(policyMessage, { ownerGoal });
   // An open engineering Mission keeps the full catalog for short defect follow-ups.
   const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&
