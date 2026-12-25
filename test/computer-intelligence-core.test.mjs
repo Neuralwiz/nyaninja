@@ -141,6 +141,22 @@ test('linux computer observations stay retained until a later terminal or job ch
   assert.equal(retained.retained.some(item => item.kind === 'linux_computer'), true);
   assert.match(formatObservationWorkingSet(retained), /Linux computer:/);
   assert.equal(composeComputerKnowledge({ receipts: [observe] }).latestLinux.availableTools.includes('node'), true);
+  const withGenome = {
+    ...observe,
+    output: {
+      ...observe.output,
+      capabilitySnapshot: {
+        schema: 'nyaninja/runtime-capability-snapshot/v1',
+        environmentDigest: 'f'.repeat(64),
+        rendering: { blender: true },
+        physics: { mujoco: true }
+      }
+    }
+  };
+  const linux = composeObservationWorkingSet({ receipts: [withGenome] }).computer.latestLinux;
+  assert.equal(linux.environmentDigest, 'f'.repeat(64));
+  assert.equal(linux.blender, true);
+  assert.equal(linux.mujoco, true);
 
   const stale = composeObservationWorkingSet({
     receipts: [observe, {

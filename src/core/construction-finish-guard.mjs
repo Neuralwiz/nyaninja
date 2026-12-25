@@ -35,6 +35,58 @@ export function constructionState(rows = []) {
   }
   return {candidate, inspection, render, visualQuality:'not_verified', physicalValidity:'not_verified'};
 }
+
+/**
+ * Receipt-derived product picture for the existing Operator loop.
+ * Bound to the current stored asset identity and SHA-256. A later revision
+ * drops earlier inspection and render evidence. This is not a memory store,
+ * not permission and not proof of visual or physical quality.
+ */
+export function constructionProductUnderstanding(rows = []) {
+  const state = constructionState(rows);
+  if (!state.candidate) return null;
+  const structural = state.inspection?.structuralEvidence && typeof state.inspection.structuralEvidence === 'object'
+    ? state.inspection.structuralEvidence : null;
+  const motion = state.inspection?.motionEvidence && typeof state.inspection.motionEvidence === 'object'
+    ? state.inspection.motionEvidence : null;
+  const visualInputs = Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
+  const structuralStatus = typeof structural?.status === 'string' ? structural.status
+    : state.inspection ? 'unknown' : 'not_run';
+  const motionStatus = motion?.status === 'measured' ? 'measured' : (state.inspection ? 'not_run' : 'not_run');
+  return Object.freeze({
+    schema: 'nyaninja/construction-product-understanding/v1',
+    assetId: state.candidate.assetId,
+    sha256: state.candidate.sha256,
+    parentId: state.candidate.parentId ?? null,
+    inspection: state.inspection ? 'observed' : 'not_run',
+    structuralStatus,
+    structuralErrors: Object.freeze(Array.isArray(structural?.errors) ? structural.errors.slice(0, 8) : []),
+    visualInputs: visualInputs ? 'supplied' : 'not_supplied',
+    motion: motionStatus,
+    visualQuality: 'not_verified',
+    physicalValidity: 'not_verified',
+    next: !state.inspection ? 'inspect_current_revision'
+      : structuralStatus === 'failed' ? 'repair_structural_defects'
+      : !visualInputs ? 'obtain_current_revision_visual_inputs'
+      : 'evaluate_remaining_owner_requirements',
+    authority: Object.freeze({ claimsSuccess: false, authorizesTools: false })
+  });
+}
+
+export function formatConstructionProductUnderstanding(product) {
+  if (!product || product.schema !== 'nyaninja/construction-product-understanding/v1') return null;
+  return 'PRODUCT UNDERSTANDING (revision-bound; not permission and not proof): asset ' +
+    product.assetId + ' sha256 ' + String(product.sha256).slice(0, 12) +
+    '; inspection ' + product.inspection +
+    '; structure ' + product.structuralStatus +
+    (product.structuralErrors.length ? ' (' + product.structuralErrors.join(', ') + ')' : '') +
+    '; visual inputs ' + product.visualInputs +
+    '; motion ' + product.motion +
+    '; visual quality ' + product.visualQuality +
+    '; physical validity ' + product.physicalValidity +
+    '. Next: ' + product.next +
+    '. Structural validity is not visual quality or physical plausibility.';
+}
 export function constructionFinishGuard(rows = [], {goal = '', available = false} = {}) {
   if (!isModelDeliveryRequest(goal)) return null;
   const state = constructionState(rows);

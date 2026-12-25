@@ -55,7 +55,8 @@ export function projectEngineeringMissionMetrics({
     const key = toolFingerprint(receipt);
     const prior = fingerprints.get(key) || { count: 0, failures: 0 };
     prior.count += 1;
-    if (receipt.status === 'failed' || receipt.status === 'error' || receipt.ok === false) prior.failures += 1;
+    if (receipt.status === 'failed' || receipt.status === 'error' || receipt.ok === false ||
+        receipt.output?.reason === 'NEGATIVE_STRATEGY_DISPROVEN') prior.failures += 1;
     fingerprints.set(key, prior);
   }
   for (const prior of fingerprints.values()) {

@@ -108,6 +108,122 @@ export function applyCognitiveDelta({ files = [], edits = [], evidence = [] } = 
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)), impact, clean });
 }
 
+const WORKSPACE_READ_TOOLS = new Set(['workspace_read_file', 'mission_workspace_read']);
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
+  'product_source_save_patch'
+]);
+
+function receiptPath(entry) {
+  const path = entry?.output?.path ?? entry?.input?.path;
+  return typeof path === 'string' && path.trim() && path.length <= 512 ? path.trim() : null;
+}
+
+function fullFileContent(entry) {
+  if (typeof entry?.output?.content !== 'string') return null;
+  const content = entry.output.content;
+  const digest = typeof entry.output.sha256 === 'string' ? entry.output.sha256 : null;
+  if (digest && SHA256.test(digest) && sha256(content) !== digest) return null;
+  const offset = Number.isSafeInteger(entry.output.offset) ? entry.output.offset
+    : Number.isSafeInteger(entry.input?.offset) ? entry.input.offset : 0;
+  if (offset !== 0) return null;
+  return content;
+}
+
+/**
+ * Reconstruct a cognitive delta from journal receipts. Missing file bytes or
+ * unnamed mutations stay not_run. This does not authorize reuse by itself.
+ */
+export function composeCognitiveDeltaFromReceipts({ receipts = [] } = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const files = new Map();
+  const evidence = [];
+  const edits = [];
+  let sawMutation = false;
+  for (const entry of rows) {
+    if (entry?.kind !== 'tool' || typeof entry.name !== 'string') continue;
+    if (WORKSPACE_READ_TOOLS.has(entry.name) && entry.status === 'ok') {
+      const path = receiptPath(entry);
+      const content = fullFileContent(entry);
+      if (!path || content == null) continue;
+      files.set(path, content);
+      const contentSha256 = SHA256.test(entry.output?.sha256 ?? '') ? entry.output.sha256 : sha256(content);
+      evidence.push({
+        id: typeof entry.id === 'string' && entry.id ? entry.id : path,
+        kind: 'observation',
+        path,
+        contentSha256,
+        verificationStatus: 'passed'
+      });
+      continue;
+    }
+    if (!WORKSPACE_MUTATION_TOOLS.has(entry.name) || !['ok', 'unknown'].includes(entry.status)) continue;
+    sawMutation = true;
+    if (entry.name === 'workspace_apply_edits' && Array.isArray(entry.input?.edits)) {
+      for (const edit of entry.input.edits.slice(0, 24)) {
+        const path = typeof edit?.path === 'string' ? edit.path.trim() : null;
+        if (!path) {
+          return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_MUTATION_UNNAMED' });
+        }
+        if (edit.op === 'delete') edits.push({ path, op: 'delete' });
+        else if (typeof edit.content === 'string') edits.push({ path, op: 'replace', content: edit.content });
+        else return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_MUTATION_CONTENT_MISSING' });
+      }
+      continue;
+    }
+    const path = receiptPath(entry);
+    if (!path) return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_MUTATION_UNNAMED' });
+    if (entry.name === 'workspace_delete_file') {
+      edits.push({ path, op: 'delete' });
+      continue;
+    }
+    const content = typeof entry.input?.content === 'string' ? entry.input.content
+      : typeof entry.output?.content === 'string' ? entry.output.content : null;
+    if (content == null) {
+      return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_MUTATION_CONTENT_MISSING' });
+    }
+    edits.push({ path, op: 'replace', content });
+  }
+  if (!sawMutation) {
+    return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_NO_MUTATION' });
+  }
+  if (!files.size || !evidence.length) {
+    return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_FILES_INCOMPLETE' });
+  }
+  try {
+    const delta = applyCognitiveDelta({
+      files: [...files.entries()].map(([path, content]) => ({ path, content })),
+      edits,
+      evidence
+    });
+    const proof = proveIncrementalAgainstClean(delta);
+    return Object.freeze({
+      status: proof.status === 'matched' ? 'computed' : 'mismatch',
+      reason: proof.status === 'matched' ? null : 'COGNITIVE_DELTA_CLEAN_MISMATCH',
+      preserved: delta.preserved,
+      invalidated: delta.invalidated,
+      impactComplete: delta.impactComplete === true,
+      digest: delta.digest,
+      proof
+    });
+  } catch (error) {
+    return Object.freeze({
+      status: 'not_run',
+      reason: String(error?.message ?? 'COGNITIVE_DELTA_FAILED').slice(0, 80)
+    });
+  }
+}
+
+export function formatCognitiveDelta(delta) {
+  if (!delta || delta.status === 'not_run') return null;
+  if (delta.status !== 'computed') return 'COGNITIVE DELTA: ' + (delta.status ?? 'unknown') + '. Do not reuse invalidated evidence.';
+  return 'COGNITIVE DELTA (journal-derived; not permission and not proof): preserved ' +
+    (delta.preserved?.length ?? 0) + ', invalidated ' + (delta.invalidated?.length ?? 0) +
+    (delta.impactComplete === true ? ', impact complete' : ', impact incomplete — re-verify dependents') +
+    '. Reuse a preserved observation only while its path and dependency slice remain unchanged.';
+}
+
 export function proveIncrementalAgainstClean(delta) {
   if (!delta || delta.schema !== COGNITIVE_DELTA_SCHEMA || !delta.clean) {
     return Object.freeze({ status: 'not_run', reason: 'COGNITIVE_DELTA_MISSING' });

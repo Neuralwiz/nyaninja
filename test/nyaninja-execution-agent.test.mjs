@@ -51,6 +51,7 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(api, /getMissionConcurrencyTelemetry: context => executionAgent\.getMissionConcurrencyTelemetry\(context\)/);
   assert.match(agent, /async observeComputer\(/);
   assert.match(api, /name: 'computer_observe'/);
+  assert.match(api, /environmentDigest: output\.capabilitySnapshot\.environmentDigest/);
   assert.match(api, /name: 'laboratory_world'/);
   assert.match(api, /name: 'laboratory_wake'/);
   assert.match(api, /name: 'laboratory_verify'/);

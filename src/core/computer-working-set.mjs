@@ -160,6 +160,11 @@ export function linuxComputerObservation(entry) {
     const restoredFromSnapshot = output.restoredFromSnapshot === true;
     const processesPreserved = output.processesPreserved === true;
     const toolchainReused = output.toolchainReused === true;
+    const snapshot = isRecord(output.capabilitySnapshot) ? output.capabilitySnapshot : null;
+    const environmentDigest = SHA256.test(snapshot?.environmentDigest ?? '') ? snapshot.environmentDigest
+      : SHA256.test(output.environmentDigest ?? '') ? output.environmentDigest : null;
+    const blender = snapshot?.rendering?.blender === true || availableTools.includes('blender');
+    const mujoco = snapshot?.physics?.mujoco === true || availableTools.includes('mujoco');
     return {
       kind: 'linux_computer',
       tool: 'computer_observe',
@@ -172,6 +177,9 @@ export function linuxComputerObservation(entry) {
       lostJobs,
       availableTools,
       imageIdentity,
+      environmentDigest,
+      blender,
+      mujoco,
       restoredFromSnapshot,
       processesPreserved,
       toolchainReused,
@@ -183,9 +191,12 @@ export function linuxComputerObservation(entry) {
         runningJobs + ' jobs',
         lostJobs ? lostJobs + ' lost' : null,
         availableTools.length ? availableTools.join(',') : null,
+        blender ? 'blender' : null,
+        mujoco ? 'mujoco' : null,
         restoredFromSnapshot ? 'restored, processes not preserved' : null,
         toolchainReused ? 'toolchain reused' : null,
         imageIdentity ? 'image ' + imageIdentity.slice(0, 12) : null,
+        environmentDigest ? 'genome ' + environmentDigest.slice(0, 12) : null,
         digest ? 'obs ' + digest.slice(0, 12) : null
       ].filter(Boolean).join(' '),
       identity: 'linux:computer:' + (digest ?? entry.id ?? 'observe')

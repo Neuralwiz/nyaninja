@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { scanSourceDependencies } from '../src/core/source-dependency-scan.mjs';
 import { analyzeMissionDependencyImpact, buildMissionDependencyGraph } from '../src/core/mission-dependency-impact.mjs';
-import { applyCognitiveDelta, proveIncrementalAgainstClean } from '../src/core/cognitive-delta.mjs';
+import { applyCognitiveDelta, proveIncrementalAgainstClean, composeCognitiveDeltaFromReceipts } from '../src/core/cognitive-delta.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from '../src/core/negative-knowledge.mjs';
 import { analyzeMissionTrajectory } from '../src/core/mission-trajectory.mjs';
 import { critiqueEngineeringCandidate } from '../src/core/engineering-invariant-critic.mjs';
@@ -73,6 +73,54 @@ test('infrastructure failure is not negative strategy knowledge', () => {
   assert.equal(strategyBlockedByNegativeKnowledge(knowledge, {
     tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
   }), false);
+  const receiptBound = projectNegativeKnowledge({
+    receipts: [
+      { id: 'r3', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION', workspaceRevision: 3 } }
+    ],
+    workspaceRevision: 4
+  });
+  assert.equal(strategyBlockedByNegativeKnowledge(receiptBound, {
+    tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
+  }), false);
+  assert.equal(strategyBlockedByNegativeKnowledge(receiptBound, {
+    tool: 'workspace_write_file', workspaceRevision: 3, input: { path: 'a.mjs' }
+  }), true);
+});
+
+test('a changed computer observation reopens an identical failed strategy', () => {
+  const failed = {
+    id: 'r1', kind: 'tool', name: 'terminal_exec', status: 'failed',
+    input: { command: 'npm test' }, output: { status: 'failed', reason: 'ASSERTION', workspaceRevision: 2 }
+  };
+  const before = projectNegativeKnowledge({
+    receipts: [
+      { id: 'c1', kind: 'tool', name: 'computer_observe', status: 'ok', output: { digest: 'a'.repeat(64), imageIdentity: 'b'.repeat(64) } },
+      failed
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(strategyBlockedByNegativeKnowledge(before, {
+    tool: 'terminal_exec', workspaceRevision: 2, input: { command: 'npm test' }, environmentDigest: 'a'.repeat(64)
+  }), true);
+  const after = projectNegativeKnowledge({
+    receipts: [
+      { id: 'c1', kind: 'tool', name: 'computer_observe', status: 'ok', output: { digest: 'a'.repeat(64), imageIdentity: 'b'.repeat(64) } },
+      failed,
+      { id: 'c2', kind: 'tool', name: 'computer_observe', status: 'ok', output: { digest: 'c'.repeat(64), imageIdentity: 'd'.repeat(64) } }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(strategyBlockedByNegativeKnowledge(after, {
+    tool: 'terminal_exec', workspaceRevision: 2, input: { command: 'npm test' }, environmentDigest: 'c'.repeat(64)
+  }), false);
+});
+
+test('a transient 503 is not a disproven strategy', () => {
+  const knowledge = projectNegativeKnowledge({
+    receipts: [{ id: 'r1', kind: 'tool', name: 'web_read', status: 'failed', input: { url: 'https://example.com' }, output: { status: 'failed', reason: 'HTTP_503' } }]
+  });
+  assert.equal(knowledge.infrastructureCount, 1);
+  assert.equal(knowledge.disprovenCount, 0);
 });
 
 test('trajectory prefers verified progress over tool activity', () => {
@@ -104,6 +152,46 @@ test('invariant critic rejects weakened tests and cannot promote', () => {
   assert.ok(critic.reasons.some(reason => reason.startsWith('ASSERTIONS_WEAKENED')));
   assert.ok(critic.reasons.some(reason => reason.startsWith('TEST_SKIPPED')));
   assert.equal(critic.authority.promotesChanges, false);
+});
+
+test('receipt cognitive delta preserves an unrelated file observation after a named edit', () => {
+  const runtime = 'export const run = () => true;';
+  const other = 'export const other = 1;';
+  const delta = composeCognitiveDeltaFromReceipts({
+    receipts: [
+      { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0 } },
+      { id: 'obs-other', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0 } },
+      { id: 'edit-runtime', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'lib/runtime.mjs', content: 'export const run = () => false;' }, output: { path: 'lib/runtime.mjs' } }
+    ]
+  });
+  assert.equal(delta.status, 'computed');
+  assert.deepEqual(delta.preserved, ['obs-other']);
+  assert.ok(delta.invalidated.includes('obs-runtime'));
+  const snapshot = composeMissionIntelligence({
+    receipts: [
+      { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0, workspaceRevision: 1 } },
+      { id: 'obs-other', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0, workspaceRevision: 1 } },
+      { id: 'edit-runtime', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'lib/runtime.mjs', content: 'export const run = () => false;' }, output: { path: 'lib/runtime.mjs' } }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(snapshot.cognitiveDelta.status, 'computed');
+  assert.match(formatMissionIntelligence(snapshot), /COGNITIVE DELTA/);
+  assert.equal(snapshot.execute.nextAction, 'verify');
+  assert.equal(snapshot.authority.claimsSuccess, false);
+  const afterCheck = composeMissionIntelligence({
+    receipts: [
+      { id: 'obs-runtime', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/runtime.mjs' }, output: { path: 'lib/runtime.mjs', content: runtime, sha256: sha256(runtime), offset: 0, workspaceRevision: 1 } },
+      { id: 'obs-other', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0, workspaceRevision: 1 } },
+      { id: 'edit-runtime', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'lib/runtime.mjs', content: 'export const run = () => false;' }, output: { path: 'lib/runtime.mjs' } },
+      { id: 'check-1', kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 0, status: 'passed' } },
+      { id: 'obs-other-2', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0, workspaceRevision: 2 } },
+      { id: 'obs-other-3', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'lib/other.mjs' }, output: { path: 'lib/other.mjs', content: other, sha256: sha256(other), offset: 0, workspaceRevision: 2 } }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(afterCheck.cognitiveDelta.status, 'computed');
+  assert.equal(afterCheck.execute.nextAction, 'observe');
 });
 
 test('mission intelligence carries trajectory and negative knowledge without granting authority', () => {
