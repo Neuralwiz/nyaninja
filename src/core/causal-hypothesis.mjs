@@ -210,7 +210,7 @@ export function composeCausalHypothesisSet({
           ? entry.output.workspaceRevision
           : (Number.isSafeInteger(lastWrite?.output?.workspaceRevision)
             ? lastWrite.output.workspaceRevision
-            : observations.identity.workspaceRevision),
+            : null),
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
       });
@@ -226,7 +226,7 @@ export function composeCausalHypothesisSet({
           nextProbe: 'run_tests',
           revision: Number.isSafeInteger(entry.output?.workspaceRevision)
             ? entry.output.workspaceRevision
-            : observations.identity.workspaceRevision,
+            : null,
           commitSha: observations.identity.commitSha,
           receiptIds: receiptId ? [receiptId] : []
         });

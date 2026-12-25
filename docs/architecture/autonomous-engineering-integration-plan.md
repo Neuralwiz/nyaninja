@@ -6,7 +6,7 @@ This document owns integration acceptance criteria, not current work ordering or
 
 This document defines the next integration milestone for NyaNinja's existing engineering runtime. It is an execution contract over the current Mission, task, workspace, Runner, policy, verification and journal systems. It does not authorize a parallel agent framework or a production rollout.
 
-Active product strategy from 2026-12-21: pause game/asset/3D/robotics and new specialist expansion; finish this engineering loop first. See [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md).
+Active product strategy: keep one Autonomous Engineering Core. Creative construction, web production, repository stewardship and application intelligence are applications of that core. Robotics and new specialist expansion stay paused unless required for shared runtime health. See [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md).
 
 The goal is to make one ordinary owner request travel through a complete, recoverable engineering loop:
 
