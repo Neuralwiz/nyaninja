@@ -1,4 +1,5 @@
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
+import { persistOwnerGitHubConnection } from './owner-connections.mjs';
 import { handleGitHubWebhookRequest } from './github-webhook-http.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -386,7 +387,7 @@ async function handleGitHubOAuthCallback(request, env) {
       throw new Error('GITHUB_PROFILE_RESPONSE_INVALID');
     }
     const project = coordinator(env, state.projectId);
-    await project.putProjectConnectionCredential({
+    const credentialRecord = {
       projectId: state.projectId, provider: 'github', accountId: String(profile.id),
       credentials: {
         accessToken: token.accessToken,
@@ -395,7 +396,13 @@ async function handleGitHubOAuthCallback(request, env) {
         ...(token.expiresAt !== undefined ? { expiresAt: token.expiresAt } : {})
       },
       scopes: token.scopes, subject: profile.login
-    });
+    };
+    await project.putProjectConnectionCredential(credentialRecord);
+    try {
+      await persistOwnerGitHubConnection(env, credentialRecord);
+    } catch {
+      // Project connection remains authoritative even if owner-level persistence is unavailable.
+    }
     return githubRedirect(url.origin, state.projectId, 'connected');
   } catch (error) {
     const reason = String(error?.message ?? '').startsWith('GITHUB_')

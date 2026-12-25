@@ -2,6 +2,9 @@ import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectB
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
+import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
+import { readProjectAccessPolicy } from './project-access-policy.mjs';
+import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat } from './chat-laboratory-dispatch.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
 import { verifyLivePreviewRuntime } from './preview-live-verification.mjs';
@@ -1533,24 +1536,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   });
 
   const githubSourceReadBudget = createSourceReadBudget();
+  const resolveGitHubRead = async () => {
+    const resolved = await resolveAuthorizedGitHubRead({
+      coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+    });
+    return resolved?.provider ?? null;
+  };
   if (projectCoordinator && projectOwned) {
-    registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
+    registry.register(createGitHubSourceDiagnoseTool({
+      coordinator: projectCoordinator, projectId, resolveProvider: resolveGitHubRead
+    }));
     registry.register(createGitHubPublicInspectTool({
       projectId,
       readBudget: githubSourceReadBudget,
-      resolveProvider: async () => {
-        if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-            typeof projectCoordinator.listProjectConnections !== 'function') {
-          return null;
-        }
-        if (!(await projectCoordinator.projectConnectionVaultAvailable())) return null;
-        const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-          .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-        if (stored.length !== 1) return null;
-        const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-        if (!loaded?.credentials?.accessToken) return null;
-        return createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-      }
+      resolveProvider: resolveGitHubRead
     }));
   }
 
@@ -1569,25 +1568,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const publicProvider = createGitHubPublicRepositoryProvider();
         let probe;
         try {
-          probe = await publicProvider.probePublicRepository({ repository, ref });
+          const authorized = await resolveAuthorizedGitHubRead({
+            coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+          });
+          probe = await probeGitHubCommit({
+            repository, ref, authorized, publicProvider
+          });
         } catch (error) {
-          if (String(error?.message ?? '') !== 'GITHUB_RATE_LIMITED') throw error;
-          if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-              typeof projectCoordinator.listProjectConnections !== 'function' ||
-              !(await projectCoordinator.projectConnectionVaultAvailable())) throw error;
-          const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-            .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-          if (stored.length !== 1) throw error;
-          const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-          if (!loaded?.credentials?.accessToken) throw error;
-          const authorized = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-          const confirmed = await authorized.confirmPublicRepository({ repository });
-          const snapshot = await authorized.createSnapshot({ repository: confirmed.repository, ref });
-          probe = {
-            repository: confirmed.repository,
-            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha
-          };
-          if (!/^[a-f0-9]{40,64}$/i.test(probe.commitSha ?? '')) throw error;
+          if (String(error?.message ?? '') === 'GITHUB_RATE_LIMITED') {
+            error.sideEffect = 'none';
+          }
+          throw error;
         }
         const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
         if (missionId) await assertCurrentMissionRunFence();
@@ -1678,10 +1669,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (projectCoordinator && opsReadPermitted &&
       typeof projectCoordinator.projectSecretVaultAvailable === 'function' &&
       typeof projectCoordinator.listProjectSecrets === 'function') {
+    const projectAccessPolicy = await readProjectAccessPolicy(projectCoordinator, projectId);
     for (const tool of createOpsAgentTools({
       coordinator: projectCoordinator,
       projectId,
-      allowCloudflareWrite: opsCloudflareWritePermitted
+      allowCloudflareWrite: opsCloudflareWritePermitted,
+      ownerDirectAccess,
+      env,
+      projectAccessPolicy
     })) registry.register(tool);
   }
 
@@ -1772,6 +1767,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
       }
       const publicProvider = createGitHubPublicRepositoryProvider();
+      const authorized = await resolveAuthorizedGitHubRead({
+        coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+      });
+      if (authorized?.provider?.confirmPublicRepository) {
+        await authorized.provider.confirmPublicRepository({ repository: PRODUCT_REPOSITORY });
+      }
       const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
       const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
       if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
@@ -5093,7 +5094,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (executionAgent && projectCoordinator) {
       const probeCommit = async ({ repository, commitSha }) => {
         const publicProvider = createGitHubPublicRepositoryProvider();
-        const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
+        const authorized = await resolveAuthorizedGitHubRead({
+          coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+        });
+        const probe = await probeGitHubCommit({
+          repository, commitSha, authorized, publicProvider
+        });
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
       const evaluateCandidate = evaluateRevisionLaboratoryCandidate;
@@ -5131,7 +5137,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         prepareWriteback,
         getMissionFence: currentMissionRunFence,
         assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
-      })) registry.register(tool);
+      })) registry.register(wrapLaboratoryToolForChat(tool, () => laboratoryChatDispatch));
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
         projectCoordinator,
@@ -5140,6 +5146,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }
   }
 
+  let laboratoryChatDispatch = null;
   let missionExecutionReady = false;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
@@ -5620,6 +5627,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
+      if (missionExecutionReady && runtime && projectCoordinator && missionId) {
+        laboratoryChatDispatch = createChatLaboratoryDispatch({
+          coordinator: projectCoordinator,
+          runtime,
+          registry,
+          bindings: executionBindings,
+          authorizeTask: missionTaskAdapters.authorizeTask,
+          verifyTask: verifier,
+          consumeApproval: missionTaskAdapters.consumeApproval,
+          projectId,
+          missionId,
+          runId,
+          ownerId: projectId,
+          getMissionFence: currentMissionRunFence,
+          assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
+        });
+      }
       const commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,

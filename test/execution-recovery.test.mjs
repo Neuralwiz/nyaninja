@@ -107,3 +107,11 @@ test('transport failures after invocation do not establish that a mutation faile
     assert.equal(classifyExecutionBlocker({ code, outcomeStatus: 'blocked', toolRisk: 'write' }).category, 'transient_failure');
   }
 });
+
+test('a GitHub rate limit before any write stays retryable and does not lock later mutations', () => {
+  const diagnosis = classifyExecutionBlocker({
+    code: 'GITHUB_RATE_LIMITED', outcomeStatus: 'failed', toolRisk: 'write', sideEffect: 'none'
+  });
+  assert.equal(diagnosis.category, 'blocked_before_side_effect');
+  assert.equal(diagnosis.safeToRetry, true);
+});
