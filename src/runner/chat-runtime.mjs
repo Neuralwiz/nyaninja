@@ -124,6 +124,7 @@ import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProjectSourceMap } from '../core/project-source-map.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
+import { attachDesignQualityToBrowserEvidence } from '../core/design-quality-engine.mjs';
 import { runAdaptiveProductProbe } from '../adapters/browser/adaptive-product-probe.mjs';
 import { understandProduct } from '../reality/adaptive-product-intelligence.mjs';
 import { journalProductKnowledgeGaps } from '../reality/product-intelligence-bridge.mjs';
@@ -3038,6 +3039,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             emit({ type: 'product.knowledge_gap_journal_failed', status: 'not_run' });
           }
         }
+        browserEvidence = attachDesignQualityToBrowserEvidence({
+          browserEvidence,
+          files: snapshot.files,
+          productReality,
+          workspaceRevision: snapshot.revision,
+          goal: ownerGoal,
+          projectId
+        });
         let exploration = null;
         if (!productTurn && artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
           try {
