@@ -1120,7 +1120,7 @@ const TURN_TOOL_TEXT={
  github_writeback_prepare:s=>s?"Förbereder publicering av "+s:"Förbereder GitHub-publicering",github_writeback_publish:s=>s?"Publicerar "+s:"Publicerar en godkänd GitHub-ändring",github_writeback_verify:()=>"Verifierar GitHub-publiceringen",
  product_source_checkout:s=>s?"Hämtar "+s:"Hämtar källkoden",product_source_save_patch:()=>"Sparar ändringarna som en patch",
  terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet",
- engine_runtime_probe:()=>"Kontrollerar tillgängliga motorer",chat_asset_compile_graph:()=>"Konstruerar en 3D-modell",chat_asset_revise_graph:()=>"Förfinar 3D-modellen",chat_asset_render_evidence:()=>"Hämtar modellens renderade vyer",chat_asset_reference_brief:()=>"Bearbetar modellens referenser",chat_asset_reference_comparison:()=>"Jämför modellen med referenserna"
+ engine_runtime_probe:()=>"Kontrollerar tillgängliga motorer",computer_observe:()=>"Läser av Linux-datorn",chat_asset_compile_graph:()=>"Konstruerar en 3D-modell",chat_asset_revise_graph:()=>"Förfinar 3D-modellen",chat_asset_render_evidence:()=>"Hämtar modellens renderade vyer",chat_asset_reference_brief:()=>"Bearbetar modellens referenser",chat_asset_reference_comparison:()=>"Jämför modellen med referenserna"
 };
 function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
 function turnToolText(name,subject,fallback){
@@ -1187,7 +1187,12 @@ function turnEvent(item,payload,{replay=false}={}){
    if(turn.open.length)return;
    live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
   case "project_memory":return;
-  case "model_output_progress":live("Skriver svaret");return;
+  case "computer_observe":live("Läser av Linux-datorn");return;
+  case "computer_observe_completed":live(plainServerLabel(label)||"Linux-datorn är avläst");return;
+  case "terminal_started":live("Kör ett Linux-kommando");return;
+  case "model_output_progress":
+   if(turn.open.length)return;
+   live("Skriver svaret");return;
   case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
   case "answer_repair_started":live("Dubbelkollar svaret mot det som faktiskt gjordes");return;
   case "answer_repair_unavailable":addTurnStep(turn,{text:"Svaret kunde inte dubbelkollas helt",state:"warning",at});return;
@@ -1645,10 +1650,17 @@ function restoreChatTerminal(assistant,activity){
   renderTerminalOutput(assistant,{...details,outputTruncated:details.outputTruncated===true},{record:false,reveal:false});
  }
 }
+function decodePythonJsonUnicode(text){
+ // Python json.dumps defaults to ensure_ascii, so Studio can receive literal \u00f6.
+ // Decode only well-formed \\uXXXX sequences in terminal JSON; do not unescape chat answers.
+ const source=String(text??"");
+ if(!/\\u[0-9a-fA-F]{4}/.test(source))return source;
+ return source.replace(/\\u([0-9a-fA-F]{4})/g,(match,hex)=>String.fromCharCode(parseInt(hex,16)));
+}
 function renderTerminalOutput(assistant,payload,{record=true,reveal=true}={}){
  const turn=assistant?._turn;if(!turn)return;
- const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
- const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
+ const stdout=typeof payload?.stdout==="string"?decodePythonJsonUnicode(payload.stdout).slice(-10000):"";
+ const stderr=typeof payload?.stderr==="string"?decodePythonJsonUnicode(payload.stderr).slice(-10000):"";
  if(record)workspacePanel.recordTerminal(payload,{reveal});
  let details=turn.terminal;
  if(!details){

@@ -71,8 +71,8 @@ def main():
                     "look": scene.view_settings.look, "exposure": scene.view_settings.exposure,
                     "gamma": scene.view_settings.gamma, "pixelAspect": [scene.render.pixel_aspect_x, scene.render.pixel_aspect_y]},
                 "externalDependenciesVerified": False}
-    (output / "manifest.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
-    print(json.dumps(manifest, sort_keys=True))
+    (output / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(manifest, sort_keys=True, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()

@@ -478,6 +478,8 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             }
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
             else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });
+            else if (event.type === 'execution.computer_observe_started') send('status', { phase: 'computer_observe', tone: 'working', label: 'Läser av Linux-datorn' });
+            else if (event.type === 'execution.computer_observe_completed') send('status', { phase: 'computer_observe_completed', tone: 'success', label: event.toolchainReused === true ? 'Linux-datorn är redan känd · återanvänder verifierad verktygskedja' : 'Linux-datorn är avläst' });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
             else if (event.type === 'execution.terminal_output') send('terminal_output', {
               command: String(event.command ?? '').slice(0, 2000),
