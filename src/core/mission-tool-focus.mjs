@@ -116,8 +116,10 @@ function intelligenceFocus(receipts, mission, workspaceRevision, repository, sou
 
 // Presentation order only. The caller already applied capability and suppression gates.
 // Never use free-form tool output to create a recommendation or change permissions.
+const DECISION_CATALOG_LIMIT = 16;
+
 export function focusMissionTools(tools, {
-  goal, mission, receipts = [], budgetPressure = false,
+  goal, mission, receipts = [], budgetPressure = false, decisionExposure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
   requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
   previousFailureClass = null
@@ -241,17 +243,38 @@ export function focusMissionTools(tools, {
       - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);
-  if (!budgetPressure) return ranked.map(item => item.tool);
+  const receiptNames = new Set([...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
+    .filter(row => row?.kind === 'tool' && typeof row.name === 'string')
+    .map(row => row.name));
+  const operatingChain = new Set([
+    'update_plan', 'capability_acquire', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
+    'workspace_apply_edits', 'workspace_edit_file', 'workspace_write_file', 'terminal_exec', 'project_build',
+    'computer_observe'
+  ]);
+  const decisionSeed = ranked.filter((item, index) =>
+    item.tool.name === alternative || operatingChain.has(item.tool.name) ||
+    boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
+    receiptNames.has(item.tool.name) || index < 8
+  );
+  const assetFamily = ranked.some(item => String(item.tool.name).startsWith('chat_asset_'));
+  const decisionSet = assetFamily
+    ? ranked.filter(item => decisionSeed.includes(item) || String(item.tool.name).startsWith('chat_asset_'))
+    : decisionSeed;
+  const exposed = decisionExposure && ranked.length > DECISION_CATALOG_LIMIT
+    ? (decisionSet.length ? decisionSet : ranked.slice(0, 8))
+    : ranked;
+  if (!budgetPressure) return exposed.map(item => item.tool);
+  const rankedForPressure = exposed;
   const repair = isRepairGoal(goal);
   const gameCreate = isGameCreationGoal(goal);
   const construction = isConstructionGoal(goal);
   if (construction) {
-    const kept = ranked.filter(item =>
+    const kept = rankedForPressure.filter(item =>
       item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
     );
-    return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
+    return (kept.length ? kept : rankedForPressure.slice(0, 8)).map(item => item.tool);
   }
-  const kept = ranked.filter((item, index) =>
+  const kept = rankedForPressure.filter((item, index) =>
     // Generic terms often match the entire catalog. Keep a bounded ranked
     // prefix plus the tools needed to plan, inspect, edit and verify.
     // Game-creation turns must never lose workspace_apply_edits under budget pressure —
@@ -263,5 +286,5 @@ export function focusMissionTools(tools, {
     boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
     (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
-  return (kept.length ? kept : ranked.slice(0, 8)).map(item => item.tool);
+  return (kept.length ? kept : rankedForPressure.slice(0, 8)).map(item => item.tool);
 }

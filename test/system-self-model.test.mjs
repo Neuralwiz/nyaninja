@@ -376,4 +376,9 @@ test('compact operational context preserves identity and tool authority without 
   assert.ok(omitted.includes('read_project'));
   assert.ok(!omitted.includes('publish_site'));
   assert.equal(formatSystemSelfModel(model), full, 'projection must not mutate durable self-model');
+  const decision = formatSystemSelfModel(model, { compact: true, omitUnavailable: true, decision: true });
+  assert.ok(decision.length < omitted.length);
+  assert.ok(decision.includes('decision_local_names_only'));
+  assert.ok(decision.includes('read_project'));
+  assert.equal(formatSystemSelfModel(model), full, 'decision projection must not mutate durable self-model');
 });
