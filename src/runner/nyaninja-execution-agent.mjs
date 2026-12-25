@@ -299,6 +299,17 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
   return { command, cwd, timeoutSeconds, session: session === true };
 }
 
+function validateCapturePaths(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 4) throw new Error("TERMINAL_CAPTURE_INVALID");
+  return value.map(path => {
+    if (typeof path !== "string" || !/^\/workspace\/[A-Za-z0-9._\/-]{1,240}$/.test(path) || path.split("/").includes("..")) {
+      throw new Error("TERMINAL_CAPTURE_INVALID");
+    }
+    return path;
+  });
+}
+
 function safeWorkspacePath(value) {
   if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\") ||
       value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
@@ -912,6 +923,7 @@ export class NyaNinjaExecutionAgent extends Agent {
 
   async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = [], missionFence = null) {
     const { command, cwd, timeoutSeconds, session } = validateTerminalInput(input);
+    const capturePaths = validateCapturePaths(input?.capturePaths);
     await this.assertMissionRunFence(missionFence);
     const container = await this.ensureContainer();
     const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
@@ -967,6 +979,21 @@ export class NyaNinjaExecutionAgent extends Agent {
         if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
       } catch {}
     }
+    let capturedFiles = [], captureError = null;
+    if (exitCode === 0 && capturePaths.length) {
+      try {
+        for (const path of capturePaths) {
+          const captured = JSON.parse(await runPython(container, CONTAINER_FILE_SCRIPT, {
+            op: "read", path, maxBytes: Math.min(MAX_UPLOAD_BYTES, 262_144)
+          }));
+          if (captured?.error) throw new Error(String(captured.error));
+          capturedFiles.push({ ...captured, path });
+        }
+      } catch (error) {
+        capturedFiles = [];
+        captureError = String(error?.message ?? "CONTAINER_FILE_READ_FAILED").slice(0, 80);
+      }
+    }
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
       const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
@@ -1020,6 +1047,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       workspaceRejectedPaths,
       workspaceExportComplete,
       workspaceExportError,
+      ...(capturePaths.length ? { capturedFiles, captureError } : {}),
       workspacePersistence,
       snapshotSize,
       stdout: stdout.text,
@@ -1138,13 +1166,6 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (result.error) throw new Error(result.error);
     if (result.size > MAX_DOWNLOAD_BYTES) throw new Error("CONTAINER_FILE_TOO_LARGE");
     return result;
-  }
-
-  /** Read preview outputs on the same queue as terminal execution, before a later import can replace them. */
-  readContainerFileQueued(input = {}) {
-    const execution = this.terminalQueue.then(() => this.readContainerFile(input));
-    this.terminalQueue = execution.catch(() => undefined);
-    return execution;
   }
 
   /** Read one bounded file from the container (for a browser upload). */
