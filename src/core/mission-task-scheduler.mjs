@@ -203,10 +203,20 @@ export async function runMissionTaskGraph({
         effectiveParallelism = Math.min(compiledPlan.maxParallelism, requested);
         budgetSource = isRecord(observed) && typeof observed.source === 'string'
           ? observed.source.slice(0, 64) : 'runtime-budget';
-      } catch {
+      } catch (error) {
         effectiveParallelism = 0;
         budgetSource = 'telemetry-unavailable';
-        await emit({ type: 'mission.concurrency_budget_unavailable', planMaxParallelism: compiledPlan.maxParallelism, effectiveParallelism });
+        const errorMessage = String(error?.message ?? error ?? 'MISSION_CONCURRENCY_TELEMETRY_UNAVAILABLE').slice(0, 240);
+        const errorCode = typeof error?.code === 'string' && error.code.trim()
+          ? error.code.trim().slice(0, 64)
+          : (typeof error?.message === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : null);
+        await emit({
+          type: 'mission.concurrency_budget_unavailable',
+          planMaxParallelism: compiledPlan.maxParallelism,
+          effectiveParallelism,
+          error: errorMessage,
+          ...(errorCode ? { code: errorCode } : {})
+        });
       }
     }
     await emit({

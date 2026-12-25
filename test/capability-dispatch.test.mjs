@@ -78,6 +78,44 @@ test('lazy execution agent binds the stub only on first use and stays request-lo
   assert.equal(createLazyExecutionAgent(namespace, 'bad'), null);
 });
 
+test('lazy execution agent invokes workerd RPC methods without touching stub.bind', async () => {
+  const calls = [];
+  const rpcMethod = (name, impl) => {
+    const method = async (...args) => {
+      calls.push([name, args]);
+      return impl(...args);
+    };
+    Object.defineProperty(method, 'bind', {
+      configurable: true,
+      get() {
+        throw new Error('The RPC receiver does not implement the method "bind"');
+      }
+    });
+    return method;
+  };
+  const stub = {
+    observeComputer: rpcMethod('observeComputer', async fence => ({ observed: true, fence })),
+    executeTerminal: rpcMethod('executeTerminal', async input => ({ success: true, command: input.command })),
+    getMissionConcurrencyTelemetry: rpcMethod('getMissionConcurrencyTelemetry', async context => ({
+      maxParallelism: 1, source: 'execution-agent', missionId: context?.missionId ?? null
+    }))
+  };
+  const lazy = createLazyExecutionAgent({
+    getByName() { return stub; }
+  }, 'exec-' + 'c'.repeat(64));
+
+  const observation = await lazy.observeComputer({ missionId: 'm1' });
+  const terminal = await lazy.executeTerminal({ command: 'uname -a' });
+  const telemetry = await lazy.getMissionConcurrencyTelemetry({ missionId: 'm1' });
+
+  assert.deepEqual(observation, { observed: true, fence: { missionId: 'm1' } });
+  assert.deepEqual(terminal, { success: true, command: 'uname -a' });
+  assert.equal(telemetry.maxParallelism, 1);
+  assert.deepEqual(calls.map(item => item[0]), [
+    'observeComputer', 'executeTerminal', 'getMissionConcurrencyTelemetry'
+  ]);
+});
+
 test('direct dispatch accepts only unambiguous authorized reads', () => {
   const registry = new ToolRegistry();
   registry.register(readTool('mission_requirement_status', ['workspace.read']));
