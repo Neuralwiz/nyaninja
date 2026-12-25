@@ -219,8 +219,14 @@ async function reconcilePublished({ provider, record }) {
   const branchSha = await provider.readBranch(record.repository, record.headBranch);
   const owner = record.repository.split('/')[0];
   const pulls = await provider.listOpenPullRequests(record.repository, owner + ':' + record.headBranch);
-  const pull = pulls.find(item => !record.commitSha || item.headSha === record.commitSha) ?? pulls[0] ?? null;
-  if (pull && branchSha && (!record.commitSha || branchSha === record.commitSha || branchSha === pull.headSha)) {
+  if (!record.commitSha || !SHA1.test(record.commitSha)) {
+    return { branchSha, pull: null, reason: 'GITHUB_WRITEBACK_COMMIT_UNBOUND' };
+  }
+  const pull = pulls.find(item => item.headSha === record.commitSha) ?? null;
+  if (pulls.length && !pull) {
+    return { branchSha, pull: null, reason: 'GITHUB_WRITEBACK_PULL_MISMATCH' };
+  }
+  if (pull && branchSha && branchSha === record.commitSha && pull.headSha === record.commitSha) {
     const checks = await provider.readChecks(record.repository, pull.headSha ?? branchSha);
     return {
       status: 'published',
@@ -264,6 +270,9 @@ export async function publishGitHubWriteback({
     if (reconciled.status === 'published') {
       await coordinator.putGitHubWriteback({ ...existing, ...reconciled, status: 'published', patchPath, patchSha256: loaded.patchSha256, missionId, writebackId, projectId });
       return { ...reconciled, patchSha256: loaded.patchSha256, headBranch };
+    }
+    if (reconciled.reason === 'GITHUB_WRITEBACK_PULL_MISMATCH' || reconciled.reason === 'GITHUB_WRITEBACK_COMMIT_UNBOUND') {
+      fail(reconciled.reason);
     }
     if (reconciled.branchSha && !reconciled.pull) {
       const grant = await provider.readRepositoryGrant(repository);
@@ -330,7 +339,9 @@ export async function publishGitHubWriteback({
 
   const owner = repository.split('/')[0];
   const open = await provider.listOpenPullRequests(repository, owner + ':' + headBranch);
-  const pull = open.find(item => item.headSha === commitSha) ?? open[0] ?? await provider.createPullRequest(repository, {
+  const matchingPull = open.find(item => item.headSha === commitSha) ?? null;
+  if (open.length && !matchingPull) fail('GITHUB_WRITEBACK_PULL_MISMATCH');
+  const pull = matchingPull ?? await provider.createPullRequest(repository, {
     title, body, head: headBranch, base: grant.defaultBranch
   });
   if (pull.headSha && pull.headSha !== commitSha) fail('GITHUB_BRANCH_DIVERGED');

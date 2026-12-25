@@ -45,9 +45,9 @@ The target is fewer independently authoritative concepts, not necessarily fewer 
 - Mission replay and signal projections: `src/core/mission-replay-projection.mjs`, `src/core/echo-field.mjs`, `src/core/echo-tomography.mjs`.
 - These are projections/evaluators over recorded facts. They must not silently promote model claims or unverified observations into authoritative state.
 
-## Current source refresh (2026-12-24)
+## Current source refresh (2026-12-25)
 
-Inspected `development` `fede9ad67824734b2c1392ad4a45854cdd195ac9` and `main` `f7288f7374558dbb4d738867993adfd1ee38ed2d`. Production `/health` still reports tag `4baa29ecfc7265253728804f0dfc0d5ce0164fe5`. `src/runner/mission-production-bindings.mjs` is present. When all three Mission JSON variables are absent, chat uses the reviewed workspace defaults. A partial environment override does not fall back to those defaults; missing binding arrays stay unavailable. Chat still passes Runner bindings from `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON`. Do not infer a production deploy or live DAG verification from module presence.
+Inspected `main` `487709cad8814b4c398942e744b976a804812cf1` as the implementation baseline. `src/runner/mission-production-bindings.mjs` is present. When all three Mission JSON variables are absent, chat uses the reviewed workspace defaults. Independent workspace verifiers bind acceptance to the committed task path, range, requested write content and complete requested edit coverage. A partial environment override does not fall back to those defaults; missing binding arrays stay unavailable. When `MISSION_RUNNER_CAPABILITY_BINDINGS_JSON` is present and the three Mission JSON surfaces are absent, the reviewed defaults also expose those operator-configured Runner capabilities through `mission_runner_dispatch` and `mission_verify_runner_settlement`. Local execution of that dispatch tool is forbidden. Runner configuration remains opt-in and does not grant unrestricted terminal access. Do not infer a production deploy or live DAG verification from module presence.
 
 ## Target ownership model
 

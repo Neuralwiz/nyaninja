@@ -234,6 +234,29 @@ test('interrupted publish finishes the existing branch without a second pull req
   assert.equal(verified.verified, false);
 });
 
+test('interrupted publication never adopts an unrelated pull request', async () => {
+  const coordinator = memoryCoordinator();
+  const writebackId = githubWritebackId({
+    projectId, missionId, repository: 'Neuralwiz/nyaninja', baseSha, patchSha256
+  });
+  const headBranch = githubWritebackBranch(writebackId);
+  await coordinator.putGitHubWriteback({
+    projectId, writebackId, missionId, repository: 'Neuralwiz/nyaninja', baseSha,
+    defaultBranch: 'main', headBranch, patchPath, patchSha256, status: 'publishing',
+    commitSha: 'f'.repeat(40)
+  });
+  const provider = providerFixture({
+    branchSha: 'f'.repeat(40),
+    pulls: [{ number: 99, url: 'https://github.com/Neuralwiz/nyaninja/pull/99', headSha: '1'.repeat(40) }]
+  });
+  await assert.rejects(() => publishGitHubWriteback({
+    provider, coordinator, projectId, missionId, repository: 'Neuralwiz/nyaninja',
+    baseSha, patchPath, patchSha256, title: 'Repair recovery', body: 'Bounded fix.',
+    readPatch: async () => patch
+  }), /GITHUB_BRANCH_DIVERGED|GITHUB_WRITEBACK_PULL_MISMATCH/);
+  assert.equal(provider.state.createdPulls, 0);
+});
+
 test('a diverged mission branch fails closed', async () => {
   const coordinator = memoryCoordinator();
   await assert.rejects(() => publishGitHubWriteback({

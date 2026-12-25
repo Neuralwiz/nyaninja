@@ -55,6 +55,11 @@ test('Mission scheduler is wired to live project-container resource telemetry', 
   assert.match(api, /name: 'laboratory_world'/);
   assert.match(api, /name: 'laboratory_wake'/);
   assert.match(api, /name: 'laboratory_verify'/);
+  assert.match(api, /LABORATORY_CANDIDATE_ID_MISMATCH/);
+  assert.match(api, /LABORATORY_ARTIFACT_DIGEST_MISMATCH/);
+  assert.match(api, /hashLaboratoryFiles\(candidateFiles\)/);
+  assert.match(api, /artifactDigest: independentCandidateDigest/);
+  assert.match(agent, /LABORATORY_ACCEPTANCE_TESTS_FROZEN/);
   assert.match(api, /name: 'laboratory_repository'/);
   assert.match(api, /name: 'laboratory_tree_inspect'/);
   assert.match(api, /materialize_candidate/);

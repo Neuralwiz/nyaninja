@@ -1726,9 +1726,16 @@ export class NyaNinjaExecutionAgent extends Agent {
       const store = await this.readWorldStore();
       store.worlds = { ...(store.worlds ?? {}), [world.name]: world };
       if (Array.isArray(input.acceptanceTests) && input.acceptanceTests.length) {
-        store.frozenAcceptance = input.acceptanceTests.map(file => ({
+        const nextFrozen = input.acceptanceTests.map(file => ({
           path: file.path, content: file.content, sha256: file.sha256
         }));
+        if (Array.isArray(store.frozenAcceptance) && store.frozenAcceptance.length) {
+          const prior = JSON.stringify(store.frozenAcceptance.map(file => ({ path: file.path, sha256: file.sha256 })));
+          const next = JSON.stringify(nextFrozen.map(file => ({ path: file.path, sha256: file.sha256 })));
+          if (prior !== next) throw new Error('LABORATORY_ACCEPTANCE_TESTS_FROZEN');
+        } else {
+          store.frozenAcceptance = nextFrozen;
+        }
       }
       await this.ctx.storage.put(PROJECT_WORLDS_KEY, store);
       if (input.wakeRecipe) {

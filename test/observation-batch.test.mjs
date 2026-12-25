@@ -121,6 +121,72 @@ test('missing files stay incomplete and conflicting hashes fail closed', () => {
   assert.equal(working.retained.length, 0);
 });
 
+test('expected observations require the requested line range and reuse recomputes the batch digest', () => {
+  const ranged = composeObservationBatch({
+    receipts: [
+      sourceReceipt({ id: 'r1', path: 'src/core/agent-loop.mjs', content: 'export async function runAgent', hash: '1'.repeat(64), startLine: 1, endLine: 2 })
+    ],
+    expectedObservations: [{ path: 'src/core/agent-loop.mjs', startLine: 100, endLine: 120 }]
+  });
+  assert.equal(ranged.status, 'incomplete');
+  assert.equal(ranged.missingEvidence.some(item => item.reason === 'EXPECTED_OBSERVATION_MISSING'), true);
+  assert.equal(ranged.completeBatchIsNotRequiredCoverage, true);
+
+  const honest = composeObservationBatch({
+    receipts: [
+      sourceReceipt({ id: 'r1', path: 'src/core/agent-loop.mjs', content: 'export async function runAgent', hash: '1'.repeat(64) })
+    ]
+  });
+  assert.equal(observationBatchEligibleForReuse(honest).eligible, true);
+  const tampered = { ...honest, batchDigest: '0'.repeat(64) };
+  assert.equal(observationBatchEligibleForReuse(tampered).eligible, false);
+  assert.equal(observationBatchEligibleForReuse(tampered).reason, 'OBSERVATION_BATCH_DIGEST_MISMATCH');
+});
+
+test('workspace file receipts compose a revision-bound observation without becoming GitHub evidence', () => {
+  const batch = composeObservationBatch({
+    receipts: [{
+      id: 'w1', kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/core/journal.mjs', offset: 0, maxChars: 12 },
+      output: {
+        path: 'src/core/journal.mjs', content: 'export funct', sha256: '3'.repeat(64),
+        offset: 0, workspaceRevision: 4
+      }
+    }],
+    expectedObservations: [{ path: 'src/core/journal.mjs', observationType: 'workspace_file', offset: 0 }]
+  });
+  assert.equal(batch.observationType, 'workspace_file');
+  assert.equal(batch.files[0].path, 'src/core/journal.mjs');
+  assert.equal(batch.files[0].workspaceRevision, 4);
+  assert.equal(batch.status, 'complete');
+  assert.equal(observationBatchEligibleForReuse(batch).eligible, true);
+  const ranged = composeObservationBatch({
+    receipts: [{
+      id: 'w2', kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/core/journal.mjs', offset: 0, maxChars: 12 },
+      output: {
+        path: 'src/core/journal.mjs', content: 'export funct', sha256: '3'.repeat(64),
+        offset: 0, nextOffset: 12, size: 40, workspaceRevision: 4
+      }
+    }],
+    expectedObservations: [{ path: 'src/core/journal.mjs', observationType: 'workspace_file', offset: 12 }]
+  });
+  assert.equal(ranged.status, 'incomplete');
+  assert.equal(ranged.files[0].digestScope, 'range');
+  const missing = composeObservationBatch({
+    receipts: [{
+      id: 'w1', kind: 'tool', name: 'workspace_read_file', status: 'ok',
+      input: { path: 'src/core/journal.mjs', offset: 0 },
+      output: {
+        path: 'src/core/journal.mjs', content: 'export funct', sha256: '3'.repeat(64),
+        offset: 0, workspaceRevision: 4
+      }
+    }],
+    expectedObservations: [{ path: 'src/core/agent-loop.mjs', observationType: 'workspace_file' }]
+  });
+  assert.equal(missing.status, 'incomplete');
+});
+
 test('the model-facing intelligence includes the bounded observation batch', () => {
   const snapshot = composeMissionIntelligence({
     receipts: [

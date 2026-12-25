@@ -10,13 +10,58 @@ import { canonicalJson } from './journal.mjs';
 
 export const OBSERVATION_BATCH_SCHEMA = 'nyaninja/observation-batch/v1';
 const SOURCE_TOOLS = new Set(['github_inspect_public_source', 'github_inspect_source']);
+const WORKSPACE_TOOLS = new Set(['workspace_read_file', 'mission_workspace_read']);
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/i;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const clip = (value, max = 240) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const fullText = value => typeof value === 'string' && value.trim() ? value.trim() : null;
 
+function workspaceObservationFromReceipt(entry) {
+  if (entry?.kind !== 'tool' || !WORKSPACE_TOOLS.has(entry.name)) return null;
+  const output = isRecord(entry.output) ? entry.output : {};
+  const input = isRecord(entry.input) ? entry.input : {};
+  const path = fullText(output.path ?? input.path);
+  if (!path) return null;
+  const contentSha256 = SHA256.test(output.sha256 ?? '') ? output.sha256 : null;
+  const offset = Number.isSafeInteger(output.offset) ? output.offset
+    : Number.isSafeInteger(input.offset) ? input.offset : 0;
+  const workspaceRevision = Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null;
+  const content = typeof output.content === 'string' ? output.content : null;
+  const size = Number.isSafeInteger(output.size) ? output.size
+    : Number.isSafeInteger(output.totalChars) ? output.totalChars : null;
+  const partialRange = offset > 0 || Number.isSafeInteger(output.nextOffset) ||
+    (size != null && content != null && content.length < size);
+  const rangeSha256 = content ? createHash('sha256').update(content).digest('hex') : null;
+  const incomplete = entry.status !== 'ok' || content == null || !contentSha256;
+  return {
+    receiptId: clip(entry.id, 80),
+    tool: entry.name,
+    observationType: 'workspace_file',
+    repository: null,
+    commitSha: null,
+    path,
+    query: null,
+    startLine: null,
+    endLine: null,
+    offset,
+    workspaceRevision,
+    partialRange,
+    contentSha256: partialRange ? rangeSha256 : contentSha256,
+    rangeSha256: partialRange ? rangeSha256 : null,
+    fileSha256: contentSha256,
+    digestScope: partialRange ? 'range' : (contentSha256 ? 'file' : null),
+    status: incomplete ? 'incomplete' : 'observed',
+    cacheHit: output.cacheHit === true,
+    coalesced: output.coalesced === true,
+    requestedRef: null,
+    reason: incomplete ? 'WORKSPACE_DIGEST_MISSING' : null
+  };
+}
+
 function observationFromReceipt(entry) {
+  const workspace = workspaceObservationFromReceipt(entry);
+  if (workspace) return workspace;
   if (entry?.kind !== 'tool' || !SOURCE_TOOLS.has(entry.name)) return null;
   const output = isRecord(entry.output) ? entry.output : {};
   const input = isRecord(entry.input) ? entry.input : {};
@@ -43,12 +88,15 @@ function observationFromReceipt(entry) {
   return {
     receiptId: clip(entry.id, 80),
     tool: entry.name,
+    observationType: output.knowledgeState === 'manifest_listed' ? 'manifest' : 'github_source',
     repository,
     commitSha,
     path: path ?? null,
     query: query ?? null,
     startLine,
     endLine,
+    offset: null,
+    workspaceRevision: null,
     partialRange,
     contentSha256,
     rangeSha256: partialRange ? (rangeSha256 ?? contentSha256) : null,
@@ -68,13 +116,34 @@ function batchDigest(body) {
 
 function observationKey(item) {
   return [
-    item.repository.toLowerCase(),
-    item.commitSha ?? 'unpinned',
+    item.observationType ?? 'github_source',
+    (item.repository ?? '').toLowerCase(),
+    item.commitSha ?? (item.workspaceRevision ?? 'unpinned'),
     item.path ?? item.query ?? 'manifest',
     item.startLine ?? '',
     item.endLine ?? '',
+    item.offset ?? '',
     item.digestScope ?? ''
   ].join('@');
+}
+
+function expectedObservationMatches(item, wanted) {
+  const path = fullText(wanted?.path);
+  const query = fullText(wanted?.query);
+  const observationType = fullText(wanted?.observationType);
+  if (observationType && item.observationType !== observationType) return false;
+  if (path && item.path !== path) return false;
+  if (query && item.query !== query) return false;
+  if (Number.isSafeInteger(wanted?.startLine) && item.startLine !== wanted.startLine) return false;
+  if (Number.isSafeInteger(wanted?.endLine) && item.endLine !== wanted.endLine) return false;
+  if (Number.isSafeInteger(wanted?.offset) && item.offset !== wanted.offset) return false;
+  return item.status === 'observed' && Boolean(item.contentSha256 || item.fileSha256 || item.rangeSha256);
+}
+
+function observationBatchBody(batch) {
+  if (!batch || typeof batch !== 'object') return null;
+  const { batchDigest: _digest, ...body } = batch;
+  return body;
 }
 
 /**
@@ -103,20 +172,27 @@ export function composeObservationBatch({
   const latest = observations.at(-1) ?? null;
   const pinnedRepository = fullText(repository) ?? latest?.repository ?? null;
   const repositoryObservations = observations.filter(item =>
-    !pinnedRepository || item.repository.toLowerCase() === pinnedRepository.toLowerCase()
+    item.observationType === 'workspace_file' ||
+    !pinnedRepository || (item.repository && item.repository.toLowerCase() === pinnedRepository.toLowerCase())
   );
   const observedRevisions = [...new Set(repositoryObservations.map(item => item.commitSha).filter(Boolean))];
   const explicitCommit = COMMIT.test(commitSha ?? '') ? commitSha.toLowerCase() : null;
   const mixedWithoutPin = !explicitCommit && observedRevisions.length > 1;
   const pinnedCommit = explicitCommit ?? (mixedWithoutPin ? null : (latest?.commitSha ?? observedRevisions[0] ?? null));
+  const workspaceOnly = repositoryObservations.length > 0 &&
+    repositoryObservations.every(item => item.observationType === 'workspace_file');
   const selected = mixedWithoutPin
     ? repositoryObservations
-    : repositoryObservations.filter(item => !pinnedCommit || item.commitSha === pinnedCommit);
+    : repositoryObservations.filter(item =>
+      item.observationType === 'workspace_file' || !pinnedCommit || item.commitSha === pinnedCommit
+    );
 
   const hashes = new Map();
   const conflicts = [];
   for (const item of selected) {
-    if (!item.path || !item.commitSha) continue;
+    if (!item.path) continue;
+    if (item.observationType !== 'workspace_file' && !item.commitSha) continue;
+    if (item.observationType === 'workspace_file' && !Number.isSafeInteger(item.workspaceRevision)) continue;
     const digest = item.digestScope === 'range' ? item.rangeSha256 : item.fileSha256 ?? item.contentSha256;
     if (!digest) continue;
     const key = observationKey(item);
@@ -141,18 +217,27 @@ export function composeObservationBatch({
     const path = fullText(wanted?.path);
     const query = fullText(wanted?.query);
     if (!path && !query) continue;
-    const found = selected.some(item =>
-      (!path || item.path === path) &&
-      (!query || item.query === query) &&
-      item.status === 'observed' &&
-      (item.contentSha256 || item.fileSha256 || item.rangeSha256)
-    );
-    if (!found) missingExpected.push({ path, query, reason: 'EXPECTED_OBSERVATION_MISSING' });
+    const found = selected.some(item => expectedObservationMatches(item, wanted));
+    if (!found) missingExpected.push({
+      path, query,
+      startLine: Number.isSafeInteger(wanted?.startLine) ? wanted.startLine : null,
+      endLine: Number.isSafeInteger(wanted?.endLine) ? wanted.endLine : null,
+      offset: Number.isSafeInteger(wanted?.offset) ? wanted.offset : null,
+      reason: 'EXPECTED_OBSERVATION_MISSING'
+    });
   }
 
   const revisions = [...new Set(selected.map(item => item.commitSha).filter(Boolean))];
-  const missingCommit = selected.some(item => !item.commitSha);
-  const mixedRevision = mixedWithoutPin || revisions.length > 1 || (pinnedCommit && revisions.some(sha => sha !== pinnedCommit));
+  const workspaceRevisions = [...new Set(selected.filter(item => item.observationType === 'workspace_file')
+    .map(item => item.workspaceRevision).filter(Number.isSafeInteger))];
+  const missingCommit = workspaceOnly
+    ? selected.some(item => !Number.isSafeInteger(item.workspaceRevision))
+    : selected.some(item => item.observationType !== 'workspace_file' && !item.commitSha);
+  const mixedRevision = mixedWithoutPin || revisions.length > 1 ||
+    (pinnedCommit && revisions.some(sha => sha !== pinnedCommit)) ||
+    workspaceRevisions.length > 1 ||
+    (selected.some(item => item.observationType === 'workspace_file') &&
+      selected.some(item => item.observationType !== 'workspace_file'));
   const incomplete = selected.filter(item => item.status === 'incomplete');
   const mutableRef = selected.some(item => item.requestedRef && !COMMIT.test(item.requestedRef) && item.commitSha);
 
@@ -181,12 +266,20 @@ export function composeObservationBatch({
     runId: fullText(runId),
     repository: pinnedRepository,
     commitSha: mixedRevision ? null : (pinnedCommit ?? null),
-    observationType: selected.length && selected.every(item => item.status === 'manifest_listed') ? 'manifest' : 'github_source',
+    observationType: selected.length && selected.every(item => item.observationType === 'workspace_file')
+      ? 'workspace_file'
+      : selected.length && selected.every(item => item.status === 'manifest_listed') ? 'manifest'
+        : selected.some(item => item.observationType === 'workspace_file') &&
+          selected.some(item => item.observationType !== 'workspace_file')
+          ? 'mixed' : 'github_source',
     files: selected.map(item => ({
       path: item.path,
       query: item.query,
       startLine: item.startLine,
       endLine: item.endLine,
+      offset: item.offset,
+      workspaceRevision: item.workspaceRevision,
+      observationType: item.observationType,
       digestScope: item.digestScope,
       contentSha256: item.contentSha256,
       fileSha256: item.fileSha256,
@@ -217,7 +310,10 @@ export function composeObservationBatch({
     expectedObservationCount: expected.length,
     collectedObservationCount: selected.filter(item => item.status === 'observed').length,
     completeBatchIsNotRequiredCoverage: true,
-    revisionPinned: Boolean(pinnedCommit) && !mixedRevision && !missingCommit,
+    revisionPinned: selected.length > 0 && selected.every(item => item.observationType === 'workspace_file')
+      ? selected.every(item => Number.isSafeInteger(item.workspaceRevision)) &&
+        new Set(selected.map(item => item.workspaceRevision)).size === 1
+      : Boolean(pinnedCommit) && !mixedRevision && !missingCommit,
     mutableRefResolved: mutableRef === true,
     authority: { authorizesTools: false, claimsSuccess: false, outcomeVerification: 'not_run' }
   };
@@ -234,13 +330,24 @@ export function observationBatchEligibleForReuse(batch) {
   if (!batch || batch.schema !== OBSERVATION_BATCH_SCHEMA) {
     return Object.freeze({ eligible: false, reason: 'OBSERVATION_BATCH_MISSING' });
   }
+  const body = observationBatchBody(batch);
+  if (!body || batchDigest(body) !== batch.batchDigest) {
+    return Object.freeze({ eligible: false, reason: 'OBSERVATION_BATCH_DIGEST_MISMATCH' });
+  }
   if (batch.status !== 'complete' || batch.revisionPinned !== true || observationBatchRemainsIncomplete(batch)) {
     return Object.freeze({
       eligible: false,
       reason: batch.status === 'revision_mismatch' ? 'OBSERVATION_MIXED_OR_STALE_REVISION' : 'OBSERVATION_BATCH_INCOMPLETE'
     });
   }
-  if (!COMMIT.test(batch.commitSha ?? '')) {
+  if (batch.observationType === 'workspace_file') {
+    const revision = batch.files?.[0]?.workspaceRevision;
+    if (!Number.isSafeInteger(revision)) {
+      return Object.freeze({ eligible: false, reason: 'OBSERVATION_REVISION_UNPINNED' });
+    }
+    return Object.freeze({ eligible: true, reason: null, batchDigest: batch.batchDigest, workspaceRevision: revision });
+  }
+  if (batch.observationType === 'mixed' || !COMMIT.test(batch.commitSha ?? '')) {
     return Object.freeze({ eligible: false, reason: 'OBSERVATION_REVISION_UNPINNED' });
   }
   return Object.freeze({ eligible: true, reason: null, batchDigest: batch.batchDigest, commitSha: batch.commitSha });

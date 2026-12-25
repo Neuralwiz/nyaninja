@@ -19,6 +19,7 @@ for (const path of paths) {
 }
 
 const acquired = await acquireMissionCapability({
+  authorize: async () => ({ allowed: true }),
   requiredName: 'capability_connection_audit',
   registry,
   journal: runtime.journal,
@@ -37,6 +38,7 @@ const audit = await registry.get('capability_connection_audit').execute({
   expectedRevision: 'local-workspace'
 });
 const reused = await acquireMissionCapability({
+  authorize: async () => ({ allowed: true }),
   requiredName: 'capability_connection_audit',
   registry,
   journal: runtime.journal,

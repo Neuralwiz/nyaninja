@@ -127,7 +127,7 @@ function fullFileContent(entry) {
   if (digest && SHA256.test(digest) && sha256(content) !== digest) return null;
   const offset = Number.isSafeInteger(entry.output.offset) ? entry.output.offset
     : Number.isSafeInteger(entry.input?.offset) ? entry.input.offset : 0;
-  if (offset !== 0) return null;
+  if (offset !== 0 || Number.isSafeInteger(entry.output.nextOffset)) return null;
   return content;
 }
 

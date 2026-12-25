@@ -116,7 +116,7 @@ import { composeRuntimeCapabilitySnapshot, engineProbeFromCapabilitySnapshot } f
 import { classifyReusableTerminalCommand, createActionIdentity } from '../core/action-memory.mjs';
 import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impact.mjs';
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
-import { createCandidateVerificationContract, bindCandidateVerificationEvidence } from '../core/candidate-verification-contract.mjs';
+import { createCandidateVerificationContract, bindCandidateVerificationEvidence, hashLaboratoryFiles } from '../core/candidate-verification-contract.mjs';
 import { previewCdnCspSources } from '../build/preview-cdn.mjs';
 import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
@@ -127,7 +127,7 @@ import {
 import { chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
-import { createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
+import { createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
 import { composeWorkUnderstanding, composeTurnWorkUnderstanding, ownerClarificationAnswer, renderWorkUnderstanding, workUnderstandingFromEvents } from '../core/work-understanding.mjs';
 import { compactCoworkerEvaluation, composeCoworkerEvaluation, previousFailureClass, previousStrategyNote } from '../core/coworker-evaluation.mjs';
@@ -2056,7 +2056,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (candidateWorld) {
           const isolated = await executionAgent.inspectCandidateWorld({ name: candidateWorld });
           if (isolated.status !== 'ok') return { status: 'failed', reason: 'CANDIDATE_WORLD_MISSING' };
+          if (isolated.world?.candidateId && isolated.world.candidateId !== candidateId) {
+            return { status: 'failed', reason: 'LABORATORY_CANDIDATE_ID_MISMATCH' };
+          }
           candidateFiles = isolated.files.filter(file => !frozen.some(testFile => testFile.path === file.path));
+        }
+        let independentCandidateDigest;
+        try {
+          independentCandidateDigest = hashLaboratoryFiles(candidateFiles).digest;
+        } catch {
+          return { status: 'failed', reason: 'LABORATORY_CANDIDATE_FILES_INVALID' };
+        }
+        if (artifactDigest !== independentCandidateDigest) {
+          return { status: 'failed', reason: 'LABORATORY_ARTIFACT_DIGEST_MISMATCH' };
         }
         const baseline = inspected.worlds.find(world => world.kind === 'baseline');
         const contract = createCandidateVerificationContract({
@@ -2065,22 +2077,25 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           baselineFiles,
           acceptanceTests: frozen,
           environmentDigest: genome.digest,
-          artifactDigest,
+          artifactDigest: independentCandidateDigest,
           missionId
         });
         const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract });
+        if (evaluated?.environmentDigest && evaluated.environmentDigest !== genome.digest) {
+          return { status: 'failed', reason: 'LABORATORY_ENVIRONMENT_STALE' };
+        }
         const bound = bindCandidateVerificationEvidence(contract, {
           evaluatorId: evaluated.evaluatorId,
           contractDigest: evaluated.contractDigest,
           candidateDigest: evaluated.candidateDigest,
-          missionId: evaluated.missionId ?? missionId,
+          missionId: evaluated.missionId,
           acceptanceTestDigest: evaluated.acceptanceTestDigest,
           environmentDigest: evaluated.environmentDigest,
           artifactDigest: evaluated.artifactDigest,
           status: evaluated.testPassed === true ? 'passed' : 'failed',
           testPassed: evaluated.testPassed === true,
           logsDigest: evaluated.logsDigest,
-          stale: false
+          stale: evaluated.stale === true
         });
         return { status: bound.status === 'accepted' ? 'ok' : 'failed', contractDigest: contract.digest, evaluation: evaluated, verification: bound, baselineWorldId: baseline?.worldId ?? null };
       }
@@ -4022,6 +4037,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
+      authorize: async ({ requiredName, permissions }) => {
+        if (!Array.isArray(permissions) || permissions.some(permission => !['workspace.read', 'evidence.read'].includes(permission))) {
+          return { allowed: false, reason: 'PERMISSION_EXPANSION_DENIED' };
+        }
+        const tool = registry.get('capability_acquire');
+        return authorizeChatTool({ tool, arguments: { requiredName, sourceRevision: 'authorize' } });
+      },
       getSkills: async () => {
         try {
           return runtime.cognitiveSkillEngine?.retrieveSkills
@@ -4985,7 +5007,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
-    for (const tool of createProductionMissionVerifierTools({ coordinator: projectCoordinator })) registry.register(tool);
+    const productionBindingsForTools = resolveProductionMissionBindings(env);
+    if (productionBindingsForTools.runnerCapabilityBindings?.length) {
+      registry.register(createMissionRunnerDispatchTool());
+    }
+    for (const tool of createProductionMissionVerifierTools({
+      coordinator: projectCoordinator,
+      runnerCapabilityBindings: productionBindingsForTools.runnerCapabilityBindings ?? []
+    })) registry.register(tool);
   }
 
 
