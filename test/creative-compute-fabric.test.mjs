@@ -74,6 +74,10 @@ test('download hosts are allowlisted and Doctor keeps visual quality not_run', (
   assert.equal(doctor.status, 'passed');
   assert.equal(doctor.visualQuality, 'not_run');
   assert.equal(doctor.rigging, 'present');
+  const neural = inspectCreativeComputeGlb(factoryGlb(), { profile: 'neural_static', category: 'character' });
+  assert.equal(neural.status, 'passed');
+  assert.equal(neural.visualQuality, 'not_run');
+  assert.equal(neural.errors.includes('NEURAL_MESH_DEGENERATE'), false);
 });
 
 test('Fal TRELLIS.2 adapter queues, downloads a GLB and records the MIT license receipt', async () => {

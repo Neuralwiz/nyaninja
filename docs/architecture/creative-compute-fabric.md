@@ -1,6 +1,6 @@
 # Creative Compute Fabric
 
-Status: consolidated candidate from overlapping PRs #672 and #673. Live Fal/Voyager calls, production secrets, Godot smoke, Laboratory restoration and Cloudflare Container postprocess remain `not_run` until executed.  
+Status: consolidated candidate from overlapping PRs #672, #673 and the complementary Doctor checks in #674. Live Fal/Voyager calls, production secrets, Godot smoke, Laboratory restoration and Cloudflare Container postprocess remain `not_run` until executed. #674's second creative tool catalog is not kept.  
 Inspected baseline: `main` `9a847af7b2243bb71e72d51c21915ccba9e69953`.  
 Date: 2026-12-25 (Europe/Stockholm).
 
@@ -14,7 +14,7 @@ Missing, stale or unbound evidence stays `not_run`. Model prose is not a receipt
 |---|---|---|
 | Operator / chat tools | `createChatAssetTools` + runner `createCreativeComputeTools` | Plan, preflight, produce, resume |
 | Asset inventory | `putProjectAsset` / R2 `GAME_ASSETS` | Immutable GLB bytes + SHA-256 |
-| Doctor | `inspectChatAssetGlb` via `inspectCreativeComputeGlb` | Structural GLB checks |
+| Doctor | `inspectChatAssetGlb` via `inspectCreativeComputeGlb` | Structural GLB checks; neural drafts also reject fully degenerate meshes |
 | Procedural fallback | `creature-graph` + `asset-factory-core` (SDF / surface nets) | Default when neural path cannot run |
 | CPU Laboratory | `NyaNinjaExecutionAgent` (`NYANINJA_EXECUTION`) | Blender/FFmpeg/Python inspection |
 | Repair sandbox | `NyaNinjaRepairSandbox` | Not used: egress denied |
