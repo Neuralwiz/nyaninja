@@ -78,7 +78,7 @@ function assertRepositorySnapshot(record, binding) {
       manifest.status !== record.status || manifest.complete !== true ||
       !['ready', 'ready_with_protected_exclusions'].includes(manifest.status) ||
       !Array.isArray(manifest.files) || !Number.isSafeInteger(manifest.fileCount) ||
-      manifest.fileCount !== manifest.files.length || manifest.fileCount > 1000 ||
+      manifest.fileCount !== manifest.files.length || manifest.fileCount > 12_000 ||
       !Number.isSafeInteger(manifest.totalBytes) || manifest.totalBytes < 0 || manifest.totalBytes > 64 * 1024 * 1024 ||
       !Array.isArray(manifest.unsupportedPaths) || manifest.unsupportedPaths.length !== 0 ||
       !Array.isArray(manifest.excludedPaths) ||
@@ -135,10 +135,22 @@ export function createMissionRunnerJobResolver({ coordinator, capabilityBindings
     const snapshots = await coordinator.listGitHubRepositorySnapshots({ projectId, limit: 50 });
     if (signal?.aborted) fail('MISSION_RUNNER_CANCELLED_BEFORE_RESOLVE');
     if (!Array.isArray(snapshots)) fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_LIST_INVALID');
-    const selected = snapshots.find(item =>
+    const matching = snapshots.filter(item =>
       typeof item?.repository === 'string' &&
       item.repository.toLowerCase() === binding.repository.toLowerCase()
     );
+    const requestedCommit = [
+      task?.context?.commitSha, task?.context?.sourceCommitSha, task?.commitSha, task?.sourceCommitSha
+    ].find(value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)) ?? null;
+    let selected = null;
+    if (requestedCommit) {
+      selected = matching.find(item => item.resolvedCommitSha === requestedCommit) ?? null;
+      if (!selected) fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_REVISION_MISMATCH');
+    } else {
+      const commits = new Set(matching.map(item => item.resolvedCommitSha).filter(Boolean));
+      if (commits.size > 1) fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_AMBIGUOUS');
+      selected = matching[0] ?? null;
+    }
     if (!selected || typeof selected.snapshotId !== 'string') {
       fail('MISSION_RUNNER_REPOSITORY_SNAPSHOT_NOT_FOUND');
     }

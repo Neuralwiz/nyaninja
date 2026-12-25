@@ -476,8 +476,22 @@ export function createCognitiveSkillEngine({
     await patternEngine.retrieve({
       query, domain, limit: Math.min(20, Math.max(limit, 5)), includeCandidates: false
     }).catch(() => []);
+    const queryTokens = String(query ?? '').toLowerCase().match(/[\p{L}\d]{3,}/gu) ?? [];
+    const skillScore = skill => {
+      const haystack = [
+        skill?.title, skill?.type,
+        ...(skill?.preconditions ?? []),
+        ...(skill?.observableEffects ?? []),
+        ...(skill?.validityScope?.domains ?? [])
+      ].join(' ').toLowerCase();
+      const overlap = queryTokens.filter(token => haystack.includes(token)).length;
+      const provenBoost = skill?.status === 'proven_in_scope' ? 8 : 0;
+      const verifiedBoost = Array.isArray(skill?.sourceReceipts) && skill.sourceReceipts.length ? 3 : 0;
+      return overlap * 4 + provenBoost + verifiedBoost;
+    };
     const proven = [...skills.values()]
       .filter(skill => evaluateApplicability({ skill, goal: query, domain, tenantScope: requestedTenant }).applicable)
+      .sort((left, right) => skillScore(right) - skillScore(left) || String(left.skillId).localeCompare(String(right.skillId)))
       .slice(0, limit)
       .map(skill => structuredClone(skill));
     if (proven.length >= limit) return proven;

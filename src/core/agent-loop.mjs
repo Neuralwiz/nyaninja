@@ -24,6 +24,7 @@ import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
+import { argumentFingerprint } from './capability-experience.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
@@ -358,9 +359,19 @@ export async function runAgent({
  const record=async entry=>{
   const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;
   let journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;
-  if(journalEntry?.kind==='tool'&&Number.isSafeInteger(observedWorkspaceRevision)){
+  if(journalEntry?.kind==='tool'){
    const output=journalEntry.output&&typeof journalEntry.output==='object'&&!Array.isArray(journalEntry.output)?journalEntry.output:{};
-   if(!Number.isSafeInteger(output.workspaceRevision)) journalEntry={...journalEntry,output:{...output,workspaceRevision:observedWorkspaceRevision}};
+   const identity={};
+   if(Number.isSafeInteger(observedWorkspaceRevision)&&!Number.isSafeInteger(output.workspaceRevision)) identity.workspaceRevision=observedWorkspaceRevision;
+   if(typeof repository==='string'&&repository&&typeof output.repository!=='string') identity.repository=repository;
+   if(typeof sourceCommitSha==='string'&&/^[a-f0-9]{40}$/i.test(sourceCommitSha)&&typeof output.commitSha!=='string') identity.commitSha=sourceCommitSha.toLowerCase();
+   if(typeof registeredTool?.version==='string'&&typeof output.capabilityVersion!=='string') identity.capabilityVersion=registeredTool.version;
+   if(typeof output.argumentFingerprint!=='string') identity.argumentFingerprint=argumentFingerprint(journalEntry.input??null);
+   try {
+    if(typeof output.inputDigest!=='string') identity.inputDigest=digest(canonicalJson(journalEntry.input??null));
+    if(typeof output.outputDigest!=='string') identity.outputDigest=digest(canonicalJson(output));
+   } catch { /* Unhashable payloads stay without a digest rather than inventing one. */ }
+   if(Object.keys(identity).length) journalEntry={...journalEntry,output:{...output,...identity}};
   }
   const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;
  };

@@ -8,7 +8,8 @@ import { composeObservationBatch, composeTypedObservations, formatObservationBat
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
-import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch } from './cognitive-delta.mjs';
+import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch, applyCognitiveDeltaToHypotheses } from './cognitive-delta.mjs';
+import { projectCapabilityExperience } from './capability-experience.mjs';
 import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isModelDeliveryRequest } from './construction-finish-guard.mjs';
 import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
 
@@ -312,7 +313,10 @@ export function composeMissionIntelligence({
   const observations = applyCognitiveDeltaToWorkingSet(composeObservationWorkingSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   }), cognitiveDelta);
-  const hypotheses = composeCausalHypothesisSet({
+  const hypotheses = applyCognitiveDeltaToHypotheses(composeCausalHypothesisSet({
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
+  }), cognitiveDelta);
+  const capabilityExperience = projectCapabilityExperience({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const toolRows = evidence.filter(row => row?.kind === 'tool' && typeof row.name === 'string');
@@ -416,6 +420,12 @@ export function composeMissionIntelligence({
       ['reuse_observations', 'advance_plan', 'review'].includes(nextAction)) {
     nextAction = 'observe';
   }
+  if (!unknownWrite && nextAction !== 'reconcile' &&
+      ([...capabilityExperience.unknownSideEffects.values()].some(count => count > 0) ||
+        [...capabilityExperience.authorizationFailures.values()].some(count => count > 0)) &&
+      ['observe', 'advance_plan', 'reuse_observations', 'review'].includes(nextAction)) {
+    nextAction = 'reconcile';
+  }
 
   const body = {
     schema: MISSION_INTELLIGENCE_SCHEMA,
@@ -445,6 +455,7 @@ export function composeMissionIntelligence({
     observationEfficiency,
     hypotheses,
     negativeKnowledge,
+    capabilityExperience,
     cognitiveDelta,
     product,
     capabilityView: Object.freeze({
