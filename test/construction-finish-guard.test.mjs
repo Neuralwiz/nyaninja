@@ -92,8 +92,16 @@ test('verified raster identities without supplied pixels do not suppress visual 
  assert.equal(feedback.visualInputs,'not_supplied');
  assert.equal(feedback.visualQuality,'not_verified');
  assert.deepEqual(feedback.toolHints,['chat_asset_render_evidence']);
+ assert.deepEqual(constructionFeedback(rows,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence']).toolHints,['chat_asset_render_preview','chat_asset_render_evidence']);
 });
 
+
+test('prior mission receipts keep the stored candidate in continuation feedback',()=>{
+ const prior=[{kind:'tool',name:'chat_asset_compile_graph',status:'ok',historical:true,priorRunId:'old',output:{status:'candidate_stored',chatAsset:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}},{kind:'tool',name:'chat_asset_inspect',status:'ok',historical:true,priorRunId:'old',output:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}];
+ const feedback=constructionFeedback(prior,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence','chat_asset_inspect']);
+ assert.equal(feedback.candidate.assetId,'candidate-fc7d7a1f044aa20f683d8fd01b625208');
+ assert.deepEqual(feedback.toolHints,['chat_asset_render_preview','chat_asset_render_evidence']);
+});
 
 test('high visual ambition requires exact revision inspection and supplied pixels',()=>{
  const opts={goal:'Skapa en 3D-modell i världsklass',available:true};

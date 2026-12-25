@@ -15,6 +15,7 @@ import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionInte
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
+import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
@@ -423,7 +424,7 @@ export async function runAgent({
  if(missionToolsReady&&missionCatalog.length&&typeof missionIdentity?.projectId==='string'&&typeof missionIdentity?.missionId==='string'){
   const catalogText=missionCatalog.map(item=>({
    capability:{id:item.capabilityId,version:item.capabilityVersion},
-   executor:{name:item.toolName,version:item.toolVersion??null,risk:item.risk??'write',description:item.description??'',inputSchema:item.inputSchema},
+   executor:{name:item.toolName,version:item.toolVersion??null,risk:item.risk??'write'},
    independentVerifier:{name:item.verifierToolName,version:item.verifierToolVersion??null}
   }));
   const guidance='MISSION DAG EXECUTION CONTEXT (operator supplied; not permission): '+JSON.stringify({
@@ -643,6 +644,7 @@ export async function runAgent({
   if(!Array.isArray(toolNameAllowlist))return offered;
   return offered.filter(tool=>isSourceInspectToolAllowed(tool.name,toolNameAllowlist));
  };
+ const discoveredToolNames=new Set();
  let runtimeToolMapDigest=null;
  const syncRuntimeToolMap=(requestTools=toolsForModel())=>{
   const snapshot={
@@ -718,6 +720,19 @@ export async function runAgent({
    }
   }
   emit({type:'agent.step_started',step});
+  // Known stored-model preview work does not need another model round.
+  if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal??'')))){
+   const state=constructionState(currentReceipts());
+   const preview= [...currentReceipts()].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
+   const previewFailed=currentReceipts().some(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status!=='ok'&&row.input?.candidateSha256===state.candidate?.sha256);
+   if(state.candidate&&state.inspection&&!state.render&&!previewFailed){
+    if(!preview&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
+     pendingDeterministicCalls.push({name:'chat_asset_render_preview',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,view:'three-quarter'}});
+    }else if(preview&&registry.get('chat_asset_render_evidence')&&toolsForModel().some(tool=>tool.name==='chat_asset_render_evidence')){
+     pendingDeterministicCalls.push({name:'chat_asset_render_evidence',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,viewIds:[preview.output.assetId]}});
+    }
+   }
+  }
   // A preselected read still goes through the normal dispatcher, fences, limits and journal.
   const initialInspectionCall=typeof initialInspection==='string'?{name:initialInspection,arguments:{}}
    :(initialInspection&&typeof initialInspection==='object'&&typeof initialInspection.name==='string'
@@ -728,7 +743,7 @@ export async function runAgent({
    ((step===1&&toolCalls===0&&!allReceipts.some(row=>row.kind==='tool'))||(remapWorkspace&&step===nextStep))?initialInspectionCall:null
   );
   const inspect=!forceFinal&&toolCalls<policy.maxToolCalls&&inspectCall&&
-   registry.get(inspectCall.name)?.risk==='read'&&
+   (registry.get(inspectCall.name)?.risk==='read'||(queuedDeterministic&&inspectCall.name==='chat_asset_render_preview'&&registry.get(inspectCall.name)?.risk==='write'))&&
    toolsForModel().some(tool=>tool.name===inspectCall.name);
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
@@ -762,7 +777,8 @@ export async function runAgent({
     const buildCall=async(pressure,compactLevel,narrow)=>{
      // Recompute from the journal before ranking; hints never grant authority.
      const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
-     const requestTools=syncRuntimeToolMap(focusMissionTools(toolsForModel(),{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
+     const catalog=toolsForModel();
+     const requestTools=syncRuntimeToolMap(focusMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)}));
      modelContextDigest=refreshSystemSelfModel();
      // Reduce old tool output in the outbound request only. Keep the durable history,
      // latest batch, original instructions and tool-call IDs intact.
@@ -776,7 +792,7 @@ export async function runAgent({
      const projectedMessages=compactSelfModel?outboundMessages.map(message=>
       message.role==='system'&&typeof message.content==='string'&&
       message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
-       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools})}:message):outboundMessages;
+       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools,decision:catalog.length>16||requestTools.length===0})}:message):outboundMessages;
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
@@ -1579,6 +1595,8 @@ export async function runAgent({
     }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
+    if(tool.name==='capability_acquire'&&typeof call.arguments?.requiredName==='string'&&registry.get(call.arguments.requiredName))
+     discoveredToolNames.add(call.arguments.requiredName);
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
      if (typeof tool.toModelOutput === 'function') {

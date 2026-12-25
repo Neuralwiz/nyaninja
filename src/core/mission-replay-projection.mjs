@@ -18,6 +18,28 @@ function sourceDiagnostic(entry) {
   });
 }
 
+const ASSET_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
+function toolFailureDiagnostic(entry) {
+  if (entry?.kind !== 'tool' || !['failed', 'unknown', 'blocked'].includes(entry.status)) return null;
+  const failureCode = typeof entry.output?.failureCode === 'string' && DIAGNOSTIC_TEXT.test(entry.output.failureCode)
+    ? entry.output.failureCode : null;
+  if (!failureCode) return null;
+  const candidateId = typeof entry.input?.candidateId === 'string' && ASSET_ID.test(entry.input.candidateId)
+    ? entry.input.candidateId : null;
+  const candidateSha256 = typeof entry.input?.candidateSha256 === 'string' && DIGEST.test(entry.input.candidateSha256)
+    ? entry.input.candidateSha256 : null;
+  const viewIds = Array.isArray(entry.input?.viewIds)
+    ? entry.input.viewIds.filter(id => typeof id === 'string' && ASSET_ID.test(id)).slice(0, 6)
+    : [];
+  return Object.freeze({
+    failureCode,
+    ...(candidateId ? { candidateId } : {}),
+    ...(candidateSha256 ? { candidateSha256 } : {}),
+    ...(viewIds.length ? { viewIds: Object.freeze(viewIds) } : {})
+  });
+}
+
 function costCeilingDiagnostic(entry) {
   if (entry?.kind !== 'model' || entry.name !== 'complete' || entry.status !== 'blocked') return null;
   if (entry.output?.error !== 'COST_CEILING_EXCEEDED') return null;
@@ -76,7 +98,7 @@ export async function createMissionReplaySnapshot({
     if (!DIGEST.test(entry.hash ?? '') || !validPreviousHash) {
       fail('MISSION_REPLAY_RECEIPT_HASH_INVALID');
     }
-    const diagnostic = sourceDiagnostic(entry) ?? costCeilingDiagnostic(entry);
+    const diagnostic = sourceDiagnostic(entry) ?? costCeilingDiagnostic(entry) ?? toolFailureDiagnostic(entry);
     return Object.freeze({
       id: entry.runId + ':' + entry.seq + ':' + entry.hash,
       runId: entry.runId,

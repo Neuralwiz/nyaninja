@@ -286,6 +286,25 @@ test('verified experience receipts change the next tool instead of only adding l
   assert.notEqual(ranked[0].name, 'probe_fail');
 });
 
+test('a large authorized catalog is narrowed to a decision working set without dropping discovery', () => {
+  const tools = [
+    { name: 'update_plan', description: 'Update the plan.' },
+    { name: 'capability_acquire', description: 'Acquire a registered capability.' },
+    { name: 'chat_asset_render_preview', description: 'Render a stored model.' },
+    ...Array.from({ length: 20 }, (_, index) => ({ name: 'unrelated_' + index, description: 'Unrelated catalog entry.' }))
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Finish the rendered preview of the stored candidate',
+    decisionExposure: true,
+    evidenceToolHints: ['chat_asset_render_preview']
+  }).map(tool => tool.name);
+  assert.equal(focused.includes('chat_asset_render_preview'), true);
+  assert.equal(focused.includes('capability_acquire'), true);
+  assert.equal(focused.includes('update_plan'), true);
+  assert.ok(focused.length < tools.length);
+  assert.ok(focused.length <= 16);
+});
+
 test('previous identical-failure stagnation changes tool ranking on the next turn', () => {
   const tools = [
     { name: 'terminal_exec', description: 'Run the same failing command again.' },

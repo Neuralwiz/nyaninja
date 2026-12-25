@@ -101,7 +101,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     if (requiresVisualReview(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
     if (requiresVisualReview(goal) && !suppliedVisualInputs(state))
-      return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'The requested visual ambition requires rendered pixels of the current candidate. Obtain suitable views using authorized rendering tools and submit them through chat_asset_render_evidence. If unavailable or over budget, report the candidate as visually unverified. Do not claim AAA quality from geometry statistics.'};
+      return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'The requested visual ambition requires rendered pixels of the current candidate. Render the stored revision with chat_asset_render_preview, then verify those exact views with chat_asset_render_evidence. If unavailable or over budget, report the candidate as visually unverified. Do not claim AAA quality from geometry statistics.'};
     return null;
   }
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
@@ -110,9 +110,10 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
 }
 
 /** Bounded feedback for the existing Operator loop, not a second planner. */
-export function constructionFeedback(rows = [], goal = '', availableTools = []) {
+export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null } = {}) {
   if (!isModelDeliveryRequest(goal)) return null;
   const state = constructionState(rows);
+  const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
   const candidate = state.candidate;
   const lastAttempt = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).at(-1);
   const failure = lastAttempt && lastAttempt.output?.status !== 'candidate_stored'
@@ -148,7 +149,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = []) 
         : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate ? ['chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
-    : !state.inspection ? ['chat_asset_inspect'] : [...(hasSuppliedViews ? [] : ['chat_asset_render_evidence']),...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []),'chat_asset_revision_brief'];
+    : !state.inspection ? ['chat_asset_inspect']
+    : !hasSuppliedViews && (requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(goal))
+      ? ['chat_asset_render_preview', 'chat_asset_render_evidence']
+    : constrained ? ['chat_asset_inspect', 'chat_asset_render_evidence']
+    : [...(!hasSuppliedViews ? ['chat_asset_render_evidence'] : []), ...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
     repeatedFailure,
