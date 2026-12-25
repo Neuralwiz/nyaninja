@@ -4,6 +4,7 @@ import { observeGitHubWebhook } from '../src/core/github-event-observation.mjs';
 import {
   applyObservationToProjection, rebuildRepositoryProjection
 } from '../src/core/repository-projection.mjs';
+import { reconcileRepositoryProjectionFromGitHub } from '../src/runner/github-projection-reconciliation.mjs';
 import { analyzeRepositoryProjection, findingStillPresent } from '../src/core/repository-deterministic-analysis.mjs';
 import { correlateCausalProvenance, findingProvenance } from '../src/core/github-causal-provenance.mjs';
 import { decideObservationMissionAdmission } from '../src/core/mission-observation-admission.mjs';
@@ -104,6 +105,148 @@ test('a delayed create without GitHub state cannot resurrect a deleted branch', 
   });
   assert.equal(projection.branches.feat.deleted, true);
   assert.equal(projection.needsReconciliation, true);
+});
+
+test('a deleting push stays deleted across two-pass rebuild and replay', () => {
+  const push = observe('push', 'delivery-delete-push-live', {
+    ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
+  }, 10);
+  const deletingPush = observe('push', 'delivery-delete-push-gone', {
+    ref: 'refs/heads/feat', before: shaB, after: '0'.repeat(40), commits: [], deleted: true
+  }, 20);
+  const first = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [push, deletingPush]
+  });
+  const replay = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [push, deletingPush]
+  });
+  assert.equal(first.branches.feat.deleted, true);
+  assert.equal(first.branches.feat.sha, shaB);
+  assert.equal(replay.branches.feat.deleted, true);
+  assert.equal(replay.projectionDigest, first.projectionDigest);
+  const revived = rebuildRepositoryProjection({
+    repository: repo.full_name,
+    observations: [push, deletingPush, observe('push', 'delivery-delete-push-recreate', {
+      ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+    }, 30)]
+  });
+  assert.equal(revived.branches.feat.deleted, false);
+  assert.equal(revived.branches.feat.sha, shaC);
+});
+
+test('a real SHA-less GitHub delete marks the branch deleted', () => {
+  const created = observe('push', 'delivery-sha-less-create', {
+    ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
+  }, 10);
+  const deleted = observe('delete', 'delivery-sha-less-delete', {
+    ref: 'feat', ref_type: 'branch'
+  }, 20);
+  assert.equal(deleted.afterSha, null);
+  assert.equal(deleted.beforeSha, null);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [created, deleted]
+  });
+  assert.equal(projection.branches.feat.deleted, true);
+  assert.equal(projection.branches.feat.sha, shaB);
+  const live = applyObservationToProjection(null, created);
+  const afterDelete = applyObservationToProjection(live, deleted);
+  assert.equal(afterDelete.branches.feat.deleted, true);
+});
+
+test('a SHA-less delete followed by a proven recreation restores the branch', () => {
+  const created = observe('push', 'delivery-sha-less-recreate-create', {
+    ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
+  }, 10);
+  const deleted = observe('delete', 'delivery-sha-less-recreate-delete', {
+    ref: 'feat', ref_type: 'branch'
+  }, 20);
+  const recreated = observe('push', 'delivery-sha-less-recreate-push', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+  }, 30);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [created, deleted, recreated]
+  });
+  assert.equal(projection.branches.feat.deleted, false);
+  assert.equal(projection.branches.feat.sha, shaC);
+  const deletedAgain = rebuildRepositoryProjection({
+    repository: repo.full_name,
+    observations: [created, deleted, recreated, observe('delete', 'delivery-sha-less-recreate-delete-2', {
+      ref: 'feat', ref_type: 'branch'
+    }, 40)]
+  });
+  assert.equal(deletedAgain.branches.feat.deleted, true);
+  assert.equal(deletedAgain.branches.feat.sha, shaC);
+});
+
+test('an out-of-order stale delete cannot erase a recreated branch', () => {
+  const created = observe('push', 'delivery-stale-sha-less-create', {
+    ref: 'refs/heads/feat', before: shaA, after: shaB, commits: []
+  }, 10);
+  const deleted = observe('delete', 'delivery-stale-sha-less-delete', {
+    ref: 'feat', ref_type: 'branch', before: shaB
+  }, 20);
+  const recreated = observe('push', 'delivery-stale-sha-less-recreate', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+  }, 30);
+  const delayedDelete = observe('delete', 'delivery-stale-sha-less-late', {
+    ref: 'feat', ref_type: 'branch', before: shaB
+  }, 99);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [created, deleted, recreated, delayedDelete]
+  });
+  assert.equal(projection.branches.feat.deleted, false);
+  assert.equal(projection.branches.feat.sha, shaC);
+});
+
+test('unauthenticated private-repo 404 does not mark a branch deleted', async () => {
+  const recon = await reconcileRepositoryProjectionFromGitHub({
+    repository: 'private-owner/private-repo',
+    projection: {
+      ambiguities: [{ reason: 'BRANCH_ORDER_AMBIGUOUS', entity: 'feat' }],
+      needsReconciliation: true,
+      defaultBranch: 'main'
+    },
+    fetchImpl: async () => new Response(JSON.stringify({ message: 'Not Found' }), {
+      status: 404, headers: { 'content-type': 'application/json' }
+    })
+  });
+  assert.equal(recon.available, false);
+  assert.equal(recon.reason, 'GITHUB_STATE_UNAVAILABLE');
+  assert.equal(recon.branches?.feat?.deleted, undefined);
+});
+
+test('a verified repository 404 marks the missing branch deleted', async () => {
+  const recon = await reconcileRepositoryProjectionFromGitHub({
+    repository: repo.full_name,
+    projection: {
+      ambiguities: [{ reason: 'BRANCH_ORDER_AMBIGUOUS', entity: 'feat' }],
+      needsReconciliation: true,
+      defaultBranch: 'main'
+    },
+    fetchImpl: async url => {
+      const href = String(url);
+      if (href.endsWith('/repos/' + repo.full_name)) {
+        return new Response(JSON.stringify({
+          id: 1, full_name: repo.full_name, private: false, default_branch: 'main'
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (href.includes('/branches/feat')) {
+        return new Response(JSON.stringify({ message: 'Not Found' }), {
+          status: 404, headers: { 'content-type': 'application/json' }
+        });
+      }
+      if (href.includes('/branches/main')) {
+        return new Response(JSON.stringify({ name: 'main', commit: { sha: shaB } }), {
+          status: 200, headers: { 'content-type': 'application/json' }
+        });
+      }
+      return new Response('unavailable', { status: 503 });
+    }
+  });
+  assert.equal(recon.available, true);
+  assert.equal(recon.branches.feat.deleted, true);
+  assert.equal(recon.branches.main.deleted, false);
+  assert.equal(recon.branches.main.sha, shaB);
 });
 
 test('projection digests ignore delivery telemetry and include deployment revision', () => {

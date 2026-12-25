@@ -11,7 +11,9 @@ export const REPOSITORY_PROJECTION_SCHEMA = 'nyaninja/repository-projection/v1';
 const ZERO_SHA = '0'.repeat(40);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const TELEMETRY_KEYS = new Set(['receivedAt', 'deliveryId', 'lastReceivedAt', 'lastDeliveryId']);
+const TELEMETRY_KEYS = new Set([
+  'receivedAt', 'deliveryId', 'lastReceivedAt', 'lastDeliveryId', 'seenDeleteDeliveryIds'
+]);
 
 function emptyProjection(repository) {
   return {
@@ -43,6 +45,20 @@ function rememberShas(prior, ...shas) {
     if (typeof sha === 'string' && sha && sha !== ZERO_SHA && !seen.includes(sha)) seen.push(sha);
   }
   return seen.slice(-50);
+}
+
+function rememberDeleteDeliveries(prior, deliveryId) {
+  const seen = Array.isArray(prior?.seenDeleteDeliveryIds) ? [...prior.seenDeleteDeliveryIds] : [];
+  if (typeof deliveryId === 'string' && deliveryId && !seen.includes(deliveryId)) seen.push(deliveryId);
+  return seen.slice(-50);
+}
+
+function alreadyAppliedDelete(prior, observation) {
+  return Boolean(
+    observation?.deliveryId &&
+    Array.isArray(prior?.seenDeleteDeliveryIds) &&
+    prior.seenDeleteDeliveryIds.includes(observation.deliveryId)
+  );
 }
 
 function noteAmbiguity(projection, reason, entity) {
@@ -99,7 +115,21 @@ function branchRecord(observation, prior, sha, deleted) {
     selfGenerated: observation.selfGenerated === true,
     causalId: observation.causalId,
     deliveryId: observation.deliveryId,
-    seenShas: rememberShas(prior, prior?.sha, observation.beforeSha, sha)
+    seenShas: rememberShas(prior, prior?.sha, observation.beforeSha, sha),
+    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior)
+  };
+}
+
+function provenBranchRecreation(observation) {
+  return observation.created === true || observation.beforeSha === ZERO_SHA;
+}
+
+function keepDeletedBranch(projection, name, prior, observation) {
+  projection.branches[name] = {
+    ...prior,
+    deleted: true,
+    seenShas: rememberShas(prior, prior?.sha, observation.beforeSha, observation.afterSha),
+    seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
   };
 }
 
@@ -107,21 +137,47 @@ function applyPush(projection, observation, name) {
   const prior = projection.branches[name];
   const deleted = observation.afterSha === ZERO_SHA || observation.deleted === true;
   if (!observation.afterSha && !deleted) return;
+  if (observation.deliveryId && prior?.deliveryId === observation.deliveryId) return;
 
-  if (!prior?.sha) {
-    projection.branches[name] = branchRecord(observation, prior, deleted ? prior?.sha ?? null : observation.afterSha, deleted);
+  // A deleted branch stays deleted unless this push is a proven recreation
+  // (created flag or before SHA of zeros). Replays of earlier pushes, including
+  // the second rebuild pass, must never flip deleted:true back to false.
+  if (prior?.deleted === true) {
+    if (!deleted && observation.afterSha && observation.afterSha !== ZERO_SHA &&
+        provenBranchRecreation(observation)) {
+      projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
+      return;
+    }
+    if (deleted) {
+      keepDeletedBranch(projection, name, prior, observation);
+      return;
+    }
+    const seen = new Set(rememberShas(prior, prior.sha, prior.beforeSha));
+    const provenStale = Boolean(
+      (observation.afterSha && observation.afterSha === prior.sha) ||
+      (observation.afterSha && observation.afterSha !== prior.sha && seen.has(observation.afterSha) &&
+        observation.forced !== true) ||
+      (observation.beforeSha && observation.beforeSha !== ZERO_SHA &&
+        observation.beforeSha !== prior.sha && seen.has(observation.beforeSha))
+    );
+    if (provenStale) {
+      keepDeletedBranch(projection, name, prior, observation);
+      return;
+    }
+    noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+    keepDeletedBranch(projection, name, prior, observation);
     return;
   }
-  if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
-  if (prior.deleted === true && !deleted && observation.afterSha && observation.afterSha !== ZERO_SHA &&
-      (observation.created === true || observation.beforeSha === ZERO_SHA || !observation.beforeSha)) {
-    projection.branches[name] = branchRecord(observation, prior, observation.afterSha, false);
+
+  if (!prior?.sha) {
+    projection.branches[name] = branchRecord(
+      observation, prior, deleted ? prior?.sha ?? null : observation.afterSha, deleted
+    );
     return;
   }
   if (!deleted && observation.afterSha === prior.sha) {
     projection.branches[name] = {
       ...prior,
-      deleted: false,
       receivedAt: observation.receivedAt,
       seenShas: rememberShas(prior, observation.beforeSha, observation.afterSha)
     };
@@ -172,20 +228,32 @@ function applyCreate(projection, observation, name) {
 function applyDelete(projection, observation, name) {
   const prior = projection.branches[name];
   if (!prior) {
-    projection.branches[name] = branchRecord(observation, prior, observation.afterSha ?? observation.beforeSha ?? null, true);
+    projection.branches[name] = {
+      ...branchRecord(
+        observation, prior, observation.afterSha ?? observation.beforeSha ?? null, true
+      ),
+      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
+    };
     return;
   }
   if (observation.deliveryId && observation.deliveryId === prior.deliveryId) return;
+  if (alreadyAppliedDelete(prior, observation)) return;
   if (prior.deleted === true) return;
+  // Real GitHub delete webhooks carry a ref and ref_type, not a commit SHA.
   const deletedSha = observation.afterSha && observation.afterSha !== ZERO_SHA
     ? observation.afterSha
     : observation.beforeSha;
-  if (deletedSha && deletedSha === prior.sha) {
-    projection.branches[name] = { ...prior, deleted: true, receivedAt: observation.receivedAt };
+  if (!deletedSha || deletedSha === prior.sha) {
+    projection.branches[name] = {
+      ...prior,
+      deleted: true,
+      receivedAt: observation.receivedAt,
+      seenDeleteDeliveryIds: rememberDeleteDeliveries(prior, observation.deliveryId)
+    };
     if (name === projection.defaultBranch) projection.mainRevision = prior.sha;
     return;
   }
-  if (deletedSha && deletedSha !== prior.sha && rememberShas(prior, prior.sha).includes(deletedSha)) {
+  if (rememberShas(prior, prior.sha).includes(deletedSha)) {
     return;
   }
   noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
