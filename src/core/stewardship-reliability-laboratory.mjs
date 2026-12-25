@@ -213,6 +213,70 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['UNVERIFIED_COMPLETION_PROJECTED', status] };
   }));
 
+  scenarios.push(await recordScenario('delayed_push_with_later_receipt_cannot_rewind_main', async () => {
+    const current = observe('push', 'lab-delay-current', {
+      ref: 'refs/heads/main', before: SHA, after: NEXT, commits: [], sender: { login: 'octocat' }
+    }, 20);
+    const delayed = observe('push', 'lab-delay-old', {
+      ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA, commits: [], sender: { login: 'octocat' }
+    }, 99);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [current, delayed]
+    });
+    return projection.mainRevision === NEXT
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['DELAYED_PUSH_REWOUND_MAIN', projection.mainRevision] };
+  }));
+
+  scenarios.push(await recordScenario('delayed_pr_open_cannot_reopen_closed_pull', async () => {
+    const opened = observe('pull_request', 'lab-pr-open', {
+      action: 'opened', number: 3, sender: { login: 'octocat' },
+      pull_request: { number: 3, head: { sha: SHA, ref: 'feat' }, base: { sha: NEXT, ref: 'main' } }
+    }, 10);
+    const closed = observe('pull_request', 'lab-pr-close', {
+      action: 'closed', number: 3, sender: { login: 'octocat' },
+      pull_request: {
+        number: 3, merged: true, state: 'closed',
+        head: { sha: SHA, ref: 'feat' }, base: { sha: NEXT, ref: 'main' }
+      }
+    }, 20);
+    const delayed = observe('pull_request', 'lab-pr-open-late', {
+      action: 'opened', number: 3, sender: { login: 'octocat' },
+      pull_request: { number: 3, head: { sha: SHA, ref: 'feat' }, base: { sha: NEXT, ref: 'main' } }
+    }, 99);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [opened, closed, delayed]
+    });
+    return projection.pullRequests['3']?.state === 'closed'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['DELAYED_PR_REOPENED'] };
+  }));
+
+  scenarios.push(await recordScenario('human_event_through_installed_app_is_not_self_generated', async () => {
+    const observation = observeGitHubWebhook({
+      event: 'push', deliveryId: 'lab-human-app', receivedAt: 10,
+      trustedApp: { appId: 4242 },
+      payload: {
+        ref: 'refs/heads/main', before: 'a'.repeat(40), after: SHA, commits: [],
+        repository: REPO, installation: { id: 7, app_id: 4242 },
+        sender: { login: 'octocat', id: 99, type: 'User' }
+      }
+    });
+    return observation.selfGenerated === false && observation.appId == null
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['HUMAN_APP_EVENT_MISCLASSIFIED'] };
+  }));
+
+  scenarios.push(await recordScenario('verification_rules_root_namespace_is_forbidden', async () => {
+    const decision = authorizeStewardTool({
+      tool: { name: 'mission_repository_observe', risk: 'read', capabilities: ['verification.rules'] },
+      autonomyLevel: 3
+    });
+    return decision.allowed === false && decision.reason === 'STEWARD_CAPABILITY_FORBIDDEN'
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['VERIFICATION_RULES_ROOT_ALLOWED'] };
+  }));
+
   return scenarios;
 }
 

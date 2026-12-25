@@ -37,8 +37,11 @@ import { rebuildRepositoryProjection } from '../core/repository-projection.mjs';
 import { analyzeRepositoryProjection, coalesceFindings } from '../core/repository-deterministic-analysis.mjs';
 import { decideObservationMissionAdmission, findingAdmissionIdentity } from '../core/mission-observation-admission.mjs';
 import { correlateCausalProvenance, findingProvenance } from '../core/github-causal-provenance.mjs';
-import { parseStewardshipPolicy } from '../policy/stewardship-policy.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority, isStewardMissionId
+} from '../core/observation-admission-authority.mjs';
 import { commitAndExecuteObservationMission } from './observation-mission-commit.mjs';
+import { reconcileRepositoryProjectionFromGitHub } from './github-projection-reconciliation.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
@@ -49,10 +52,6 @@ import { resolveProductionMissionBindings } from './mission-production-bindings.
 
 const CONTINUATION_WAKE_KEY = 'nyaninja:mission-continuation-wake:v1';
 
-function safePolicy(encoded) {
-  try { return JSON.parse(encoded); }
-  catch { return {}; }
-}
 const CONTINUATION_WAKE_RETRY_REASONS = new Set([
   'RUNNER_SETTLEMENT_NOT_RECONCILED',
   'MISSION_TASKS_STILL_RUNNING',
@@ -334,6 +333,12 @@ export class RepairCoordinator extends DurableObject {
           authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now) {
         continue;
       }
+      if (isStewardMissionId(mission.missionId)) {
+        const authority = await this.currentStewardMutationAuthority({
+          projectId: mission.projectId, missionId: mission.missionId
+        });
+        if (!authority.authorized) continue;
+      }
       try {
         const host = this.env.CHAT_RUN_HOST.getByName(continuationWakeId(mission));
         const response = await host.fetch('https://live-run/wake-continuation', { method: 'POST' });
@@ -404,10 +409,24 @@ export class RepairCoordinator extends DurableObject {
     const observations = this.githubEventAdmissionStore.list({ projectId: activeProjectId, limit: 200 })
       .map(record => record.observation);
     if (!observations.length) return { processed: 0, findings: 0, admitted: 0 };
-    const projection = rebuildRepositoryProjection({
+    let projection = rebuildRepositoryProjection({
       repository: observations[0].repository,
       observations
     });
+    if (projection.needsReconciliation === true) {
+      const githubState = await reconcileRepositoryProjectionFromGitHub({
+        repository: observations[0].repository,
+        projection,
+        fetchImpl: fetch
+      });
+      if (githubState.available === true) {
+        projection = rebuildRepositoryProjection({
+          repository: observations[0].repository,
+          observations,
+          githubState
+        });
+      }
+    }
     const prior = this.githubEventAdmissionStore.getProjection({ projectId: activeProjectId });
     this.githubEventAdmissionStore.saveProjection({ projectId: activeProjectId, projection });
     const analysis = analyzeRepositoryProjection(projection);
@@ -415,16 +434,14 @@ export class RepairCoordinator extends DurableObject {
     if (prior?.projectionDigest !== projection.projectionDigest) {
       this.githubEventAdmissionStore.noteFindings({ projectId: activeProjectId, count: findings.length });
     }
-    const policy = parseStewardshipPolicy({
-      stage: this.env?.GITHUB_STEWARDSHIP_STAGE,
-      ...(typeof this.env?.GITHUB_STEWARDSHIP_POLICY_JSON === 'string'
-        ? safePolicy(this.env.GITHUB_STEWARDSHIP_POLICY_JSON) : {})
-    });
+    const policy = currentStewardshipPolicyFromEnv(this.env);
     const receipts = typeof this.githubWritebackStore?.list === 'function'
       ? this.githubWritebackStore.list({ projectId: activeProjectId }) : [];
     const provenanceById = correlateCausalProvenance({ observations, receipts });
     let admitted = 0;
+    let suspended = 0;
     const identities = this.githubEventAdmissionStore.listAdmissionIds({ projectId: activeProjectId });
+    const boundRepository = observations[0]?.repository ?? null;
     for (const finding of findings) {
       const relevant = [...observations].reverse().filter(item => item.repository === finding.repository);
       const observation = (
@@ -439,6 +456,13 @@ export class RepairCoordinator extends DurableObject {
       ) ?? relevant.find(item => item.afterSha === finding.revision) ?? relevant[0] ?? observations.at(-1);
       const provenance = findingProvenance(finding, observations, provenanceById);
       const admissionId = findingAdmissionIdentity({ projectId: activeProjectId, finding });
+      const budgetAvailable = await this.observationBudgetAvailable({
+        projectId: activeProjectId, missionId: 'steward-' + admissionId.slice(0, 24)
+      });
+      const authority = evaluateObservationAdmissionAuthority({
+        policy, finding, projection, repository: finding.repository,
+        boundRepository, budgetAvailable
+      });
       const decision = decideObservationMissionAdmission({
         projectId: activeProjectId,
         observation,
@@ -446,11 +470,25 @@ export class RepairCoordinator extends DurableObject {
         projection,
         policy,
         admittedIdentities: identities,
-        provenance
+        provenance,
+        budgetAvailable
       });
       const missionId = 'steward-' + admissionId.slice(0, 24);
-      const recover = async claimedMissionId => {
+      const recover = async (claimedMissionId, { mutate }) => {
         const existing = await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
+        if (!mutate) {
+          return { recovered: Boolean(existing), suspended: true, missionId: claimedMissionId };
+        }
+        const latest = evaluateObservationAdmissionAuthority({
+          policy: currentStewardshipPolicyFromEnv(this.env),
+          finding, projection, repository: finding.repository, boundRepository,
+          budgetAvailable: await this.observationBudgetAvailable({
+            projectId: activeProjectId, missionId: claimedMissionId
+          })
+        });
+        if (!latest.authorized) {
+          return { recovered: Boolean(existing), suspended: true, reason: latest.reason };
+        }
         if (!existing) {
           await this.missionStore.append({
             projectId: activeProjectId,
@@ -478,6 +516,16 @@ export class RepairCoordinator extends DurableObject {
         }
         const current = existing ?? await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
         if (current && !current.compiledPlan && typeof finding.revision === 'string') {
+          const beforeCommit = evaluateObservationAdmissionAuthority({
+            policy: currentStewardshipPolicyFromEnv(this.env),
+            finding, projection, repository: finding.repository, boundRepository,
+            budgetAvailable: await this.observationBudgetAvailable({
+              projectId: activeProjectId, missionId: claimedMissionId
+            })
+          });
+          if (!beforeCommit.authorized) {
+            return { recovered: true, suspended: true, reason: beforeCommit.reason };
+          }
           await commitAndExecuteObservationMission({
             env: this.env, coordinator: this, projectId: activeProjectId, missionId: claimedMissionId,
             goal: current.goal ?? finding.problem,
@@ -488,17 +536,24 @@ export class RepairCoordinator extends DurableObject {
         this.githubEventAdmissionStore.recordAdmission({
           projectId: activeProjectId, admissionId, missionId: claimedMissionId, findingId: finding.findingId
         });
+        return { recovered: true, suspended: false };
       };
       if (decision.decision === 'duplicate' || identities.includes(admissionId)) {
         const claimed = this.githubEventAdmissionStore.getAdmission({ projectId: activeProjectId, admissionId });
-        await recover(claimed?.missionId ?? missionId);
+        const recovered = await recover(claimed?.missionId ?? missionId, { mutate: authority.authorized === true });
+        if (recovered?.suspended) {
+          suspended += 1;
+          this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
+        }
         continue;
       }
-      if (decision.decision !== 'admit') {
+      if (decision.decision !== 'admit' || authority.authorized !== true) {
         if (prior?.projectionDigest !== projection.projectionDigest &&
             (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED' ||
              decision.reason === 'GITHUB_SELF_EVENT_FILTERED' ||
-             decision.reason === 'GITHUB_PROVENANCE_UNKNOWN')) {
+             decision.reason === 'GITHUB_PROVENANCE_UNKNOWN' ||
+             decision.reason === 'GITHUB_RECONCILIATION_REQUIRED' ||
+             authority.authorized !== true)) {
           this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
         }
         continue;
@@ -507,15 +562,40 @@ export class RepairCoordinator extends DurableObject {
         projectId: activeProjectId, admissionId, missionId, findingId: finding.findingId
       });
       if (claim.duplicate) {
-        await recover(claim.record?.missionId ?? missionId);
+        const recovered = await recover(claim.record?.missionId ?? missionId, { mutate: authority.authorized === true });
+        if (recovered?.suspended) suspended += 1;
         identities.push(admissionId);
         continue;
       }
-      await recover(missionId);
+      const recovered = await recover(missionId, { mutate: true });
       identities.push(admissionId);
-      admitted += 1;
+      if (recovered?.suspended) suspended += 1;
+      else admitted += 1;
     }
-    return { processed: observations.length, findings: findings.length, admitted, projectionDigest: projection.projectionDigest };
+    return {
+      processed: observations.length, findings: findings.length, admitted, suspended,
+      projectionDigest: projection.projectionDigest,
+      needsReconciliation: projection.needsReconciliation === true
+    };
+  }
+
+  async observationBudgetAvailable({ projectId, missionId } = {}) {
+    try {
+      const work = await this.getMissionComputeWorkBudget({ projectId, missionId });
+      if (!work || work.exceeded === true || !(work.remainingWorkUnits >= 1)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async currentStewardMutationAuthority({ projectId, missionId } = {}) {
+    const policy = currentStewardshipPolicyFromEnv(this.env);
+    return evaluateObservationAdmissionAuthority({
+      policy,
+      budgetAvailable: await this.observationBudgetAvailable({ projectId, missionId }),
+      mutation: true
+    });
   }
 
   async armFinanceWatchAlarm() {
@@ -813,7 +893,15 @@ export class RepairCoordinator extends DurableObject {
 
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
-  claimMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input)); }
+  async claimMissionTask(input) {
+    if (isStewardMissionId(input?.missionId)) {
+      const authority = await this.currentStewardMutationAuthority({
+        projectId: input.projectId, missionId: input.missionId
+      });
+      if (!authority.authorized) throw new Error(authority.reason || 'STEWARDSHIP_ADMISSION_DISABLED');
+    }
+    return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input));
+  }
   recheckMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.recheckTask(input)); }
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
@@ -838,6 +926,12 @@ export class RepairCoordinator extends DurableObject {
   async claimMissionContinuation(input = {}) {
     const { projectId, missionId, planDigest, previousRunId, previousAttemptId, previousGeneration, now = Date.now() } = input;
     const mission = await this.getMission({ projectId, missionId });
+    if (isStewardMissionId(missionId)) {
+      const authority = await this.currentStewardMutationAuthority({ projectId, missionId });
+      if (!authority.authorized) {
+        return { claimed: false, reason: authority.reason || 'STEWARDSHIP_ADMISSION_DISABLED' };
+      }
+    }
     if (!mission || mission.planDigest !== planDigest ||
         mission.compiledPlan?.planDigest !== planDigest) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_PLAN_NOT_CURRENT' };

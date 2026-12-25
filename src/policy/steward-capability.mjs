@@ -44,7 +44,7 @@ export function assertStewardAction(action) {
   }
   if (FORBIDDEN_ACTIONS.includes(action) || action.startsWith('credentials.') ||
       action.startsWith('secrets.') || action.startsWith('autonomy.policy.') ||
-      action.startsWith('verification.rules.')) {
+      action === 'verification.rules' || action.startsWith('verification.rules.')) {
     throw new Error('STEWARD_ACTION_FORBIDDEN');
   }
   return { allowed: true, schema: STEWARD_CAPABILITY_SCHEMA, action };
@@ -61,7 +61,8 @@ export function authorizeStewardTool({ tool, autonomyLevel = 0 } = {}) {
   if (capabilities.some(capability =>
     typeof capability === 'string' && (
       capability.startsWith('credentials.') || capability.startsWith('secrets.') ||
-      capability.startsWith('autonomy.') || capability.startsWith('verification.rules.') ||
+      capability.startsWith('autonomy.') ||
+      capability === 'verification.rules' || capability.startsWith('verification.rules.') ||
       capability.startsWith('budget.') || capability.startsWith('deployment.') ||
       capability.includes('writeback.publish')
     ))) {

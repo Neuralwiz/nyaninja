@@ -20,7 +20,7 @@ function observation(event, deliveryId, receivedAt, extra) {
   });
 }
 
-test('projection rebuilds from out-of-order events using receipt time, not arrival theater', () => {
+test('projection rebuilds from out-of-order events using Git ancestry, not receipt time', () => {
   const later = observation('push', 'delivery-later', 30, {
     ref: 'refs/heads/main', before: 'a'.repeat(40), after: 'c'.repeat(40), commits: []
   });
@@ -69,13 +69,14 @@ test('a delayed older default-branch push cannot rewind the projected main revis
   const later = observation('push', 'delivery-later-main', 40, {
     ref: 'refs/heads/main', before: 'b'.repeat(40), after: 'c'.repeat(40), commits: []
   });
-  const delayed = observation('push', 'delivery-delayed-main', 15, {
+  const delayed = observation('push', 'delivery-delayed-main', 99, {
     ref: 'refs/heads/main', before: 'a'.repeat(40), after: 'b'.repeat(40), commits: []
   });
   const current = applyObservationToProjection(null, later);
   const afterDelay = applyObservationToProjection(current, delayed);
   assert.equal(afterDelay.mainRevision, 'c'.repeat(40));
   assert.equal(afterDelay.branches.main.sha, 'c'.repeat(40));
+  assert.equal(afterDelay.lastReceivedAt, 99);
 });
 
 test('a later main revision invalidates prior projection assumptions', () => {

@@ -4,6 +4,9 @@ import { commitCommanderMissionPlan } from '../core/mission-commander-bridge.mjs
 import { assertStewardAction } from '../policy/steward-capability.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
 import { observationVerificationStatus } from '../core/observation-verification-status.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority
+} from '../core/observation-admission-authority.mjs';
 
 const SHA1 = /^[a-f0-9]{40}$/;
 const PROJECT_ID = /^[a-f0-9]{32}$/;
@@ -58,6 +61,23 @@ export async function commitAndExecuteObservationMission({
 
   const existing = await coordinator.getMission({ projectId, missionId });
   if (!existing) return { committed: false, reason: 'OBSERVATION_MISSION_MISSING' };
+  const authority = evaluateObservationAdmissionAuthority({
+    policy: currentStewardshipPolicyFromEnv(env),
+    repository,
+    budgetAvailable: typeof coordinator.observationBudgetAvailable === 'function'
+      ? await coordinator.observationBudgetAvailable({ projectId, missionId })
+      : true
+  });
+  if (!authority.authorized) {
+    return {
+      committed: Boolean(existing.compiledPlan),
+      suspended: true,
+      reason: authority.reason,
+      missionId,
+      planDigest: existing.planDigest ?? null,
+      verification: 'not_run'
+    };
+  }
   if (existing.compiledPlan && existing.planDigest === existing.compiledPlan.planDigest) {
     const taskStates = typeof coordinator.getMissionTaskStates === 'function'
       ? await coordinator.getMissionTaskStates({

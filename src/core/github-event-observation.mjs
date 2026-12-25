@@ -27,6 +27,11 @@ function sha(value) {
 function intId(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
+function sourceTime(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = Date.parse(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 export function normalizeGitHubActor(value) {
   return typeof value === 'string' && value.trim() ? value.trim().toLowerCase().slice(0, 80) : null;
@@ -126,9 +131,23 @@ export function extractGitHubEventIdentity(event, payload) {
     workflowRunId: intId(workflowRun?.id),
     conclusion: clip(checkRun?.conclusion ?? checkSuite?.conclusion ?? workflowRun?.conclusion, 40),
     status: clip(checkRun?.status ?? checkSuite?.status ?? workflowRun?.status, 40),
-    appId: intId(checkRun?.app?.id) ?? intId(checkSuite?.app?.id) ?? intId(workflowRun?.app?.id) ??
-      intId(payload.installation?.app_id),
-    appSlug: normalizeGitHubActor(checkRun?.app?.slug ?? checkSuite?.app?.slug ?? workflowRun?.app?.slug)
+    // Application identity is taken from the event actor/app object only.
+    // installation.app_id is the installed GitHub App, not the human or bot that caused the event.
+    appId: intId(checkRun?.app?.id) ?? intId(checkSuite?.app?.id) ?? intId(workflowRun?.app?.id),
+    appSlug: normalizeGitHubActor(checkRun?.app?.slug ?? checkSuite?.app?.slug ?? workflowRun?.app?.slug),
+    forced: payload.forced === true,
+    created: payload.created === true,
+    deleted: payload.deleted === true || sha(payload.after) === '0'.repeat(40),
+    pullMerged: pull?.merged === true,
+    pullState: clip(pull?.state, 40),
+    sourceUpdatedAt: sourceTime(
+      pull?.updated_at ??
+      checkRun?.completed_at ?? checkRun?.started_at ??
+      checkSuite?.updated_at ??
+      workflowRun?.updated_at ?? workflowRun?.run_started_at ??
+      payload.head_commit?.timestamp ??
+      payload.repository?.pushed_at
+    )
   };
 }
 
@@ -160,7 +179,12 @@ export function causalIdentity({
     (Array.isArray(writebackBranches) && writebackBranches.includes(branch))
   );
   const trailer = causalTrailer(commits);
-  const trustedActor = Boolean(
+  const hasActorIdentity = Boolean(
+    actor || slug ||
+    (Number.isSafeInteger(senderId) && senderId > 0) ||
+    (Number.isSafeInteger(appId) && appId > 0)
+  );
+  const trustedActor = hasActorIdentity && Boolean(
     (actor && trustedLogins.has(actor)) ||
     (slug && trustedLogins.has(slug)) ||
     (Number.isSafeInteger(senderId) && trustedIds.has(senderId)) ||
@@ -254,6 +278,12 @@ export function observeGitHubWebhook({
     senderType,
     appId: identity.appId,
     appSlug: identity.appSlug,
+    forced: identity.forced === true,
+    created: identity.created === true,
+    deleted: identity.deleted === true,
+    pullMerged: identity.pullMerged === true,
+    pullState: identity.pullState,
+    sourceUpdatedAt: identity.sourceUpdatedAt,
     selfGenerated: causal.selfGenerated,
     causalId: causal.causalId,
     receivedAt,

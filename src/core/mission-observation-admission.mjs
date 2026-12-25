@@ -77,6 +77,7 @@ export function decideObservationMissionAdmission({
       grantsExecution: false
     });
   }
+  if (projection?.needsReconciliation === true) return reject('GITHUB_RECONCILIATION_REQUIRED');
   if (!stewardMayAdmitMissions(resolved)) return reject('STEWARDSHIP_ADMISSION_DISABLED');
   if (provenanceStatus !== 'external') return reject('GITHUB_PROVENANCE_UNKNOWN');
   if (budgetAvailable !== true) return reject('BUDGET_RESERVATION_UNAVAILABLE');
