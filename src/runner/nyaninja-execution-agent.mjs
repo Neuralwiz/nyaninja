@@ -22,6 +22,8 @@ import { createWakeRecipe, reconcileWake, verifyWakeRecipe, wakeStartupFailed } 
 import { createActionMemoryRecord, inspectActionReuse, invalidateActionMemory, hashActionArtifacts } from "../core/action-memory.mjs";
 import { createRepositoryLaboratory, hashLaboratoryManifest, LABORATORY_ROOT, reconcileLaboratoryWithWorkspace, assertLaboratoryPath } from "../core/repository-laboratory.mjs";
 import { deriveAdaptiveShellBudget } from "../core/computational-continuity.mjs";
+import { composeDeclaredOutputCapture } from "../core/declared-output-capture.mjs";
+import { composeExecutionIdentity, inspectContainerReplacement, inspectExecutionCompatibility } from "../core/execution-identity.mjs";
 import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
 import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
@@ -34,6 +36,9 @@ const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
 const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
+const CONTAINER_INSTANCE_KEY = "nyaninja:terminal:container-instance:v1";
+const CONTAINER_INSTANCE_SCHEMA = "nyaninja/linux-container-instance/v1";
+const LAST_WORKSPACE_REVISION_KEY = "nyaninja:terminal:workspace-revision:v1";
 const TERMINAL_SNAPSHOT_SCHEMA = "nyaninja/linux-container-snapshot/v1";
 const TOOLCHAIN_CACHE_KEY = "nyaninja:terminal:toolchain-cache:v1";
 const TOOLCHAIN_CACHE_SCHEMA = "nyaninja/linux-toolchain-cache/v1";
@@ -472,9 +477,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       const reportRestore = lifecycle.restoredFromSnapshot === true && lifecycle.reported !== true;
       if (reportRestore) lifecycle.reported = true;
       const cached = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+      const instanceForReuse = await this.readContainerInstance();
       const reuseToolchain = !reportRestore &&
         cached?.schema === TOOLCHAIN_CACHE_SCHEMA &&
-        Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12;
+        Array.isArray(cached.toolchain) && cached.toolchain.length > 0 && cached.toolchain.length <= 12 &&
+        (!cached.containerInstanceId || cached.containerInstanceId === instanceForReuse?.instanceId);
       const observed = JSON.parse(await runPython(container, COMPUTER_OBSERVE_SCRIPT, reuseToolchain ? { toolchain: cached.toolchain } : {}));
       if (observed?.schema !== "nyaninja/linux-computer-observation/v1" ||
           !Number.isInteger(observed.cpuSlots) || observed.cpuSlots < 1 ||
@@ -493,6 +500,36 @@ export class NyaNinjaExecutionAgent extends Agent {
       }));
       const imageIdentity = toolchainIdentity(toolchain);
       const toolchainReused = reuseToolchain && observed.toolchainReused === true;
+      const instance = await this.readContainerInstance();
+      const workerRevision = typeof this.env?.CF_VERSION_METADATA?.tag === "string" ? this.env.CF_VERSION_METADATA.tag : null;
+      const workerVersionId = typeof this.env?.CF_VERSION_METADATA?.id === "string" ? this.env.CF_VERSION_METADATA.id : null;
+      const worlds = await this.ctx.storage.get(PROJECT_WORLDS_KEY);
+      const laboratoryWorldId = worlds && typeof worlds === "object" && worlds.worlds && typeof worlds.worlds === "object"
+        ? Object.keys(worlds.worlds)[0] ?? null : null;
+      const workspaceRevision = await this.ctx.storage.get(LAST_WORKSPACE_REVISION_KEY);
+      const previewScriptSha256 = typeof observed.previewScriptSha256 === "string" && /^[a-f0-9]{64}$/.test(observed.previewScriptSha256)
+        ? observed.previewScriptSha256 : null;
+      const blenderAvailable = toolchain.some(tool => tool.name === "blender" && tool.available === true);
+      const executionIdentity = composeExecutionIdentity({
+        workerRevision,
+        workerVersionId,
+        containerImageDigest: previewScriptSha256,
+        containerImageDigestSource: previewScriptSha256 ? "observed_preview_script" : "unknown",
+        containerInstanceId: instance?.instanceId ?? null,
+        containerStartedWorkerRevision: instance?.workerRevisionAtStart ?? null,
+        laboratoryWorldId,
+        toolchainIdentity: imageIdentity,
+        previewScriptSha256,
+        workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
+        blenderAvailable
+      });
+      const compatibility = inspectExecutionCompatibility(executionIdentity, { requiredExecutables: ["blender"] });
+      const replacement = inspectContainerReplacement({
+        running: container.running === true,
+        activeRunnerJobs: observed.activeRunnerJobs,
+        snapshotPresent: Boolean(snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY))?.id),
+        projectDataDurable: true
+      });
       const body = {
         schema: observed.schema,
         cpuSlots: observed.cpuSlots,
@@ -516,14 +553,30 @@ export class NyaNinjaExecutionAgent extends Agent {
         })),
         toolchain,
         imageIdentity,
+        toolchainIdentity: imageIdentity,
         toolchainReused,
         snapshotId: typeof lifecycle.snapshotId === "string" ? lifecycle.snapshotId.slice(0, 120) : null,
         restoredFromSnapshot: reportRestore,
-        processesPreserved: reportRestore ? false : true
+        processesPreserved: reportRestore ? false : true,
+        workerRevision: executionIdentity.workerRevision,
+        workerVersionId: executionIdentity.workerVersionId,
+        containerImageDigest: executionIdentity.containerImageDigest,
+        containerImageDigestSource: executionIdentity.containerImageDigestSource,
+        containerInstanceId: executionIdentity.containerInstanceId,
+        containerStartedWorkerRevision: executionIdentity.containerStartedWorkerRevision,
+        laboratoryWorldId: executionIdentity.laboratoryWorldId,
+        previewScriptSha256,
+        workspaceRevision: executionIdentity.workspaceRevision,
+        blenderAvailable,
+        hostname: typeof observed.hostname === "string" ? observed.hostname.slice(0, 80) : null,
+        executionIdentity,
+        compatibility,
+        replacement
       };
       await this.ctx.storage.put(TOOLCHAIN_CACHE_KEY, {
         schema: TOOLCHAIN_CACHE_SCHEMA,
         imageIdentity,
+        containerInstanceId: executionIdentity.containerInstanceId,
         toolchain,
         observedAt: Date.now()
       });
@@ -784,11 +837,70 @@ export class NyaNinjaExecutionAgent extends Agent {
         snapshotId: restoredFromSnapshot ? snapshot.id : null,
         reported: false
       };
+      await this.recordContainerInstance({ restoredFromSnapshot, started: true });
     } else if (!this.containerLifecycle) {
       this.containerLifecycle = { restoredFromSnapshot: false, processesPreserved: true, snapshotId: null, reported: true };
+      await this.recordContainerInstance({ restoredFromSnapshot: false, started: false });
     }
     await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
     return container;
+  }
+
+  workerRevision() {
+    return typeof this.env?.CF_VERSION_METADATA?.tag === "string" && /^[a-f0-9]{40}$/i.test(this.env.CF_VERSION_METADATA.tag)
+      ? this.env.CF_VERSION_METADATA.tag.toLowerCase() : null;
+  }
+
+  async readContainerInstance() {
+    const stored = await this.ctx.storage.get(CONTAINER_INSTANCE_KEY);
+    if (!stored || stored.schema !== CONTAINER_INSTANCE_SCHEMA || typeof stored.instanceId !== "string") return null;
+    return stored;
+  }
+
+  async recordContainerInstance({ restoredFromSnapshot = false, started = false } = {}) {
+    const existing = await this.readContainerInstance();
+    if (!started && existing) return existing;
+    const startedAt = Date.now();
+    const durableId = typeof this.ctx?.id?.toString === "function" ? this.ctx.id.toString() : "execution";
+    const instanceId = createHash("sha256").update(durableId + ":" + startedAt + ":" + (started ? "start" : "observed")).digest("hex");
+    const record = {
+      schema: CONTAINER_INSTANCE_SCHEMA,
+      instanceId,
+      startedAt,
+      restoredFromSnapshot: restoredFromSnapshot === true,
+      workerRevisionAtStart: this.workerRevision(),
+      autoDestroy: false
+    };
+    await this.ctx.storage.put(CONTAINER_INSTANCE_KEY, record);
+    return record;
+  }
+
+  async currentExecutionIdentity() {
+    const instance = await this.readContainerInstance();
+    const cache = await this.ctx.storage.get(TOOLCHAIN_CACHE_KEY);
+    const workspaceRevision = await this.ctx.storage.get(LAST_WORKSPACE_REVISION_KEY);
+    return composeExecutionIdentity({
+      workerRevision: this.workerRevision(),
+      workerVersionId: typeof this.env?.CF_VERSION_METADATA?.id === "string" ? this.env.CF_VERSION_METADATA.id : null,
+      containerImageDigest: null,
+      containerImageDigestSource: "unknown",
+      containerInstanceId: instance?.instanceId ?? null,
+      containerStartedWorkerRevision: instance?.workerRevisionAtStart ?? null,
+      toolchainIdentity: typeof cache?.imageIdentity === "string" ? cache.imageIdentity : null,
+      workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
+      blenderAvailable: Array.isArray(cache?.toolchain) && cache.toolchain.some(tool => tool?.name === "blender" && tool.available === true)
+    });
+  }
+
+  async inspectRunningContainerReplacement() {
+    const container = this.ctx.container;
+    const snapshot = snapshotRecord(await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY));
+    return inspectContainerReplacement({
+      running: container?.running === true,
+      activeRunnerJobs: 0,
+      snapshotPresent: Boolean(snapshot?.id),
+      projectDataDurable: true
+    });
   }
 
   async importWorkspace(container, snapshot, binaryAssets = []) {
@@ -855,6 +967,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
     await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...currentPaths]);
     await this.ctx.storage.put(BINARY_ASSET_SYNC_PATHS_KEY, [...currentBinaryPaths]);
+    if (Number.isSafeInteger(snapshot.revision)) await this.ctx.storage.put(LAST_WORKSPACE_REVISION_KEY, snapshot.revision);
     return { imported: files.length, removed: remove.length, binaryImported: validatedBinaryAssets.length, binaryBytes: binaryTotal, binaryRemoved: removeBinary.length, revision: snapshot.revision };
   }
 
@@ -994,6 +1107,10 @@ export class NyaNinjaExecutionAgent extends Agent {
         captureError = String(error?.message ?? "CONTAINER_FILE_READ_FAILED").slice(0, 80);
       }
     }
+    const executionIdentity = await this.currentExecutionIdentity();
+    const captureManifest = capturePaths.length
+      ? composeDeclaredOutputCapture({ paths: capturePaths, files: capturedFiles, captureError, executionIdentity })
+      : null;
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
       const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
@@ -1047,7 +1164,8 @@ export class NyaNinjaExecutionAgent extends Agent {
       workspaceRejectedPaths,
       workspaceExportComplete,
       workspaceExportError,
-      ...(capturePaths.length ? { capturedFiles, captureError } : {}),
+      ...(capturePaths.length ? { capturedFiles, captureError, captureManifest } : {}),
+      executionIdentity,
       workspacePersistence,
       snapshotSize,
       stdout: stdout.text,
@@ -1285,7 +1403,8 @@ export class NyaNinjaExecutionAgent extends Agent {
         }
       }
     }
-    return { status: "captured", manifest };
+    const executionIdentity = await this.currentExecutionIdentity();
+    return { status: "captured", manifest, executionIdentity };
   }
 
   /**

@@ -33,7 +33,9 @@ import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode
 export { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildPlayableArtifactEvent, buildArtifactStreamEvents, resolveBuildHtmlEntrypoint };
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
+import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -1878,9 +1880,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         os: output?.os ?? null,
         arch: output?.arch ?? null,
         imageIdentity: output?.imageIdentity ?? null,
+        toolchainIdentity: output?.toolchainIdentity ?? output?.imageIdentity ?? null,
         toolchainReused: output?.toolchainReused === true,
         restoredFromSnapshot: output?.restoredFromSnapshot === true,
         processesPreserved: output?.processesPreserved === true,
+        workerRevision: output?.workerRevision ?? null,
+        workerVersionId: output?.workerVersionId ?? null,
+        containerImageDigest: output?.containerImageDigest ?? null,
+        containerImageDigestSource: output?.containerImageDigestSource ?? null,
+        containerInstanceId: output?.containerInstanceId ?? null,
+        containerStartedWorkerRevision: output?.containerStartedWorkerRevision ?? null,
+        laboratoryWorldId: output?.laboratoryWorldId ?? null,
+        previewScriptSha256: output?.previewScriptSha256 ?? null,
+        workspaceRevision: output?.workspaceRevision ?? null,
+        blenderAvailable: output?.blenderAvailable === true,
+        executionIdentity: output?.executionIdentity ?? null,
+        compatibility: output?.compatibility ?? null,
+        replacement: output?.replacement ?? null,
         capabilitySnapshot: output?.capabilitySnapshot?.schema === 'nyaninja/runtime-capability-snapshot/v1'
           ? {
               schema: output.capabilitySnapshot.schema,
@@ -3209,6 +3225,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           repairAgent,
           artifactStatus: artifactCapture.status,
           artifactManifest: artifactCapture.manifest ?? null,
+          executionIdentity: artifactCapture.executionIdentity ?? result.executionIdentity ?? computerObservation?.executionIdentity ?? null,
           artifactCaptureReason: artifactCapture.reason ?? null,
           artifactPreview: artifactPreview
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
@@ -4116,22 +4133,59 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (!binaryAssets.some(asset => asset.path === candidate.path && asset.sha256 === candidateSha256)) {
               return { status: 'failed', reason: 'GLB_PREVIEW_SOURCE_NOT_HYDRATED' };
             }
+            const observation = await executionAgent.observeComputer(currentMissionRunFence());
+            const previewCompatibility = observation?.executionIdentity
+              ? inspectExecutionCompatibility(observation.executionIdentity, { requiredExecutables: ['blender', 'glb-preview.py'] })
+              : observation?.compatibility;
+            if (previewCompatibility?.compatible !== true) {
+              return {
+                status: 'failed',
+                reason: previewCompatibility?.reason === 'EXECUTION_CAPABILITY_MISSING' ? 'GLB_PREVIEW_CAPABILITY_MISSING' : 'GLB_PREVIEW_ENVIRONMENT_INCOMPATIBLE',
+                executionIdentity: observation?.executionIdentity ?? null,
+                implementationId: PREVIEW_IMPLEMENTATION_ID,
+                environmentDigest: observation?.digest ?? null
+              };
+            }
             const command = 'blender --background --factory-startup --python-exit-code 1 --python /usr/local/bin/glb-preview.py -- --glb /workspace/' +
               candidate.path + ' --sha256 ' + candidateSha256 + ' --output /workspace/assets/preview/' + candidateSha256 + ' --view ' + view;
             const previewRoot = '/workspace/assets/preview/' + candidateSha256 + '/';
+            const capturePaths = [previewRoot + 'manifest.json', previewRoot + 'preview.png'];
             const result = await executionAgent.executeTerminal({
               command, cwd: '/workspace', timeoutSeconds: 120, session: false,
-              capturePaths: [previewRoot + 'manifest.json', previewRoot + 'preview.b64']
+              capturePaths
             }, snapshot, binaryAssets, currentMissionRunFence());
-            if (result?.timedOut === true || result?.exitCode === 124) return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT' };
-            if (result?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400) };
+            if (result?.timedOut === true || result?.exitCode === 124) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_TIMEOUT', executionIdentity: result?.executionIdentity ?? observation.executionIdentity, implementationId: PREVIEW_IMPLEMENTATION_ID, environmentDigest: observation.digest ?? null };
+            }
+            if (result?.exitCode !== 0) {
+              return { status: 'failed', reason: 'GLB_PREVIEW_RENDER_FAILED', diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400), executionIdentity: result?.executionIdentity ?? observation.executionIdentity, implementationId: PREVIEW_IMPLEMENTATION_ID, environmentDigest: observation.digest ?? null };
+            }
             const captured = Array.isArray(result?.capturedFiles) ? result.capturedFiles : [];
             const manifestFile = captured.find(file => file?.path === previewRoot + 'manifest.json') ?? null;
-            const encodedFile = captured.find(file => file?.path === previewRoot + 'preview.b64') ?? null;
-            if (!manifestFile || !encodedFile) {
-              return { status: 'failed', reason: result?.captureError === 'CONTAINER_FILE_NOT_FOUND' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID' };
+            const imageFile = captured.find(file => file?.path === previewRoot + 'preview.png') ?? null;
+            const captureCheck = verifyDeclaredOutputCapture(result?.captureManifest, { requiredPaths: capturePaths });
+            if (!manifestFile || !imageFile || captureCheck.ok !== true) {
+              return {
+                status: 'failed',
+                reason: result?.captureError === 'CONTAINER_FILE_NOT_FOUND' || captureCheck.reason === 'DECLARED_OUTPUT_MISSING' ? 'GLB_PREVIEW_FILE_MISSING' : 'GLB_PREVIEW_OUTPUT_INVALID',
+                executionIdentity: result?.executionIdentity ?? observation.executionIdentity,
+                implementationId: PREVIEW_IMPLEMENTATION_ID,
+                environmentDigest: observation.digest ?? null,
+                captureManifest: result?.captureManifest ?? null
+              };
             }
-            return acceptGlbPreviewDelivery({ candidateSha256, manifestFile, encodedFile });
+            const delivered = acceptGlbPreviewDelivery({ candidateSha256, manifestFile, imageFile });
+            return {
+              ...delivered,
+              executionIdentity: result?.executionIdentity ?? observation.executionIdentity,
+              implementationId: PREVIEW_IMPLEMENTATION_ID,
+              environmentDigest: observation.digest ?? null,
+              captureManifest: result?.captureManifest ?? null,
+              artifactProduction: delivered.status === 'rendered' ? 'captured' : 'failed',
+              publication: 'not_run',
+              visualQuality: 'not_run',
+              independentVerification: 'not_run'
+            };
           } : null
         })) registry.register(tool);
       }
@@ -6076,7 +6130,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')) });
+      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')), implementationId: PREVIEW_IMPLEMENTATION_ID });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;

@@ -196,6 +196,10 @@ export function linuxComputerObservation(entry) {
         restoredFromSnapshot ? 'restored, processes not preserved' : null,
         toolchainReused ? 'toolchain reused' : null,
         imageIdentity ? 'image ' + imageIdentity.slice(0, 12) : null,
+        typeof output.workerRevision === 'string' ? 'worker ' + output.workerRevision.slice(0, 12) : null,
+        typeof output.containerInstanceId === 'string' ? 'container ' + output.containerInstanceId.slice(0, 12) : null,
+        output.executionIdentity?.workerContainerMismatch === true ? 'worker/container mismatch' : null,
+        output.compatibility?.reason === 'EXECUTION_CAPABILITY_MISSING' ? 'missing capability' : null,
         environmentDigest ? 'genome ' + environmentDigest.slice(0, 12) : null,
         digest ? 'obs ' + digest.slice(0, 12) : null
       ].filter(Boolean).join(' '),

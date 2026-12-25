@@ -110,7 +110,11 @@ export function composeRuntimeCapabilitySnapshot(observation, {
       'png',
       'jpeg'
     ].filter(Boolean),
-    observationDigest: SHA256.test(observation.digest ?? '') ? observation.digest : null
+    observationDigest: SHA256.test(observation.digest ?? '') ? observation.digest : null,
+    workerRevision: typeof observation.workerRevision === 'string' ? observation.workerRevision.slice(0, 40) : null,
+    containerInstanceId: typeof observation.containerInstanceId === 'string' ? observation.containerInstanceId.slice(0, 80) : null,
+    workerContainerMismatch: observation.executionIdentity?.workerContainerMismatch === true,
+    blenderAvailable: observation.blenderAvailable === true || blender?.available === true
   };
   return Object.freeze({
     ...snapshot,
