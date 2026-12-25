@@ -7,6 +7,7 @@ import {
   linuxObservationStaleReason
 } from './computer-working-set.mjs';
 import { composeObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
+import { constructionProductUnderstanding } from './construction-finish-guard.mjs';
 
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i;
 const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/;
@@ -820,6 +821,12 @@ export function composeObservationWorkingSet({
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
   if (engineeringReads && !lastCheckout) knowledgeGaps.push('checkout_missing_for_large_repository');
+  const product = constructionProductUnderstanding(rows);
+  if (product?.inspection === 'not_run') knowledgeGaps.push('product_candidate_uninspected');
+  if (product?.structuralStatus === 'failed') knowledgeGaps.push('product_structure_failed');
+  if (product?.inspection === 'observed' && product.visualInputs === 'not_supplied') {
+    knowledgeGaps.push('product_visual_inputs_missing');
+  }
   // Computer gaps change the next browser action; keep them ahead of the bound.
   const orderedGaps = [...computer.knowledgeGaps, ...knowledgeGaps];
 
@@ -861,10 +868,14 @@ export function composeObservationWorkingSet({
         restoredFromSnapshot: computer.latestLinux.restoredFromSnapshot === true,
         processesPreserved: computer.latestLinux.processesPreserved === true,
         toolchainReused: computer.latestLinux.toolchainReused === true,
+        environmentDigest: computer.latestLinux.environmentDigest ?? null,
+        blender: computer.latestLinux.blender === true,
+        mujoco: computer.latestLinux.mujoco === true,
         excerpt: computer.latestLinux.excerpt
       }) : null,
       escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
     }),
+    product: product ? Object.freeze({ ...product }) : null,
     knowledgeGaps: Object.freeze([...new Set(orderedGaps)].slice(0, 12)),
     authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
   });

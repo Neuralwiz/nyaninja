@@ -4,6 +4,7 @@ import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-
 import { composeObservationBatch, formatObservationBatch } from './observation-batch.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
+import { constructionProductUnderstanding, formatConstructionProductUnderstanding } from './construction-finish-guard.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 
@@ -245,6 +246,7 @@ export function missionBrief(memory, receipts, {
       ...strategyEnvironmentFromReceipts(evidence)
     })),
     formatCognitiveDelta(composeCognitiveDeltaFromReceipts({ receipts: evidence })),
+    formatConstructionProductUnderstanding(constructionProductUnderstanding(evidence)),
     formatMissionTrajectory(analyzeMissionTrajectory({ receipts: evidence }))
   ].filter(Boolean).join('\n\n');
 }

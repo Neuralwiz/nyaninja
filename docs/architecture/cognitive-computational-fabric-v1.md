@@ -1,7 +1,7 @@
 # Cognitive computational fabric v1
 
-Status: implemented. Negative knowledge, trajectory and observation reuse are connected on the Operator path. Cognitive delta is reconstructed from journal receipts when file bytes and named mutations are present. Not live-verified.  
-Baseline inspected: `main` `51344ca02367d808e4dcaf93d769877ac7ea3b61`  
+Status: implemented. Negative knowledge, trajectory and observation reuse are connected on the Operator path. Cognitive delta is reconstructed from journal receipts when file bytes and named mutations are present. Construction receipts now feed a revision-bound product picture and the next Operator action. Not live-verified.  
+Baseline inspected: `main` `f740baf505763f51b2c243a8273bdff98e563182`  
 Dated connection note: 2026-12-25 (Europe/Stockholm). The earlier candidate-branch wording is historical.
 
 This is a connection of existing Operator, journal, dependency, strategy and verification paths. It is not a second agent loop, scheduler, journal or memory store.
@@ -24,11 +24,12 @@ Fitness numbers from Omega are not evidence of intelligence. Strategy ranking co
 | Dependency impact | `mission-dependency-impact.mjs`, used by Mission workspace edits | Parser-based scan; dynamic imports stay unresolved and make impact incomplete |
 | Observation reuse | observation working set and observation batch | A named edit of another file keeps an unrelated file observation. Cognitive delta preserves unaffected passed evidence only when clean recomputation agrees and the receipts contain full file bytes. After a passing check, invalidated delta evidence asks the Operator to observe again |
 | Strategy | `adaptive-strategy.mjs`, inertia freeze | Negative knowledge is projected from the journal. The Operator blocks an identical disproven tool and argument set while revision, repository, commit, computer observation and browser identity are unchanged. A later computer or browser observation reopens the strategy. Transient HTTP and session failures are not a disproof |
+| Product observation | construction finish guard, observation working set, mission intelligence | A stored candidate, current-revision inspection, structural defects and supplied render views change the next Operator action. Visual quality and physical validity stay `not_verified` until independently observed |
 | Trajectory | closed-loop intelligence, observation working set | Verified progress, repeated reads, oscillation and invalid completion can request `change_strategy` |
 | Counterfactual selection | `mission-evolution-cycle.mjs` | Acceptance requires measured independent checks before selection |
 | Invariants | Mission candidate review | Invariant critic can reject weakened tests before SubNinja review |
 
-Action Memory, Environment Genome and persistent laboratory worlds remain on the open laboratory pull-request stack. This candidate does not duplicate them.
+Action Memory, Environment Genome and persistent laboratory worlds stay on their existing Operator, `project_build` and laboratory tool paths. This candidate does not duplicate them. `computer_observe` receipts keep the composed environment digest and rendering/physics flags so later reuse and construction routing can read that observation.
 
 ## Status
 
