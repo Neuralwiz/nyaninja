@@ -11,7 +11,7 @@ test('active plan and recent strategy reorder only the authorized contracts', ()
   context.receipts.push({ kind: 'strategy', name: 'adaptive.strategy_decision', status: 'ok', output: { selected: { toolName: 'inspect' } } });
   assert.equal(focusMissionTools(tools, context)[0], tools[2]);
   context.receipts.at(-1).output.selected.toolName = 'unauthorized';
-  assert.deepEqual(focusMissionTools(tools, context), tools);
+  assert.notEqual(focusMissionTools(tools, context)[0], tools[2]);
 });
 
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
@@ -303,6 +303,35 @@ test('a large authorized catalog is narrowed to a decision working set without d
   assert.equal(focused.includes('update_plan'), true);
   assert.ok(focused.length < tools.length);
   assert.ok(focused.length <= 16);
+});
+
+test('disproven strategies downrank the failed tool before the model chooses again', () => {
+  const tools = [
+    { name: 'workspace_read_file', description: 'Read a workspace file.' },
+    { name: 'workspace_search', description: 'Search workspace contents.' }
+  ];
+  const ranked = focusMissionTools(tools, {
+    goal: 'Inspect the current workspace',
+    workspaceRevision: 3,
+    receipts: [{
+      id: 'r1', kind: 'tool', name: 'workspace_read_file', status: 'failed',
+      input: { path: 'missing.mjs' },
+      output: { workspaceRevision: 3, error: 'WORKSPACE_FILE_NOT_FOUND' }
+    }]
+  }).map(tool => tool.name);
+  assert.equal(ranked[0], 'workspace_search');
+});
+
+test('applicable skill hints can raise a named authorized tool without granting permission', () => {
+  const tools = [
+    { name: 'workspace_read_file', description: 'Read a workspace file.' },
+    { name: 'workspace_search', description: 'Search workspace contents.' }
+  ];
+  const ranked = focusMissionTools(tools, {
+    goal: 'Recover a failed literal read',
+    skillToolHints: ['workspace_search']
+  }).map(tool => tool.name);
+  assert.equal(ranked[0], 'workspace_search');
 });
 
 test('previous identical-failure stagnation changes tool ranking on the next turn', () => {

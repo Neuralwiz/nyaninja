@@ -1,5 +1,6 @@
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeMissionIntelligence } from './closed-loop-decision.mjs';
+import { projectNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
@@ -123,7 +124,8 @@ export function focusMissionTools(tools, {
   goal, mission, receipts = [], budgetPressure = false, decisionExposure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
   requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
-  previousFailureClass = null
+  previousFailureClass = null,
+  skillToolHints = []
 } = {}) {
   if (tools.length < 2) return tools;
   const active = mission?.plan?.find(step => step.status === 'in_progress');
@@ -208,7 +210,31 @@ export function focusMissionTools(tools, {
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
   const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
     (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
-  const evidenceHints = new Set(Array.isArray(evidenceToolHints) ? evidenceToolHints.filter(name => typeof name === 'string').slice(0, 24) : []);
+  const evidenceHints = new Set([
+    ...(Array.isArray(evidenceToolHints) ? evidenceToolHints : []),
+    ...(Array.isArray(skillToolHints) ? skillToolHints : [])
+  ].filter(name => typeof name === 'string').slice(0, 24));
+  const strategyEnvironment = strategyEnvironmentFromReceipts([
+    ...(Array.isArray(priorReceipts) ? priorReceipts : []),
+    ...recent
+  ]);
+  const negativeKnowledge = projectNegativeKnowledge({
+    receipts: [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent],
+    workspaceRevision,
+    repository,
+    commitSha: sourceCommitSha,
+    environmentDigest: strategyEnvironment.environmentDigest,
+    browserDigest: strategyEnvironment.browserDigest
+  });
+  const disprovenTools = new Set(negativeKnowledge.records.filter(record => {
+    if (record.disproven !== true) return false;
+    if (workspaceRevision != null && record.workspaceRevision != null && record.workspaceRevision !== workspaceRevision) return false;
+    if (strategyEnvironment.environmentDigest && record.environmentDigest &&
+        record.environmentDigest !== strategyEnvironment.environmentDigest) return false;
+    if (strategyEnvironment.browserDigest && record.browserDigest &&
+        record.browserDigest !== strategyEnvironment.browserDigest) return false;
+    return true;
+  }).map(record => record.tool));
   const counts = new Map();
   const candidates = tools.map((tool, index) => {
     const names = terms(tool.name);
@@ -241,6 +267,7 @@ export function focusMissionTools(tools, {
       + (repeatedFailure && ACTION_BOOST.change_strategy.has(tool.name) && tool.name !== lastTool?.name ? 2 : 0)
       - ((failures.get(tool.name) ?? 0) >= 2 ? 1.5 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
+      - (disprovenTools.has(tool.name) && (failures.get(tool.name) ?? 0) > 0 ? 2.2 : 0)
       - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
   }
   const ranked = candidates.sort((a, b) => b.score - a.score || a.index - b.index);

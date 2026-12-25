@@ -9,7 +9,7 @@ import { coordinator } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT } from './chat-http-contract.mjs';
 import { missionHistoryFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -164,6 +164,7 @@ import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary } from '
 import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
+import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
@@ -6127,7 +6128,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
       if (engineering) {
-        return finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
+        const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
+        if (engineeringNudge) return engineeringNudge;
+        const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
+          (isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
+            isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
+        if (!substantialRepair) return null;
+        try {
+          return requirementProofFinishGuard(await readMissionRequirementControl({
+            coordinator: projectCoordinator, projectId, missionId
+          }));
+        } catch {
+          return requirementProofFinishGuard(null);
+        }
       }
       if (executionAgent && projectCoordinator) {
         return createProjectFinishGuard({
