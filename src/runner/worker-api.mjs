@@ -1884,6 +1884,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           ? {
               schema: output.capabilitySnapshot.schema,
               imageIdentity: output.capabilitySnapshot.imageIdentity ?? null,
+              environmentDigest: output.capabilitySnapshot.environmentDigest ?? null,
               reuseEligible: output.capabilitySnapshot.reuseEligible === true,
               rendering: output.capabilitySnapshot.rendering ?? null,
               physics: output.capabilitySnapshot.physics ?? null,

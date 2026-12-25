@@ -7,6 +7,7 @@ import {
   linuxObservationStaleReason
 } from './computer-working-set.mjs';
 import { composeObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
+import { constructionProductUnderstanding } from './construction-finish-guard.mjs';
 
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\/\S*)$/i;
 const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/;
@@ -611,6 +612,38 @@ function mutatedPaths(entry) {
 }
 
 /**
+ * A workspace mutation is accounted only when the receipt names every changed
+ * path. An unnamed mutation, restore or incomplete terminal sync cannot prove
+ * that an earlier file observation is still valid.
+ */
+function workspaceChangeAccounting(entry) {
+  if (entry?.kind !== 'tool') return null;
+  if (entry.name === 'terminal_exec') {
+    const paths = terminalSyncedPaths(entry);
+    if (paths.length) return { accounted: true, paths };
+    if (entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true) {
+      return { accounted: false, paths: [] };
+    }
+    return null;
+  }
+  if (!WORKSPACE_MUTATION_TOOLS.has(entry.name) || !['ok', 'unknown'].includes(entry.status)) return null;
+  const paths = mutatedPaths(entry);
+  return paths.length ? { accounted: true, paths } : { accounted: false, paths: [] };
+}
+
+function laterWorkspaceChange(rows, index) {
+  let accounted = false;
+  let unaccounted = false;
+  for (const later of rows.slice(index + 1)) {
+    const change = workspaceChangeAccounting(later);
+    if (!change) continue;
+    if (change.accounted) accounted = true;
+    else unaccounted = true;
+  }
+  return { accounted, unaccounted, known: accounted || unaccounted };
+}
+
+/**
  * Receipt-derived observation working set for the existing Operator loop.
  * Recomputed from the current journal. It is not a memory store, not permission
  * and not proof. Observations become stale when revision, commit or file hash change.
@@ -667,13 +700,19 @@ export function composeObservationWorkingSet({
     if (!observation) continue;
     let staleReason = null;
     if (observation.kind === 'workspace_file') {
-      if (currentRevision !== null && observation.workspaceRevision !== null && observation.workspaceRevision !== currentRevision) {
-        staleReason = 'workspace_revision_changed';
-      } else if (observation.path && mutated.has(observation.path) && mutated.get(observation.path) > index) {
+      if (observation.path && mutated.has(observation.path) && mutated.get(observation.path) > index) {
         staleReason = 'file_mutated';
       } else if (observation.path && observation.sha256 && latestShaByPath.get(observation.path) &&
           latestShaByPath.get(observation.path) !== observation.sha256) {
         staleReason = 'file_hash_changed';
+      } else {
+        // Keep the file observation only when every later change names its paths
+        // and this path was not among them. Unknown edits or an unexplained
+        // revision change stay stale.
+        const later = laterWorkspaceChange(rows, index);
+        const revisionChanged = currentRevision !== null && observation.workspaceRevision !== null &&
+          observation.workspaceRevision !== currentRevision;
+        if (later.unaccounted || (revisionChanged && !later.known)) staleReason = 'workspace_revision_changed';
       }
     } else if (observation.kind === 'github_source') {
       if (lastCommit && observation.commitSha && observation.commitSha !== lastCommit) staleReason = 'commit_changed';
@@ -782,6 +821,12 @@ export function composeObservationWorkingSet({
   const engineeringReads = rows.some(entry => entry?.kind === 'tool' &&
     ['github_inspect_public_source', 'github_inspect_source', 'github_diagnose_source'].includes(entry.name));
   if (engineeringReads && !lastCheckout) knowledgeGaps.push('checkout_missing_for_large_repository');
+  const product = constructionProductUnderstanding(rows);
+  if (product?.inspection === 'not_run') knowledgeGaps.push('product_candidate_uninspected');
+  if (product?.structuralStatus === 'failed') knowledgeGaps.push('product_structure_failed');
+  if (product?.inspection === 'observed' && product.visualInputs === 'not_supplied') {
+    knowledgeGaps.push('product_visual_inputs_missing');
+  }
   // Computer gaps change the next browser action; keep them ahead of the bound.
   const orderedGaps = [...computer.knowledgeGaps, ...knowledgeGaps];
 
@@ -823,10 +868,14 @@ export function composeObservationWorkingSet({
         restoredFromSnapshot: computer.latestLinux.restoredFromSnapshot === true,
         processesPreserved: computer.latestLinux.processesPreserved === true,
         toolchainReused: computer.latestLinux.toolchainReused === true,
+        environmentDigest: computer.latestLinux.environmentDigest ?? null,
+        blender: computer.latestLinux.blender === true,
+        mujoco: computer.latestLinux.mujoco === true,
         excerpt: computer.latestLinux.excerpt
       }) : null,
       escalation: computer.escalation ? Object.freeze({ ...computer.escalation }) : null
     }),
+    product: product ? Object.freeze({ ...product }) : null,
     knowledgeGaps: Object.freeze([...new Set(orderedGaps)].slice(0, 12)),
     authority: Object.freeze({ authorizesTools: false, claimsSuccess: false })
   });
@@ -906,6 +955,6 @@ export function formatObservationWorkingSet(workingSet) {
     workingSet.radar.repeatedIdenticalReads
       ? 'Radar: ' + workingSet.radar.repeatedIdenticalReads + ' repeated identical read(s). Reuse the retained receipt instead of reading the same unchanged source again.'
       : 'Radar: no repeated identical source reads in the current working set.',
-    'A later mutation, hash change, revision change or commit change invalidates the matching observation. Re-read only then.'
+    'A later mutation of the same file, a hash change, an unaccounted revision change or a commit change invalidates the matching observation. Unrelated files stay reusable when every later edit names its paths. Re-read only when the observation is stale.'
   ].join('\n');
 }

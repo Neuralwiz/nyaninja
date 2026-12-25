@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { constructionFinishGuard, constructionState, constructionFeedback } from '../src/core/construction-finish-guard.mjs';
+import { constructionFinishGuard, constructionState, constructionFeedback, constructionProductUnderstanding } from '../src/core/construction-finish-guard.mjs';
+import { composeObservationWorkingSet } from '../src/core/investigation-target.mjs';
+import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
+import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 const options = {goal:'Skapa en interaktiv 3D-modell med gånganimation',available:true};
 test('model delivery requires a stored candidate, not a promise or failed tool',()=>{
   assert.equal(constructionFinishGuard([],options).reason,'MODEL_DELIVERY_INCOMPLETE');
@@ -107,4 +110,37 @@ test('high visual ambition requires exact revision inspection and supplied pixel
  assert.equal(constructionState(rows).visualQuality,'not_verified');
  rows.push(candidate('b'),inspect('b'));
  assert.equal(constructionFinishGuard(rows,opts).reason,'MODEL_VISUAL_EVIDENCE_INCOMPLETE');
+});
+
+test('construction observations change the Operator next action and stay revision-bound', () => {
+  const stored = { kind: 'tool', name: 'chat_asset_compile_graph', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'a', sha256: 'a'.repeat(64) } } };
+  const inspected = { kind: 'tool', name: 'chat_asset_inspect', status: 'ok', output: { assetId: 'a', sha256: 'a'.repeat(64), structuralEvidence: { status: 'passed', errors: [] }, motionEvidence: { status: 'measured' } } };
+  const failed = { kind: 'tool', name: 'chat_asset_inspect', status: 'ok', output: { assetId: 'a', sha256: 'a'.repeat(64), structuralEvidence: { status: 'failed', errors: ['MESH_MISSING'] }, motionEvidence: { status: 'not_run' } } };
+  const rendered = { kind: 'tool', name: 'chat_asset_render_evidence', status: 'ok', output: { model: { assetId: 'a', sha256: 'a'.repeat(64) }, inputEvidence: 'verified', suppliedViewIds: ['front'] } };
+  const revised = { kind: 'tool', name: 'chat_asset_revise_graph', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'b', sha256: 'b'.repeat(64), parentId: 'a' } } };
+
+  const uninspected = constructionProductUnderstanding([stored]);
+  assert.equal(uninspected.next, 'inspect_current_revision');
+  assert.equal(uninspected.visualQuality, 'not_verified');
+  assert.equal(uninspected.physicalValidity, 'not_verified');
+  const working = composeObservationWorkingSet({ receipts: [stored] });
+  assert.ok(working.knowledgeGaps.includes('product_candidate_uninspected'));
+  assert.equal(composeMissionIntelligence({ receipts: [stored] }).execute.nextAction, 'observe');
+  assert.match(formatMissionIntelligence(composeMissionIntelligence({ receipts: [stored] })), /PRODUCT UNDERSTANDING/);
+
+  const broken = composeMissionIntelligence({ receipts: [stored, failed] });
+  assert.equal(broken.execute.nextAction, 'diagnose');
+  assert.ok(broken.observations.knowledgeGaps.includes('product_structure_failed'));
+  const focused = focusMissionTools([
+    { name: 'chat_asset_inspect', description: 'inspect' },
+    { name: 'chat_asset_revise_graph', description: 'revise' },
+    { name: 'workspace_read_file', description: 'read' }
+  ], { goal: 'improve the creature', receipts: [stored, failed] });
+  assert.ok(focused.slice(0, 2).some(tool => tool.name === 'chat_asset_revise_graph' || tool.name === 'chat_asset_inspect'));
+
+  const needsViews = composeObservationWorkingSet({ receipts: [stored, inspected] });
+  assert.ok(needsViews.knowledgeGaps.includes('product_visual_inputs_missing'));
+  assert.equal(composeMissionIntelligence({ receipts: [stored, inspected, rendered] }).product.visualQuality, 'not_verified');
+  assert.equal(constructionProductUnderstanding([stored, inspected, rendered, revised]).inspection, 'not_run');
+  assert.equal(constructionProductUnderstanding([stored, inspected, rendered, revised]).assetId, 'b');
 });

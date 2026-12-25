@@ -16,6 +16,7 @@ import { predictCapabilityBlockers } from '../reality/predictive-capability-inte
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
+import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -416,7 +417,16 @@ export async function runAgent({
   upsertGuidance(messages);
   upsertGuidance(baseMessages);
  }
- const record=async entry=>{const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;const journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;};
+ let observedWorkspaceRevision=Number.isSafeInteger(workspaceRevision)?workspaceRevision:null;
+ const record=async entry=>{
+  const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;
+  let journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;
+  if(journalEntry?.kind==='tool'&&Number.isSafeInteger(observedWorkspaceRevision)){
+   const output=journalEntry.output&&typeof journalEntry.output==='object'&&!Array.isArray(journalEntry.output)?journalEntry.output:{};
+   if(!Number.isSafeInteger(output.workspaceRevision)) journalEntry={...journalEntry,output:{...output,workspaceRevision:observedWorkspaceRevision}};
+  }
+  const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;
+ };
  const chooseAdaptiveStrategy=async({toolName,diagnosis,failedStatus,failureCode})=>{
   const environment=observeAdaptiveEnvironment({registry,toolCapabilities,suppressedToolNames:[...suppressedTools.keys()]});
   const projectId=missionIdentity?.projectId??null;
@@ -710,7 +720,8 @@ export async function runAgent({
     try {
      const revision=await withTimeout(()=>getWorkspaceRevision({runId,tool:'project_build'}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs)),'REVISION_TIMEOUT',signal);
      workspaceRevision=Number.isSafeInteger(revision)&&revision>=0?revision:null;
-    } catch {workspaceRevision=null;}
+     observedWorkspaceRevision=workspaceRevision;
+    } catch {workspaceRevision=null; observedWorkspaceRevision=null;}
    }
    if(inspect){
     if(queuedDeterministic)pendingDeterministicCalls.shift();
@@ -1267,6 +1278,7 @@ export async function runAgent({
     try {
      if (getWorkspaceRevision) workspaceRevision = await getWorkspaceRevision(scope);
      if (workspaceRevision !== null && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0)) throw new Error('WORKSPACE_REVISION_INVALID');
+     if (Number.isSafeInteger(workspaceRevision)) observedWorkspaceRevision = workspaceRevision;
      reason = 'TOOL_INPUT_DIGEST_UNAVAILABLE';
      if (getToolInputDigest) inputDigest = await getToolInputDigest(scope);
      if (inputDigest !== null && (typeof inputDigest !== 'string' || !/^[a-f0-9]{64}$/.test(inputDigest))) throw new Error('TOOL_INPUT_DIGEST_INVALID');
@@ -1282,6 +1294,28 @@ export async function runAgent({
      emit({ type: 'agent.tool_blocked', name: tool.name, reason });
      continue;
     }
+   }
+   const revisionForStrategy=Number.isSafeInteger(workspaceRevision)?workspaceRevision:observedWorkspaceRevision;
+   const strategyEnvironment=strategyEnvironmentFromReceipts(currentReceipts());
+   const negativeKnowledge=projectNegativeKnowledge({
+    receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
+    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest
+   });
+   if(strategyBlockedByNegativeKnowledge(negativeKnowledge,{
+    tool:tool.name,workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
+    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest,input:call.arguments
+   })) {
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
+     output:{reason:'NEGATIVE_STRATEGY_DISPROVEN',workspaceRevision:Number.isSafeInteger(revisionForStrategy)?revisionForStrategy:null}
+    });
+    const recoveryHint='This exact tool and argument set already failed while the workspace revision, repository and commit were unchanged. Do not repeat it. Change the approach, inspect independent evidence, or wait until a revision or environment change reopens the strategy. Infrastructure failures are not a disproof.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',reason:'NEGATIVE_STRATEGY_DISPROVEN',recoveryHint,receipt:receipt.id
+    })});
+    messages.push({role:'system',content:recoveryHint});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'NEGATIVE_STRATEGY_DISPROVEN'});
+    continue;
    }
    const idempotencyMaterial = workspaceRevision !== null
     ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments

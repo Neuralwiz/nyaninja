@@ -36,8 +36,47 @@ test('workspace reads stay retained until the file hash, revision or mutation ch
     workspaceRevision: 4
   });
   assert.equal(mutated.retained.length, 0);
-  assert.equal(mutated.invalidated[0].staleReason, 'workspace_revision_changed');
+  assert.equal(mutated.invalidated[0].staleReason, 'file_mutated');
   assert.ok(mutated.knowledgeGaps.includes('check_missing_after_write'));
+});
+
+test('an unrelated named write keeps the earlier file observation reusable', () => {
+  const first = {
+    id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/keep.mjs' },
+    output: { path: 'src/keep.mjs', sha256: sha, version: 1, offset: 0, workspaceRevision: 3, content: 'export const keep = true;' }
+  };
+  const working = composeObservationWorkingSet({
+    receipts: [first, {
+      id: 'r2', seq: 2, kind: 'tool', name: 'workspace_write_file', status: 'ok',
+      input: { path: 'src/other.mjs', content: 'export const other = 1;' },
+      output: { path: 'src/other.mjs', sha256: 'b'.repeat(64) }
+    }],
+    workspaceRevision: 4
+  });
+  assert.equal(working.retained.length, 1);
+  assert.equal(working.retained[0].path, 'src/keep.mjs');
+  assert.equal(working.invalidated.length, 0);
+  assert.ok(working.knowledgeGaps.includes('check_missing_after_write'));
+  assert.equal(working.knowledgeGaps.includes('stale_observations_need_reread'), false);
+});
+
+test('an unnamed later write still invalidates earlier file observations', () => {
+  const first = {
+    id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'ok',
+    input: { path: 'src/keep.mjs' },
+    output: { path: 'src/keep.mjs', sha256: sha, offset: 0, workspaceRevision: 3, content: 'keep' }
+  };
+  const working = composeObservationWorkingSet({
+    receipts: [first, {
+      id: 'r2', seq: 2, kind: 'tool', name: 'workspace_write_file', status: 'ok',
+      input: {},
+      output: { sha256: 'b'.repeat(64) }
+    }],
+    workspaceRevision: 4
+  });
+  assert.equal(working.retained.length, 0);
+  assert.equal(working.invalidated[0].staleReason, 'workspace_revision_changed');
 });
 
 test('computer knowledge gaps stay visible when source gaps already fill the working set', () => {

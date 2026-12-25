@@ -6,8 +6,10 @@ import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationBatch, formatObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
-import { projectNegativeKnowledge, formatNegativeKnowledge } from './negative-knowledge.mjs';
+import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
+import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta } from './cognitive-delta.mjs';
+import { constructionProductUnderstanding, formatConstructionProductUnderstanding } from './construction-finish-guard.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -299,6 +301,9 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('linux_observation_stale') || observations.knowledgeGaps.includes('linux_job_lost')) nextAction = 'observe';
+  else if (observations.knowledgeGaps.includes('product_structure_failed')) nextAction = 'diagnose';
+  else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
+      observations.knowledgeGaps.includes('product_visual_inputs_missing')) nextAction = 'observe';
   else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';
   else if (hypotheses.refutedIds.includes('last_change_fixes_failure') ||
@@ -310,9 +315,13 @@ export function composeMissionIntelligence({
   else if (verification.status !== 'passed' && lastTool) nextAction = 'verify';
   else if (verification.status === 'passed' && !open.length) nextAction = 'review';
 
+  const strategyEnvironment = strategyEnvironmentFromReceipts(evidence);
   const negativeKnowledge = projectNegativeKnowledge({
-    receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha
+    receipts: evidence, workspaceRevision, repository, commitSha: sourceCommitSha,
+    environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
+  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
+  const product = constructionProductUnderstanding(evidence);
   const trajectory = analyzeMissionTrajectory({
     receipts: evidence, verificationStatus: verification.status, claimedComplete: false
   });
@@ -320,6 +329,11 @@ export function composeMissionIntelligence({
       (trajectory.nextAction === 'change_strategy' || trajectory.nextAction === 'reuse_observations' || trajectory.nextAction === 'diagnose') &&
       ['observe', 'advance_plan', 'review'].includes(nextAction)) {
     nextAction = trajectory.nextAction;
+  }
+  if (!unknownWrite && nextAction !== 'reconcile' && cognitiveDelta.status === 'computed' &&
+      Array.isArray(cognitiveDelta.invalidated) && cognitiveDelta.invalidated.length &&
+      ['reuse_observations', 'advance_plan', 'review'].includes(nextAction)) {
+    nextAction = 'observe';
   }
 
   const body = {
@@ -349,6 +363,8 @@ export function composeMissionIntelligence({
     observationEfficiency,
     hypotheses,
     negativeKnowledge,
+    cognitiveDelta,
+    product,
     trajectory,
     understand: {
       unknownWrite: Boolean(unknownWrite),
@@ -431,6 +447,8 @@ export function formatMissionIntelligence(snapshot) {
     formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
     formatNegativeKnowledge(snapshot.negativeKnowledge),
+    formatCognitiveDelta(snapshot.cognitiveDelta),
+    formatConstructionProductUnderstanding(snapshot.product),
     formatMissionTrajectory(snapshot.trajectory),
     'Verification: ' + snapshot.verify.status + '. Learning: ' + snapshot.learn.status + '. Experiment: ' + snapshot.experiment.status +
       (snapshot.experiment.selectedExperimentId ? ' (' + snapshot.experiment.selectedExperimentId + ')' : '') + '.',

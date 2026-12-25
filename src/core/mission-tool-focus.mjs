@@ -81,7 +81,10 @@ const GAP_BOOST = Object.freeze({
   browser_action_failed: new Set(['browser_snapshot', 'browser_find']),
   browser_action_loop: new Set(['browser_snapshot', 'update_plan']),
   linux_observation_stale: new Set(['computer_observe']),
-  linux_job_lost: new Set(['computer_observe', 'terminal_job', 'laboratory_wake'])
+  linux_job_lost: new Set(['computer_observe', 'terminal_job', 'laboratory_wake']),
+  product_candidate_uninspected: new Set(['chat_asset_inspect']),
+  product_visual_inputs_missing: new Set(['chat_asset_render_evidence', 'chat_asset_inspect']),
+  product_structure_failed: new Set(['chat_asset_read_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_inspect'])
 });
 
 function intelligenceFocus(receipts, mission, workspaceRevision, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts) {
