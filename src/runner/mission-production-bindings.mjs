@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { parseMissionRunnerCapabilityBindings } from './mission-runner-runtime-binding.mjs';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -85,23 +86,57 @@ function parseJsonArray(encoded, key) {
   return value;
 }
 
+function runnerMissionBindings(capabilityBindings) {
+  const profiles = [];
+  const executionBindings = [];
+  const verifierBindings = [];
+  for (const binding of capabilityBindings) {
+    profiles.push(Object.freeze({
+      id: binding.capabilityId,
+      version: binding.capabilityVersion,
+      permissions: Object.freeze(['workspace.write']),
+      maxRisk: 'write'
+    }));
+    executionBindings.push(Object.freeze({
+      capabilityId: binding.capabilityId,
+      capabilityVersion: binding.capabilityVersion,
+      toolName: 'mission_runner_dispatch',
+      toolVersion: '1.0.0',
+      permissions: Object.freeze(['workspace.write']),
+      toolCapabilities: Object.freeze(['workspace.write'])
+    }));
+    verifierBindings.push(Object.freeze({
+      capabilityId: binding.capabilityId,
+      capabilityVersion: binding.capabilityVersion,
+      toolName: 'mission_verify_runner_settlement',
+      toolVersion: '1.0.0',
+      toolCapabilities: Object.freeze(['mission.verify'])
+    }));
+  }
+  return { profiles, executionBindings, verifierBindings };
+}
+
 export function resolveProductionMissionBindings(env = {}) {
   const capabilityProfiles = parseJsonArray(env.MISSION_CAPABILITY_PROFILES_JSON, 'MISSION_CAPABILITY_PROFILES_JSON');
   const executionBindings = parseJsonArray(env.MISSION_TOOL_BINDINGS_JSON, 'MISSION_TOOL_BINDINGS_JSON');
   const verifierBindings = parseJsonArray(env.MISSION_TASK_VERIFIER_BINDINGS_JSON, 'MISSION_TASK_VERIFIER_BINDINGS_JSON');
   const configured = [capabilityProfiles, executionBindings, verifierBindings].filter(Boolean).length;
+  const runnerBindings = parseMissionRunnerCapabilityBindings(env.MISSION_RUNNER_CAPABILITY_BINDINGS_JSON);
   if (configured === 0) {
+    const merged = runnerMissionBindings(runnerBindings);
     return Object.freeze({
-      capabilityProfiles: PRODUCTION_MISSION_CAPABILITY_PROFILES,
-      executionBindings: PRODUCTION_MISSION_TOOL_BINDINGS,
-      verifierBindings: PRODUCTION_MISSION_VERIFIER_BINDINGS,
-      source: 'reviewed_defaults'
+      capabilityProfiles: Object.freeze([...PRODUCTION_MISSION_CAPABILITY_PROFILES, ...merged.profiles]),
+      executionBindings: Object.freeze([...PRODUCTION_MISSION_TOOL_BINDINGS, ...merged.executionBindings]),
+      verifierBindings: Object.freeze([...PRODUCTION_MISSION_VERIFIER_BINDINGS, ...merged.verifierBindings]),
+      runnerCapabilityBindings: runnerBindings,
+      source: runnerBindings.length ? 'reviewed_defaults_with_runner' : 'reviewed_defaults'
     });
   }
   return Object.freeze({
     capabilityProfiles,
     executionBindings,
     verifierBindings,
+    runnerCapabilityBindings: runnerBindings,
     source: 'environment'
   });
 }
@@ -145,13 +180,31 @@ function boundResult(input) {
   return { ok: true };
 }
 
-async function readCurrentFile(coordinator, path) {
+async function readCurrentFile(coordinator, path, { offset = 0, maxChars = 24000 } = {}) {
   if (typeof coordinator?.readWorkspaceFile !== 'function' || typeof path !== 'string' || !path.trim()) return null;
   try {
-    return await coordinator.readWorkspaceFile({ path, offset: 0, maxChars: 1 });
+    return await coordinator.readWorkspaceFile({ path, offset, maxChars });
   } catch {
     return null;
   }
+}
+
+function requestedPath(task) {
+  const path = task?.context?.toolArguments?.path;
+  return typeof path === 'string' && path.trim() ? path : null;
+}
+
+function requestedEdits(task) {
+  const edits = task?.context?.toolArguments?.edits;
+  return Array.isArray(edits) ? edits : null;
+}
+
+function requestedReadRange(task) {
+  const args = task?.context?.toolArguments ?? {};
+  return {
+    offset: Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0,
+    maxChars: Number.isSafeInteger(args.maxChars) && args.maxChars >= 1 ? args.maxChars : 12000
+  };
 }
 
 function inventoryDigest(files) {
@@ -219,27 +272,59 @@ function verifierTool({ name, description, execute }) {
   });
 }
 
-export function createProductionMissionVerifierTools({ coordinator } = {}) {
+export function createMissionRunnerDispatchTool() {
+  return Object.freeze({
+    name: 'mission_runner_dispatch',
+    description: 'Dispatcher identity for an operator-configured Runner capability. Local execution is forbidden; the Mission dispatcher hands the claimed task to the existing Runner executor.',
+    risk: 'write',
+    version: '1.0.0',
+    capabilities: Object.freeze(['workspace.write']),
+    effects: Object.freeze(['workspace.write']),
+    approvalPolicy: 'never',
+    inputSchema: Object.freeze({ type: 'object', additionalProperties: true }),
+    execute: async () => {
+      throw new Error('MISSION_RUNNER_LOCAL_EXECUTION_FORBIDDEN');
+    }
+  });
+}
+
+export function createProductionMissionVerifierTools({ coordinator, runnerCapabilityBindings = [] } = {}) {
   if (!coordinator) return [];
+  const runnerBindings = Array.isArray(runnerCapabilityBindings) ? runnerCapabilityBindings : [];
   return [
     verifierTool({
       name: 'mission_verify_workspace_read',
-      description: 'Independently re-read the exact workspace file and compare its digest with the task result.',
+      description: 'Independently re-read the committed workspace path and range, then compare digest and content with the task result.',
       execute: async input => {
         const bound = boundResult(input);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_workspace_read@1.0.0');
-        const path = input.task?.context?.toolArguments?.path ?? input.result?.path;
-        const file = await readCurrentFile(coordinator, path);
+        const path = requestedPath(input.task);
+        if (!path) return verdict('failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        if (typeof input.result?.path === 'string' && input.result.path !== path) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        }
+        const range = requestedReadRange(input.task);
+        const file = await readCurrentFile(coordinator, path, range);
         if (!file || typeof file.sha256 !== 'string') {
           return verdict('not_run', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
         }
         const claimed = typeof input.result.sha256 === 'string' ? input.result.sha256 : null;
-        return verdict(claimed === file.sha256 ? 'passed' : 'failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        if (claimed !== file.sha256) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        }
+        if (typeof input.result.content !== 'string' || input.result.content !== file.content) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        }
+        if (!Number.isSafeInteger(input.result.offset) || input.result.offset !== range.offset ||
+            (Number.isSafeInteger(file.offset) && file.offset !== range.offset)) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
+        }
+        return verdict('passed', input.resultDigest, 'mission_verify_workspace_read@1.0.0');
       }
     }),
     verifierTool({
       name: 'mission_verify_workspace_list',
-      description: 'Independently list the current workspace and compare path/digest inventory with the task result.',
+      description: 'Independently list the current workspace and compare path/digest inventory and revision with the task result.',
       execute: async input => {
         const bound = boundResult(input);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_workspace_list@1.0.0');
@@ -260,7 +345,7 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
         if (current !== claimed) {
           return verdict('failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
         }
-        if (Number.isSafeInteger(input.result?.revision) && typeof coordinator.getWorkspaceRevision === 'function') {
+        if (typeof coordinator.getWorkspaceRevision === 'function') {
           let revision;
           try { revision = await coordinator.getWorkspaceRevision(); } catch {
             return verdict('not_run', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
@@ -268,7 +353,7 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
           if (!Number.isSafeInteger(revision)) {
             return verdict('not_run', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
           }
-          if (revision !== input.result.revision) {
+          if (!Number.isSafeInteger(input.result?.revision) || revision !== input.result.revision) {
             return verdict('failed', input.resultDigest, 'mission_verify_workspace_list@1.0.0');
           }
         }
@@ -277,30 +362,62 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
     }),
     verifierTool({
       name: 'mission_verify_workspace_write',
-      description: 'Independently re-read the written workspace file and require the stored digest to match the task result.',
+      description: 'Independently re-read the committed write path and require the stored digest and content to match the original task.',
       execute: async input => {
         const bound = boundResult(input);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_workspace_write@1.0.0');
-        const path = input.result?.path ?? input.task?.context?.toolArguments?.path;
+        const path = requestedPath(input.task);
+        if (!path) return verdict('failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        if (typeof input.result?.path === 'string' && input.result.path !== path) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        }
         const file = await readCurrentFile(coordinator, path);
         if (!file || typeof file.sha256 !== 'string') {
           return verdict('not_run', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
         }
         const claimed = typeof input.result.sha256 === 'string' ? input.result.sha256 : null;
-        return verdict(claimed === file.sha256 ? 'passed' : 'failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        if (claimed !== file.sha256) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        }
+        const expectedContent = input.task?.context?.toolArguments?.content;
+        if (typeof expectedContent !== 'string' || sha256(expectedContent) !== file.sha256) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        }
+        if (typeof input.result.content === 'string' && input.result.content !== expectedContent) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
+        }
+        return verdict('passed', input.resultDigest, 'mission_verify_workspace_write@1.0.0');
       }
     }),
     verifierTool({
       name: 'mission_verify_workspace_edit',
-      description: 'Independently re-read every file named by an applied workspace edit and require matching digests.',
+      description: 'Independently re-read every committed edit path and require complete coverage of the original requested edits.',
       execute: async input => {
         const bound = boundResult(input);
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_workspace_edit@1.0.0');
-        if (input.result?.applied !== true || input.result?.status !== 'applied' || !Array.isArray(input.result.files)) {
+        const requested = requestedEdits(input.task);
+        if (!requested || requested.length < 1) {
           return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
         }
-        for (const file of input.result.files) {
-          if (file?.op === 'delete') {
+        if (input.result?.applied !== true || input.result?.status !== 'applied' || !Array.isArray(input.result.files) ||
+            input.result.files.length < 1) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+        }
+        const requestedPaths = requested.map(edit => edit?.path).filter(path => typeof path === 'string' && path.trim());
+        const reportedPaths = input.result.files.map(file => file?.path).filter(path => typeof path === 'string' && path.trim());
+        if (requestedPaths.length !== requested.length ||
+            new Set(requestedPaths).size !== requestedPaths.length ||
+            requestedPaths.length !== reportedPaths.length ||
+            requestedPaths.some(path => !reportedPaths.includes(path))) {
+          return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+        }
+        for (const request of requested) {
+          const file = input.result.files.find(item => item?.path === request.path);
+          if (!file) return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+          if (request.delete === true || file?.op === 'delete') {
+            if (request.delete !== true || file?.op !== 'delete') {
+              return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+            }
             if (typeof file.path !== 'string' || !file.path.trim() || typeof coordinator.listWorkspaceFiles !== 'function') {
               return verdict('not_run', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
             }
@@ -314,12 +431,60 @@ export function createProductionMissionVerifierTools({ coordinator } = {}) {
             if (inventory.some(row => row.path === file.path)) return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
             continue;
           }
-          const current = await readCurrentFile(coordinator, file?.path);
+          if (typeof request.expected_sha256 === 'string' && typeof file.old_sha256 === 'string' &&
+              request.expected_sha256 !== file.old_sha256) {
+            return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+          }
+          const current = await readCurrentFile(coordinator, request.path);
           if (!current || current.sha256 !== file?.new_sha256) {
             return verdict(current ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
           }
+          if (typeof request.new_content === 'string' && sha256(request.new_content) !== current.sha256) {
+            return verdict('failed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+          }
         }
         return verdict('passed', input.resultDigest, 'mission_verify_workspace_edit@1.0.0');
+      }
+    }),
+    verifierTool({
+      name: 'mission_verify_runner_settlement',
+      description: 'Independently re-read the settled Runner job and require Mission, plan, claim, evaluator and artifact identity to match the committed task.',
+      execute: async input => {
+        const bound = boundResult(input);
+        if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_runner_settlement@1.0.0');
+        const jobId = input.result?.runnerJobId;
+        if (typeof jobId !== 'string' || !/^[a-f0-9]{32}$/.test(jobId) || typeof coordinator.getJob !== 'function') {
+          return verdict('not_run', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
+        }
+        let job;
+        try { job = await coordinator.getJob(jobId); } catch {
+          return verdict('not_run', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
+        }
+        if (!job) return verdict('not_run', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
+        const capabilityKey = input.task?.capability?.id + '@' + input.task?.capability?.version;
+        const binding = runnerBindings.find(item => item.capabilityId + '@' + item.capabilityVersion === capabilityKey);
+        const committedGoal = typeof input.task?.goal === 'string' ? input.task.goal.trim() : '';
+        const writePaths = Array.isArray(job.task?.allowedWritePaths) ? job.task.allowedWritePaths : [];
+        if (job.projectId !== input.projectId || job.missionId !== input.missionId ||
+            job.missionTask?.planDigest !== input.planDigest || job.missionTask?.taskId !== input.task?.id ||
+            job.missionTask?.claimId !== input.result?.claimId ||
+            job.state !== 'completed' || job.verification?.status !== 'passed' ||
+            job.verification?.artifactDigest !== job.artifactDigest ||
+            job.artifactDigest !== input.result?.artifactDigest ||
+            job.resultDigest !== input.result?.resultDigest ||
+            job.receiptDigest !== input.result?.receiptDigest ||
+            !committedGoal ||
+            typeof job.task?.instructions !== 'string' || !job.task.instructions.includes(committedGoal) ||
+            (binding && (
+              job.source?.repository?.toLowerCase() !== binding.repository.toLowerCase() ||
+              job.verification?.evaluatorSha256 !== binding.evaluator.sha256 ||
+              job.evaluator?.sha256 !== binding.evaluator.sha256 ||
+              writePaths.length !== binding.allowedWritePaths.length ||
+              writePaths.some((path, index) => path !== binding.allowedWritePaths[index])
+            ))) {
+          return verdict('failed', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
+        }
+        return verdict('passed', input.resultDigest, 'mission_verify_runner_settlement@1.0.0');
       }
     })
   ];

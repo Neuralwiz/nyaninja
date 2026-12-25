@@ -35,10 +35,13 @@ function boundedRecord(value, code) {
 function retryable(state, at) {
   const retries = state?.verificationRetries ?? 0;
   const previous = Date.parse(state?.lastRecheckAt ?? state?.completedAt);
+  const awaitingMissionVerification = state?.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION';
+  const transient = ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state?.verification?.reason);
+  const delayMs = awaitingMissionVerification && retries === 0 && !state?.lastRecheckAt ? 0 : 30000 * 2 ** retries;
   if (!Number.isInteger(retries) || retries < 0 || !Number.isFinite(previous) ||
-      !Number.isFinite(at) || at - previous < 30000 * 2 ** retries) return false;
+      !Number.isFinite(at) || at - previous < delayMs) return false;
   return state?.status === 'completed' && state.verification?.status === 'not_run' &&
-    ['VERIFIER_TIMEOUT', 'VERIFIER_UNAVAILABLE'].includes(state.verification.reason) &&
+    (transient || awaitingMissionVerification) &&
     (state.verificationRetries ?? 0) < 3 && typeof state.claimId === 'string' &&
     isRecord(state.result) && digest(canonicalJson(state.result)) === state.resultDigest &&
     (state.verification.resultDigest === undefined || state.verification.resultDigest === state.resultDigest);
@@ -165,7 +168,10 @@ export async function runMissionTaskGraph({
     }
     if (unverified) {
       const state = states[unverified.taskId];
-      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + 30000 * 2 ** (state.verificationRetries ?? 0);
+      const awaitingFirstRecheck = state.verification?.reason === 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION' &&
+        !(state.verificationRetries) && !state.lastRecheckAt;
+      const next = Date.parse(state.lastRecheckAt ?? state.completedAt) +
+        (awaitingFirstRecheck ? 0 : 30000 * 2 ** (state.verificationRetries ?? 0));
       const canRecheck = typeof store.recheckTask === 'function' && retryable(state, next);
       return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness,
         ...(canRecheck ? { verificationTaskId: unverified.taskId, recheckEligibleAt: next } : {}) };

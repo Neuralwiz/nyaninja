@@ -281,6 +281,24 @@ test('expired or malformed owner approval permits cannot keep a mission waiting 
   }
 });
 
+test('a verification-only frontier stays continuable so the same Mission can re-verify settled Runner work', () => {
+  const resultDigest = createHash('sha256').update(canonicalJson({ runnerJobId: 'a'.repeat(32) })).digest('hex');
+  const states = taskStates({
+    inspect: {
+      status: 'completed',
+      result: { runnerJobId: 'a'.repeat(32) },
+      resultDigest,
+      verification: { status: 'not_run', reason: 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION', resultDigest }
+    }
+  });
+  const result = decide({ taskStates: states, checkpoint: checkpoint(states) });
+  assert.equal(result.status, 'verify');
+  assert.equal(result.reason, 'MISSION_TASK_REQUIRES_VERIFICATION');
+  const focus = buildMissionContinuationFocus({ mission: mission(), taskStates: states });
+  assert.deepEqual(focus.nextReadyTasks, []);
+  assert.deepEqual(focus.needsVerificationTaskIds, ['inspect']);
+});
+
 test('continuation focus identifies the next ready goal, not a raw result or a completed task', () => {
   const states = taskStates({ inspect: verified({ secret: 'private raw result' }) });
   const focus = buildMissionContinuationFocus({ mission: mission(), taskStates: states });

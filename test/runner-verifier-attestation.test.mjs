@@ -120,6 +120,8 @@ test('Mission verification requires a configured execution profile and a signed 
     artifactDigest: completed.runnerResult.artifactDigest
   };
   const projected = projectRunnerJobToMissionTaskState(projectionJob);
+  assert.equal(projected.verification.status, 'not_run');
+  assert.equal(projected.verification.reason, 'RUNNER_SETTLEMENT_AWAITING_MISSION_VERIFICATION');
   assert.equal(projected.verification.attestationRequired, true);
   assert.equal(projected.verification.attestationDigest, completed.verification.attestationDigest);
   const { verifierProfileDigest, ...partialVerification } = completed.verification;
