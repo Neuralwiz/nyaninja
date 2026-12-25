@@ -16,6 +16,67 @@ export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
 const hash = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const text = (value, max = 120) => typeof value === 'string' ? value.trim().slice(0, max) : null;
+const INTELLIGENCE_CACHE_LIMIT = 48;
+const intelligenceCache = new Map();
+let intelligenceCacheHits = 0;
+let intelligenceCacheMisses = 0;
+
+function receiptCacheIdentity(row) {
+  return [
+    row?.id ?? null,
+    row?.kind ?? null,
+    row?.name ?? null,
+    row?.status ?? null,
+    row?.workspaceRevision ?? row?.output?.workspaceRevision ?? null,
+    row?.input ?? null,
+    row?.output?.sha256 ?? row?.output?.contentSha256 ?? row?.output?.rangeSha256 ?? null,
+    row?.output?.status ?? null,
+    row?.output?.reason ?? row?.output?.error ?? null,
+    row?.output?.idempotencyKey ?? null,
+    row?.output?.effectState ?? null,
+    row?.output?.reconciled === true,
+    row?.output?.effectRisk ?? null,
+    row?.output?.path ?? null,
+    row?.verifiedExperience === true,
+    row?.historical === true,
+    row?.priorRunId ?? null
+  ];
+}
+
+function intelligenceCacheKey(input) {
+  return hash({
+    receipts: (Array.isArray(input.receipts) ? input.receipts : []).map(receiptCacheIdentity),
+    priorReceipts: (Array.isArray(input.priorReceipts) ? input.priorReceipts : []).map(receiptCacheIdentity),
+    openPlanSteps: Array.isArray(input.openPlanSteps) ? input.openPlanSteps.map(step => [step?.id ?? null, step?.title ?? null, step?.status ?? null]) : [],
+    stalledSteps: input.stalledSteps ?? 0,
+    workspaceRevision: input.workspaceRevision ?? null,
+    engineeringNext: input.engineering?.next ?? null,
+    continuation: input.continuation?.status ?? null,
+    remainingUsd: input.remainingUsd ?? null,
+    capabilityNext: input.capability?.nextAction ?? null,
+    repository: input.repository ?? null,
+    sourceCommitSha: input.sourceCommitSha ?? null,
+    lessons: (Array.isArray(input.priorVerifiedLessons) ? input.priorVerifiedLessons : []).map(lesson => lesson?.resultDigest ?? lesson?.metadata?.resultDigest ?? lesson?.conclusion ?? null),
+    goal: input.goal ?? '',
+    projectId: input.projectId ?? null,
+    missionId: input.missionId ?? null,
+    runId: input.runId ?? null
+  });
+}
+
+export function resetMissionIntelligenceCache() {
+  intelligenceCache.clear();
+  intelligenceCacheHits = 0;
+  intelligenceCacheMisses = 0;
+}
+
+export function missionIntelligenceCacheStats() {
+  return Object.freeze({
+    size: intelligenceCache.size,
+    hits: intelligenceCacheHits,
+    misses: intelligenceCacheMisses
+  });
+}
 
 function twinStatus(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
@@ -217,6 +278,17 @@ export function composeMissionIntelligence({
   missionId = null,
   runId = null
 } = {}) {
+  const cacheKey = intelligenceCacheKey({
+    receipts, openPlanSteps, stalledSteps, workspaceRevision, engineering, continuation,
+    remainingUsd, capability, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts,
+    goal, projectId, missionId, runId
+  });
+  const cached = intelligenceCache.get(cacheKey);
+  if (cached) {
+    intelligenceCacheHits += 1;
+    return cached;
+  }
+  intelligenceCacheMisses += 1;
   const prior = Array.isArray(priorReceipts) ? priorReceipts : [];
   const historical = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
   const historicalVerification = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' &&
@@ -427,7 +499,12 @@ export function composeMissionIntelligence({
       claimsSuccess: false
     }
   };
-  return Object.freeze({ ...body, decisionDigest: hash(body) });
+  const snapshot = Object.freeze({ ...body, decisionDigest: hash(body) });
+  intelligenceCache.set(cacheKey, snapshot);
+  if (intelligenceCache.size > INTELLIGENCE_CACHE_LIMIT) {
+    intelligenceCache.delete(intelligenceCache.keys().next().value);
+  }
+  return snapshot;
 }
 
 export function formatMissionIntelligence(snapshot) {
