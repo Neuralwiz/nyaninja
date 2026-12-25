@@ -11,7 +11,7 @@ export const PROTECTED_PATHS = Object.freeze([
   String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
   String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
   ...SENSITIVE_PATHS,
-  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|adapter-contract|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api|chat-runtime|project-preview-http)\.mjs$`,
+  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|adapter-contract|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api|chat-runtime|project-preview-http|capability-projection|direct-chat-dispatch|agent-run-budget|agent-checkpoint-runtime|agent-completion-guards)\.mjs$`,
 ]);
 const PROTECTED = PROTECTED_PATHS.map(pattern => new RegExp(pattern, 'i'));
 export function getProtectedPaths() { return [...PROTECTED_PATHS]; }

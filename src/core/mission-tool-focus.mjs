@@ -1,6 +1,7 @@
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeMissionIntelligence } from './closed-loop-decision.mjs';
 import { projectNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
+import { projectToolCapabilities } from './capability-projection.mjs';
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
@@ -158,6 +159,9 @@ export function focusMissionTools(tools, {
   for (const gap of intelligence.observations.knowledgeGaps) {
     for (const name of GAP_BOOST[gap] ?? []) boosted.add(name);
   }
+  // Precomputed lexical features come from the derived projection. Ranking stays
+  // advisory; ToolRegistry and the authorizer still decide access.
+  const projection = projectToolCapabilities(tools);
   if (intelligence.hypotheses?.nextProbe === 'workspace_search' ||
       intelligence.hypotheses?.refutedIds?.some(id => id.startsWith('cause_at:') || id === 'last_change_fixes_failure')) {
     boosted.add('workspace_search');
@@ -238,8 +242,9 @@ export function focusMissionTools(tools, {
   const counts = new Map();
   const candidates = tools.map((tool, index) => {
     const names = terms(tool.name);
-    const matches = [...terms([tool.name, ...(tool.capabilities ?? []), tool.description].join(' '))]
-      .filter(word => focus.has(word) || intent.has(word));
+    const descriptor = projection.byName.get(tool.name);
+    const features = descriptor?.lexicalFeatures ?? [...terms([tool.name, ...(tool.capabilities ?? []), tool.description].join(' '))];
+    const matches = features.filter(word => focus.has(word) || intent.has(word));
     for (const word of matches) counts.set(word, (counts.get(word) ?? 0) + 1);
     return { tool, names, matches, index };
   });

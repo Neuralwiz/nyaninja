@@ -57,6 +57,8 @@ One existing cohesive extraction is `src/runner/artifact-browser-contract.mjs`: 
 
 Chat composition now lives in `src/runner/chat-runtime.mjs`. That module owns `runNyaNinjaChat`, binds the existing HTTP/SSE handler, and exports `handleXaiChat`. Project preview and artifact HTTP live in `src/runner/project-preview-http.mjs`. Binary asset digest and sandbox hydration live in `src/runner/project-binary-assets.mjs`. `worker-api.mjs` keeps route dispatch, live-run host admission, and the existing named re-exports. Chat and durable continuation still enter through the same `handleXaiChat` contract; there is no second Operator or runtime. The live asset-set and art-bible status events use the existing activity projection instead of an unbound helper. Specialist game and website production bibles are included only when the current turn or bound project needs them.
 
+Capability discovery uses a derived projection over the existing ToolRegistry (`src/core/capability-projection.mjs`). Bounded chat scopes register only the tools that scope can offer. The execution Durable Object stub is bound on first use (`src/runner/lazy-execution-agent.mjs`). Unambiguous authorized reads may start as the existing Operator `initialInspection`; uncertainty stays with `runAgent`. Checkpoint, budget and completion-guard decisions now live in `agent-checkpoint-runtime.mjs`, `agent-run-budget.mjs` and `agent-completion-guards.mjs`.
+
 ## Mission / Runner / Verification convergence
 
 The intended lifecycle remains one Mission and one evidence lineage:

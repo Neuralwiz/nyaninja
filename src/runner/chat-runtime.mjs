@@ -77,6 +77,10 @@ import { runXaiSearchRequest } from './xai-search-adapter.mjs';
 import { createWebImageSearchTool } from '../core/web-image-search-tool.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
+import { projectToolCapabilities } from '../core/capability-projection.mjs';
+import { resolveDirectChatDispatch } from '../core/direct-chat-dispatch.mjs';
+import { bindScopedToolRegistry } from './chat-capability-scope.mjs';
+import { createLazyExecutionAgent } from './lazy-execution-agent.mjs';
 import { createWorkspaceReconcileTool } from '../tools/workspace-reconcile.mjs';
 import { createFinanceReviewTool } from '../tools/finance-review.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
@@ -550,9 +554,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     : requestedProjectId && typeof executionKey === 'string'
     ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
     : null;
-  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
-    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
-    : null;
+  const executionAgent = createLazyExecutionAgent(env.NYANINJA_EXECUTION, executionNamespaceId);
   let missionContext = null;
   let missionContinuationAuthorization = null;
   if (missionContinuation) {
@@ -665,9 +667,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   }
   if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
-  const browserExecutionReady = Boolean(executionAgent && projectCoordinator && missionId);
-  const handoffReadiness = resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId });
   const ownerGoal = missionContext?.ownerGoal || body.message;
+  const earlyPolicyMessage = missionPolicyMessage({
+    message: body.message, ownerGoal, hasMission: Boolean(missionContext?.missionId), resumed: missionContext?.resumed === true
+  });
+  const earlyResourcePlan = composeAdaptiveResourcePlan({
+    message: earlyPolicyMessage, ownerGoal, webSearch
+  });
+  const earlyNamedFileTarget = resolveNamedFileInspectionTarget(earlyPolicyMessage);
+  const executionCatalogNeeded = earlyResourcePlan.toolScope === 'full' || earlyResourcePlan.toolScope === 'compact';
+  const browserExecutionReady = Boolean(executionCatalogNeeded && executionAgent && projectCoordinator && missionId);
+  const handoffReadiness = executionCatalogNeeded
+    ? resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId })
+    : { available: false, reason: 'BROWSER_EXECUTION_NOT_CONFIGURED' };
   if (missionContext) {
     missionContext.workUnderstanding = composeTurnWorkUnderstanding({
       goal: ownerGoal,
@@ -1076,7 +1088,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     return runSubNinjaReview(input);
   };
   const configuredBotProfiles = parseBotProfilesConfig(env.MISSION_BOT_PROFILES_JSON);
-  const botProfiles = durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
+  const botProfiles = earlyResourcePlan.toolScope !== 'none' && durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
   const missionWorkerMessageToolFactory = missionId &&
@@ -1108,7 +1120,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
-  const registry = new ToolRegistry();
+  const registry = bindScopedToolRegistry(new ToolRegistry(), earlyResourcePlan.toolScope, {
+    repositoryKnown: earlyNamedFileTarget.repositoryStatus === 'named' || earlyNamedFileTarget.repositoryStatus === 'own_product' ||
+      isOwnProductSourceRequest(earlyPolicyMessage),
+    connectionValidationRequired: true,
+    planPersistence: true,
+    workspaceRead: Boolean(projectCoordinator && projectOwned)
+  });
   let gameRequirementContract = restoreGameRequirementContract(missionContext?.events, ownerGoal);
   if (!gameRequirementContract) {
     for (const prior of priorMissionEvents) {
@@ -5673,7 +5691,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       })
     });
   }
-  const policyMessage = missionPolicyMessage({message:body.message,ownerGoal,hasMission:Boolean(missionContext?.missionId),resumed:missionContext?.resumed===true});
+  const policyMessage = earlyPolicyMessage;
   // Planning, checkpoints and replay keys need the revision only. Avoid
   // listing and transferring every path on every step of a large project.
   const readRevision = async () => typeof projectCoordinator?.getWorkspaceRevision === 'function'
@@ -5725,6 +5743,15 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     : executionAgent && registry.get('computer_observe') &&
       (isModelDeliveryRequest(policyMessage) || isConstructionExecutionRequest(policyMessage))
       ? 'computer_observe' : null;
+  const directDispatch = !initialInspection
+    ? resolveDirectChatDispatch({
+      message: policyMessage,
+      registry,
+      workspaceFiles: chatWorkspaceFiles,
+      continuation: Boolean(missionContinuation)
+    })
+    : null;
+  if (directDispatch) initialInspection = { name: directDispatch.name, arguments: directDispatch.arguments };
   // A successful inspect at this workspace revision is still current — do not force another.
   const initialInspectionName = typeof initialInspection === 'string' ? initialInspection : initialInspection?.name ?? null;
   if (initialInspectionName && initialInspectionName !== 'github_diagnose_source' &&
@@ -5749,8 +5776,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       if (missionRemaining != null) remainingUsd = remainingUsd == null ? missionRemaining : Math.min(remainingUsd, missionRemaining);
     } catch {}
   }
-  const resourcePlan = composeAdaptiveResourcePlan({
-    message: policyMessage, ownerGoal, remainingUsd, webSearch
+  const resourcePlan = remainingUsd == null
+    ? earlyResourcePlan
+    : composeAdaptiveResourcePlan({
+      message: policyMessage, ownerGoal, remainingUsd, webSearch
+    });
+  const capabilityProjection = projectToolCapabilities(registry.listDescriptors());
+  emit({
+    type: 'capability.projection',
+    toolScope: resourcePlan.toolScope,
+    descriptorCount: capabilityProjection.descriptors.length,
+    retrieved: capabilityProjection.retrieve({ goal: policyMessage, limit: 8 }).map(item => item.name)
   });
   sourceInspectDispatchAllowlist = resourcePlan.toolScope === 'source_inspect'
     ? composeSourceInspectAllowlist({
