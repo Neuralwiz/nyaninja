@@ -246,13 +246,21 @@ test('a resume that cannot continue says what happened and offers Continue again
   const studio = await import('node:fs/promises').then(fs => fs.readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8'));
   assert.equal(studio.includes('Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.'), false);
   assert.match(studio, /function showPausedRun\(assistant,pendingRun,failure=null\)/);
-  assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,260}showPausedRun\(assistant,[^;]*,error\)/);
+  assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,420}showPausedRun\(assistant,[^;]*,error\)/);
   assert.match(studio, /MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås/);
   assert.match(studio, /failure\?\.code\|\|pendingRun\?\.reason/);
   assert.match(studio, /LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar/);
   assert.match(studio, /LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern/);
   assert.match(studio, /detail\.error\|\|\(attach&&\(response\.status===404\|\|response\.status===410\)\?"LIVE_RUN_NOT_FOUND"/);
-  assert.match(studio, /showPausedRun\(assistant,state\.pendingRun,failure\)/);
+  assert.match(studio, /LIVE_RUN_ENDED/);
+  assert.match(studio, /pending\.live===true/);
+});
+
+test('Studio restore follows a live pending run and finishes ended live turns instead of staying on Arbetar', () => {
+  assert.match(source, /if\(pending\.live===true\)\{/);
+  assert.match(source, /setTurnLive\(assistant\._turn,"Arbetar"\)/);
+  assert.match(source, /\["LIVE_RUN_ENDED","LIVE_RUN_FAILED","LIVE_RUN_PAUSED"\]\.includes\(error\?\.code\)/);
+  assert.match(source, /finishTurn\(assistant,\{state:"warning",text:error\.code==="LIVE_RUN_PAUSED"\?"Pausad · väntar på ditt val":"Körningen är avslutad"\}\)/);
 });
 
 test('explicit new game and project prompts switch to a clean project before the first write', () => {

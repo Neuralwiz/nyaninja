@@ -3118,6 +3118,9 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit}),attempt===0?1200:3500);
+   }else if(["LIVE_RUN_ENDED","LIVE_RUN_FAILED","LIVE_RUN_PAUSED"].includes(error?.code)){
+    finishTurn(assistant,{state:"warning",text:error.code==="LIVE_RUN_PAUSED"?"Pausad · väntar på ditt val":"Körningen är avslutad"});
+    setPlainBody(body,(RESUME_FAILURE_TEXT[error.code]||"Körningen är avslutad.")+" Ingenting körs nu.");
    }else if(state.pendingRun?.status==="resume"){
     // Nothing is running and nothing will appear by itself: say what happened and offer the same Continue as a paused run.
     showPausedRun(assistant,state.pendingRun.runId===pendingRun.runId?pendingRun:{...pendingRun,...state.pendingRun},error);
@@ -3181,8 +3184,14 @@ async function restoreChatSession({showError=false}={}){
    // The interrupted turn gets a live line; its saved steps are replayed into it, nothing is written into the answer.
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
-   showPausedRun(assistant,pending);
-   queueMicrotask(()=>attachIfLive(pending,assistant));
+   if(pending.live===true){
+    if(!assistant._turn||assistant._turn.state!=="working")createTurn(assistant);
+    setTurnLive(assistant._turn,"Arbetar");
+    queueMicrotask(()=>attachIfLive(pending,assistant));
+   }else{
+    showPausedRun(assistant,pending);
+    queueMicrotask(()=>attachIfLive(pending,assistant));
+   }
   }else if(pending?.status==="blocked"){
    const assistant=addChatMessage("assistant","");
    const body=assistant.querySelector(".message-body");
@@ -3872,7 +3881,8 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     }else if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(liveState?.error||state.pendingRun.reason)){
      const failure=new Error(liveState?.message||state.pendingRun.reason||liveState?.error||"LIVE_RUN_PAUSED");
      failure.code=liveState?.error||state.pendingRun.reason||"LIVE_RUN_PAUSED";
-     showPausedRun(assistant,state.pendingRun,failure);
+     finishTurn(assistant,{state:"warning",text:failure.code==="LIVE_RUN_PAUSED"?"Pausad · väntar på ditt val":"Körningen är avslutad"});
+     setPlainBody(body,(RESUME_FAILURE_TEXT[failure.code]||"Körningen är avslutad.")+" Ingenting körs nu.");
      return;
     }
    }
@@ -3882,7 +3892,9 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     catch(error){
      if(signal.aborted)throw error;
      if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED","LIVE_RUN_NOT_FOUND","LIVE_RUN_RESULT_NOT_REPLAYABLE"].includes(error?.code)){
-      showPausedRun(assistant,state.pendingRun,error);return;
+      finishTurn(assistant,{state:"warning",text:error.code==="LIVE_RUN_PAUSED"?"Pausad · väntar på ditt val":"Körningen är avslutad"});
+      setPlainBody(body,(RESUME_FAILURE_TEXT[error.code]||"Körningen är avslutad.")+" Ingenting körs nu.");
+      return;
      }
      if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;
      live("Anslutningen bröts · NyaNinja arbetar vidare");
