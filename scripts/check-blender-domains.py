@@ -9,7 +9,7 @@ master = bpy.data.filepath
 assert master
 for case, expected in [
     ("unchanged", None), ("vertex", "geometry"), ("uv", "uv"), ("surface", "materials"),
-    ("weight", "rig"), ("key", "animation"), ("transform", "presentation"),
+    ("weight", "rig"), ("key", "animation"), ("transform", "placement"),
     ("light", "presentation"), ("camera", "presentation"), ("texture", "materials"),
 ]:
     bpy.ops.wm.open_mainfile(filepath=master)

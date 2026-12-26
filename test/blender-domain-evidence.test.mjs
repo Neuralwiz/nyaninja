@@ -5,7 +5,7 @@ import { BLENDER_BRIDGE_SCRIPT } from '../src/core/blender-bridge-source.mjs';
 import { projectCreativeMemory, reuseVerifiedCreativeTechnique } from '../src/core/creative-memory.mjs';
 import { creativeRealityFeedback } from '../src/core/creative-reality-feedback.mjs';
 
-const keys = ['geometry', 'uv', 'materials', 'rig', 'animation', 'presentation'];
+const keys = ['geometry', 'uv', 'materials', 'rig', 'animation', 'placement', 'presentation'];
 const hash = 'a'.repeat(64);
 const changed = 'b'.repeat(64);
 const observation = { sceneDigest: hash, domainDigests: Object.fromEntries(keys.map(k => [k, hash])) };
@@ -24,6 +24,7 @@ test('each Blender domain changes independently even when names are stable', () 
     assert.deepEqual(memory.preserved, keys.filter(k => k !== key));
     assert.ok(memory.invalidated.includes(key));
     assert.ok(memory.invalidated.includes('observations'));
+    assert.equal(memory.invalidated.includes('animationObservation'), ['geometry', 'rig', 'animation', 'placement'].includes(key));
     if (key === 'uv' || key === 'materials') {
       assert.equal(reuseVerifiedCreativeTechnique({ scope: 'material' }, memory).reusable, false);
     }

@@ -7,7 +7,7 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 
 export const CREATIVE_MEMORY_SCHEMA = 'nyaninja/creative-memory/v1';
 
-const DOMAINS = ['geometry', 'uv', 'materials', 'rig', 'animation', 'presentation'];
+const DOMAINS = ['geometry', 'uv', 'materials', 'rig', 'animation', 'placement', 'presentation'];
 const valid = hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
 
 function names(objects, type) {
@@ -60,7 +60,7 @@ export function projectCreativeMemory({
     if (invalidated.length || (baseline && (!valid(current.sceneDigest) || current.sceneDigest !== baseline.sceneDigest))) {
       invalidated.push('observations');
     }
-    if (invalidated.some(key => ['geometry', 'rig', 'animation', 'presentation'].includes(key))) {
+    if (invalidated.some(key => ['geometry', 'rig', 'animation', 'placement'].includes(key))) {
       invalidated.push('animationObservation');
     }
     if (baseline?.identityDigest && current.identityDigest) {

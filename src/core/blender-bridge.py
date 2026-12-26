@@ -154,7 +154,7 @@ def bounds_payload():
 def scene_domains():
     """Fingerprint source data separately from the bounded model-facing summary."""
     hashes = {key: hashlib.sha256() for key in
-              ("geometry", "uv", "materials", "rig", "animation", "presentation")}
+              ("geometry", "uv", "materials", "rig", "animation", "placement", "presentation")}
     incomplete = set()
 
     def add(key, *values):
@@ -214,7 +214,8 @@ def scene_domains():
     scene = bpy.context.scene
     seen_materials = set()
     for obj in sorted(scene.objects, key=lambda o: o.name):
-        add("presentation", obj.name, obj.type, value(obj.matrix_world), obj.hide_render)
+        pose_key = "presentation" if obj.type in {"CAMERA", "LIGHT"} else "placement"
+        add(pose_key, obj.name, obj.type, value(obj.matrix_world), obj.hide_render)
         if obj.type in {"CAMERA", "LIGHT"}:
             add("presentation", props(obj.data))
         for mod in obj.modifiers:
