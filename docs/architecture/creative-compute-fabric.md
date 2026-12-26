@@ -4,7 +4,7 @@ Status: consolidated candidate from overlapping PRs #672, #673 and the complemen
 Inspected baseline: `main` `9a847af7b2243bb71e72d51c21915ccba9e69953`.  
 Date: 2026-12-25 (Europe/Stockholm).
 
-This is a capability on the existing Operator, Mission journal and project asset inventory. It is not a new agent, Mission engine, Vault or scheduler. The engineering-core pause still applies to product-surface expansion; this slice only adds a bounded, fallback-first construction path.
+This is a capability on the existing Operator, Mission journal and project asset inventory. It is not a new agent, Mission engine, Vault or scheduler. Organic, creature and cinematic briefs reject when neural geometry is unavailable. Explicit procedural mode may still use the factory.
 
 Missing, stale or unbound evidence stays `not_run`. Model prose is not a receipt.
 
@@ -15,7 +15,7 @@ Missing, stale or unbound evidence stays `not_run`. Model prose is not a receipt
 | Operator / chat tools | `createChatAssetTools` + runner `createCreativeComputeTools` | Plan, preflight, produce, resume |
 | Asset inventory | `putProjectAsset` / R2 `GAME_ASSETS` | Immutable GLB bytes + SHA-256 |
 | Doctor | `inspectChatAssetGlb` via `inspectCreativeComputeGlb` | Structural GLB checks; neural drafts also reject fully degenerate meshes |
-| Procedural fallback | `creature-graph` + `asset-factory-core` (SDF / surface nets) | Default when neural path cannot run |
+| Procedural fallback | `creature-graph` + `asset-factory-core` (SDF / surface nets) | Explicit procedural mode, or non-neural briefs when the neural path cannot run |
 | CPU Laboratory | `NyaNinjaExecutionAgent` (`NYANINJA_EXECUTION`) | Blender/FFmpeg/Python inspection |
 | Repair sandbox | `NyaNinjaRepairSandbox` | Not used: egress denied |
 | Budget | `createMissionAssetCostBudget` + project asset ledger | Reserve before any neural call |

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   missionPolicyMessage, chatAgentPolicy, chatReasoningEffort, chatModelForMessage, isQuickBoundedGameRequest,
   isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools,
-  sourcesReadFromReceipts, searchCandidatesFromReceipts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
+  sourcesReadFromReceipts, searchCandidatesFromReceipts, partialReadExcerpts, swedishToolLabel, isBrowserExecutionRequest, shouldResumeRepairVerification,
   isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, isOrdinaryChatQuestion,
   isDirectKnowledgeQuestion, isIndependentWebMission, isOwnProductSourceRequest, isRepositoryEngineeringRequest,
   isSimpleConversation, isBoundedSourceInspectRequest, composeAdaptiveResourcePlan,
@@ -171,6 +171,17 @@ test('read-source projection accepts only successful read receipts and bounds ou
     { kind: 'tool', status: 'failed', name: 'search_web', output: { sources: [{ url: 'https://example.com/failed' }] } }
   ]), [
     { title: 'Docs', url: 'https://example.com/docs', via: 'search_web', receiptId: null, read: false }
+  ]);
+  assert.deepEqual(partialReadExcerpts([
+    { url: 'https://example.com/a', text: 'Alpha page body with enough text to quote.' },
+    { url: 'https://unread.example/', text: 'This page was never read.' }
+  ], receipts), [
+    { url: 'https://example.com/a', title: 'A', excerpt: 'Alpha page body with enough text to quote.', truncated: false }
+  ]);
+  assert.deepEqual(partialReadExcerpts([
+    { url: 'https://example.com/a', text: 'x'.repeat(40) }
+  ], receipts, { maxChars: 12 }), [
+    { url: 'https://example.com/a', title: 'A', excerpt: 'xxxxxxxxxxxx', truncated: true }
   ]);
 });
 

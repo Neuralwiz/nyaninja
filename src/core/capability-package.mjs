@@ -35,6 +35,7 @@ export function createExecutableCapabilityPackage({
   falsificationConditions = [],
   reverificationConditions = [],
   composition = null,
+  algorithm = null,
   algorithmContractDigest = null
 } = {}) {
   if (typeof name !== 'string' || !CAPABILITY_NAME.test(name)) fail('CAPABILITY_PACKAGE_NAME_INVALID');
@@ -87,7 +88,20 @@ export function createExecutableCapabilityPackage({
     reverificationConditions: Array.isArray(reverificationConditions) ? reverificationConditions.slice(0, 8) : [],
     composition: runtimeType === 'composition' ? composition : null,
     authority: 'runtime_admission_required',
-    grantsPermission: false
+    grantsPermission: false,
+    ...(algorithm && typeof algorithm === 'object' ? {
+      algorithm: {
+        identity: algorithm.identity ?? null,
+        version: algorithm.version ?? null,
+        sourceDigest: algorithm.sourceDigest ?? null,
+        parentLineage: Array.isArray(algorithm.parentLineage) ? algorithm.parentLineage.slice(0, 8) : [],
+        applicability: algorithm.applicability ?? {},
+        benchmarkEvidence: algorithm.benchmarkEvidence ?? null,
+        verificationEvidence: algorithm.verificationEvidence ?? null,
+        limitations: Array.isArray(algorithm.limitations) ? algorithm.limitations.slice(0, 8) : [],
+        recoveryPath: algorithm.recoveryPath ?? 'rankMissionTools'
+      }
+    } : {})
   };
   // Optional binding keeps historical package identities stable when no algorithm contract is attached.
   if (algorithmContractDigest != null) {

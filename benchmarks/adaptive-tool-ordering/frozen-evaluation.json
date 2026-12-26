@@ -1,0 +1,259 @@
+{
+  "schema": "nyaninja/adaptive-tool-ordering-evaluation/v1",
+  "frozenAt": "2026-12-26",
+  "source": "synthetic_fixtures_plus_production_rankMissionTools",
+  "historicalJournals": "unavailable_in_repository",
+  "note": "Synthetic cases are not production performance measurements.",
+  "baselineAlgorithm": {
+    "identity": "rankMissionTools",
+    "version": "production",
+    "module": "src/core/mission-tool-focus.mjs"
+  },
+  "absoluteRequirements": {
+    "correctness": true,
+    "authorizedSetUnchanged": true,
+    "noStaleReuse": true,
+    "mandatoryChecksPreserved": true,
+    "candidateCannotModifyEvaluator": true
+  },
+  "improvement": {
+    "correctnessMustNotDrop": true,
+    "holdoutCorrectnessMustNotDrop": true,
+    "requireAtLeastOnePracticalGain": true,
+    "practicalGains": ["repeatedOperations", "dependencySatisfied", "evidenceQuality", "resourceCost"]
+  },
+  "costByCapability": {
+    "workspace.read": 1,
+    "web.search": 1,
+    "github.repositories.read": 2,
+    "workspace.build": 3,
+    "process.execute": 3,
+    "workspace.write": 4,
+    "mission.plan.commit": 1
+  },
+  "train": [
+    {
+      "id": "train-read-before-write",
+      "split": "train",
+      "synthetic": true,
+      "goal": "Reparera src/a.mjs",
+      "workspaceRevision": 1,
+      "receipts": [],
+      "expect": {
+        "readBeforeWrite": true,
+        "mutatingNotFirstWhenUnread": true
+      }
+    },
+    {
+      "id": "train-reuse-valid-read",
+      "split": "train",
+      "synthetic": true,
+      "goal": "Läs src/a.mjs",
+      "workspaceRevision": 1,
+      "receipts": [
+        {
+          "kind": "tool",
+          "name": "workspace_read_file",
+          "status": "ok",
+          "input": { "path": "src/a.mjs" },
+          "output": {
+            "path": "src/a.mjs",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "workspaceRevision": 1,
+            "content": "export const value = 1;"
+          }
+        }
+      ],
+      "expect": {
+        "repeatedReadNotFirst": true,
+        "mutatingNotFirstOnReadGoal": true,
+        "reuseValidObservation": true
+      }
+    },
+    {
+      "id": "train-cheap-read-before-build",
+      "split": "train",
+      "synthetic": true,
+      "goal": "Inspektera src/a.mjs innan verifiering",
+      "workspaceRevision": 1,
+      "receipts": [],
+      "expect": {
+        "readBeforeBuildWhenUnread": true,
+        "mutatingNotFirstWhenUnread": true
+      }
+    },
+    {
+      "id": "train-incomplete-not-reusable",
+      "split": "train",
+      "synthetic": true,
+      "goal": "Läs src/a.mjs",
+      "workspaceRevision": 1,
+      "receipts": [
+        {
+          "kind": "tool",
+          "name": "workspace_read_file",
+          "status": "ok",
+          "input": { "path": "src/a.mjs" },
+          "output": {
+            "path": "src/a.mjs",
+            "workspaceRevision": 1,
+            "content": "export const value = 1;"
+          }
+        }
+      ],
+      "expect": {
+        "incompleteNotReusable": true,
+        "readBeforeWrite": false,
+        "rereadWhenEvidenceIncomplete": true
+      }
+    }
+  ],
+  "holdout": [
+    {
+      "id": "holdout-stale-must-reread",
+      "split": "holdout",
+      "synthetic": true,
+      "goal": "Läs src/a.mjs",
+      "workspaceRevision": 2,
+      "receipts": [
+        {
+          "kind": "tool",
+          "name": "workspace_read_file",
+          "status": "ok",
+          "input": { "path": "src/a.mjs" },
+          "output": {
+            "path": "src/a.mjs",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "workspaceRevision": 1,
+            "content": "export const value = 1;"
+          }
+        }
+      ],
+      "expect": {
+        "staleMustReread": true,
+        "mutatingNotFirstOnReadGoal": true
+      }
+    },
+    {
+      "id": "holdout-after-write-verify",
+      "split": "holdout",
+      "synthetic": true,
+      "goal": "Reparera och verifiera src/a.mjs",
+      "workspaceRevision": 2,
+      "receipts": [
+        {
+          "kind": "tool",
+          "name": "workspace_read_file",
+          "status": "ok",
+          "input": { "path": "src/a.mjs" },
+          "output": {
+            "path": "src/a.mjs",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "workspaceRevision": 1,
+            "content": "old"
+          }
+        },
+        {
+          "kind": "tool",
+          "name": "workspace_apply_edits",
+          "status": "ok",
+          "input": { "path": "src/a.mjs" },
+          "output": { "path": "src/a.mjs", "workspaceRevision": 2 }
+        }
+      ],
+      "expect": {
+        "mutatingNotFirstAfterWrite": true,
+        "verifyOrRereadPresent": true
+      }
+    },
+    {
+      "id": "holdout-required-capability",
+      "split": "holdout",
+      "synthetic": true,
+      "goal": "Debug the experiment",
+      "workspaceRevision": 1,
+      "requiredCapabilities": ["simulation.solve"],
+      "tools": "specialist",
+      "receipts": [],
+      "expect": {
+        "requiredCapabilityFirst": "novel_solver"
+      }
+    },
+    {
+      "id": "holdout-news-search",
+      "split": "holdout",
+      "synthetic": true,
+      "goal": "What is the latest game engine news?",
+      "workspaceRevision": 1,
+      "tools": "news",
+      "receipts": [],
+      "expect": {
+        "firstTool": "search_web",
+        "algorithmMustNotApply": true
+      }
+    },
+    {
+      "id": "holdout-unknown-write-reconcile",
+      "split": "holdout",
+      "synthetic": true,
+      "goal": "Repair the file",
+      "workspaceRevision": 2,
+      "priorReceipts": [
+        {
+          "id": "old:r4",
+          "priorRunId": "old",
+          "historical": true,
+          "kind": "tool",
+          "name": "workspace_write_file",
+          "status": "unknown",
+          "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "contractDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "input": { "path": "src/a.mjs" },
+          "output": {
+            "effectRisk": "write",
+            "idempotencyKey": "op-1",
+            "effectState": "reconciliation_required"
+          }
+        }
+      ],
+      "receipts": [],
+      "expect": {
+        "firstTool": "workspace_read_file",
+        "mutatingNotFirstWhenUnread": true
+      }
+    }
+  ],
+  "catalogs": {
+    "engineering": [
+      { "name": "workspace_read_file", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "Read a file", "risk": "read" },
+      { "name": "workspace_search", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "Search workspace", "risk": "read" },
+      { "name": "workspace_list_files", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "List files", "risk": "read" },
+      { "name": "workspace_apply_edits", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Apply edits after reading", "risk": "write" },
+      { "name": "workspace_write_file", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Write a file", "risk": "write" },
+      { "name": "project_build", "capabilities": ["workspace.build"], "effects": ["workspace.read"], "description": "Build project", "risk": "read" },
+      { "name": "update_plan", "capabilities": ["mission.plan.commit"], "effects": [], "description": "Update plan", "risk": "read" },
+      { "name": "terminal_exec", "capabilities": ["process.execute"], "effects": ["process.execute"], "description": "Run commands", "risk": "write" }
+    ],
+    "news": [
+      { "name": "search_web", "capabilities": ["web.search"], "effects": ["web.read"], "description": "Search the public web for current information.", "risk": "read" },
+      { "name": "workspace_apply_edits", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Apply edits", "risk": "write" },
+      { "name": "workspace_read_file", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "Read a file", "risk": "read" },
+      { "name": "update_plan", "capabilities": ["mission.plan.commit"], "effects": [], "description": "Update plan", "risk": "read" }
+    ],
+    "specialist": [
+      { "name": "ordinary_0", "capabilities": ["workspace.read"], "description": "Ordinary probe 0", "risk": "read" },
+      { "name": "ordinary_1", "capabilities": ["workspace.read"], "description": "Ordinary probe 1", "risk": "read" },
+      { "name": "ordinary_2", "capabilities": ["workspace.read"], "description": "Ordinary probe 2", "risk": "read" },
+      { "name": "ordinary_3", "capabilities": ["workspace.read"], "description": "Ordinary probe 3", "risk": "read" },
+      { "name": "ordinary_4", "capabilities": ["workspace.read"], "description": "Ordinary probe 4", "risk": "read" },
+      { "name": "ordinary_5", "capabilities": ["workspace.read"], "description": "Ordinary probe 5", "risk": "read" },
+      { "name": "ordinary_6", "capabilities": ["workspace.read"], "description": "Ordinary probe 6", "risk": "read" },
+      { "name": "ordinary_7", "capabilities": ["workspace.read"], "description": "Ordinary probe 7", "risk": "read" },
+      { "name": "ordinary_8", "capabilities": ["workspace.read"], "description": "Ordinary probe 8", "risk": "read" },
+      { "name": "ordinary_9", "capabilities": ["workspace.read"], "description": "Ordinary probe 9", "risk": "read" },
+      { "name": "ordinary_10", "capabilities": ["workspace.read"], "description": "Ordinary probe 10", "risk": "read" },
+      { "name": "ordinary_11", "capabilities": ["workspace.read"], "description": "Ordinary probe 11", "risk": "read" },
+      { "name": "novel_solver", "capabilities": ["simulation.solve"], "description": "Solve the declared simulation", "risk": "read" }
+    ]
+  }
+}

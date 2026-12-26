@@ -49,7 +49,8 @@ function skillBody(input) {
     grantsPermission: false,
     changesApproval: false,
     changesBudget: false,
-    changesVerification: false
+    changesVerification: false,
+    ...(input.algorithm ? { algorithm: input.algorithm } : {})
   };
 }
 
@@ -387,6 +388,162 @@ export function createCognitiveSkillEngine({
     return skill;
   }
 
+  async function crystallizeAlgorithmSkill({
+    skillId = 'skill-adaptive-tool-ordering',
+    algorithm,
+    sourceReceipts,
+    verification
+  } = {}) {
+    if (!await journal.verify()) fail('COGNITIVE_SKILL_JOURNAL_INTEGRITY_FAILED');
+    if (!ID.test(skillId) || !isRecord(algorithm) ||
+        algorithm.schema !== 'nyaninja/adaptive-tool-ordering-algorithm/v1' ||
+        typeof algorithm.identity !== 'string' || typeof algorithm.version !== 'string' ||
+        !HASH.test(algorithm.sourceDigest ?? '') || !Array.isArray(sourceReceipts) ||
+        sourceReceipts.length < 1 || sourceReceipts.length > 8) {
+      fail('COGNITIVE_SKILL_ALGORITHM_INVALID');
+    }
+    const resolvedReceipts = resolveJournalReceipts(sourceReceipts);
+    if (verification?.independent !== true || verification?.status !== 'passed' ||
+        verification?.improved !== true) {
+      fail('COGNITIVE_SKILL_ALGORITHM_UNVERIFIED');
+    }
+    const observationIds = [];
+    for (const receipt of resolvedReceipts) {
+      const observation = await patternEngine.recordObservation({
+        domain: 'tool_ordering',
+        statement: text('Independently verified adaptive tool ordering improved ranking without dropping holdout correctness.', 2000),
+        source: { kind: 'journal_receipt', id: receipt.id, digest: receipt.hash },
+        payload: { name: receipt.name, status: receipt.status, algorithm: algorithm.identity }
+      });
+      observationIds.push(observation.id);
+    }
+    const primitive = await patternEngine.createPattern({
+      type: 'primitive',
+      title: 'Order tools from current evidence',
+      purpose: 'Rank authorized tools from task needs, capabilities, dependencies, observation validity, information value and cost.',
+      mechanism: 'Apply the admitted deterministic ordering algorithm after the production baseline ranking.',
+      invariants: ['Ranking cannot grant tools', 'Stale evidence is not reusable', 'Authorization stays with ToolRegistry'],
+      preconditions: ['An isolated admitted algorithm is active', 'The goal is an engineering observation or repair'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['tool_ordering', 'code_development'],
+      falsificationTest: 'A cheaper ranking drops holdout correctness or reuses stale evidence.',
+      blastRadius: 'Advisory tool order only.',
+      tradeoffs: ['Adds a bounded deterministic rescoring pass'],
+      sourceObservationIds: observationIds
+    });
+    const recoveryPrimitive = await patternEngine.createPattern({
+      type: 'primitive',
+      title: 'Restore baseline ranking on revocation',
+      purpose: 'Keep rankMissionTools as the recovery path when the algorithm is retired or inapplicable.',
+      mechanism: 'Skip candidate rescoring unless isolated activation and applicability both hold.',
+      invariants: ['Revoked algorithms cannot change order'],
+      preconditions: ['Baseline ranking remains available'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['tool_ordering', 'code_development'],
+      falsificationTest: 'A retired algorithm still changes tool order.',
+      blastRadius: 'Advisory tool order only.',
+      sourceObservationIds: observationIds
+    });
+    const pattern = await patternEngine.createPattern({
+      type: 'pattern',
+      title: 'Verified adaptive tool ordering',
+      purpose: 'Reuse a laboratory-verified ranking algorithm on later compatible Missions.',
+      mechanism: 'Discover the admitted skill, check applicability, then rescore the baseline ranking.',
+      invariants: ['Production baseline remains the default', 'Isolated activation is required'],
+      preconditions: ['Independent holdout verification passed'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['tool_ordering', 'code_development'],
+      falsificationTest: 'The algorithm is applied when applicability conditions are absent.',
+      blastRadius: 'Advisory tool order only.',
+      parentPatternIds: [primitive.patternId, recoveryPrimitive.patternId],
+      sourceObservationIds: observationIds
+    });
+    const system = await patternEngine.compose({
+      parentPatternIds: [pattern.patternId, recoveryPrimitive.patternId],
+      title: 'Adaptive tool ordering system',
+      purpose: 'Connect verified ordering to Operator ranking without a second scheduler.',
+      mechanism: 'Retrieve the skill through the existing Cognitive Skill Engine and apply it only when isolated activation is on.',
+      invariants: ['Skills cannot expand authority'],
+      preconditions: ['Project Memory restored the proven skill'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['tool_ordering'],
+      falsificationTest: 'A saved skill reference does not change tool order when activated.',
+      blastRadius: 'Reference strategy only.',
+      sourceObservationIds: observationIds
+    });
+    const meta = await patternEngine.createPattern({
+      type: 'meta_pattern',
+      title: 'Learning-cycle tool ordering',
+      purpose: 'Carry algorithm identity, lineage, evidence and recovery across restart.',
+      mechanism: 'Persist the proven skill in Project Memory and retire it to restore baseline ranking.',
+      invariants: ['Revocation restores rankMissionTools'],
+      preconditions: ['Admission used frozen evaluation rules'],
+      targetEngine: 'operator-mission-runtime',
+      applicability: ['tool_ordering', 'code_development'],
+      falsificationTest: 'A revoked algorithm continues to change ranking.',
+      blastRadius: 'Project-scoped advisory ranking.',
+      parentPatternIds: [system.patternId],
+      sourceObservationIds: observationIds
+    });
+    const body = skillBody({
+      skillId,
+      version: 1,
+      dependencies: Object.freeze(['pattern-engine', 'run-journal', 'rankMissionTools', 'independent-verifier']),
+      patternIds: Object.freeze({
+        primitives: Object.freeze([primitive.patternId, recoveryPrimitive.patternId]),
+        pattern: pattern.patternId,
+        patternSystem: system.patternId,
+        metaPattern: meta.patternId
+      }),
+      type: 'tool_ordering_algorithm',
+      title: 'Adaptive tool ordering',
+      preconditions: list([
+        'Isolated candidate activation is enabled',
+        'Goal is an engineering observation, inspection or repair'
+      ]),
+      observableEffects: list([
+        'Authorized tools keep membership',
+        'Valid observations are reused and stale observations are reread',
+        'workspace_read_file precedes writes when source is unread'
+      ]),
+      costProfile: Object.freeze({ maxObservations: 8, maxCostUnits: 8, maxRisk: 'read' }),
+      evidenceRequirements: list([
+        'Frozen evaluation digest bound',
+        'Independent holdout verification passed',
+        'Source digest matches admitted algorithm'
+      ]),
+      validityScope: Object.freeze({
+        domains: Object.freeze(['tool_ordering', 'code_development']),
+        tenantScope
+      }),
+      falsificationConditions: list([
+        'Holdout correctness drops',
+        'Stale evidence is reused as current',
+        'The algorithm grants tools or skips authorization'
+      ]),
+      primitives: Object.freeze([primitive.title, recoveryPrimitive.title]),
+      algorithm: Object.freeze({
+        ...algorithm,
+        sourceReceipts: Object.freeze(resolvedReceipts.map(item => ({ id: item.id, hash: item.hash })))
+      })
+    });
+    const skill = Object.freeze({
+      ...body,
+      status: 'candidate',
+      evidenceLayers: Object.freeze({
+        journalIntegrity: 'valid',
+        provenance: 'matched',
+        semanticSupport: 'supported',
+        causalEvidence: verification.improved === true ? 'supported' : 'unsupported',
+        generalization: 'holdout_passed'
+      }),
+      verifiedHistory: Object.freeze([]),
+      skillSha256: digest(body)
+    });
+    await recordSkill(skill, 'candidate');
+    return skill;
+  }
+
   async function admitSkill({ skillId, verification } = {}) {
     const skill = skills.get(skillId);
     if (!skill) fail('COGNITIVE_SKILL_NOT_FOUND');
@@ -409,13 +566,18 @@ export function createCognitiveSkillEngine({
       ...skill.patternIds.primitives, skill.patternIds.pattern,
       skill.patternIds.patternSystem, skill.patternIds.metaPattern
     ];
+    const admissionScope = skill.algorithm
+      ? (skill.validityScope?.domains?.[0] ?? 'tool_ordering')
+      : 'investigation';
     for (const patternId of patternIds) {
       await patternEngine.recordOutcome({
         patternId,
         outcome: 'proven_in_scope',
-        scope: 'investigation',
+        scope: admissionScope,
         evidenceRefs: [skill.skillSha256, proof.evidenceDigest].filter(item => typeof item === 'string'),
-        conclusion: 'Independent investigation verifier admitted the skill in the declared scope.',
+        conclusion: skill.algorithm
+          ? 'Independent verifier admitted the tool-ordering algorithm in the declared scope.'
+          : 'Independent investigation verifier admitted the skill in the declared scope.',
         baselineDigest: proof.baselineDigest ?? null,
         candidateDigest: proof.candidateDigest ?? skill.skillSha256
       });
@@ -456,6 +618,21 @@ export function createCognitiveSkillEngine({
     }
     if (skill.status !== 'proven_in_scope') {
       return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'NOT_PROVEN' });
+    }
+    if (skill.algorithm) {
+      if (domain && !skill.validityScope.domains.includes(domain) &&
+          !skill.validityScope.domains.includes('tool_ordering')) {
+        return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'DOMAIN_MISMATCH' });
+      }
+      const engineering = /\b(?:läs|read|repair|reparera|inspect|inspektera|src\/|workspace|verifiera|verify|debug|kod|file|fil|tool ordering|verktyg)\b/i
+        .test(String(goal ?? ''));
+      if (goal && !engineering) {
+        return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'PRECONDITION_MISMATCH' });
+      }
+      if (/\b(?:latest|senaste|news|nyheter)\b/i.test(String(goal ?? ''))) {
+        return Object.freeze({ decision: 'not_applicable', applicable: false, reason: 'PRECONDITION_MISMATCH' });
+      }
+      return Object.freeze({ decision: 'applicable', applicable: true, reason: null });
     }
     if (domain && !skill.validityScope.domains.includes(domain) &&
         !skill.validityScope.domains.includes('investigation')) {
@@ -719,7 +896,7 @@ export function createCognitiveSkillEngine({
   }
 
   return Object.freeze({
-    hydrate, hydrateProjectMemory, getSkill, crystallizeInvestigationSkill, admitSkill, retrieveSkills,
+    hydrate, hydrateProjectMemory, getSkill, crystallizeInvestigationSkill, crystallizeAlgorithmSkill, admitSkill, retrieveSkills,
     recordLaboratoryReuseExperience, recordAcquiredCapabilityExperience,
     evaluateApplicability, retireSkill, markSkillForReverification, composeSkills,
     selectNextObservation, summarizeCalibration: ({ projectId: scopedProjectId = null } = {}) =>

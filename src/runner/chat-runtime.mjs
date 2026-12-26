@@ -12,7 +12,7 @@ import { coordinator } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT } from './chat-http-contract.mjs';
 import { missionHistoryFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost, partialReadExcerpts } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -72,6 +72,7 @@ import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedur
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
+import { runAdaptiveToolOrderingCycle } from '../core/adaptive-tool-ordering-cycle.mjs';
 import { createMissionRunnerRuntimeBinding } from './mission-runner-runtime-binding.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { explorationNotRun, explorationStatusLabel, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
@@ -1232,6 +1233,44 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
+  if (body?.admitAdaptiveToolOrdering === true) {
+    if (!ownerDirectAccess || !durableProjectReady || !requestedProjectId) {
+      return {
+        status: 'blocked',
+        reason: 'TOOL_ORDERING_ADMISSION_OWNER_REQUIRED',
+        answer: 'Adaptive tool ordering admission requires the project owner.',
+        modelCalls: 0,
+        productionPromoted: false
+      };
+    }
+    const cycle = await runAdaptiveToolOrderingCycle({
+      runtime,
+      projectId: requestedProjectId,
+      missionId: missionId ?? runtime.journal.missionId ?? 'mission-tool-ordering',
+      persist: true
+    });
+    return {
+      status: cycle.status === 'admitted' ? 'completed' : 'blocked',
+      reason: cycle.status === 'admitted' ? null : 'TOOL_ORDERING_NOT_ADMITTED',
+      answer: cycle.status === 'admitted'
+        ? 'Verified adaptive tool ordering was admitted for isolated activation only.'
+        : 'No adaptive tool ordering candidate was admitted.',
+      receipts: runtime.journal.entries,
+      modelCalls: 0,
+      productionPromoted: false,
+      toolOrderingCycle: {
+        status: cycle.status,
+        selected: cycle.algorithm?.identity ?? cycle.comparison?.selected?.evidence?.candidateIdentity ?? null,
+        version: cycle.algorithm?.version ?? null,
+        sourceDigest: cycle.algorithm?.sourceDigest ?? null,
+        evaluationDigest: cycle.algorithm?.evaluationDigest ?? null,
+        skillId: cycle.skill?.skillId ?? null,
+        skillStatus: cycle.skill?.status ?? null,
+        productionPromoted: false,
+        isolatedActivationRequired: true
+      }
+    };
+  }
   const registry = bindScopedToolRegistry(new ToolRegistry(), earlyResourcePlan.toolScope, {
     repositoryKnown: earlyNamedFileTarget.repositoryStatus === 'named' || earlyNamedFileTarget.repositoryStatus === 'own_product' ||
       isOwnProductSourceRequest(earlyPolicyMessage),
@@ -4238,6 +4277,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         registry,
         store: capabilityPackageStore,
         projectId: requestedProjectId,
+        journal: runtime.journal,
+        getReceipts: () => runtime.journal?.entries ?? [],
         authorize: async () => authorizeChatTool({
           tool: registry.get('capability_acquire'),
           arguments: { sourceRevision: 'rehydrate' }
@@ -6464,6 +6505,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
     priorMissionReceipts,
     previousFailureClass: previousFailureClass(missionContext?.events),
+    adaptiveToolOrderingCandidate: env?.NYANINJA_ADAPTIVE_TOOL_ORDERING === 'candidate' ||
+      (projectOwned === true && body?.adaptiveToolOrdering === 'candidate'),
     priorVerifiedLessons,
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
@@ -6751,6 +6794,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     const prompt = ownerDecisionRequests[0]?.prompt;
     result = { ...result, answer: 'Jag behöver ditt val innan jag fortsätter' +
       (prompt ? ': ' + prompt : '') + '. Välj i kortet, så tar jag vid i samma uppdrag.' };
+  }
+  if (['COST_CEILING_EXCEEDED', 'ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED', 'RUN_TIME_BUDGET'].includes(result.reason)) {
+    result = { ...result, partialEvidence: partialReadExcerpts([...evidencePages.values()], result.receipts) };
   }
   if (typeof result.answer !== 'string' || !result.answer.trim() ||
       result.integrationBlocker?.provider === 'github' || result.connectionHandoff?.provider === 'github' ||

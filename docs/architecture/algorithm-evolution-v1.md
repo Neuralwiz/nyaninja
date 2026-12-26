@@ -1,7 +1,7 @@
 # Algorithm evolution v1
 
-Status: implemented on the candidate branch. Production deploy, live Cloudflare Mission and paid-model autonomy remain `not_run` until exact-head checks and the release path complete.  
-Inspected baseline: `main` `2ec5526d8bb7a6ccfb8844d782244bdeb8794f10`  
+Status: implemented on the candidate branch and merged with current `development`. Production deploy, live Cloudflare Mission and paid-model autonomy remain `not_run` until exact-head checks and the release path complete.  
+Inspected baseline: `development` `be5bd033177359085655b8bd9a5dbc65159b5476`  
 Date: 2026-12-26 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission scheduler, one RunJournal, the existing capability packages, Project Memory, Skill Engine, Laboratory isolation and independent verification. This slice adds algorithm contracts and a Genome Vault projection. It does not add a second scheduler, journal, memory store or agent loop.
