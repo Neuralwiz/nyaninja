@@ -42,7 +42,7 @@ Application observations project into the existing Observation Batch as `applica
 
 ## Delivery
 
-Exported GLBs reuse `engine-export-glb.py` and `chat_asset_import_engine_manifest`. Studio preview continues through `chat_asset_render_preview`. Asset DNA / Vault remain the existing project asset path. Godot is not installed in the current image. Three.js is not the Studio preview path.
+Exported GLBs reuse `engine-export-glb.py` and `chat_asset_import_engine_manifest`. Construction budget pressure keeps that importer on the focused Operator catalog. Studio preview continues through `chat_asset_render_preview`. Asset DNA / Vault remain the existing project asset path. Godot is not installed in the current image. Three.js is not the Studio preview path.
 
 ## Learning and security
 
