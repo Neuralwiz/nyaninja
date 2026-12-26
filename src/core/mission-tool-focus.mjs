@@ -3,6 +3,7 @@ import { projectNegativeKnowledge, strategyEnvironmentFromReceipts } from './neg
 import { projectToolCapabilities } from './capability-projection.mjs';
 import { projectCapabilityExperience } from './capability-experience.mjs';
 import { catalogUncertainty } from './tool-schema-exposure.mjs';
+import { applyAdmittedToolOrdering } from './adaptive-tool-ordering.mjs';
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'your', 'that', 'this', 'what', 'when', 'then', 'than',
@@ -163,7 +164,7 @@ function catalogLimitFor(uncertainty) {
   return DECISION_CATALOG_LIMIT;
 }
 
-export function rankMissionTools(tools, {
+function rankMissionToolsBaseline(tools, {
   goal, mission, receipts = [], budgetPressure = false, decisionExposure = false,
   workspaceRevision = null, repository = null, sourceCommitSha = null, priorVerifiedLessons = [],
   requiredCapabilities = [], evidenceToolHints = [], priorReceipts = [],
@@ -458,6 +459,22 @@ export function rankMissionTools(tools, {
   // that the engineering keep-set already retained.
   const pressured = engineeringFocus ? visible : selected;
   return { tools: (pressured.length ? pressured : selected).map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+}
+
+export function rankMissionTools(tools, options = {}) {
+  const baseline = rankMissionToolsBaseline(tools, options);
+  if (options?.isolatedCandidate !== true || !options?.admittedAlgorithm) {
+    return { ...baseline, algorithmApplied: false };
+  }
+  return applyAdmittedToolOrdering(baseline, {
+    goal: options.goal,
+    receipts: options.receipts,
+    priorReceipts: options.priorReceipts,
+    workspaceRevision: options.workspaceRevision,
+    repository: options.repository,
+    sourceCommitSha: options.sourceCommitSha,
+    requiredCapabilities: options.requiredCapabilities
+  }, options.admittedAlgorithm);
 }
 
 export function focusMissionTools(tools, options = {}) {
