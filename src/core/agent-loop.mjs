@@ -154,6 +154,7 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
+ let firstToolExecutionObserved=false;
  const pendingDeterministicCalls=[];
  let namedFilePinnedSha=typeof deterministicNamedFile?.revision==='string'?deterministicNamedFile.revision.toLowerCase():null;
  // Mission verification and other runtime receipts are appended to the same
@@ -1557,6 +1558,11 @@ export async function runAgent({
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};}
    const executionStartedAt=now();
+   if(!firstToolExecutionObserved){
+    firstToolExecutionObserved=true;
+    emit({type:'agent.first_tool_execution',runId,step,tool:tool.name,
+     timeToFirstToolMs:Math.max(0,executionStartedAt-started)});
+   }
    let activeBudgetResumed=false;
    const resumeActiveBudget=()=>{
     if(!pausesRunBudget||activeBudgetResumed)return;
