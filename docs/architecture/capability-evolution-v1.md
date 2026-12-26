@@ -18,6 +18,11 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing To
 | Admitted package | `nyaninja/executable-capability-package/v1` | ToolRegistry projection | Invocation re-checks authority, digest, generation |
 | Package identity | project memory + journal | Later runtime rehydrate | Descriptive memory does not store a second executor |
 | Skill Engine | `nyaninja/acquired-capability-experience/v1` | Later retrieval | Experience grants no permission |
+| Reuse selector | `nyaninja/capability-reuse/v1` | Acquisition, package execution, Operator skill retrieval | A verified method is reused only while it remains applicable, valid and not disproven by later evidence |
+
+## Evidence-driven reuse
+
+`src/core/capability-reuse.mjs` decides whether a saved method is worth using. Admission still proves that a package or skill exists. Reuse additionally requires current validity, matching problem properties, and recorded outcomes from the existing journal and prior Mission receipts. When several verified packages match, the selector prefers the method with measured benefit. A later strategy or capability failure, a worsened skill outcome, revocation or an incompatible environment stops reuse. The Operator then continues ordinary acquisition or investigation. Reuse grants no permission and does not skip independent verification.
 
 ## Runtime bounds
 
@@ -29,6 +34,6 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing To
 
 ## Acceptance
 
-Local proof: `test/adaptive-capability.test.mjs`, `test/capability-evolution.test.mjs`, `npm run capability:reuse`. A later Mission must reload the exact admitted package from durable project memory after a simulated restart.
+Local proof: `test/adaptive-capability.test.mjs`, `test/capability-evolution.test.mjs`, `test/capability-reuse.test.mjs`, `npm run capability:reuse`. A later Mission must reload the exact admitted package from durable project memory after a simulated restart.
 
 Not claimed: production deploy, paid-model Mission autonomy, live Repair Sandbox container evaluation.

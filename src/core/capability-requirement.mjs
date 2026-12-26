@@ -5,6 +5,7 @@
 import {
   CAPABILITY_NAME, digestValue, fail, isRecord
 } from './capability-identity.mjs';
+import { selectEvidenceDrivenReuse } from './capability-reuse.mjs';
 
 export const CAPABILITY_REQUIREMENT_SCHEMA = 'nyaninja/capability-requirement/v1';
 const GAP_CLASSES = Object.freeze([
@@ -73,7 +74,8 @@ export function classifyCapabilityGap({
   skills = [],
   packages = [],
   permissions = ['workspace.read'],
-  authorizeResult = { allowed: true }
+  authorizeResult = { allowed: true },
+  reuseOutcomes = []
 } = {}) {
   const req = requirement?.schema === CAPABILITY_REQUIREMENT_SCHEMA
     ? requirement : createCapabilityRequirement(requirement ?? {});
@@ -103,6 +105,20 @@ export function classifyCapabilityGap({
         reason: 'REGISTERED_TOOL_CONTRACT_INSUFFICIENT'
       });
     }
+    const boundPackage = (Array.isArray(packages) ? packages : []).find(pkg => pkg?.name === registered.name);
+    if (boundPackage) {
+      const selection = selectEvidenceDrivenReuse({
+        problem: req, packages: [boundPackage], receipts: reuseOutcomes
+      });
+      if (selection.decision !== 'reuse') {
+        return Object.freeze({
+          class: selection.rejected[0]?.reason === 'ENVIRONMENT_INCOMPATIBLE' ? 'incompatible' : 'missing',
+          missing: true, requirement: req, name: registered.name,
+          reason: selection.reason ?? 'NO_WORTHWHILE_REUSE',
+          packageIdentity: boundPackage.identity, reuse: null
+        });
+      }
+    }
     return Object.freeze({
       class: 'reusable', missing: false, requirement: req, name: registered.name,
       reuse: 'verified_tool', version: registered.version
@@ -120,18 +136,29 @@ export function classifyCapabilityGap({
     });
   }
 
-  const eligiblePackage = (Array.isArray(packages) ? packages : []).find(pkg => packageMatchesRequirement(pkg, req));
-  if (eligiblePackage) {
-    if (eligiblePackage.environmentDigest && req.resourceConstraints?.environmentDigest &&
-        eligiblePackage.environmentDigest !== req.resourceConstraints.environmentDigest) {
+  const matchingPackages = (Array.isArray(packages) ? packages : []).filter(pkg => packageMatchesRequirement(pkg, req));
+  if (matchingPackages.length) {
+    const selection = selectEvidenceDrivenReuse({
+      problem: req, packages: matchingPackages, receipts: reuseOutcomes
+    });
+    if (selection.decision === 'reuse' && selection.package) {
       return Object.freeze({
-        class: 'incompatible', missing: true, requirement: req, name: eligiblePackage.name,
-        reason: 'ENVIRONMENT_INCOMPATIBLE', packageIdentity: eligiblePackage.identity
+        class: 'reusable', missing: false, requirement: req, name: selection.package.name,
+        reuse: 'verified_package', packageIdentity: selection.package.identity, version: selection.package.version
+      });
+    }
+    const environmentMiss = matchingPackages.find(pkg =>
+      pkg.environmentDigest && req.resourceConstraints?.environmentDigest &&
+      pkg.environmentDigest !== req.resourceConstraints.environmentDigest);
+    if (environmentMiss && selection.rejected.every(item => item.reason === 'ENVIRONMENT_INCOMPATIBLE')) {
+      return Object.freeze({
+        class: 'incompatible', missing: true, requirement: req, name: environmentMiss.name,
+        reason: 'ENVIRONMENT_INCOMPATIBLE', packageIdentity: environmentMiss.identity
       });
     }
     return Object.freeze({
-      class: 'reusable', missing: false, requirement: req, name: eligiblePackage.name,
-      reuse: 'verified_package', packageIdentity: eligiblePackage.identity, version: eligiblePackage.version
+      class: 'missing', missing: true, requirement: req, name: matchingPackages[0].name,
+      reason: selection.reason ?? 'NO_WORTHWHILE_REUSE', reuse: null
     });
   }
 

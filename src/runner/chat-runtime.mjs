@@ -4277,6 +4277,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         registry,
         store: capabilityPackageStore,
         projectId: requestedProjectId,
+        journal: runtime.journal,
+        getReceipts: () => runtime.journal?.entries ?? [],
         authorize: async () => authorizeChatTool({
           tool: registry.get('capability_acquire'),
           arguments: { sourceRevision: 'rehydrate' }
