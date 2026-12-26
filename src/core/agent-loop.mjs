@@ -860,7 +860,12 @@ export async function runAgent({
     const retryLimit=error?.message==='MODEL_TIMEOUT'
      ? Math.min(policy.maxModelRetries,timeoutRetryLimit) : policy.maxModelRetries;
     const explicitlyRetryable=error?.retryable===true||(error?.message==='MODEL_TIMEOUT'&&timeoutRetryLimit>0);
-    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!explicitlyRetryable||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
+    // Provider errors can carry a stable machine code and a human-readable
+    // message. Respect only the recognized code (or legacy message) AND the
+    // explicit retryable flag; unknown/ambiguous failures remain fail-closed.
+    const retryCode=typeof error?.code==='string'?error.code:error?.message;
+    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!explicitlyRetryable||
+       !RETRYABLE_MODEL_ERRORS.has(retryCode)||attempt>=retryLimit)break;
     if(error?.message==='MODEL_TIMEOUT') {
      budgetCompactLevel=Math.max(2,budgetCompactLevel);
      runBudgetPressure=true;
