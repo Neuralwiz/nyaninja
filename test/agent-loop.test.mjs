@@ -577,6 +577,47 @@ test('transient model failure is recovered automatically without replaying tools
  assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
 });
 
+test('machine-coded safe xAI response failure retries despite a descriptive message', async () => {
+ let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  if(calls===1){
+   const error=new Error('upstream temporarily unavailable');
+   error.code='XAI_RESPONSE_FAILED';
+   error.retryable=true;
+   throw error;
+  }
+  return {kind:'final',text:'Provider recovered.'};
+ }};
+ const result=await runAgent({
+  runId:'run-machine-coded-safe-retry',goal:'Continue after a safe provider rejection',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:1,retryBaseDelayMs:1})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Provider recovered.');
+ assert.equal(calls,2);
+});
+
+test('machine-coded ambiguous xAI failure is never retried without explicit safety', async () => {
+ let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  const error=new Error('request may have been accepted');
+  error.code='XAI_RESPONSE_FAILED';
+  error.retryable=false;
+  throw error;
+ }};
+ const result=await runAgent({
+  runId:'run-machine-coded-unsafe-retry',goal:'Do not duplicate a potentially billed provider request',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:2,retryBaseDelayMs:1})
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(result.reason,'XAI_RESPONSE_FAILED');
+ assert.equal(calls,1);
+});
+
 test('provider cooldown beyond inline retry ceiling never triggers an early request', async () => {
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;const error=new Error('XAI_RATE_LIMITED');error.retryable=true;error.retryAfterMs=60000;throw error;}};
