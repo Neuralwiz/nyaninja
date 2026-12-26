@@ -165,7 +165,7 @@ export function decideClosedLoopAction({
     nextAction = 'correct_arguments';
     retryAllowed = diagnosis?.safeToRetry === true;
   } else if (selected) nextAction = 'try_alternative';
-  else if (category === 'transient_failure' && diagnosis?.safeToRetry === true) {
+  else if ((category === 'transient_failure' || category === 'blocked_before_side_effect') && diagnosis?.safeToRetry === true) {
     nextAction = 'bounded_retry';
     retryAllowed = true;
   }
@@ -432,6 +432,10 @@ export function composeMissionIntelligence({
     observe: {
       lastTool: text(lastTool?.name, 64),
       lastToolStatus: text(lastTool?.status, 32),
+      lastToolFailureCode: text(
+        lastTool?.output?.failureCode ?? lastTool?.output?.publicError ?? lastTool?.output?.error ?? lastTool?.output?.reason,
+        120
+      ),
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       stalledSteps: stalled,
       engineeringNext,
@@ -546,7 +550,8 @@ export function formatMissionIntelligence(snapshot) {
                 ? 'An experiment was selected and has not been executed. Measure that selected experiment before treating the selection as evidence.'
               : 'Re-observe the current project state before claiming completion.',
     'Open plan: ' + open + '.',
-    'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
+    'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ')' +
+      (snapshot.observe.lastToolFailureCode ? ' failureCode ' + snapshot.observe.lastToolFailureCode : '') + '.',
     snapshot.observe.cheapestDiagnostic
       ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
       : null,

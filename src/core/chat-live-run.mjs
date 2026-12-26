@@ -7,12 +7,16 @@
 //
 // A new owner message starts a run through POST /start. Viewing, page loads and a live
 // watchdog never relaunch work. If the host is reset or the run is cut, the run is marked
-// "paused". After a completed or paused record, one owner-authorized compiled-plan
-// continuation may wake only when continueAuthorized is provided; stopped, failed and
-// timed-out runs stay idle. If that first wake finds Runner settlement still pending,
-// the project coordinator alarm may ask the same host to try again after settlement.
+// "paused". After a completed, paused, or reset/interrupted record, one bounded compiled-plan
+// continuation may wake when continueAuthorized is provided; stopped, failed and
+// timed-out runs stay idle. Unknown task outcomes stay fail-closed and never auto-resume.
+// If that first wake finds Runner settlement still pending, the project coordinator alarm
+// may ask the same host to try again after settlement for owner-authorized grants.
 // Recovery reuses journaled tool results, so a completed or unknown effect is not
 // executed again. An expired lease alone never authorizes resume.
+// After a host reset, a finished record is reported as ended or failed rather than
+// LIVE_RUN_NOT_FOUND, so Studio can show why the turn stopped. Snapshot reads never
+// start, pause or resume a paid run.
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
@@ -147,7 +151,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
 
   async function drain(reader, runEpoch) {
     const decoder = new TextDecoder();
-    let buffer = '', terminal = null;
+    let buffer = '', terminal = null, terminalStatus = null;
     const handle = raw => {
       const frame = parseSseFrame(raw);
       if (!frame || pump?.epoch !== runEpoch) return;
@@ -158,7 +162,10 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
         return;
       }
       publish(event, data);
-      if (TERMINAL_EVENTS.has(event)) terminal = event;
+      if (TERMINAL_EVENTS.has(event)) {
+        terminal = event;
+        terminalStatus = typeof data?.status === 'string' ? data.status : null;
+      }
     };
     try {
       while (true) {
@@ -180,7 +187,11 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
     if (stopped || terminal === 'done' || terminal === 'error') {
-      const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
+      const status = stopped
+        ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped')
+        : terminal === 'done'
+          ? (terminalStatus === 'failed' ? 'failed' : terminalStatus === 'cancelled' ? 'stopped' : 'completed')
+          : 'failed';
       finished = { status, at: now() };
       const continuationWake = Boolean(continueAuthorized) && status === 'completed';
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake, continuationWakeAttempts: 0 });
@@ -352,13 +363,28 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (record && ['running', 'interrupted'].includes(record.status)) {
         // This instance was reset while the run was live. Looking at it must never restart it (that spends
-        // model credits): it is recorded as paused and the viewer is told so. The owner continues explicitly.
+        // model credits): it is recorded as paused and the viewer is told so. A later alarm may continue a
+        // committed mission only through the fail-closed continueAuthorized gate.
         finished = { status: 'paused', at: now() };
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
-        await setAlarm(finished.at + rules.retainMs);
+        const continuationWake = Boolean(continueAuthorized);
+        await storage.put(LIVE_RUN_RECORD_KEY, {
+          ...record, status: 'paused', finishedAt: finished.at, continuationWake, continuationWakeAttempts: 0
+        });
+        await setAlarm(continuationWake ? finished.at + 2_000 : finished.at + rules.retainMs);
         return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen pausades när servern startades om. Den startas inte om automatiskt.' });
       }
       if (record?.status === 'paused') return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen är pausad. Den startas inte om automatiskt.' });
+      if (record && ['completed', 'failed', 'stopped', 'timed_out', 'abandoned', 'rejected'].includes(record.status)) {
+        const failed = record.status === 'failed' || record.status === 'rejected';
+        return json(404, {
+          ok: false,
+          error: failed ? 'LIVE_RUN_FAILED' : 'LIVE_RUN_ENDED',
+          status: record.status,
+          message: failed
+            ? 'Körningen misslyckades innan den blev klar. Den startas inte om automatiskt.'
+            : 'Körningen är avslutad. Hämta resultatet från uppdragshistoriken.'
+        });
+      }
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
     async stop() {
@@ -407,6 +433,18 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
           observedAt: now(),
           nonce: randomId()
         }
+      };
+    },
+    /** Read-only host snapshot. Looking never starts, pauses or resumes model work. */
+    async snapshot() {
+      const record = await storage.get(LIVE_RUN_RECORD_KEY);
+      const live = Boolean(pump);
+      return {
+        live,
+        starting: Boolean(starting),
+        status: live ? 'running' : (finished?.status ?? record?.status ?? null),
+        epoch: epoch ?? record?.epoch ?? null,
+        recorded: Boolean(record)
       };
     },
     async alarm() {

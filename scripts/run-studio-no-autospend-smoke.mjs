@@ -100,7 +100,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     res.writeHead(404, { 'content-type': 'application/json' });
-    return res.end('{"ok":false,"error":"LIVE_RUN_PAUSED"}');
+    return res.end(JSON.stringify({ ok: false, error: state.scenario === 'live-ended' ? 'LIVE_RUN_ENDED' : 'LIVE_RUN_PAUSED' }));
   }
   if (path.startsWith('/v1/') && path.endsWith('/preview')) {
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -119,9 +119,9 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: true, missions }));
     }
     if (path.endsWith('/chat')) {
-      const paused = state.scenario === 'paused' || state.scenario === 'live';
+      const paused = state.scenario === 'paused' || state.scenario === 'live' || state.scenario === 'live-ended';
       return res.end(JSON.stringify({ ok: true, messages: [{ role: 'user', content: 'Bygg The Ashen Crown' }], activity: [],
-        pendingRun: paused ? { status: 'resume', runId: 'run-1', message: 'Bygg The Ashen Crown' } : null }));
+        pendingRun: paused ? { status: 'resume', runId: 'run-1', message: 'Bygg The Ashen Crown', live: state.scenario === 'live-ended' } : null }));
     }
     return res.end('{"ok":false}');
   }
@@ -224,6 +224,23 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   const after = await page.evaluate(() => document.querySelector('#creditsMission').textContent);
   check('a reload does not change the mission total', /^~\$0,063/.test(after), after);
   check('no page errors (paused)', errors.length === 0, errors.join(' | '));
+  await context.close();
+}
+
+// 2b. History said the run was live, but the live endpoint has already ended: settle out of Arbetar and keep Continue.
+{
+  const { page, context, errors } = await open('live-ended', { mission: 'm-ashen' });
+  await page.waitForSelector('.paused-run button', { timeout: 10000 });
+  const view = await page.evaluate(() => ({
+    label: document.querySelector('.chat-message.assistant .turn-label')?.textContent,
+    header: document.querySelector('#headerOperatorState')?.textContent.trim(),
+    go: document.querySelector('.paused-run button')?.textContent,
+    mode: document.querySelector('#commandForm').dataset.mode
+  }));
+  check('a live restore that 404s still offers Fortsätt uppdraget', view.go === 'Fortsätt uppdraget', view.go);
+  check('a live restore that 404s does not stay on Arbetar', !/^Arbetar/.test(view.header || '') && !/^Arbetar/.test(view.label || ''), JSON.stringify(view));
+  check('the ended live restore starts no paid chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
+  check('no page errors (live-ended)', errors.length === 0, errors.join(' | '));
   await context.close();
 }
 

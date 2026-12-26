@@ -6,6 +6,12 @@
  */
 import { redactSensitiveText } from '../core/secret-redaction.mjs';
 import { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM } from '../core/mission-concurrency-budget.mjs';
+import {
+  PRODUCT_SOURCE_ROOT,
+  TERMINAL_WORKSPACE_ROOT,
+  isConfinedTerminalCwd,
+  terminalCwdOutsideWorkspaceMessage
+} from './product-source-workspace.mjs';
 
 export { MAX_RUNNING_JOBS, MAX_TERMINAL_BATCH_PARALLELISM };
 
@@ -522,10 +528,14 @@ export function terminalText(captured, maxChars = MAX_TERMINAL_OUTPUT_CHARS) {
   return head + "\n…[" + omitted + " bytes of output omitted; the end of the output follows]…\n" + captured.tail.slice(-TERMINAL_TAIL_CHARS);
 }
 
-/** The terminal's working-directory rule: inside /workspace, no parent segments. */
+/**
+ * The terminal's working-directory rule: /workspace, or the verified product-source
+ * checkout root. Parent segments and every other host path stay denied.
+ */
 export function validateTerminalCwd(cwd) {
-  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) || cwd.split(/[\\/]+/).includes("..")) {
-    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
+  if (typeof cwd !== "string" || cwd.includes("\\") || cwd.split(/[\\/]+/).includes("..") ||
+      !(isConfinedTerminalCwd(cwd, TERMINAL_WORKSPACE_ROOT) || isConfinedTerminalCwd(cwd, PRODUCT_SOURCE_ROOT))) {
+    throw new Error(terminalCwdOutsideWorkspaceMessage());
   }
   return cwd;
 }

@@ -2,6 +2,8 @@ import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectB
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
+import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
+import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat } from './chat-laboratory-dispatch.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
 import { verifyLivePreviewRuntime } from './preview-live-verification.mjs';
@@ -86,6 +88,12 @@ import { createLazyExecutionAgent } from './lazy-execution-agent.mjs';
 import { createWorkspaceReconcileTool } from '../tools/workspace-reconcile.mjs';
 import { createFinanceReviewTool } from '../tools/finance-review.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
+import {
+  blockedTerminalWorkspaceSync,
+  evaluateCommittedMissionDirectWriteBlock,
+  isCommittedDagExecutionContext,
+  terminalWorkspaceMutations
+} from './committed-mission-write-guard.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
@@ -148,7 +156,12 @@ import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
 } from '../core/investigation-target.mjs';
-import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
+import {
+  PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, assertVerifiedProductSourceCheckout,
+  isProductSourceTerminalCwd, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput,
+  productSourceCheckoutCommand, productSourceCheckoutModelResult, productSourcePatchCommand
+} from './product-source-workspace.mjs';
+import { validateTerminalCwd } from './terminal-session.mjs';
 import {
   authorizeGitHubWorkspaceMaterialize
 } from './github-workspace-materialization.mjs';
@@ -173,6 +186,16 @@ import { canonicalJson } from '../core/journal.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import {
+  compiledPlanOmitsAllRequirementIds,
+  compiledPlanUsesOnlyFallbackRequirement,
+  contractContainsFallbackRequirement,
+  deriveOwnerRequirementContract,
+  normalizePlanCapabilities,
+  populateOmittedRequirementIds,
+  rawPlanFromCompiled,
+  remapFallbackRequirementIds
+} from './mission-requirement-plan.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
@@ -237,13 +260,17 @@ const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
 ]);
 
 function restoreGameRequirementContract(events, ownerGoal) {
-  const priorRequirementActivity = (Array.isArray(events) ? events : []).flatMap(event =>
+  const history = Array.isArray(events) ? events : [];
+  const dedicated = [...history].reverse().find(event =>
+    event?.type === 'mission.requirement_contract_registered' &&
+    event.payload?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
+  const priorRequirementActivity = history.flatMap(event =>
     event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
   ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
     item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
-  if (!priorRequirementActivity?.details?.requirementContract) return null;
+  const saved = dedicated?.payload?.requirementContract ?? priorRequirementActivity?.details?.requirementContract;
+  if (!saved) return null;
   try {
-    const saved = priorRequirementActivity.details.requirementContract;
     const restored = validateGameRequirementContract(
       { objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) },
       saved.intent ?? ownerGoal
@@ -720,6 +747,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   const currentMissionRunFence = () => projectCoordinator && missionId
     ? { projectId, missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
+  const committedMissionDirectWriteBlock = () => evaluateCommittedMissionDirectWriteBlock({
+    missionId, projectId, projectCoordinator
+  });
   const assertCurrentMissionRunFence = async () => {
     const fence = currentMissionRunFence();
     if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
@@ -846,13 +876,64 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       toolOutcomeTone
     });
     if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
-    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
+    const requirementRegistration = typeof activity.activityType === 'string' &&
+      activity.activityType.endsWith('requirements_contract_registered');
+    if (activityPersistError || (!requirementRegistration && activityIndex >= MAX_CHAT_AGENT_ACTIVITY)) {
       activityDropped += 1;
       return;
     }
     activityIndex += 1;
     activityBuffer.push({ index: activityIndex, ...activity });
     if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
+  };
+  const persistRequirementContract = async contract => {
+    if (!projectCoordinator || !missionId || !contract?.digest) {
+      throw new Error('MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+    }
+    await appendChatMissionEvent(projectCoordinator, {
+      projectId, missionId, runId, attemptId,
+      type: 'mission.requirement_contract_registered',
+      idempotencyKey: 'requirement-contract:' + runId + ':' + contract.digest,
+      payload: { requirementContract: contract }
+    });
+    const persisted = typeof projectCoordinator.getMission === 'function'
+      ? await projectCoordinator.getMission({ projectId, missionId })
+      : null;
+    if (persisted?.requirementContract?.digest !== contract.digest) {
+      throw new Error('MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+    }
+    return persisted;
+  };
+  const repairUnmappedCommittedRequirementMapping = async () => {
+    if (!projectCoordinator || !missionId || typeof projectCoordinator.getMission !== 'function') return;
+    const mission = await projectCoordinator.getMission({ projectId, missionId });
+    if (mission?.state !== 'planned' || !mission.requirementContract ||
+        typeof mission.planDigest !== 'string') {
+      return;
+    }
+    const rawPlan = rawPlanFromCompiled(mission.compiledPlan);
+    const unmapped = compiledPlanOmitsAllRequirementIds(mission.compiledPlan);
+    const staleFallback = compiledPlanUsesOnlyFallbackRequirement(mission.compiledPlan) &&
+      !contractContainsFallbackRequirement(mission.requirementContract);
+    if (!unmapped && !staleFallback) return;
+    const plan = unmapped
+      ? populateOmittedRequirementIds(rawPlan, mission.requirementContract)
+      : remapFallbackRequirementIds(rawPlan, mission.requirementContract);
+    const previousPlanDigest = mission.planDigest;
+    const repaired = await projectCoordinator.appendMissionEvent({
+      projectId, missionId, type: 'mission.plan_requirement_mapping_attached',
+      actor: { kind: 'operator', id: 'studio-chat' },
+      correlationId: missionId, causationId: runId,
+      idempotencyKey: 'requirement-mapping:' + previousPlanDigest,
+      payload: { plan, previousPlanDigest }
+    });
+    const nextDigest = repaired?.mission?.planDigest;
+    if (typeof nextDigest === 'string' && nextDigest !== previousPlanDigest &&
+        typeof projectCoordinator.migrateMissionTaskPlanDigest === 'function') {
+      await projectCoordinator.migrateMissionTaskPlanDigest({
+        projectId, missionId, fromPlanDigest: previousPlanDigest, toPlanDigest: nextDigest
+      });
+    }
   };
 
   let projectMemoryContext = null;
@@ -1533,31 +1614,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   });
 
   const githubSourceReadBudget = createSourceReadBudget();
+  const resolveGitHubRead = async () => {
+    const resolved = await resolveAuthorizedGitHubRead({
+      coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+    });
+    return resolved?.provider ?? null;
+  };
   if (projectCoordinator && projectOwned) {
-    registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
+    registry.register(createGitHubSourceDiagnoseTool({
+      coordinator: projectCoordinator, projectId, resolveProvider: resolveGitHubRead,
+      env, ownerDirectAccess
+    }));
     registry.register(createGitHubPublicInspectTool({
       projectId,
       readBudget: githubSourceReadBudget,
-      resolveProvider: async () => {
-        if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-            typeof projectCoordinator.listProjectConnections !== 'function') {
-          return null;
-        }
-        if (!(await projectCoordinator.projectConnectionVaultAvailable())) return null;
-        const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-          .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-        if (stored.length !== 1) return null;
-        const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-        if (!loaded?.credentials?.accessToken) return null;
-        return createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-      }
+      resolveProvider: resolveGitHubRead
     }));
   }
 
   if (executionAgent && projectCoordinator && projectOwned) {
     registry.register({
       name: 'product_source_checkout',
-      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
+      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. The receipt reports workingDirectory and terminalCwd as ' + PRODUCT_SOURCE_ROOT + '; inspect and test that tree with terminal_exec using that cwd. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. This checkout does not allocate Mission taskId/claimId. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
       risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'network.read'],
       concurrency: 'serial',
       inputSchema: {
@@ -1569,25 +1647,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const publicProvider = createGitHubPublicRepositoryProvider();
         let probe;
         try {
-          probe = await publicProvider.probePublicRepository({ repository, ref });
+          const authorized = await resolveAuthorizedGitHubRead({
+            coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+          });
+          probe = await probeGitHubCommit({
+            repository, ref, authorized, publicProvider
+          });
         } catch (error) {
-          if (String(error?.message ?? '') !== 'GITHUB_RATE_LIMITED') throw error;
-          if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-              typeof projectCoordinator.listProjectConnections !== 'function' ||
-              !(await projectCoordinator.projectConnectionVaultAvailable())) throw error;
-          const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-            .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-          if (stored.length !== 1) throw error;
-          const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-          if (!loaded?.credentials?.accessToken) throw error;
-          const authorized = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-          const confirmed = await authorized.confirmPublicRepository({ repository });
-          const snapshot = await authorized.createSnapshot({ repository: confirmed.repository, ref });
-          probe = {
-            repository: confirmed.repository,
-            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha
-          };
-          if (!/^[a-f0-9]{40,64}$/i.test(probe.commitSha ?? '')) throw error;
+          if (String(error?.message ?? '') === 'GITHUB_RATE_LIMITED') {
+            error.sideEffect = 'none';
+          }
+          throw error;
         }
         const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
         if (missionId) await assertCurrentMissionRunFence();
@@ -1602,20 +1672,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         }
         const parsed = parseProductSourceCheckoutOutput(result.stdout);
         if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
-        return {
-          status: 'checked_out',
+        return productSourceCheckoutModelResult({
           repository: probe.repository,
           commitSha: parsed.commitSha,
-          root: PRODUCT_SOURCE_ROOT,
           shallow: parsed.shallow,
           dirtyFiles: parsed.dirtyFiles,
-          reused: parsed.reused === true,
-          workspaceImported: false,
-          durableProjectWorkspace: false,
-          persistence: 'execution_computer',
-          gitHubWrite: false,
-          pullRequest: false
-        };
+          reused: parsed.reused === true
+        });
       }
     });
     registry.register({
@@ -1671,7 +1734,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
       readPatch,
-      readBudget: githubSourceReadBudget
+      readBudget: githubSourceReadBudget,
+      env,
+      ownerDirectAccess
     })) registry.register(tool);
   }
 
@@ -1681,7 +1746,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     for (const tool of createOpsAgentTools({
       coordinator: projectCoordinator,
       projectId,
-      allowCloudflareWrite: opsCloudflareWritePermitted
+      allowCloudflareWrite: opsCloudflareWritePermitted,
+      ownerDirectAccess,
+      env
     })) registry.register(tool);
   }
 
@@ -1772,6 +1839,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
       }
       const publicProvider = createGitHubPublicRepositoryProvider();
+      const authorized = await resolveAuthorizedGitHubRead({
+        coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+      });
+      if (authorized?.provider?.confirmPublicRepository) {
+        await authorized.provider.confirmPublicRepository({ repository: PRODUCT_REPOSITORY });
+      }
       const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
       const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
       if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
@@ -2147,7 +2220,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_exec',
-      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
+      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Allowed cwd values are /workspace (and paths under it) and the verified product_source_checkout root /opt/nyaninja-source. Paths such as /etc or /tmp are denied with TERMINAL_CWD_OUTSIDE_WORKSPACE. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. After a Mission plan is committed, /workspace writes still require DAG execution. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["process.execute","workspace.read","workspace.write"],
@@ -2167,7 +2240,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['command'],
         additionalProperties: false
       },
-      execute: async (input) => {
+      execute: async (input, context = {}) => {
+        if (typeof input?.cwd === 'string') {
+          validateTerminalCwd(input.cwd);
+          if (isProductSourceTerminalCwd(input.cwd)) {
+            const inspectReady = typeof executionAgent.inspectProductSourceReadiness === 'function'
+              ? () => executionAgent.inspectProductSourceReadiness(currentMissionRunFence())
+              : null;
+            if (!inspectReady) assertVerifiedProductSourceCheckout(null);
+            assertVerifiedProductSourceCheckout(await inspectReady());
+          }
+        }
         emit({ type: 'workspace.snapshot_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
@@ -2202,7 +2285,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           injectedSecretValues = loadedSecrets.secretValues;
         }
         const { secretNames: _ignoredSecretNames, ...terminalArgs } = input;
-        const reusable = secretEnv ? null : classifyReusableTerminalCommand(input.command);
+        let effectiveCwd = typeof input.cwd === 'string' ? input.cwd : '/workspace';
+        let sessionCwdUnknown = false;
+        if (typeof input.cwd !== 'string' && typeof executionAgent.readTerminalSessionCwd === 'function') {
+          try {
+            const sessionCwd = await executionAgent.readTerminalSessionCwd(currentMissionRunFence());
+            if (typeof sessionCwd === 'string' && sessionCwd) effectiveCwd = sessionCwd;
+            else sessionCwdUnknown = true;
+          } catch {
+            sessionCwdUnknown = true;
+          }
+        }
+        const productSourceCommand = isProductSourceTerminalCwd(effectiveCwd) || sessionCwdUnknown;
+        const reusable = secretEnv || productSourceCommand ? null : classifyReusableTerminalCommand(input.command);
         let reusedResult = null;
         let actionIdentity = null;
         if (reusable && ['install', 'typecheck'].includes(reusable.kind)) {
@@ -2283,42 +2378,68 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
-          if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
-            if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
-            try {
-              await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256, missionRunFence: currentMissionRunFence() });
-              sync.deleted.push(path);
-            } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
-          }
-          for (const [path, file] of current) {
-            const previous = prior.get(path);
-            if (previous?.sha256 === file.sha256) continue;
-            try {
-              const saved = await projectCoordinator.writeWorkspaceFile({
-                path, content: file.content,
-                mode: previous ? 'replace' : 'create',
-                expectedSha256: previous?.sha256 ?? null,
-                missionRunFence: currentMissionRunFence()
-              });
-              sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
-              emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
-            } catch (error) {
-              sync.rejected.push({ path, reason: String(error?.message ?? 'WRITE_REJECTED').slice(0, 100) });
-            }
-          }
-          const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
-          sync.revision = refreshed.revision;
-          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isUserProjectWorkspacePath));
-          sync.complete = sync.exportComplete && sync.rejected.length === 0;
-          emit({
-            type: 'workspace.sync_completed',
-            saved: sync.saved.length,
-            deleted: sync.deleted.length,
-            rejected: sync.rejected.length,
-            complete: sync.complete,
-            exportComplete: sync.exportComplete,
-            revision: sync.revision
+          const mutations = terminalWorkspaceMutations({
+            snapshotFiles: snapshot.files,
+            workspaceFiles: result.workspaceFiles,
+            exportComplete: result.workspaceExportComplete === true,
+            isWritablePath: isUserProjectWorkspacePath
           });
+          const writeBlock = isCommittedDagExecutionContext(context)
+            ? null
+            : await committedMissionDirectWriteBlock();
+          if (writeBlock && mutations.changed) {
+            Object.assign(sync, blockedTerminalWorkspaceSync({
+              snapshot, mutations, reason: writeBlock.reason
+            }));
+            await executionAgent.setWorkspaceManifest(snapshot.files.map(file => file.path).filter(isUserProjectWorkspacePath));
+            emit({
+              type: 'workspace.sync_completed',
+              saved: 0,
+              deleted: 0,
+              rejected: sync.rejected.length,
+              complete: false,
+              exportComplete: false,
+              revision: sync.revision,
+              reason: writeBlock.reason
+            });
+          } else {
+            if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
+              if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
+              try {
+                await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256, missionRunFence: currentMissionRunFence() });
+                sync.deleted.push(path);
+              } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
+            }
+            for (const [path, file] of current) {
+              const previous = prior.get(path);
+              if (previous?.sha256 === file.sha256) continue;
+              try {
+                const saved = await projectCoordinator.writeWorkspaceFile({
+                  path, content: file.content,
+                  mode: previous ? 'replace' : 'create',
+                  expectedSha256: previous?.sha256 ?? null,
+                  missionRunFence: currentMissionRunFence()
+                });
+                sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
+                emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
+              } catch (error) {
+                sync.rejected.push({ path, reason: String(error?.message ?? 'WRITE_REJECTED').slice(0, 100) });
+              }
+            }
+            const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
+            sync.revision = refreshed.revision;
+            await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isUserProjectWorkspacePath));
+            sync.complete = sync.exportComplete && sync.rejected.length === 0;
+            emit({
+              type: 'workspace.sync_completed',
+              saved: sync.saved.length,
+              deleted: sync.deleted.length,
+              rejected: sync.rejected.length,
+              complete: sync.complete,
+              exportComplete: sync.exportComplete,
+              revision: sync.revision
+            });
+          }
         }
         emit({
           type: 'execution.terminal_completed',
@@ -3895,17 +4016,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       },
       execute: async input => {
         const contract = validateRequirementContract(input, ownerGoal);
-        const beforeActivity = activityIndex;
+        await persistRequirementContract(contract);
         emit({ type: 'project.requirements_contract_registered', intent: contract.intent,
           contractDigest: contract.digest, sourceDigest: contract.sourceDigest,
           objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
-        const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
         await activityWriteTail;
-        if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
-          throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
-        }
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
@@ -3961,16 +4078,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       },
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
-        const beforeActivity = activityIndex;
+        await persistRequirementContract(contract);
         emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
           requirementContract: contract, contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
-        const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
         await activityWriteTail;
-        if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
-          throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
-        }
         gameRequirementContract = contract;
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
@@ -4771,20 +4884,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
         });
         const generateAssetTool = registry.get('game_asset_generate');
-        const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties).filter(([key]) => key !== 'binding'));
-        registry.register({
+        const editAssetTool = registry.get('game_asset_edit');
+        // Bounded scopes skip unused write tools. Never assume a skipped registration is present.
+        if (generateAssetTool?.inputSchema && typeof generateAssetTool.execute === 'function' &&
+            editAssetTool?.inputSchema && typeof editAssetTool.execute === 'function') {
+          const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties ?? {}).filter(([key]) => key !== 'binding'));
+          registry.register({
           ...generateAssetTool,
           name: 'project_visual_asset_generate',
           description: 'Generate an original raster visual for a website or web app using the shared project asset pipeline. This tool is locked to product scope and accepts ui, icon or background kinds; it cannot create game-object bindings. The generated asset is stored in the same project-owned R2 store and automatically hydrated into project_build, where source references, packaged presence and browser loading are audited. Uses the existing durable project visual-asset budget and no per-image owner prompt is required.',
           inputSchema: {
             ...generateAssetTool.inputSchema,
             properties: { ...productAssetProperties, kind: { type: 'string', enum: ['ui','icon','background'] }, scope: { type: 'string', enum: ['product'] } },
-            required: [...generateAssetTool.inputSchema.required, 'scope']
+            required: [...(generateAssetTool.inputSchema.required ?? []), 'scope']
           },
           execute: (args, context) => generateAssetTool.execute({ ...args, scope: 'product', binding: undefined }, context)
-        });
-        const editAssetTool = registry.get('game_asset_edit');
-        registry.register(createGameAssetSetTool({
+          });
+          registry.register(createGameAssetSetTool({
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
@@ -4816,8 +4932,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             return { sha256: saved.sha256 };
           },
           emit
-        }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+          }));
+          registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+        }
       }
       registry.register({
         name: 'game_asset_upload',
@@ -4926,7 +5043,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       execute: async ({ path, version, offset = 0, maxChars = 12000 }) =>
         projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
     });
-    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
+    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) {
+      registry.register({
+        ...tool,
+        execute: async (input, context) => {
+          const blocked = await committedMissionDirectWriteBlock();
+          if (blocked) return blocked;
+          return tool.execute(input, context);
+        }
+      });
+    }
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
     if (missionId && typeof projectCoordinator?.getMission === 'function' &&
         typeof projectCoordinator?.appendMissionEvent === 'function' &&
@@ -4951,6 +5077,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'mode', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, mode, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.write_started', path, mode });
         const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5010,6 +5138,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.append_started', path });
         const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5038,6 +5168,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'version', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, version, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.restore_started', path, version });
         const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5065,6 +5197,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         const result = await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() });
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
@@ -5074,7 +5208,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return result;
       }
     });
-    registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    {
+      const applyEdits = createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence });
+      registry.register({
+        ...applyEdits,
+        execute: async (input, context) => {
+          if (input?.dry_run !== true) {
+            const blocked = await committedMissionDirectWriteBlock();
+            if (blocked) return blocked;
+          }
+          return applyEdits.execute(input, context);
+        }
+      });
+    }
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
     const productionBindingsForTools = resolveProductionMissionBindings(env);
@@ -5093,7 +5239,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (executionAgent && projectCoordinator) {
       const probeCommit = async ({ repository, commitSha }) => {
         const publicProvider = createGitHubPublicRepositoryProvider();
-        const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
+        const authorized = await resolveAuthorizedGitHubRead({
+          coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+        });
+        const probe = await probeGitHubCommit({
+          repository, commitSha, authorized, publicProvider
+        });
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
       const evaluateCandidate = evaluateRevisionLaboratoryCandidate;
@@ -5131,7 +5282,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         prepareWriteback,
         getMissionFence: currentMissionRunFence,
         assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
-      })) registry.register(tool);
+      })) registry.register(wrapLaboratoryToolForChat(tool, () => laboratoryChatDispatch));
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
         projectCoordinator,
@@ -5140,6 +5291,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }
   }
 
+  let laboratoryChatDispatch = null;
   let missionExecutionReady = false;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
@@ -5387,14 +5539,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Primary execution path for substantial engineering: commit a bounded Mission DAG so the scheduler can allocate taskId and claimId. Use this for repository reproduction, code fixes and independent Laboratory verification. update_plan is display-only working memory and cannot allocate taskId or claimId. After this commit succeeds, run mission_execute_committed or the committed mission_laboratory_* tools. Each task.capability must be { id, version } for a registered profile. Laboratory profiles are laboratory.checkout@1.0.0, laboratory.inspect@1.0.0, laboratory.construct@1.0.0, laboratory.verify@1.0.0, laboratory.export@1.0.0 and laboratory.writeback_prepare@1.0.0. A unique registered string such as laboratory.checkout@1.0.0 or laboratory.checkout is normalized; unknown or ambiguous capability values fail closed with MISSION_TASK_CAPABILITY_INVALID. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; omitted requirementIds are filled from the registered contract, while incomplete or unknown explicit requirementIds are rejected. If no contract is registered yet for non-game work, the server registers an owner-grounded contract from the owner request before commit. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
         effects: ['mission.plan'],
         inputSchema: {
           type: 'object',
-          properties: { plan: { type: 'object' } },
+          properties: {
+            plan: {
+              type: 'object',
+              description: 'Mission DAG with tasks[].capability as { id, version }. Registered Laboratory IDs: laboratory.checkout@1.0.0, laboratory.inspect@1.0.0, laboratory.construct@1.0.0, laboratory.verify@1.0.0, laboratory.export@1.0.0, laboratory.writeback_prepare@1.0.0.'
+            }
+          },
           required: ['plan'],
           additionalProperties: false
         },
@@ -5407,11 +5564,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             }
           }
           emit({ type: 'mission.plan_commit_started' });
+          let preparedPlan = normalizePlanCapabilities(plan, productionBindings.capabilityProfiles);
+          const currentMission = typeof projectCoordinator.getMission === 'function'
+            ? await projectCoordinator.getMission({ projectId, missionId })
+            : null;
+          if (!currentMission?.requirementContract && !isGameWorkIntent(ownerGoal)) {
+            const contract = deriveOwnerRequirementContract(ownerGoal);
+            await persistRequirementContract(contract);
+            emit({
+              type: 'project.requirements_contract_registered', intent: contract.intent,
+              contractDigest: contract.digest, sourceDigest: contract.sourceDigest,
+              objectiveCount: contract.objectives.length,
+              objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance }))
+            });
+            preparedPlan = populateOmittedRequirementIds(preparedPlan, contract);
+          } else if (currentMission?.requirementContract) {
+            preparedPlan = populateOmittedRequirementIds(preparedPlan, currentMission.requirementContract);
+          }
           const committed = await commitCommanderMissionPlan({
             coordinator: projectCoordinator,
             projectId,
             missionId,
-            plan,
+            plan: preparedPlan,
             runId
           });
           emit({
@@ -5460,13 +5634,25 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register({
         name: 'mission_execute_committed',
-        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Tasks assigned to configured bot profiles execute through the same trusted Operator dispatcher and isolated workspace boundary. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
+        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. This is the primary path for Laboratory checkout, construction, independent verification and export. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Direct mission_laboratory_* calls still require committed taskId and claimId. Tasks assigned to configured bot profiles execute through the same trusted Operator dispatcher and isolated workspace boundary. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.execute'],
         effects: ['mission.execute'],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => {
+          // Repair only a fully unmapped committed plan after a contract is registered.
+          // Genuine mismatches and unreadable requirement state still fail closed below.
+          try {
+            await repairUnmappedCommittedRequirementMapping();
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_REQUIREMENT_MAPPING_REPAIR_FAILED',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
           // Enforce the persisted requirement decision at the dispatch boundary as well
           // as in the model prompt. A read failure must never become permission to run.
           let requirementControl;
@@ -5571,6 +5757,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             missionId: result.missionId,
             planDigest: result.planDigest,
             taskStates: result.taskStates ?? {},
+            deliveryDigest: result.deliveryDigest ?? null,
             subninjaReview
           };
         }
@@ -5620,6 +5807,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
+      if (missionExecutionReady && runtime && projectCoordinator && missionId) {
+        laboratoryChatDispatch = createChatLaboratoryDispatch({
+          coordinator: projectCoordinator,
+          runtime,
+          registry,
+          bindings: executionBindings,
+          authorizeTask: missionTaskAdapters.authorizeTask,
+          verifyTask: verifier,
+          consumeApproval: missionTaskAdapters.consumeApproval,
+          projectId,
+          missionId,
+          runId,
+          ownerId: projectId,
+          getMissionFence: currentMissionRunFence,
+          assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
+        });
+      }
       const commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
@@ -5936,7 +6140,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         (/^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '') ? ' at deployed commit ' + env.CF_VERSION_METADATA.tag : '') +
         '. The current Studio project workspace is a separate user project and may be empty' +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' (' + chatWorkspaceFileCount + ' file(s))' : '') +
-        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
+        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. After product_source_checkout, the usable working directory is /opt/nyaninja-source; run terminal_exec with that cwd to search and test. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only and does not allocate taskId or claimId. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
     }] : []),
     ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 && !newGameCreation ? [{
       role: 'system',
@@ -6253,7 +6457,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
         if (engineeringNudge) return engineeringNudge;
         const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
-          (isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
+          (engineering === true ||
+            isRepositoryEngineeringRequest(policyMessage) || isRepositoryEngineeringRequest(ownerGoal) ||
+            isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
             isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
         if (!substantialRepair) return null;
         try {
@@ -6547,10 +6753,33 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'CHAT_ASSET_IDENTITY_VERIFY_FAILED').slice(0, 120) });
     }
   }
+  let chainIntegrity = null;
+  try {
+    const journal = result.journal ?? runtime?.journal;
+    if (journal && typeof journal.verify === 'function') {
+      chainIntegrity = (await journal.verify()) ? 'verified' : 'failed';
+    }
+  } catch {
+    chainIntegrity = 'failed';
+  }
+  let planDigest = null;
+  let requiredTaskIds = null;
+  let committedDelivery = false;
+  if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function') {
+    try {
+      const mission = await projectCoordinator.getMission({ projectId, missionId });
+      planDigest = typeof mission?.planDigest === 'string' ? mission.planDigest : null;
+      requiredTaskIds = Array.isArray(mission?.compiledPlan?.tasks)
+        ? mission.compiledPlan.tasks.map(task => task.id).filter(id => typeof id === 'string')
+        : null;
+      committedDelivery = Boolean(mission?.compiledPlan);
+    } catch {}
+  }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
-    missionId, revision: result.workspaceRevision ?? null,
+    missionId, planDigest, revision: result.workspaceRevision ?? null,
+    chainIntegrity, requiredTaskIds, committedDelivery,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
@@ -6717,6 +6946,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
   } catch (error) {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
+    // A thrown start/setup failure must not leave lastAgentRun stuck at running
+    // after the live host has already marked the attempt failed or gone idle.
+    if (projectCoordinator && missionId && missionRunStarted) {
+      const failedStatus = signal?.aborted ? 'cancelled' : 'failed';
+      try {
+        await appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId, type: 'mission.agent_run_completed',
+          payload: {
+            runId, attemptId, status: failedStatus, receiptCount: 0,
+            receiptDigest: chatReceiptDigest([]),
+            runCostUsd: 0,
+            reason: String(error?.message ?? 'AGENT_RUN_FAILED').slice(0, 80)
+          }
+        });
+      } catch {}
+      try {
+        await projectCoordinator.settleMissionRun({
+          missionId, runId, attemptId, generation: missionLeaseGeneration,
+          status: failedStatus, now: Date.now()
+        });
+      } catch {}
+    }
     throw error;
   }
 }
