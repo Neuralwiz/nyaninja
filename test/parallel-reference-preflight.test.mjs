@@ -131,3 +131,28 @@ test('Blender discovery starts without paid model tool selection', async () => {
   assert.ok(modelCalls >= 1);
   assert.equal(result.status, 'completed');
 });
+
+test('algorithm evolution candidate still retrieves skills before deterministic first read', async () => {
+  let skillCalls = 0;
+  let reads = 0;
+  const registry = new ToolRegistry().register({
+    name: 'read_probe', description: 'Read one probe', risk: 'read',
+    execute: async () => { reads++; return { ok: true }; }
+  });
+  await runAgent({
+    runId: 'algorithm-candidate-reference-gate',
+    goal: 'Read a probe',
+    registry,
+    initialInspection: 'read_probe',
+    adaptiveToolOrderingCandidate: true,
+    cognitiveSkillEngine: {
+      retrieveSkills: async () => { skillCalls++; return []; }
+    },
+    model: { complete: async () => ({ kind: 'final', text: 'Complete.' }) },
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(skillCalls, 1, 'candidate admission must never be skipped by the fast path');
+  assert.equal(reads, 1);
+});
