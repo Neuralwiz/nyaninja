@@ -101,4 +101,17 @@ test('chat delivery text stays the same for live SSE and a later Studio restore'
   assert.match(partial, /Sökkandidater som inte lästes eller verifierades:[\s\S]*https:\/\/example\.com\/spec/);
   assert.match(partial, /Ingen ny betald sökning eller modellrunda kördes efter budgetstoppet/);
   assert.doesNotMatch(partial, /verifierad sanning|completed successfully/i);
+  const salvaged = composeChatDeliveryAnswer({
+    status: 'blocked', reason: 'COST_CEILING_EXCEEDED',
+    receipts: [
+      { kind: 'tool', name: 'web_read', status: 'ok', output: { status: 'ok', url: 'https://example.com/docs', title: 'Docs' } }
+    ],
+    partialEvidence: [{
+      url: 'https://example.com/docs', title: 'Docs',
+      excerpt: 'The API returns a version tag.', truncated: false
+    }]
+  });
+  assert.match(salvaged, /Ofullständiga utdrag från redan lästa sidor:[\s\S]*The API returns a version tag\./);
+  assert.match(salvaged, /Utdragen är citerade sidtexter, inte en färdig analys/);
+  assert.doesNotMatch(salvaged, /verifierad sanning|completed successfully/i);
 });

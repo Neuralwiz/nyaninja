@@ -94,12 +94,22 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
       answer += '\n\n**Lästa källor:**\n' + read.slice(0, 8).map(source =>
         '- ' + source.url).join('\n');
     }
+    const excerpts = Array.isArray(result?.partialEvidence) ? result.partialEvidence : [];
+    if (excerpts.length) {
+      answer += '\n\n**Ofullständiga utdrag från redan lästa sidor:**\n' + excerpts.slice(0, 4).map(item => {
+        const title = typeof item?.title === 'string' && item.title.trim() ? item.title.trim() + ' · ' : '';
+        const excerpt = typeof item?.excerpt === 'string' ? item.excerpt.trim() : '';
+        const url = typeof item?.url === 'string' ? item.url : '';
+        if (!excerpt || !url) return null;
+        return '- ' + title + url + '\n  ' + excerpt + (item.truncated === true ? ' …' : '');
+      }).filter(Boolean).join('\n');
+    }
     if (candidates.length) {
       answer += '\n\n**Sökkandidater som inte lästes eller verifierades:**\n' + candidates.slice(0, 8).map(source =>
         '- ' + source.url).join('\n');
     }
-    if (read.length || candidates.length) {
-      answer += '\n\nDet här är ett ofullständigt underlag från redan utförda steg. Ingen ny betald sökning eller modellrunda kördes efter budgetstoppet.';
+    if (read.length || candidates.length || excerpts.length) {
+      answer += '\n\nDet här är ett ofullständigt underlag från redan utförda steg. Utdragen är citerade sidtexter, inte en färdig analys. Ingen ny betald sökning eller modellrunda kördes efter budgetstoppet.';
     }
   }
   return answer;

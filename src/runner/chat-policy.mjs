@@ -87,6 +87,38 @@ export function sourcesReadFromReceipts(receipts) {
   return [...seen.values()].slice(-40);
 }
 
+/**
+ * Bounded excerpts from pages this run already read. Receipts keep URL and
+ * digest only; the in-memory evidence map still holds the text. Excerpts are
+ * incomplete untrusted quotes, never a finished analysis.
+ */
+export function partialReadExcerpts(pages, receipts, { maxPages = 4, maxChars = 280 } = {}) {
+  const read = sourcesReadFromReceipts(receipts);
+  const byUrl = new Map();
+  for (const page of Array.isArray(pages) ? pages : []) {
+    if (typeof page?.url === 'string' && typeof page?.text === 'string' && page.text.trim()) {
+      byUrl.set(page.url, page);
+    }
+  }
+  const excerpts = [];
+  const pageLimit = Number.isSafeInteger(maxPages) && maxPages > 0 ? Math.min(maxPages, 8) : 4;
+  const charLimit = Number.isSafeInteger(maxChars) && maxChars > 0 ? Math.min(maxChars, 600) : 280;
+  for (const source of read) {
+    const page = byUrl.get(source.url);
+    if (!page) continue;
+    const text = page.text.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    excerpts.push(Object.freeze({
+      url: source.url,
+      title: source.title,
+      excerpt: text.slice(0, charLimit),
+      truncated: text.length > charLimit
+    }));
+    if (excerpts.length >= pageLimit) break;
+  }
+  return Object.freeze(excerpts);
+}
+
 /** Search hits are candidates only. A listed URL is not evidence that the page was read. */
 export function searchCandidatesFromReceipts(receipts) {
   const seen = new Map();
