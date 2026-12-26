@@ -302,7 +302,7 @@ export function createLaboratoryMissionTools({
 
   tools.push(Object.freeze({
     name: 'mission_laboratory_checkout',
-    description: 'Revision-pin the existing product-source checkout to Neuralwiz/nyaninja at an exact commit. Dirty trees are preserved. Studio workspace limits are unchanged.',
+    description: 'Revision-pin the existing product-source checkout to Neuralwiz/nyaninja at an exact commit. Dirty trees are preserved. Studio workspace limits are unchanged. Ordinary chat must reach this tool through a committed Mission task: call mission_commit_plan first, then this tool or mission_execute_committed. Direct execution without taskId and claimId fails closed with LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED.',
     risk: 'write',
     version: '1.0.0',
     capabilities: Object.freeze(['process.execute', 'workspace.read']),
@@ -324,6 +324,32 @@ export function createLaboratoryMissionTools({
         if (probed?.commitSha !== commitSha || String(probed?.repository ?? '').toLowerCase() !== PRODUCT_REPOSITORY.toLowerCase()) {
           throw new Error('LABORATORY_COMMIT_UNCONFIRMED');
         }
+      }
+      const inspectedExisting = await inspectCheckout(executionAgent, getMissionFence());
+      if (inspectedExisting?.status === 'ok' && inspectedExisting.commitSha === commitSha &&
+          remoteMatches(inspectedExisting.remote)) {
+        // Same revision is already present. Preserve a dirty tree from earlier
+        // product_source_checkout / local edits / save_patch instead of clobbering it.
+        const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+          commitSha: inspectedExisting.commitSha,
+          taskId: committed.taskId,
+          claimId: committed.claimId
+        });
+        return {
+          status: 'checked_out',
+          repository: PRODUCT_REPOSITORY,
+          commitSha: inspectedExisting.commitSha,
+          root: PRODUCT_SOURCE_ROOT,
+          reused: true,
+          dirtyFiles: Number.isSafeInteger(inspectedExisting.dirtyFiles) ? inspectedExisting.dirtyFiles : null,
+          fileCount: inspectedExisting.fileCount ?? null,
+          acceptanceTestDigest: acceptanceDigest(inspectedExisting),
+          workspaceImported: false,
+          studioProjection: true,
+          executionIdentity: bound.executionIdentity,
+          boundExecutionIdentity: bound.boundExecutionIdentity,
+          environmentDigest: bound.environmentDigest
+        };
       }
       const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
       const result = await executionAgent.executeTerminal({
@@ -730,7 +756,6 @@ export function createLaboratoryMissionVerifierTools({
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
         }
         if (inspected.status !== 'ok' || inspected.commitSha !== commitSha || !remoteMatches(inspected.remote) ||
-            inspected.dirtyFiles !== 0 ||
             input.result?.commitSha !== commitSha || input.result?.repository !== PRODUCT_REPOSITORY) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
         }

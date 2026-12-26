@@ -97,6 +97,19 @@ test('a full operational turn compiles a decision-local prompt instead of the sp
   assert.doesNotMatch(prompt, new RegExp(WEB_BIBLE));
   assert.doesNotMatch(prompt, /browser_site_audit/);
   assert.ok(prompt.length < 8_000, 'decision prompt bytes ' + prompt.length);
+
+  const engineering = composeChatOperatorSystemPrompt({
+    promptScope: 'full',
+    message: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja.',
+    policyMessage: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja.',
+    repositoryEngineering: true,
+    executionReady: true,
+    workspaceAvailable: true
+  });
+  assert.match(engineering, /mission_commit_plan/);
+  assert.match(engineering, /mission_laboratory_/);
+  assert.match(engineering, /\/opt\/nyaninja-source/);
+  assert.match(engineering, /update_plan is display-only/);
 });
 
 test('simple and inspect prompt scopes stay short and tool-bounded', () => {

@@ -37,6 +37,8 @@ export const MISSION_STATES = Object.freeze([
 export const MISSION_TERMINAL_STATES = Object.freeze([...TERMINAL]);
 export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.accepted', 'mission.understanding_started', 'mission.plan_committed',
+  'mission.plan_extended', 'mission.plan_requirement_mapping_attached',
+  'mission.requirement_contract_registered',
   'mission.execution_started', 'mission.verification_started', 'mission.completed',
   'mission.input_required', 'mission.input_satisfied', 'mission.approval_required', 'mission.approval_granted',
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
@@ -72,6 +74,60 @@ function validGameQualityDecision(value) {
       typeof row.tool !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(row.tool) ||
       !validPriority(row.relativePriority) || typeof row.blocked !== 'boolean')) return false;
   try { return canonicalJson(value).length <= 24000; } catch { return false; }
+}
+
+function freezeRequirementContract(value, failCode) {
+  const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
+  if (!isRecord(value) || !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(value.schema) ||
+      Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives', 'gameDesign'].includes(field)) ||
+      typeof value.intent !== 'string' || !value.intent.trim() || value.intent.length > 12000 ||
+      !/^[a-f0-9]{64}$/.test(value.digest ?? '') || !/^[a-f0-9]{64}$/.test(value.sourceDigest ?? '') ||
+      createHash('sha256').update(value.intent).digest('hex') !== value.sourceDigest ||
+      !Array.isArray(value.objectives) || value.objectives.length < 1 || value.objectives.length > 24) {
+    fail(failCode);
+  }
+  const ids = new Set(), sources = new Set();
+  for (const objective of value.objectives) {
+    if (!isRecord(objective) || Object.keys(objective).some(field => !['id', 'sourceText', 'outcome', 'importance'].includes(field)) ||
+        !validId(objective.id) || typeof objective.sourceText !== 'string' || objective.sourceText.length < 4 ||
+        objective.sourceText.length > 500 || !value.intent.includes(objective.sourceText) ||
+        typeof objective.outcome !== 'string' || !objective.outcome.trim() || objective.outcome.length > 600 ||
+        typeof objective.importance !== 'number' || !Number.isFinite(objective.importance) ||
+        objective.importance < 0 || objective.importance > 1 || ids.has(objective.id) || sources.has(objective.sourceText)) {
+      fail(failCode);
+    }
+    ids.add(objective.id); sources.add(objective.sourceText);
+  }
+  let gameDesign = null;
+  if (value.gameDesign !== undefined) {
+    if (value.schema !== 'nyaninja/game-requirement-contract/v1') fail(failCode);
+    try { gameDesign = validateGameDesignContract(value.gameDesign, value.intent); }
+    catch { fail(failCode); }
+  }
+  const body = {
+    schema: value.schema,
+    ...(gameDesign ? { gameDesign } : {}),
+    intent: value.intent, objectives: value.objectives, sourceDigest: value.sourceDigest
+  };
+  if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
+    fail(failCode);
+  }
+  const frozenGameDesign = gameDesign ? Object.freeze({
+    ...gameDesign,
+    constraints: Object.freeze([...gameDesign.constraints]),
+    forbiddenPatterns: Object.freeze([...gameDesign.forbiddenPatterns])
+  }) : null;
+  return Object.freeze({
+    schema: value.schema, intent: value.intent, digest: value.digest, sourceDigest: value.sourceDigest,
+    ...(frozenGameDesign ? { gameDesign: frozenGameDesign } : {}),
+    objectives: Object.freeze(value.objectives.map(objective => Object.freeze({ ...objective })))
+  });
+}
+
+function compiledTaskIdentityWithoutRequirements(task) {
+  if (!isRecord(task)) return null;
+  const { requirementIds, ...identity } = task;
+  return identity;
 }
 
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -219,6 +275,95 @@ export function reduceMission(current, event) {
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       state = 'planned';
+      break;
+    }
+    case 'mission.plan_extended': {
+      if (!['planned', 'executing'].includes(state)) fail('MISSION_TRANSITION_DENIED');
+      if (typeof payload.previousPlanDigest !== 'string' || payload.previousPlanDigest !== planDigest) {
+        fail('MISSION_PLAN_DIGEST_MISMATCH');
+      }
+      if (!verifyCompiledMissionPlan(payload.compiledPlan, {
+        missionId: event.missionId,
+        projectId: event.projectId
+      })) fail('MISSION_COMPILED_PLAN_INVALID');
+      if (!compiledPlan || !Array.isArray(compiledPlan.tasks) ||
+          payload.compiledPlan.tasks.length <= compiledPlan.tasks.length) {
+        fail('MISSION_PLAN_EXTEND_INVALID');
+      }
+      const nextById = new Map(payload.compiledPlan.tasks.map(task => [task.id, task]));
+      for (const task of compiledPlan.tasks) {
+        const next = nextById.get(task.id);
+        if (!next || canonicalJson(next) !== canonicalJson(task)) fail('MISSION_PLAN_EXTEND_INVALID');
+      }
+      const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      if (requirementContract) {
+        const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
+        if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+        // Existing tasks are immutable on extend. Unmapped objectives stay uncovered
+        // rather than being attached to a newly added unrelated task.
+      } else if (mappedRequirements.length > 0) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+      }
+      if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
+      compiledPlan = payload.compiledPlan;
+      planDigest = payload.planDigest;
+      if (typeof payload.capabilityProfileDigest === 'string') capabilityProfileDigest = payload.capabilityProfileDigest;
+      if (payload.botProfileDigest !== undefined) botProfileDigest = payload.botProfileDigest ?? null;
+      if (payload.missionExecutionBindingDigest !== undefined) {
+        missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      }
+      break;
+    }
+    case 'mission.requirement_contract_registered': {
+      if (!['understanding', 'planned', 'executing', 'waiting_for_input', 'waiting_for_approval', 'paused'].includes(state)) {
+        fail('MISSION_TRANSITION_DENIED');
+      }
+      requirementContract = freezeRequirementContract(payload.requirementContract, 'MISSION_REQUIREMENT_CONTRACT_INVALID');
+      break;
+    }
+    case 'mission.plan_requirement_mapping_attached': {
+      if (state !== 'planned') fail('MISSION_TRANSITION_DENIED');
+      if (!requirementContract) fail('MISSION_REQUIREMENT_CONTRACT_NOT_REGISTERED');
+      if (typeof payload.previousPlanDigest !== 'string' || payload.previousPlanDigest !== planDigest) {
+        fail('MISSION_PLAN_DIGEST_MISMATCH');
+      }
+      if (!verifyCompiledMissionPlan(payload.compiledPlan, {
+        missionId: event.missionId,
+        projectId: event.projectId
+      })) fail('MISSION_COMPILED_PLAN_INVALID');
+      if (!compiledPlan || !Array.isArray(compiledPlan.tasks) ||
+          payload.compiledPlan.tasks.length !== compiledPlan.tasks.length) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED');
+      }
+      const currentMapped = compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      const fallbackOnly = currentMapped.length > 0 && currentMapped.every(id => id === 'owner-request');
+      const contractHasFallback = requirementContract.objectives.some(objective => objective.id === 'owner-request');
+      if (currentMapped.length > 0 && !(fallbackOnly && !contractHasFallback)) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED');
+      }
+      const nextById = new Map(payload.compiledPlan.tasks.map(task => [task.id, task]));
+      for (const task of compiledPlan.tasks) {
+        const next = nextById.get(task.id);
+        if (!next || canonicalJson(compiledTaskIdentityWithoutRequirements(next)) !==
+            canonicalJson(compiledTaskIdentityWithoutRequirements(task))) {
+          fail('MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED');
+        }
+      }
+      const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
+      if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+      const mappedIds = new Set(mappedRequirements);
+      if ([...registeredIds].some(id => !mappedIds.has(id))) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+      }
+      if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
+      compiledPlan = payload.compiledPlan;
+      planDigest = payload.planDigest;
+      if (typeof payload.capabilityProfileDigest === 'string') capabilityProfileDigest = payload.capabilityProfileDigest;
+      if (payload.botProfileDigest !== undefined) botProfileDigest = payload.botProfileDigest ?? null;
+      if (payload.missionExecutionBindingDigest !== undefined) {
+        missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      }
       break;
     }
     case 'mission.execution_started':
@@ -446,7 +591,7 @@ export function reduceMission(current, event) {
           planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
-        'resultDigest', 'verificationStatus', 'reason',
+        'resultDigest', 'verificationStatus', 'reason', 'observedError',
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
         'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
         'evaluatorSha256', 'evidenceDigest', 'attestationRequired', 'verifierProfileDigest',
@@ -470,6 +615,10 @@ export function reduceMission(current, event) {
       if (payload.reason != null &&
           (typeof payload.reason !== 'string' || !payload.reason.trim() || payload.reason.length > 240)) {
         fail('MISSION_TASK_ACTIVITY_REASON_INVALID');
+      }
+      if (payload.observedError != null &&
+          (typeof payload.observedError !== 'string' || !payload.observedError.trim() || payload.observedError.length > 120)) {
+        fail('MISSION_TASK_ACTIVITY_OBSERVED_ERROR_INVALID');
       }
       if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
       if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');
@@ -600,51 +749,7 @@ export function reduceMission(current, event) {
           } else if (key === 'gameQualityDecision') {
             if (!validGameQualityDecision(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (key === 'requirementContract') {
-            const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
-            if (!isRecord(value) || !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(value.schema) ||
-                Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives', 'gameDesign'].includes(field)) ||
-                typeof value.intent !== 'string' || !value.intent.trim() || value.intent.length > 12000 ||
-                !/^[a-f0-9]{64}$/.test(value.digest ?? '') || !/^[a-f0-9]{64}$/.test(value.sourceDigest ?? '') ||
-                createHash('sha256').update(value.intent).digest('hex') !== value.sourceDigest ||
-                !Array.isArray(value.objectives) || value.objectives.length < 1 || value.objectives.length > 24) {
-              fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            }
-            const ids = new Set(), sources = new Set();
-            for (const objective of value.objectives) {
-              if (!isRecord(objective) || Object.keys(objective).some(field => !['id', 'sourceText', 'outcome', 'importance'].includes(field)) ||
-                  !validId(objective.id) || typeof objective.sourceText !== 'string' || objective.sourceText.length < 4 ||
-                  objective.sourceText.length > 500 || !value.intent.includes(objective.sourceText) ||
-                  typeof objective.outcome !== 'string' || !objective.outcome.trim() || objective.outcome.length > 600 ||
-                  typeof objective.importance !== 'number' || !Number.isFinite(objective.importance) ||
-                  objective.importance < 0 || objective.importance > 1 || ids.has(objective.id) || sources.has(objective.sourceText)) {
-                fail('MISSION_ACTIVITY_DETAIL_INVALID');
-              }
-              ids.add(objective.id); sources.add(objective.sourceText);
-            }
-            let gameDesign = null;
-            if (value.gameDesign !== undefined) {
-              if (value.schema !== 'nyaninja/game-requirement-contract/v1') fail('MISSION_ACTIVITY_DETAIL_INVALID');
-              try { gameDesign = validateGameDesignContract(value.gameDesign, value.intent); }
-              catch { fail('MISSION_ACTIVITY_DETAIL_INVALID'); }
-            }
-            const body = {
-              schema: value.schema,
-              ...(gameDesign ? { gameDesign } : {}),
-              intent: value.intent, objectives: value.objectives, sourceDigest: value.sourceDigest
-            };
-            if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
-              fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            }
-            const frozenGameDesign = gameDesign ? Object.freeze({
-              ...gameDesign,
-              constraints: Object.freeze([...gameDesign.constraints]),
-              forbiddenPatterns: Object.freeze([...gameDesign.forbiddenPatterns])
-            }) : null;
-            requirementContract = Object.freeze({
-              schema: value.schema, intent: value.intent, digest: value.digest, sourceDigest: value.sourceDigest,
-              ...(frozenGameDesign ? { gameDesign: frozenGameDesign } : {}),
-              objectives: Object.freeze(value.objectives.map(objective => Object.freeze({ ...objective })))
-            });
+            requirementContract = freezeRequirementContract(value, 'MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (key === 'assetAudit') {
             const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
               'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',

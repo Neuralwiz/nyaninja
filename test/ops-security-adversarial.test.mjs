@@ -34,7 +34,8 @@ function createMockCoordinator(encryptionKey, extra = {}) {
     getProjectSecrets: input => vault.getMany(input),
     putProjectSecret: input => vault.put(input),
     deleteProjectSecret: input => vault.delete(input),
-    rotateProjectSecrets: input => vault.rotateProjectSecrets(input)
+    rotateProjectSecrets: input => vault.rotateProjectSecrets(input),
+    getProjectAccessPolicy: async () => ({ github: true, cloudflare: true })
   };
 }
 
