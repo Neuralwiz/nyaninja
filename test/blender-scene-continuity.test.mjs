@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
+
+function toolsFor(localBlender, projectCoordinator = null) {
+  return Object.fromEntries(createApplicationBridgeTools({
+    localBlender, projectCoordinator, projectId: 'scene-continuity'
+  }).map(tool => [tool.name, tool]));
+}
+
+test('observe does not create an empty scene when persisted Blender scene is missing', async () => {
+  let runs = 0;
+  const tools = toolsFor({
+    blendExists: async () => false,
+    run: async () => { runs++; throw new Error('BLENDER_SHOULD_NOT_RUN'); }
+  });
+  const result = await tools.application_observe.execute({});
+  assert.equal(result.status, 'not_initialized');
+  assert.equal(result.reason, 'BLENDER_SCENE_NOT_PERSISTED');
+  assert.equal(runs, 0);
+});
+
+test('observe resumes persisted Blender scene rather than resetting it', async () => {
+  let request;
+  const tools = toolsFor({
+    blendExists: async () => true,
+    run: async value => {
+      request = value;
+      return { status: 'failed', reason: 'INTENTIONAL_STOP_BEFORE_BLENDER' };
+    }
+  });
+  const result = await tools.application_observe.execute({});
+  assert.equal(result.reason, 'INTENTIONAL_STOP_BEFORE_BLENDER');
+  assert.equal(request.resumeBlend, 'assets/application/scene.blend');
+  assert.equal(request.resetScene, undefined);
+  assert.deepEqual(request.operations, [{ op: 'inspect', args: {} }]);
+});
+
+test('explicit reset and resume cannot silently select different Blender state', async () => {
+  let runs = 0;
+  const tools = toolsFor({
+    blendExists: async () => true,
+    run: async () => { runs++; throw new Error('BLENDER_SHOULD_NOT_RUN'); }
+  });
+  await assert.rejects(() => tools.application_invoke.execute({
+    applicationId: 'blender',
+    resetScene: true,
+    resumeBlend: 'assets/application/scene.blend',
+    operations: [{ op: 'inspect', args: {} }]
+  }), /BLENDER_SCENE_STATE_CONFLICT/);
+  assert.equal(runs, 0);
+});
