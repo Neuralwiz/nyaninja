@@ -10,7 +10,7 @@ import {
 } from '../scripts/container-image-pin.mjs';
 import { isTransientDeployFailure } from '../scripts/wrangler-deploy.mjs';
 
-const IMAGE = 'registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:79c6bd20e812a09eca6b37b6d17da1d7ae76d34f9129c55617f1792925ca1f2b';
+const IMAGE = 'registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:a706ce046726e8b73795071769eb097b6c61997fd1df6f1b9ef71908b45152af';
 
 test('committed container pin matches source identity and both Worker container bindings', async () => {
   const result = await verifyContainerImagePin();
