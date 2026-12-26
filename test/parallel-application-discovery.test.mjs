@@ -41,5 +41,6 @@ test('missing budget data stays fail-closed while Blender discovery succeeds', a
   const result = await tools.application_discover.execute({});
   assert.equal(result.status, 'observed');
   assert.equal(result.applications.find(app => app.applicationId === 'blender')?.available, true);
-  assert.equal(result.construction?.paidBudgetAuthorized, false);
+  assert.equal(result.construction?.schema, 'nyaninja/creative-construction-method/v1');
+  assert.equal(result.construction?.neural?.providers?.some(provider => provider.id === 'xai.concept-image' && provider.authorized === true), false);
 });
