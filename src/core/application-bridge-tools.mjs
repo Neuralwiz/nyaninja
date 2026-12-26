@@ -331,9 +331,20 @@ export function createApplicationBridgeTools({
       execute: async ({ resumeBlend } = {}) => {
         const shouldResume = resumeBlend ||
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+        // A missing persisted scene is NOT evidence that a previously built scene is empty.
+        // Never convert a read-only observation into an implicit scene reset.
+        if (!shouldResume) {
+          return {
+            status: 'not_initialized',
+            reason: 'BLENDER_SCENE_NOT_PERSISTED',
+            applicationId: 'blender',
+            workspaceRevision: await currentWorkspaceRevision(projectCoordinator),
+            visualQuality: 'not_run'
+          };
+        }
         const request = {
           schema: 'nyaninja/blender-bridge-request/v1',
-          ...(shouldResume ? { resumeBlend: resumeBlend || BLEND_PATH } : { resetScene: true }),
+          resumeBlend: resumeBlend || BLEND_PATH,
           operations: [{ op: 'inspect', args: {} }]
         };
         const ran = await runBlender(request);
@@ -393,6 +404,9 @@ export function createApplicationBridgeTools({
       },
       execute: async ({ applicationId, operations, resumeBlend, resetScene, saveBlend }) => {
         if (applicationId !== 'blender') throw new Error('APPLICATION_UNSUPPORTED');
+        // Both flags previously reached Blender, where resume silently won over reset.
+        // Reject ambiguous destructive intent before any tool execution.
+        if (resetScene === true && resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
         const capability = blenderApplicationCapability();
         validateOperationArguments(capability.operations.find(item => item.id === 'construct_batch'), {
           operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
