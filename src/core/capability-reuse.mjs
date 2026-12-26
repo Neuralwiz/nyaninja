@@ -27,6 +27,24 @@ function emptyLedger() {
   return { successes: 0, failures: 0, last: null, measuredBenefit: null, stale: false };
 }
 
+function receiptContext(row) {
+  return {
+    environmentDigest: row?.environmentDigest ?? row?.input?.environmentDigest ?? row?.output?.environmentDigest ?? null,
+    domain: row?.domain ?? row?.input?.domain ?? row?.output?.domain ?? null
+  };
+}
+
+function scopedKeys(bases, context) {
+  const keys = [];
+  for (const base of bases) {
+    if (typeof base !== 'string' || !base) continue;
+    if (context?.environmentDigest) keys.push(`${base}@@env:${context.environmentDigest}`);
+    else if (context?.domain) keys.push(`${base}@@domain:${context.domain}`);
+    else keys.push(base);
+  }
+  return keys;
+}
+
 export function projectReuseOutcomes(receipts = []) {
   const byKey = new Map();
   const touch = key => {
@@ -35,8 +53,12 @@ export function projectReuseOutcomes(receipts = []) {
   };
   for (const row of Array.isArray(receipts) ? receipts : []) {
     if (!row || typeof row !== 'object') continue;
+    const context = receiptContext(row);
     if (row.kind === 'cognition' && row.name === 'capability.reuse') {
-      const keys = [row.input?.name, row.input?.identity, row.output?.name, row.output?.identity].filter(Boolean);
+      const keys = scopedKeys(
+        [row.input?.name, row.input?.identity, row.output?.name, row.output?.identity],
+        context
+      );
       for (const key of keys) {
         const ledger = touch(key);
         if (row.status === 'completed' && row.output?.decision === 'reuse') {
@@ -54,51 +76,64 @@ export function projectReuseOutcomes(receipts = []) {
     if (row.kind === 'cognition' && row.name === 'cognition.skill_outcome') {
       const skillIds = Array.isArray(row.input?.skillIds) ? row.input.skillIds : [];
       const degraded = row.output?.degraded === true || row.status === 'failed';
-      const improved = row.output?.measuredImprovement === true || row.output?.verifiedEffect === true;
-      for (const skillId of skillIds) {
+      for (const skillId of scopedKeys(skillIds, context)) {
         const ledger = touch(skillId);
         if (degraded) {
           ledger.failures += 1;
           ledger.last = 'failure';
           ledger.measuredBenefit = false;
           ledger.stale = true;
-        } else if (improved) {
+        } else if (row.output?.measuredImprovement === true) {
           ledger.successes += 1;
           ledger.last = 'success';
           ledger.measuredBenefit = true;
+        } else if (row.output?.verifiedEffect === true) {
+          ledger.successes += 1;
+          ledger.last = 'success';
         }
       }
       continue;
     }
     if (row.kind === 'cognition' && row.name === 'capability.acquisition' && row.output?.status === 'reused') {
-      const key = row.output?.name;
-      if (typeof key === 'string' && key) {
+      const keys = scopedKeys([row.output?.name, row.output?.identity], context);
+      for (const key of keys) {
         const ledger = touch(key);
-        ledger.successes += 1;
-        ledger.last = 'success';
+        ledger.last = ledger.last ?? 'executed';
       }
       continue;
     }
     if (row.kind !== 'tool' || typeof row.name !== 'string') continue;
     const outcome = classifyToolOutcome(row);
     const failureClass = classifyCapabilityFailure(row);
-    const ledger = touch(row.name);
-    if (outcome === 'success') {
-      ledger.successes += 1;
-      ledger.last = 'success';
-      continue;
-    }
-    if (DISPROVING_FAILURES.has(failureClass)) {
-      ledger.failures += 1;
-      ledger.last = 'failure';
+    for (const key of scopedKeys([row.name], context)) {
+      const ledger = touch(key);
+      if (outcome === 'success') {
+        ledger.successes += 1;
+        ledger.last = 'success';
+        continue;
+      }
+      if (DISPROVING_FAILURES.has(failureClass)) {
+        ledger.failures += 1;
+        ledger.last = 'failure';
+      }
     }
   }
   return byKey;
 }
 
-function ledgerFor(candidate, outcomes) {
+function ledgerKeys(candidate, problem = {}) {
+  const bases = namesOf(candidate);
+  const keys = [...bases];
+  const environmentDigest = candidate?.environmentDigest ?? problem?.resourceConstraints?.environmentDigest ?? null;
+  const domain = problem?.domain ?? candidate?.applicability?.domain ?? null;
+  if (environmentDigest) keys.push(...scopedKeys(bases, { environmentDigest }));
+  if (domain) keys.push(...scopedKeys(bases, { domain }));
+  return [...new Set(keys)];
+}
+
+function ledgerFor(candidate, outcomes, problem = {}) {
   const merged = emptyLedger();
-  for (const key of namesOf(candidate)) {
+  for (const key of ledgerKeys(candidate, problem)) {
     const row = outcomes.get(key);
     if (!row) continue;
     merged.successes += row.successes;
@@ -203,12 +238,13 @@ export function selectEvidenceDrivenReuse({
       rejected.push(reject(pkg, 'ENVIRONMENT_INCOMPATIBLE'));
       continue;
     }
-    const worth = assessReuseWorth({ candidate: pkg, ledger: ledgerFor(pkg, outcomes), validity });
+    const ledger = ledgerFor(pkg, outcomes, problem);
+    const worth = assessReuseWorth({ candidate: pkg, ledger, validity });
     if (worth.worthwhile !== true) {
       rejected.push(reject(pkg, worth.reason));
       continue;
     }
-    eligiblePackages.push({ candidate: pkg, ledger: ledgerFor(pkg, outcomes), score: scoreCandidate(pkg, ledgerFor(pkg, outcomes)) });
+    eligiblePackages.push({ candidate: pkg, ledger, score: scoreCandidate(pkg, ledger) });
   }
   eligiblePackages.sort((left, right) =>
     right.score - left.score || String(left.candidate.name).localeCompare(String(right.candidate.name)));
@@ -220,7 +256,7 @@ export function selectEvidenceDrivenReuse({
       rejected.push(reject(skill, applicability.reason));
       continue;
     }
-    const ledger = ledgerFor(skill, outcomes);
+    const ledger = ledgerFor(skill, outcomes, problem);
     const worth = assessReuseWorth({ candidate: skill, ledger });
     if (worth.worthwhile !== true) {
       rejected.push(reject(skill, worth.reason));

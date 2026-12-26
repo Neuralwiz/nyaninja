@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { RunJournal } from '../src/core/journal.mjs';
 import { classifyCapabilityGap, createCapabilityRequirement } from '../src/core/capability-requirement.mjs';
+import { rehydrateAdmittedCapabilities } from '../src/core/capability-acquisition.mjs';
+import { createExecutableCapabilityPackage } from '../src/core/capability-package.mjs';
+import { createMemoryCapabilityPackageStore } from '../src/core/capability-package-store.mjs';
+import { deriveEnvironmentDigest } from '../src/core/capability-identity.mjs';
 import {
   bindEvidenceDrivenSkillRetrieval,
+  projectReuseOutcomes,
   selectEvidenceDrivenReuse
 } from '../src/core/capability-reuse.mjs';
 
@@ -126,4 +132,122 @@ test('no matching saved method returns fallback', () => {
   });
   assert.equal(selection.decision, 'fallback');
   assert.equal(selection.reason, 'NO_WORTHWHILE_REUSE');
+});
+
+test('successful reuse is not treated as measured improvement', () => {
+  const outcomes = projectReuseOutcomes([
+    {
+      kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+      output: { status: 'reused', name: 'repair_fast' }
+    },
+    {
+      kind: 'cognition', name: 'cognition.skill_outcome', status: 'completed',
+      input: { skillIds: ['skill-a'] },
+      output: { verifiedEffect: true, measuredImprovement: false }
+    }
+  ]);
+  assert.equal(outcomes.get('repair_fast')?.measuredBenefit ?? null, null);
+  assert.equal(outcomes.get('skill-a')?.measuredBenefit ?? null, null);
+  const selection = selectEvidenceDrivenReuse({
+    problem: { requiredName: null, desiredEffects: ['construction repair'], domain: 'construction' },
+    packages: [
+      admittedPackage('repair_slow', digest),
+      admittedPackage('repair_fast', otherDigest)
+    ],
+    receipts: [
+      {
+        kind: 'cognition', name: 'capability.reuse', status: 'completed',
+        input: { name: 'repair_slow', identity: digest },
+        output: { decision: 'reuse', measuredBenefit: true }
+      },
+      {
+        kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+        output: { status: 'reused', name: 'repair_fast' }
+      }
+    ]
+  });
+  assert.equal(selection.package.name, 'repair_slow');
+});
+
+test('negative reuse outcomes stay inside a compatible context', () => {
+  const failed = {
+    kind: 'cognition', name: 'capability.reuse', status: 'failed',
+    input: { name: 'construction_repair', identity: digest, environmentDigest: digest },
+    output: {
+      decision: 'fallback', measuredBenefit: false,
+      reason: 'CAPABILITY_PACKAGE_EXECUTION_FAILED', environmentDigest: digest
+    }
+  };
+  const incompatible = selectEvidenceDrivenReuse({
+    problem: {
+      requiredName: 'construction_repair',
+      domain: 'construction',
+      resourceConstraints: { environmentDigest: otherDigest }
+    },
+    packages: [{ ...admittedPackage('construction_repair'), environmentDigest: otherDigest }],
+    receipts: [failed]
+  });
+  assert.equal(incompatible.decision, 'reuse');
+  assert.equal(incompatible.package.name, 'construction_repair');
+  const same = selectEvidenceDrivenReuse({
+    problem: {
+      requiredName: 'construction_repair',
+      domain: 'construction',
+      resourceConstraints: { environmentDigest: digest }
+    },
+    packages: [admittedPackage('construction_repair')],
+    receipts: [failed]
+  });
+  assert.equal(same.decision, 'fallback');
+  assert.equal(same.reason, 'REUSE_BENEFIT_DISPROVEN');
+});
+
+test('successful execution without measured improvement leaves benefit unset', async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: 'echo_step',
+    version: '1.0.0',
+    description: 'Echo input for composition reuse.',
+    risk: 'read',
+    timeoutMs: 1_000,
+    capabilities: ['workspace.read'],
+    effects: ['workspace.read'],
+    inputSchema: { type: 'object' },
+    execute: async input => ({ echoed: input?.value ?? null })
+  });
+  const pkg = createExecutableCapabilityPackage({
+    name: 'composed_echo',
+    files: [],
+    entrypoint: null,
+    runtimeType: 'composition',
+    environmentDigest: deriveEnvironmentDigest({ isolation: 'composition' }),
+    projectId: 'project-reuse',
+    verificationContractDigest: digest,
+    evidenceDigest: digest,
+    composition: { steps: [{ tool: 'echo_step', argumentsFrom: 'input' }] },
+    observableEffects: ['echo']
+  });
+  const store = createMemoryCapabilityPackageStore();
+  await store.admit({ projectId: 'project-reuse', pkg, receipt: { id: 'admit-echo' } });
+  const journal = new RunJournal({
+    runId: 'reuse-exec', projectId: 'project-reuse', missionId: 'mission-reuse'
+  });
+  await rehydrateAdmittedCapabilities({
+    registry, store, projectId: 'project-reuse', authorize: async () => ({ allowed: true }), journal
+  });
+  const executed = await registry.get('composed_echo').execute({ value: 7 });
+  assert.equal(executed.status, 'completed');
+  const receipt = journal.entries.find(entry => entry.name === 'capability.reuse');
+  assert.equal(receipt.status, 'completed');
+  assert.equal(receipt.output.decision, 'reuse');
+  assert.equal(receipt.output.measuredBenefit, null);
+  const outcomes = projectReuseOutcomes(journal.entries);
+  assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
+  const selection = selectEvidenceDrivenReuse({
+    problem: { requiredName: 'composed_echo' },
+    packages: [{ ...pkg, lifecycle: 'admitted' }],
+    receipts: journal.entries
+  });
+  assert.equal(selection.decision, 'reuse');
+  assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
 });
