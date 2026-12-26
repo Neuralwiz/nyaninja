@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
  * Local Chromium proof: measure a deliberately broken layout, ground the defect
- * to source, apply a targeted repair, and remeasure. This is fixture evidence,
- * not a live Operator chat run and not a production deployment.
+ * to source, apply a targeted repair, and remeasure. The repaired defect fixture
+ * is measurement evidence only. Product screenshots come from
+ * fixtures/harbour-ledger. This is not a live Operator chat run and not a
+ * production deployment.
  */
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -142,6 +144,9 @@ const sourceHit = isolateDesignDefectSource({
 });
 const afterMobile = await inspect(repairedHtml, 390, 'after');
 const afterDesktop = await inspect(repairedHtml, 1440, 'after');
+const productHtml = await readFile(join(ROOT, 'fixtures/harbour-ledger/index.html'), 'utf8');
+const productMobile = await inspect(productHtml, 390, 'product');
+const productDesktop = await inspect(productHtml, 1440, 'product');
 const beforeQuality = evaluateDesignQuality({
   files: [{ path: 'index.html', content: brokenHtml }],
   renderedAudits: [{ profile: 'mobile', design: beforeMobile.design }, { profile: 'desktop', design: beforeDesktop.design }],
@@ -162,7 +167,11 @@ const report = {
   status: beforeMobile.design.layout.horizontalOverflow === true &&
     afterMobile.design.layout.horizontalOverflow === false &&
     sourceHit.status === 'isolated' &&
-    afterQuality.layers.rendered.status !== 'issues_found'
+    afterQuality.layers.rendered.status !== 'issues_found' &&
+    productMobile.design.layout.horizontalOverflow === false &&
+    productDesktop.design.layout.horizontalOverflow === false &&
+    productMobile.design.contrast.failures === 0 &&
+    productDesktop.design.contrast.failures === 0
     ? 'passed' : 'failed',
   durationMs: Date.now() - started,
   before: {
@@ -180,6 +189,14 @@ const report = {
     smallTargets: afterMobile.design.touch.small,
     screenshot: afterMobile.path,
     quality: afterQuality.status
+  },
+  product: {
+    mobileOverflow: productMobile.design.layout.horizontalOverflow,
+    desktopOverflow: productDesktop.design.layout.horizontalOverflow,
+    mobileContrastFailures: productMobile.design.contrast.failures,
+    desktopContrastFailures: productDesktop.design.contrast.failures,
+    mobileScreenshot: productMobile.path,
+    desktopScreenshot: productDesktop.path
   },
   chatAcceptance: 'not_run',
   paidWorkload: 'not_run',
