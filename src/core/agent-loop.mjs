@@ -219,6 +219,7 @@ export async function runAgent({
   messages=messages.filter(keepMessage);
   baseMessages=baseMessages.filter(keepMessage);
  }
+ const referencePreflightStartedAt=now();
  const references=[];
  // Independent reference lookups may run concurrently, but their results are
  // consumed in the original deterministic order below. Optional Pattern Engine
@@ -267,6 +268,14 @@ export async function runAgent({
    references.push({role:'system',content:patternPrefix+bounded(lookup.patterns,8000)});
   }
  }
+ // Measure startup separately from per-model context preparation. This event
+ // does not change planning, authorization, journal receipts or paid dispatch.
+ try { onEvent?.({type:'agent.reference_preflight_ready',runId,
+  preflightMs:Math.max(0,now()-referencePreflightStartedAt),
+  startupMs:Math.max(0,now()-started),
+  patternLookupAttempted:patternLookup!==null,
+  retrievedSkillCount:retrievedSkills.length
+ }); } catch { /* telemetry is advisory */ }
  messages.unshift(...references);
  baseMessages.unshift(...references);
  lastStepStart=messages.length;
