@@ -45,7 +45,12 @@ function sha256(value) {
 async function writeText(projectCoordinator, path, content, fence) {
   const files = typeof projectCoordinator.listWorkspaceFiles === 'function'
     ? await projectCoordinator.listWorkspaceFiles() : [];
-  const existing = Array.isArray(files) ? files.find(file => file.path === path) : null;
+  const existing = Array.isArray(files) ? files.find(file =>
+    file?.path === path || file?.path === '/workspace/' + path) : null;
+  const contentSha = sha256(content);
+  // Repeated Blender probes use the exact same bridge source and request.
+  // Avoid rewriting unchanged workspace files (and incrementing revisions).
+  if (existing?.sha256 === contentSha) return contentSha;
   await projectCoordinator.writeWorkspaceFile({
     path,
     content,
