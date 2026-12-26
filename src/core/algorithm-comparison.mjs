@@ -22,12 +22,21 @@ function metricValue(row, id) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function requiredMetricIds(baseline, metrics = ALGORITHM_METRICS) {
+  return metrics.filter(metric => metricValue(baseline, metric.id) != null).map(metric => metric.id);
+}
+
+function hasRequiredMetrics(row, requiredIds) {
+  return requiredIds.every(id => metricValue(row, id) != null);
+}
+
 export function dominates(left, right, metrics = ALGORITHM_METRICS) {
   let better = false;
   for (const metric of metrics) {
     const a = metricValue(left, metric.id);
     const b = metricValue(right, metric.id);
-    if (a == null || b == null) continue;
+    if (a == null && b == null) continue;
+    if (a == null || b == null) return false;
     if (metric.direction === 'maximize') {
       if (a < b) return false;
       if (a > b) better = true;
@@ -46,6 +55,7 @@ export function paretoFront(candidates = [], metrics = ALGORITHM_METRICS) {
 
 export function compareAlgorithmCandidates({ baseline, candidates = [], requirement = null } = {}) {
   if (!isRecord(baseline)) fail('ALGORITHM_BASELINE_REQUIRED');
+  const requiredIds = requiredMetricIds(baseline);
   const evaluated = (Array.isArray(candidates) ? candidates : []).map(candidate => {
     const version = compareCapabilityVersions({
       baseline: {
@@ -75,10 +85,12 @@ export function compareAlgorithmCandidates({ baseline, candidates = [], requirem
     return Object.freeze({
       algorithmId: candidate.algorithmId,
       identity: candidate.identity ?? null,
-      eligible: candidate.eligible === true && candidate.independentVerification === true,
+      eligible: candidate.eligible === true && candidate.independentVerification === true &&
+        hasRequiredMetrics(candidate, requiredIds),
       metrics: candidate.metrics ?? {},
       versionComparison: version,
       improvesBaseline: candidate.eligible === true && candidate.independentVerification === true &&
+        hasRequiredMetrics(candidate, requiredIds) &&
         (candidate.metrics?.correctness ?? 0) > (baseline.metrics?.correctness ?? 0)
     });
   });

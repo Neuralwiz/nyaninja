@@ -7,12 +7,24 @@ import { verifyAlgorithmContract } from './algorithm-contract.mjs';
 
 export const ALGORITHM_COMPOSITION_SCHEMA = 'nyaninja/algorithm-composition/v1';
 
+function propertyCompatible(outputProperty, inputProperty) {
+  if (!isRecord(outputProperty) || !isRecord(inputProperty)) return true;
+  if (inputProperty.type && outputProperty.type && inputProperty.type !== outputProperty.type) return false;
+  return true;
+}
+
 function schemaCompatible(outputSchema, inputSchema) {
   if (!isRecord(outputSchema) || !isRecord(inputSchema)) return false;
   if (inputSchema.type && outputSchema.type && inputSchema.type !== outputSchema.type) return false;
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : [];
-  const properties = isRecord(outputSchema.properties) ? outputSchema.properties : {};
-  return required.every(key => Object.hasOwn(properties, key) || outputSchema.type === 'object');
+  if (!required.length) return true;
+  if (outputSchema.type && outputSchema.type !== 'object') return false;
+  const outputProperties = isRecord(outputSchema.properties) ? outputSchema.properties : {};
+  const inputProperties = isRecord(inputSchema.properties) ? inputSchema.properties : {};
+  return required.every(key => {
+    if (!Object.hasOwn(outputProperties, key)) return false;
+    return propertyCompatible(outputProperties[key], inputProperties[key]);
+  });
 }
 
 export function planAlgorithmComposition({ steps = [], resourceBudget = { timeoutMs: 30_000 }, allowedEffects = ['workspace.read'] } = {}) {

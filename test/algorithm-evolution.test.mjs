@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAlgorithmContract, verifyAlgorithmContract, assertAlgorithmLineage } from '../src/core/algorithm-contract.mjs';
-import { compareAlgorithmCandidates, paretoFront } from '../src/core/algorithm-comparison.mjs';
+import { compareAlgorithmCandidates, dominates, paretoFront } from '../src/core/algorithm-comparison.mjs';
 import { planAlgorithmComposition, verifyAlgorithmComposition } from '../src/core/algorithm-composition.mjs';
 import { createAlgorithmGenomeVault } from '../src/core/algorithm-genome.mjs';
 import { verifyPlantMeasurement } from '../src/core/plant-algorithm-benchmark.mjs';
@@ -71,6 +71,34 @@ test('pareto comparison keeps non-dominated candidates and does not force a winn
   assert.equal(front.length, 2);
 });
 
+test('missing required metrics and incomplete verification cannot win comparison', () => {
+  const metrics = { correctness: 0.2, precision: 0.2, runtimeMs: 10, robustness: 0.2, generalization: 0, cost: 3 };
+  const baseline = { algorithmId: 'baseline', eligible: true, metrics };
+  const sparse = { algorithmId: 'sparse', eligible: true, independentVerification: true, metrics: { correctness: 0.95 } };
+  assert.equal(dominates(sparse, baseline), false);
+  const incomplete = compareAlgorithmCandidates({ baseline, candidates: [sparse] });
+  assert.equal(incomplete.outcome, 'no_improvement');
+  assert.equal(incomplete.selectedAlgorithmId, null);
+  assert.deepEqual(incomplete.improvers, []);
+  const unverified = compareAlgorithmCandidates({
+    baseline,
+    candidates: [{
+      algorithmId: 'ghost',
+      eligible: true,
+      independentVerification: false,
+      metrics: { correctness: 1, precision: 1, runtimeMs: 1, robustness: 1, generalization: 1, cost: 0 }
+    }]
+  });
+  assert.equal(unverified.selectedAlgorithmId, null);
+  assert.equal(unverified.outcome, 'no_improvement');
+  const verifiedSame = compareAlgorithmCandidates({
+    baseline,
+    candidates: [{ algorithmId: 'same', eligible: true, independentVerification: true, metrics }]
+  });
+  assert.equal(verifiedSame.outcome, 'no_improvement');
+  assert.equal(verifiedSame.selectedAlgorithmId, null);
+});
+
 test('composition requires compatible contracts and independent re-verification', () => {
   const first = contract({
     algorithmId: 'support_discover_v1',
@@ -101,6 +129,36 @@ test('composition requires compatible contracts and independent re-verification'
       { contract: contract({ preconditions: ['missing_precondition'], inputSchema: { type: 'string' } }), independentlyVerified: true }
     ]
   }), /ALGORITHM_COMPOSITION_/);
+});
+
+test('object output does not satisfy required input properties by type alone', () => {
+  const producer = contract({
+    algorithmId: 'support_discover_v1',
+    outputSchema: { type: 'object', properties: { note: { type: 'string' } } },
+    postconditions: ['solver_selected']
+  });
+  const consumer = contract({
+    algorithmId: 'plant_topology_select_v1',
+    inputSchema: { type: 'object', required: ['solver'], properties: { solver: { type: 'string' } } },
+    preconditions: ['solver_selected']
+  });
+  assert.throws(() => planAlgorithmComposition({
+    steps: [
+      { contract: producer, independentlyVerified: true },
+      { contract: consumer, independentlyVerified: true }
+    ]
+  }), /ALGORITHM_COMPOSITION_IO_INCOMPATIBLE/);
+  const typed = contract({
+    algorithmId: 'support_discover_v1',
+    outputSchema: { type: 'object', required: ['solver'], properties: { solver: { type: 'number' } } },
+    postconditions: ['solver_selected']
+  });
+  assert.throws(() => planAlgorithmComposition({
+    steps: [
+      { contract: typed, independentlyVerified: true },
+      { contract: consumer, independentlyVerified: true }
+    ]
+  }), /ALGORITHM_COMPOSITION_IO_INCOMPATIBLE/);
 });
 
 test('plant evaluator rejects self-score, frozen cheats and mutated originals', () => {
