@@ -151,6 +151,127 @@ def bounds_payload():
     }
 
 
+def scene_domains():
+    """Fingerprint source data separately from the bounded model-facing summary."""
+    hashes = {key: hashlib.sha256() for key in
+              ("geometry", "uv", "materials", "rig", "animation", "presentation")}
+    incomplete = set()
+
+    def add(key, *values):
+        hashes[key].update(json.dumps(values, separators=(",", ":")).encode() + b"\n")
+
+    def column(key, rows, name, width, dtype="f"):
+        from array import array
+        data = array(dtype, [0]) * (len(rows) * width)
+        if data:
+            rows.foreach_get(name, data)
+        if sys.byteorder != "little":
+            data.byteswap()
+        add(key, name, dtype, len(data))
+        hashes[key].update(data)
+
+    def value(v):
+        if v is None or isinstance(v, (int, float, str)):
+            return v
+        if hasattr(v, "name"):
+            return v.name
+        try:
+            return [value(x) for x in v]
+        except TypeError:
+            return type(v).__name__
+
+    def props(item):
+        return [(p.identifier, value(getattr(item, p.identifier)))
+                for p in item.bl_rna.properties
+                if p.type in {"FLOAT", "INT", "BOOLEAN", "ENUM"} and not p.is_readonly]
+
+    seen_images = set()
+    seen_trees = set()
+
+    def graph(tree, key):
+        if not tree or (key, tree.as_pointer()) in seen_trees:
+            return
+        seen_trees.add((key, tree.as_pointer()))
+        add(key, tree.name)
+        for node in sorted(tree.nodes, key=lambda n: n.name):
+            child = getattr(node, "node_tree", None)
+            add(key, node.name, node.bl_idname, props(node), child.name if child else None)
+            for sockets in (node.inputs, node.outputs):
+                add(key, [(s.identifier, value(getattr(s, "default_value", None))) for s in sockets])
+            image = getattr(node, "image", None)
+            if image:
+                add(key, image.name, image.colorspace_settings.name)
+                if (key, image.name) not in seen_images:
+                    seen_images.add((key, image.name))
+                    if not image.packed_files or image.is_dirty:
+                        incomplete.add(key)
+                    for packed in image.packed_files:
+                        add(key, digest_bytes(packed.packed_file.data))
+            graph(child, key)
+        add(key, sorted((link.from_node.name, link.from_socket.identifier,
+                         link.to_node.name, link.to_socket.identifier) for link in tree.links))
+
+    scene = bpy.context.scene
+    seen_materials = set()
+    for obj in sorted(scene.objects, key=lambda o: o.name):
+        add("presentation", obj.name, obj.type, value(obj.matrix_world), obj.hide_render)
+        if obj.type in {"CAMERA", "LIGHT"}:
+            add("presentation", props(obj.data))
+        for mod in obj.modifiers:
+            key = "rig" if mod.type == "ARMATURE" else "geometry"
+            add(key, obj.name, mod.type, props(mod), value(getattr(mod, "object", None)))
+            graph(getattr(mod, "node_group", None), key)
+        if obj.type == "ARMATURE":
+            for bone in obj.data.bones:
+                add("rig", obj.name, bone.name, value(bone.parent), value(bone.matrix_local), bone.length)
+            for bone in obj.pose.bones:
+                for con in bone.constraints:
+                    add("rig", bone.name, con.type, props(con), value(getattr(con, "target", None)),
+                        getattr(con, "subtarget", None))
+        if obj.type != "MESH":
+            continue
+        mesh = obj.data
+        add("geometry", obj.name)
+        column("geometry", mesh.vertices, "co", 3)
+        column("geometry", mesh.edges, "vertices", 2, "i")
+        column("geometry", mesh.loops, "vertex_index", 1, "i")
+        column("geometry", mesh.polygons, "loop_start", 1, "i")
+        if mesh.shape_keys:
+            for shape in mesh.shape_keys.key_blocks:
+                add("geometry", shape.name, shape.value)
+                column("geometry", shape.data, "co", 3)
+        for layer in mesh.uv_layers:
+            add("uv", obj.name, layer.name, layer.active_render)
+            column("uv", layer.data, "uv", 2)
+        if obj.vertex_groups:
+            import struct
+            add("rig", obj.name, [g.name for g in obj.vertex_groups])
+            for vertex in mesh.vertices:
+                for entry in vertex.groups:
+                    hashes["rig"].update(struct.pack("<IIf", vertex.index, entry.group, entry.weight))
+        add("materials", obj.name, [s.name for s in obj.material_slots])
+        column("materials", mesh.polygons, "material_index", 1, "i")
+        for slot in obj.material_slots:
+            mat = slot.material
+            if mat and mat.name not in seen_materials:
+                seen_materials.add(mat.name)
+                add("materials", mat.name, value(mat.diffuse_color), mat.metallic, mat.roughness, mat.use_nodes)
+                graph(mat.node_tree, "materials")
+    if scene.world:
+        add("presentation", value(scene.world.color))
+        graph(scene.world.node_tree, "presentation")
+    for action in sorted(bpy.data.actions, key=lambda a: a.name):
+        add("animation", action.name)
+        for curve in action.fcurves:
+            add("animation", curve.data_path, curve.array_index, curve.extrapolation, curve.mute)
+            for point in curve.keyframe_points:
+                add("animation", value(point.co), value(point.handle_left), value(point.handle_right),
+                    point.interpolation, point.easing)
+            for point in curve.sampled_points:
+                add("animation", value(point.co))
+    return {key: h.hexdigest() for key, h in hashes.items()}, sorted(incomplete)
+
+
 def scene_observation():
     objects = []
     for obj in list(bpy.context.scene.objects)[:MAX_OBJECTS]:
@@ -237,6 +358,7 @@ def scene_observation():
             for constraint in item.get("constraints", [])
         ][:32],
     }
+    payload["domainDigests"], payload["incompleteDomains"] = scene_domains()
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["sceneDigest"] = digest_bytes(encoded)
     payload["contentIdentity"] = payload["sceneDigest"]
@@ -1385,6 +1507,10 @@ def main():
         op_open_blend({"path": request["resumeBlend"]}, workspace)
     elif request.get("resetScene") is True:
         bpy.ops.wm.read_factory_settings(use_empty=True)
+    baseline = None
+    if request.get("resumeBlend") and not any(op.get("op") == "reset_scene" for op in operations if isinstance(op, dict)):
+        prior = scene_observation()
+        baseline = {k: prior[k] for k in ("sceneDigest", "domainDigests", "incompleteDomains")}
     receipts = []
     artifacts = {}
     for index, operation in enumerate(operations):
@@ -1395,8 +1521,9 @@ def main():
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
-    observation = scene_observation()
+    observation = receipts[-1]["output"] if receipts[-1]["op"] == "inspect" else scene_observation()
     result = {
+        "baseline": baseline,
         "schema": "nyaninja/blender-bridge-result/v1",
         "status": "ok",
         "blenderVersion": bpy.app.version_string,

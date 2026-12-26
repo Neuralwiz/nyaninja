@@ -181,6 +181,10 @@ export function createApplicationBridgeTools({
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
 
+  // Compare against the actual resumed .blend, even across Worker restarts.
+  const baselineMemory = result => result?.baseline?.domainDigests
+    ? projectCreativeMemory({ observation: result.baseline }) : null;
+
   const observeComputer = async () => {
     if (typeof localBlender?.observe === 'function') return localBlender.observe();
     if (!executionAgent?.observeComputer) throw new Error('APPLICATION_COMPUTER_UNAVAILABLE');
@@ -448,6 +452,7 @@ export function createApplicationBridgeTools({
           status: 'ok',
           applicationState: state,
           environment,
+          memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
           blend,
           glb,
@@ -594,6 +599,7 @@ export function createApplicationBridgeTools({
           observation,
           visual,
           animation,
+          previous: baselineMemory(invoked.result),
           workspaceRevision
         });
         return {

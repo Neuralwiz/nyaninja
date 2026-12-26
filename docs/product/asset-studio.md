@@ -48,3 +48,9 @@ This slice builds humanoid, skeleton, wraith and tentacle-horror recipes. A fina
 Run `npm run blender:zero-credit` with Blender available. Set `NYANINJA_BLENDER_ARTIFACT_DIR` to choose a dedicated output directory. The fixture reimports the GLB in a separate workspace, checks its rig and Idle action, and verifies the delivered master, GLB and renders against their original hashes. The receipt covers local packaging only. Ordinary chat, visual quality and autonomous construction remain untested.
 
 Production readiness requires technical validity and independently assessed visual quality in addition to requirement and animation checks. Independent improvement requires comparable measured views, matching scene and image evidence for both versions, a change from failed to passed, and no increase in measured defect count.
+
+### Blender revision evidence
+
+A resumed operation compares its final scene with the native scene opened before that batch. The observation includes separate digests for source mesh geometry, UVs, materials, rig, animation curves and presentation. The comparison is scoped to the batch. A reset has no baseline. Missing hashes and external or dirty image data prevent preservation of the corresponding domain. The bridge reads embedded image data without opening external texture paths. This is a change detector for the fields inspected, not a certificate of rendered equivalence or complete support for every Blender feature. A later scene change invalidates earlier visual feedback.
+
+After the offline fixture, run `blender -b "$NYANINJA_BLENDER_ARTIFACT_DIR/scene.blend" --python-exit-code 1 -P scripts/check-blender-domains.py` with the output directory set. The test reopens the original master between probes and never saves edits.

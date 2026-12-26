@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { BLENDER_BRIDGE_SCRIPT } from '../src/core/blender-bridge-source.mjs';
+import { projectCreativeMemory, reuseVerifiedCreativeTechnique } from '../src/core/creative-memory.mjs';
+import { creativeRealityFeedback } from '../src/core/creative-reality-feedback.mjs';
+
+const keys = ['geometry', 'uv', 'materials', 'rig', 'animation', 'presentation'];
+const hash = 'a'.repeat(64);
+const changed = 'b'.repeat(64);
+const observation = { sceneDigest: hash, domainDigests: Object.fromEntries(keys.map(k => [k, hash])) };
+const previous = projectCreativeMemory({ observation });
+
+test('the Worker embeds the exact offline Blender implementation', async () => {
+  assert.equal(BLENDER_BRIDGE_SCRIPT, await readFile(new URL('../src/core/blender-bridge.py', import.meta.url), 'utf8'));
+});
+
+test('each Blender domain changes independently even when names are stable', () => {
+  assert.deepEqual(previous.preserved, []);
+  for (const key of keys) {
+    const memory = projectCreativeMemory({ previous, observation: {
+      ...observation, sceneDigest: changed, domainDigests: { ...observation.domainDigests, [key]: changed }
+    } });
+    assert.deepEqual(memory.preserved, keys.filter(k => k !== key));
+    assert.ok(memory.invalidated.includes(key));
+    assert.ok(memory.invalidated.includes('observations'));
+    if (key === 'uv' || key === 'materials') {
+      assert.equal(reuseVerifiedCreativeTechnique({ scope: 'material' }, memory).reusable, false);
+    }
+  }
+  assert.deepEqual(projectCreativeMemory({ previous, observation }).invalidated, []);
+});
+
+test('missing, corrupt or unhashable evidence cannot preserve material identity', () => {
+  for (const input of [
+    { ...observation, domainDigests: {} },
+    { ...observation, domainDigests: { ...observation.domainDigests, materials: 'bad' } },
+    { ...observation, incompleteDomains: ['materials'] },
+    { sceneDigest: hash }
+  ]) {
+    const memory = projectCreativeMemory({ previous, observation: input });
+    assert.ok(memory.invalidated.includes('materials'));
+    assert.ok(!memory.preserved.includes('materials'));
+  }
+});
+
+test('a later scene mutation invalidates visual feedback without a revision counter', () => {
+  const visual = { kind: 'tool', name: 'application_visual_observe', status: 'ok',
+    output: { independentVisualAssessment: 'passed', observation } };
+  const invoke = sceneDigest => ({ kind: 'tool', name: 'application_invoke', status: 'ok',
+    output: { observation: { sceneDigest } } });
+  assert.equal(creativeRealityFeedback([visual, invoke(hash)]).visualQuality, 'passed');
+  for (const later of [[invoke(changed)], [invoke(null)], [invoke(changed), invoke(hash)]]) {
+    assert.equal(creativeRealityFeedback([visual, ...later]).visualQuality, 'not_run');
+  }
+  assert.equal(creativeRealityFeedback([visual], 2).visualQuality, 'not_run');
+});

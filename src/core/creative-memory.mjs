@@ -7,6 +7,9 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 
 export const CREATIVE_MEMORY_SCHEMA = 'nyaninja/creative-memory/v1';
 
+const DOMAINS = ['geometry', 'uv', 'materials', 'rig', 'animation', 'presentation'];
+const valid = hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
+
 function names(objects, type) {
   return (Array.isArray(objects) ? objects : [])
     .filter(item => item?.type === type)
@@ -30,6 +33,11 @@ export function projectCreativeMemory({
     workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
     sceneDigest: observation?.sceneDigest ?? identity?.digest ?? null,
     identityDigest: identity?.digest ?? null,
+    domainDigests: observation?.domainDigests ? Object.freeze(Object.fromEntries(
+      DOMAINS.map(key => [key, valid(observation.domainDigests[key]) ? observation.domainDigests[key] : null])
+    )) : null,
+    incompleteDomains: Object.freeze(DOMAINS.filter(key => Array.isArray(observation?.incompleteDomains) &&
+      observation.incompleteDomains.includes(key))),
     geometry: Object.freeze(names(objects, 'MESH')),
     materials: Object.freeze([...new Set(meshes.flatMap(item => Array.isArray(item.materials) ? item.materials : []))].slice(0, 32)),
     rig: Object.freeze(names(objects, 'ARMATURE')),
@@ -39,6 +47,28 @@ export function projectCreativeMemory({
     visualQuality: 'not_run',
     grantsPermission: false
   };
+  if (current.domainDigests || previous?.domainDigests) {
+    const baseline = previous?.schema === CREATIVE_MEMORY_SCHEMA ? previous : null;
+    const invalidated = [];
+    const preserved = [];
+    for (const key of DOMAINS) {
+      const hash = current.domainDigests?.[key];
+      if (!hash || current.incompleteDomains.includes(key) || baseline?.incompleteDomains?.includes(key) ||
+          (baseline && baseline.domainDigests?.[key] !== hash)) invalidated.push(key);
+      else if (baseline) preserved.push(key);
+    }
+    if (invalidated.length || (baseline && (!valid(current.sceneDigest) || current.sceneDigest !== baseline.sceneDigest))) {
+      invalidated.push('observations');
+    }
+    if (invalidated.some(key => ['geometry', 'rig', 'animation', 'presentation'].includes(key))) {
+      invalidated.push('animationObservation');
+    }
+    if (baseline?.identityDigest && current.identityDigest) {
+      (baseline.identityDigest === current.identityDigest ? preserved : invalidated).push('identity');
+    }
+    return Object.freeze({ ...current, comparison: baseline ? 'compared' : 'no_baseline',
+      invalidated: Object.freeze(invalidated), preserved: Object.freeze(preserved) });
+  }
   if (!isRecord(previous) || previous.schema !== CREATIVE_MEMORY_SCHEMA) {
     return Object.freeze({ ...current, invalidated: Object.freeze([]), preserved: Object.freeze(['identity', 'geometry', 'materials', 'rig', 'animation']) });
   }
@@ -70,11 +100,11 @@ export function reuseVerifiedCreativeTechnique(technique, memory) {
     return Object.freeze({ reusable: false, reason: 'CREATIVE_MEMORY_MISSING', grantsPermission: false });
   }
   const kind = String(technique.scope ?? technique.operationId ?? '');
-  if (kind.includes('material') && memory.invalidated?.includes('materials')) {
+  if (kind.includes('material') && (memory.invalidated?.includes('materials') || memory.invalidated?.includes('uv'))) {
     return Object.freeze({ reusable: false, reason: 'MATERIAL_IDENTITY_CHANGED', grantsPermission: false, reverify: true });
   }
   if ((kind.includes('rig') || kind.includes('animation')) &&
-      (memory.invalidated?.includes('rig') || memory.invalidated?.includes('animation'))) {
+      (memory.invalidated?.includes('rig') || memory.invalidated?.includes('animation') || memory.invalidated?.includes('geometry'))) {
     return Object.freeze({ reusable: false, reason: 'RIG_OR_ANIMATION_CHANGED', grantsPermission: false, reverify: true });
   }
   if (memory.invalidated?.includes('geometry') && kind.includes('organic')) {

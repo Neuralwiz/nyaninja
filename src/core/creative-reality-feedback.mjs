@@ -7,18 +7,38 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 
 export function creativeRealityFeedback(rows = [], revision = null) {
   const list = Array.isArray(rows) ? rows : [];
+  let laterScene;
   for (let index = list.length - 1; index >= 0; index--) {
     const row = list[index];
-    if (row?.kind !== 'tool' || row.name !== 'application_visual_observe') continue;
+    if (row?.kind !== 'tool') continue;
+    if (row.name === 'application_invoke' || row.name === 'application_observe') {
+      const digest = row.output?.applicationState?.sceneDigest ?? row.output?.observation?.sceneDigest;
+      if (row.name === 'application_invoke' || digest) {
+        const unknown = row.status !== 'ok' || !/^[a-f0-9]{64}$/.test(digest ?? '') ||
+          row.output?.observation?.incompleteDomains?.length;
+        if (unknown || (laterScene !== undefined && laterScene !== digest)) laterScene = null;
+        else laterScene = digest;
+      }
+      continue;
+    }
+    if (row.name !== 'application_visual_observe') continue;
     const output = isRecord(row.output) ? row.output : {};
     const boundRevision = output.applicationState?.workspaceRevision ?? output.workspaceRevision ?? null;
-    if (Number.isSafeInteger(revision) && Number.isSafeInteger(boundRevision) && boundRevision !== revision) {
+    if (Number.isSafeInteger(revision) && boundRevision !== revision) {
       return Object.freeze({
         schema: 'nyaninja/creative-reality-feedback/v1',
         revision,
         next: 'reobserve_changed_asset',
         visualQuality: 'not_run',
         reason: 'STALE_WORKSPACE_REVISION'
+      });
+    }
+    const scene = output.applicationState?.sceneDigest ?? output.observation?.sceneDigest;
+    if (row.status !== 'ok' || (laterScene !== undefined && (!laterScene || laterScene !== scene))) {
+      return Object.freeze({
+        schema: 'nyaninja/creative-reality-feedback/v1', revision,
+        next: 'reobserve_changed_asset', visualQuality: 'not_run',
+        reason: 'SCENE_CHANGED_OR_UNBOUND'
       });
     }
     const independent = output.independentVisualAssessment ?? 'not_run';
