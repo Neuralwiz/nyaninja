@@ -4,6 +4,7 @@ import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { classifyCapabilityGap, createCapabilityRequirement } from '../src/core/capability-requirement.mjs';
 import {
   bindEvidenceDrivenSkillRetrieval,
+  projectReuseOutcomes,
   selectEvidenceDrivenReuse
 } from '../src/core/capability-reuse.mjs';
 
@@ -126,4 +127,72 @@ test('no matching saved method returns fallback', () => {
   });
   assert.equal(selection.decision, 'fallback');
   assert.equal(selection.reason, 'NO_WORTHWHILE_REUSE');
+});
+
+test('successful reuse is not treated as measured improvement', () => {
+  const outcomes = projectReuseOutcomes([
+    {
+      kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+      output: { status: 'reused', name: 'repair_fast' }
+    },
+    {
+      kind: 'cognition', name: 'cognition.skill_outcome', status: 'completed',
+      input: { skillIds: ['skill-a'] },
+      output: { verifiedEffect: true, measuredImprovement: false }
+    }
+  ]);
+  assert.equal(outcomes.get('repair_fast')?.measuredBenefit ?? null, null);
+  assert.equal(outcomes.get('skill-a')?.measuredBenefit ?? null, null);
+  const selection = selectEvidenceDrivenReuse({
+    problem: { requiredName: null, desiredEffects: ['construction repair'], domain: 'construction' },
+    packages: [
+      admittedPackage('repair_slow', digest),
+      admittedPackage('repair_fast', otherDigest)
+    ],
+    receipts: [
+      {
+        kind: 'cognition', name: 'capability.reuse', status: 'completed',
+        input: { name: 'repair_slow', identity: digest },
+        output: { decision: 'reuse', measuredBenefit: true }
+      },
+      {
+        kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+        output: { status: 'reused', name: 'repair_fast' }
+      }
+    ]
+  });
+  assert.equal(selection.package.name, 'repair_slow');
+});
+
+test('negative reuse outcomes stay inside a compatible context', () => {
+  const failed = {
+    kind: 'cognition', name: 'capability.reuse', status: 'failed',
+    input: { name: 'construction_repair', identity: digest, environmentDigest: digest },
+    output: {
+      decision: 'fallback', measuredBenefit: false,
+      reason: 'CAPABILITY_PACKAGE_EXECUTION_FAILED', environmentDigest: digest
+    }
+  };
+  const incompatible = selectEvidenceDrivenReuse({
+    problem: {
+      requiredName: 'construction_repair',
+      domain: 'construction',
+      resourceConstraints: { environmentDigest: otherDigest }
+    },
+    packages: [{ ...admittedPackage('construction_repair'), environmentDigest: otherDigest }],
+    receipts: [failed]
+  });
+  assert.equal(incompatible.decision, 'reuse');
+  assert.equal(incompatible.package.name, 'construction_repair');
+  const same = selectEvidenceDrivenReuse({
+    problem: {
+      requiredName: 'construction_repair',
+      domain: 'construction',
+      resourceConstraints: { environmentDigest: digest }
+    },
+    packages: [admittedPackage('construction_repair')],
+    receipts: [failed]
+  });
+  assert.equal(same.decision, 'fallback');
+  assert.equal(same.reason, 'REUSE_BENEFIT_DISPROVEN');
 });
