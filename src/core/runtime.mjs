@@ -26,6 +26,7 @@ import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration, derivePredictionPreparation as derivePreparation } from '../reality/prediction-calibration.mjs';
 import { runMissionIntelligencePulse } from './mission-intelligence-pulse.mjs';
 import { createCognitiveSkillEngine } from '../reality/cognitive-skill-engine.mjs';
+import { bindEvidenceDrivenSkillRetrieval } from './capability-reuse.mjs';
 import { closeCognitiveFlywheel, recordFlywheelPrediction } from '../reality/cognitive-flywheel.mjs';
 import { deriveOperatorInvestigationResult } from '../reality/investigation-runtime.mjs';
 import { critiqueEngineeringCandidate } from './engineering-invariant-critic.mjs';
@@ -69,7 +70,8 @@ export function createNyaNinjaRuntime({
     } : null
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
-  const cognitiveSkillEngine = createCognitiveSkillEngine({
+  const reuseContext = { priorReceipts: [] };
+  const cognitiveSkillEngine = bindEvidenceDrivenSkillRetrieval(createCognitiveSkillEngine({
     journal: sharedJournal,
     patternEngine,
     projectId,
@@ -88,6 +90,8 @@ export function createNyaNinjaRuntime({
         }
       });
     } : null
+  }), {
+    getReceipts: () => [...reuseContext.priorReceipts, ...(sharedJournal.entries ?? [])]
   });
   let missionWriteReviewCount = 0;
   const missionWorkspaceEditExecutor = createMissionWorkspaceEditExecutor({
@@ -241,6 +245,7 @@ export function createNyaNinjaRuntime({
       try { await input.onEvent?.(event); } catch {}
       return write;
     };
+    reuseContext.priorReceipts = Array.isArray(input?.priorMissionReceipts) ? input.priorMissionReceipts : [];
     if (projectId) {
       try {
         let reusedSkillIds = [];
@@ -741,6 +746,7 @@ export function createNyaNinjaRuntime({
         };
       };
       if (!await sharedJournal.verify()) return { status: 'blocked', reason: 'JOURNAL_INTEGRITY_INVALID', dispatchPaused: true, receipts: [], journal: sharedJournal };
+      reuseContext.priorReceipts = Array.isArray(input?.priorMissionReceipts) ? input.priorMissionReceipts : [];
       if (projectId) {
         try {
           let reusedSkillIds = [];
