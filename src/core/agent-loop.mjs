@@ -730,9 +730,34 @@ export async function runAgent({
     const goalText=String(goal??'');
     const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
      /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
+    // Context fitting can call buildCall up to three times before a single
+    // dispatch. Reuse project feedback only while the project revision and
+    // non-advisory evidence are unchanged; strategy receipts written by ranking
+    // do not represent a new workspace observation.
+    let cachedFeedback=null;
+    const projectEvidenceIdentity=()=>{
+     const rows=currentReceipts();
+     let count=0,last=null;
+     for(const row of rows){
+      if(row?.kind==='strategy'||row?.kind==='cognition'||row?.kind==='context')continue;
+      count++;
+      last=row?.hash??row?.id??row;
+     }
+     return {count,last};
+    };
+    const getPreparedFeedback=async()=>{
+     if(typeof projectFeedback!=='function')return undefined;
+     const identity=projectEvidenceIdentity();
+     if(cachedFeedback&&cachedFeedback.revision===workspaceRevision&&
+        cachedFeedback.count===identity.count&&cachedFeedback.last===identity.last)
+      return cachedFeedback.value;
+     const value=await projectFeedback(currentReceipts(),workspaceRevision);
+     cachedFeedback={revision:workspaceRevision,count:identity.count,last:identity.last,value};
+     return value;
+    };
     const buildCall=async(pressure,compactLevel,narrow)=>{
-     // Recompute from the journal before ranking; hints never grant authority.
-     const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
+     // Re-read feedback only when current evidence or workspace revision changes.
+     const feedback=await getPreparedFeedback();
      const catalog=toolsForModel();
      const catalogNames=catalog.map(tool=>tool.name);
      const skillToolHints=[...new Set(retrievedSkills.filter(skill=>!skill?.algorithm||adaptiveToolOrderingCandidate===true).flatMap(skill=>[...(skill.primitives??[]),...(skill.preconditions??[]),...(skill.observableEffects??[])].flatMap(text=>String(text).match(/[a-z][a-z0-9_]{2,64}/g)??[])).filter(name=>catalogNames.includes(name)))].slice(0,12);
