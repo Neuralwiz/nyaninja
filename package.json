@@ -61,6 +61,7 @@
     "agent:external": "node scripts/run-external-agent-mission.mjs",
     "singular:benchmark": "node scripts/run-singular-benchmark.mjs",
     "adaptive:capability": "node scripts/run-adaptive-capability-mission.mjs",
+    "capability:reuse": "node scripts/run-capability-reuse-mission.mjs",
     "adaptive:cognitive": "node scripts/run-adaptive-cognitive-benchmark.mjs"
   },
   "dependencies": {

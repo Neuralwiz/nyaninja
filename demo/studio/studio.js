@@ -557,12 +557,15 @@ let activeMissionId=(()=>{try{
  const prior=localStorage.getItem(missionStorageKey),confirmed=localStorage.getItem(missionConfirmationKey);
  // A ?mission= deep link must belong to this project. A leftover Mission id from another
  // game in the same conversation must never be written onto the newly opened project.
- if(requestedStartupMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestedStartupMissionId)&&!missionBoundToOtherProject(requestedStartupMissionId)){
+ // A ?projectId= link can arrive before that project's key is stored. Keep its
+ // Mission on the URL and do not write it onto the browser's current project.
+ const requestedProjectPending=Boolean(requestedStartupProjectId&&requestedStartupProjectId!==projectId);
+ if(!requestedProjectPending&&requestedStartupMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(requestedStartupMissionId)&&!missionBoundToOtherProject(requestedStartupMissionId)){
   localStorage.setItem(missionStorageKey,requestedStartupMissionId);
   localStorage.setItem(missionConfirmationKey,requestedStartupMissionId);
   return requestedStartupMissionId;
  }
- if(requestedStartupMissionId)setMissionLocation(null);
+ if(requestedStartupMissionId&&!requestedProjectPending)setMissionLocation(null);
  // A bare URL is the landing page; retain saved history without opening it.
  if(prior&&confirmed!==prior){localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}
 }catch{}return null;})();
@@ -4141,7 +4144,14 @@ document.addEventListener("keydown",e=>{
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
-void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
+function openRequestedStartupProject(){
+ // The first paint can run before the workspace session stores this project's key.
+ // An explicit ?projectId= link must open that project once the key is available.
+ // Background sync still must not replace a local selection.
+ if(!requestedStartupProjectId||requestedStartupProjectId===projectId||!projectKeyFor(requestedStartupProjectId))return false;
+ return switchProject(requestedStartupProjectId,{missionId:requestedStartupMissionId});
+}
+void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>openRequestedStartupProject()?null:restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
 let sharedFollowBusy=false,sharedChatFingerprint="";
 function studioIdleForSharedFollow(){
  if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;

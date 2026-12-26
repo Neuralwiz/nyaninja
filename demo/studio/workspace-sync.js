@@ -244,6 +244,10 @@
     if (missionId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) missionId = null;
     const signature = projectId + ":" + (missionId || "");
     if (signature === lastActive) return;
+    // An explicit ?projectId= link can still be waiting for that project's key.
+    // Do not publish the browser's previous local project over the workspace.
+    const requestedProject = new URLSearchParams(location.search).get("projectId");
+    if (/^[a-f0-9]{32}$/.test(requestedProject || "") && requestedProject !== projectId) return;
     // A paired device that has not finished opening the shared conversation must not
     // publish its previous local project or mission over the workspace.
     if (!bootSettled && (snapshot?.account === true || snapshot?.paired === true) && snapshot.active?.projectId &&
