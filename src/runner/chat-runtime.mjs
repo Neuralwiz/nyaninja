@@ -72,6 +72,7 @@ import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedur
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
+import { runAdaptiveToolOrderingCycle } from '../core/adaptive-tool-ordering-cycle.mjs';
 import { createMissionRunnerRuntimeBinding } from './mission-runner-runtime-binding.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { explorationNotRun, explorationStatusLabel, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
@@ -1232,6 +1233,44 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles,
       missionWorkerModelFactory: () => createConfiguredChatModel(1200), missionWorkerMessageToolFactory });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
+  if (body?.admitAdaptiveToolOrdering === true) {
+    if (!ownerDirectAccess || !durableProjectReady || !requestedProjectId) {
+      return {
+        status: 'blocked',
+        reason: 'TOOL_ORDERING_ADMISSION_OWNER_REQUIRED',
+        answer: 'Adaptive tool ordering admission requires the project owner.',
+        modelCalls: 0,
+        productionPromoted: false
+      };
+    }
+    const cycle = await runAdaptiveToolOrderingCycle({
+      runtime,
+      projectId: requestedProjectId,
+      missionId: missionId ?? runtime.journal.missionId ?? 'mission-tool-ordering',
+      persist: true
+    });
+    return {
+      status: cycle.status === 'admitted' ? 'completed' : 'blocked',
+      reason: cycle.status === 'admitted' ? null : 'TOOL_ORDERING_NOT_ADMITTED',
+      answer: cycle.status === 'admitted'
+        ? 'Verified adaptive tool ordering was admitted for isolated activation only.'
+        : 'No adaptive tool ordering candidate was admitted.',
+      receipts: runtime.journal.entries,
+      modelCalls: 0,
+      productionPromoted: false,
+      toolOrderingCycle: {
+        status: cycle.status,
+        selected: cycle.algorithm?.identity ?? cycle.comparison?.selected?.evidence?.candidateIdentity ?? null,
+        version: cycle.algorithm?.version ?? null,
+        sourceDigest: cycle.algorithm?.sourceDigest ?? null,
+        evaluationDigest: cycle.algorithm?.evaluationDigest ?? null,
+        skillId: cycle.skill?.skillId ?? null,
+        skillStatus: cycle.skill?.status ?? null,
+        productionPromoted: false,
+        isolatedActivationRequired: true
+      }
+    };
+  }
   const registry = bindScopedToolRegistry(new ToolRegistry(), earlyResourcePlan.toolScope, {
     repositoryKnown: earlyNamedFileTarget.repositoryStatus === 'named' || earlyNamedFileTarget.repositoryStatus === 'own_product' ||
       isOwnProductSourceRequest(earlyPolicyMessage),

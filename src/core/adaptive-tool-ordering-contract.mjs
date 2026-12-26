@@ -11,6 +11,7 @@ export const ADAPTIVE_TOOL_ORDERING_EVALUATION_SCHEMA = 'nyaninja/adaptive-tool-
 export const ADAPTIVE_TOOL_ORDERING_ALGORITHM_SCHEMA = 'nyaninja/adaptive-tool-ordering-algorithm/v1';
 export const BASELINE_ALGORITHM_ID = 'rankMissionTools';
 export const INDEPENDENT_VERIFIER_ID = 'adaptive-tool-ordering-independent-verifier';
+export const ADAPTIVE_TOOL_ORDERING_SOURCE_DIGEST = '976b38ab140e2fa1b9fea72ae51939dd4f8c114790dae4b6742ddcf1a0f3a2c5';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
