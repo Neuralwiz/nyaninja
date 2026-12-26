@@ -374,7 +374,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Saves native .blend state. Does not run free-form Python, does not open public control ports, and does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Saves native .blend state. For sample_motion specify armature, frameStart, frameEnd, groundObject and contactPoints [{bone, endpoint: head or tail}] for support measurements. Does not run free-form Python, does not open public control ports, and does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -452,6 +452,13 @@ export function createApplicationBridgeTools({
           status: 'ok',
           applicationState: state,
           environment,
+          motionSamples: ran.result.receipts.filter(item => item.op === 'sample_motion').map(({ output }) => ({
+            armature: output.armature ?? null,
+            frames: output.adaptiveFrames ?? [],
+            ...measureAnimationObservation({ sampled: output, contacts: output.contacts, samples: output.samples,
+              clipPresent: output.clipPresent === true }),
+            ...(output.reason ? { reason: output.reason } : {})
+          })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
           blend,
@@ -497,11 +504,23 @@ export function createApplicationBridgeTools({
         properties: {
           views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
           requirements: { type: 'string', maxLength: 4000 },
-          frame: { type: 'integer', minimum: 0, maximum: 240 }
+          frame: { type: 'integer', minimum: 0, maximum: 240 },
+          armature: { type: 'string', minLength: 1, maxLength: 63 },
+          groundObject: { type: 'string', minLength: 1, maxLength: 63 },
+          contactPoints: {
+            type: 'array', minItems: 1, maxItems: 16,
+            items: {
+              type: 'object', additionalProperties: false, required: ['bone', 'endpoint'],
+              properties: {
+                bone: { type: 'string', minLength: 1, maxLength: 63 },
+                endpoint: { type: 'string', enum: ['head', 'tail'] }
+              }
+            }
+          }
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame } = {}, context = {}) => {
+      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints } = {}, context = {}) => {
         const boundRequirements = String(requirements || missionRequirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
           'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
@@ -515,7 +534,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
-              { op: 'sample_motion', args: {} },
+              { op: 'sample_motion', args: { armature, groundObject, contactPoints } },
               { op: 'inspect', args: {} }
             ]
           });
@@ -583,9 +602,10 @@ export function createApplicationBridgeTools({
         const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
         const animation = measureAnimationObservation({
           motion,
+          sampled,
           samples: sampled?.samples ?? [],
           contacts: sampled?.contacts ?? [],
-          clipPresent: Array.isArray(observation.actions) && observation.actions.length > 0
+          clipPresent: sampled?.clipPresent === true
         });
         const state = projectApplicationState({
           applicationId: 'blender',

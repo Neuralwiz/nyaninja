@@ -1323,16 +1323,78 @@ def pose_sample(armature, frame):
 
 
 def bone_step(previous, current):
-    peak = 0.0
-    count = min(len(previous.get("bones") or []), len(current.get("bones") or []))
-    for index in range(count):
-        a = previous["bones"][index]["head"]
-        b = current["bones"][index]["head"]
-        peak = max(peak, math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2))
-    return peak
+    return max(((Vector(a[end]) - Vector(b[end])).length
+                for a, b in zip(previous["bones"], current["bones"])
+                for end in ("head", "tail")), default=0.0)
+
+
+def spread_frames(selected, candidates, budget):
+    pending = sorted(set(candidates) - selected)
+    count = min(len(pending), budget - len(selected))
+    for i in range(count):
+        selected.add(pending[round(i * (len(pending) - 1) / max(1, count - 1))])
+
+
+def measure_contacts(args, armature, frames):
+    # Explicit probes only. Cast a short vertical segment in the evaluated support's space.
+    name = args.get("groundObject")
+    points = args.get("contactPoints")
+    if not name or not points:
+        return [], "GROUND_OR_PROBES_MISSING"
+    ground = bpy.context.scene.objects.get(name) if isinstance(name, str) else None
+    if not ground or ground.type != "MESH":
+        return [], "GROUND_MESH_MISSING"
+    if not isinstance(points, list) or len(points) > 16:
+        fail("BLENDER_CONTACT_POINTS_INVALID")
+    probes = []
+    for item in points:
+        bone = item.get("bone") if isinstance(item, dict) else None
+        if not isinstance(bone, str) or bone not in armature.pose.bones:
+            return [], "CONTACT_BONE_MISSING"
+        end = item.get("endpoint", "tail")
+        if end not in ("head", "tail") or (bone, end) in probes:
+            fail("BLENDER_CONTACT_POINTS_INVALID")
+        probes.append((bone, end))
+    result, previous = [], {}
+    scene = bpy.context.scene
+    fps = scene.render.fps / scene.render.fps_base
+    offset = Vector((0, 0, 0.03))
+    for frame in frames:
+        scene.frame_set(frame)
+        mesh = ground.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        matrix = mesh.matrix_world.copy()
+        try:
+            inverse = matrix.inverted()
+        except ValueError:
+            return [], "GROUND_TRANSFORM_INVALID"
+        for bone, end in probes:
+            point = armature.matrix_world @ getattr(armature.pose.bones[bone], end)
+            origin = inverse @ (point + offset)
+            ray = (inverse @ (point - offset)) - origin
+            hit, local, normal, _ = mesh.ray_cast(origin, ray.normalized(), distance=ray.length)
+            contact = hit and (inverse.to_3x3().transposed() @ normal).normalized().z > 0.1
+            prior = previous.pop((bone, end), None)
+            speed = None
+            if contact:
+                if prior and frame == prior[0] + 1:
+                    speed = (matrix.to_3x3() @ (local - prior[1])).length * fps
+                previous[bone, end] = (frame, local)
+            result.append({"frame": frame, "bone": bone, "endpoint": end, "contact": contact,
+                           "point": list(point), "relativeSpeed": speed,
+                           "sliding": speed > 0.36 if speed is not None else None})
+    return result, None
 
 
 def op_sample_motion(args):
+    scene = bpy.context.scene
+    saved = scene.frame_current, scene.frame_subframe
+    try:
+        return sample_motion(args)
+    finally:
+        scene.frame_set(saved[0], subframe=saved[1])
+
+
+def sample_motion(args):
     requested = args.get("armature")
     if requested:
         armature = object_by_name(requested)
@@ -1343,88 +1405,43 @@ def op_sample_motion(args):
     if armature.type != "ARMATURE":
         fail("BLENDER_ARMATURE_REQUIRED")
     scene = bpy.context.scene
-    if "frameStart" in args:
-        start = int(args.get("frameStart"))
-    elif bpy.data.actions:
-        start = int(min(action.frame_range[0] for action in bpy.data.actions))
-    else:
-        start = int(scene.frame_start)
-    if "frameEnd" in args:
-        end = int(args.get("frameEnd"))
-    elif bpy.data.actions:
-        end = int(max(action.frame_range[1] for action in bpy.data.actions))
-    else:
-        end = int(scene.frame_end)
-    if end < start:
+    action = armature.animation_data.action if armature.animation_data else None
+    start = int(args.get("frameStart", math.floor(action.frame_range[0]) if action else scene.frame_start))
+    end = int(args.get("frameEnd", math.ceil(action.frame_range[1]) if action else scene.frame_end))
+    if not -1048574 <= start <= end <= 1048574:
         fail("BLENDER_MOTION_RANGE_INVALID")
-    if end - start > 48:
-        end = start + 48
-    span = max(1, end - start)
-    step = max(1, round(span / 6))
-    frames = list(range(start, end + 1, step))
-    if frames[-1] != end:
-        frames.append(end)
-    samples = [pose_sample(armature, frame) for frame in frames]
-    suspicious = []
-    for index in range(1, len(samples)):
-        if bone_step(samples[index - 1], samples[index]) > 0.04:
-            suspicious.append(samples[index]["frame"])
-    extra = []
-    known = set(frames)
-    for frame in suspicious:
-        for neighbor in (frame - 1, frame, frame + 1):
-            if start <= neighbor <= end and neighbor not in known:
-                extra.append(neighbor)
-                known.add(neighbor)
-    samples.extend(pose_sample(armature, frame) for frame in extra[:12])
-    samples.sort(key=lambda item: item["frame"])
-    contacts = []
-    if samples and samples[0]["bones"]:
-        min_z = min(bone["head"][2] for sample in samples for bone in sample["bones"])
-        previous = None
-        for sample in samples:
-            lowest = min(sample["bones"], key=lambda bone: bone["head"][2])
-            contact = lowest["head"][2] <= min_z + 0.03
-            sliding = False
-            if previous and contact and previous["contact"]:
-                sliding = math.hypot(
-                    lowest["head"][0] - previous["head"][0],
-                    lowest["head"][1] - previous["head"][1]
-                ) > 0.015
-            contacts.append({
-                "frame": sample["frame"],
-                "bone": lowest["name"],
-                "contact": contact,
-                "sliding": sliding
-            })
-            previous = {"contact": contact, "head": lowest["head"]}
+    frames = {start + round((end - start) * i / 6) for i in range(7)}
+    if end - start < 24:
+        frames.update(range(start, end + 1))
+    elif action:
+        keys = (round(p.co.x) for curve in action.fcurves for p in curve.keyframe_points)
+        spread_frames(frames, (f for f in keys if start <= f <= end), 16)
+    samples = [pose_sample(armature, frame) for frame in sorted(frames)]
+    suspicious = {s["frame"] for a, b in zip(samples, samples[1:])
+                  if bone_step(a, b) > 0.04 for s in (a, b)}
+    neighbors = (f + d for f in suspicious | {start, end} for d in (-1, 1) if start <= f + d <= end)
+    spread_frames(frames, neighbors, 24)
+    known = {s["frame"] for s in samples}
+    samples.extend(pose_sample(armature, f) for f in sorted(frames - known))
+    samples.sort(key=lambda s: s["frame"])
+    contacts, reason = measure_contacts(args, armature, sorted(frames))
     loop_delta = 0.0
     if len(samples) > 1:
         loop_delta = bone_step(samples[0], samples[-1])
-    interpenetration = "not_run"
-    meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and not obj.hide_get()]
-    if len(meshes) > 1:
-        boxes = []
-        for mesh in meshes[:16]:
-            corners = [mesh.matrix_world @ Vector(corner) for corner in mesh.bound_box]
-            xs = [corner.x for corner in corners]
-            ys = [corner.y for corner in corners]
-            zs = [corner.z for corner in corners]
-            boxes.append((min(xs), max(xs), min(ys), max(ys), min(zs), max(zs), mesh.name))
-        overlaps = []
-        for index, left in enumerate(boxes):
-            for right in boxes[index + 1:]:
-                if left[0] <= right[1] and right[0] <= left[1] and left[2] <= right[3] and right[2] <= left[3] and left[4] <= right[5] and right[4] <= left[5]:
-                    overlaps.append({"a": left[6], "b": right[6]})
-        interpenetration = {"status": "measured", "overlaps": overlaps[:8], "assumedHumanoid": False}
     return {
         "status": "measured",
         "armature": armature.name,
         "samples": samples,
         "contacts": contacts,
+        "contactStatus": "not_run" if reason else "measured",
+        "contactReason": reason,
+        "groundObject": args.get("groundObject"),
+        "clipPresent": action is not None,
+        "fps": scene.render.fps / scene.render.fps_base,
+        "coverage": {"start": start, "end": end, "dense": len(samples) == end - start + 1},
         "adaptiveFrames": [sample["frame"] for sample in samples],
         "loopDelta": round(loop_delta, 6),
-        "interpenetration": interpenetration,
+        "interpenetration": "not_run",
         "assumedHumanoid": False,
         "animationQuality": "not_run"
     }

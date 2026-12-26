@@ -54,3 +54,17 @@ Production readiness requires technical validity and independently assessed visu
 A resumed operation compares its final scene with the native scene opened before that batch. The observation includes separate digests for source mesh geometry, UVs, materials, rig, animation curves, object placement and presentation. The comparison is scoped to the batch. A reset has no baseline. Missing hashes and external or dirty image data prevent preservation of the corresponding domain. The bridge reads embedded image data without opening external texture paths. This is a change detector for the fields inspected, not a certificate of rendered equivalence or complete support for every Blender feature. A later scene change invalidates earlier visual feedback.
 
 After the offline fixture, run `blender -b "$NYANINJA_BLENDER_ARTIFACT_DIR/scene.blend" --python-exit-code 1 -P scripts/check-blender-domains.py` with the output directory set. The test reopens the original master between probes and never saves edits.
+
+### Motion observations
+
+Use `application_invoke` with `sample_motion` to sample an armature over an inclusive frame range. The summary is in `motionSamples`. Use the same probe parameters on `application_visual_observe` for the active action. Specify the support mesh and the intended points explicitly.
+
+```json
+{"op":"sample_motion","args":{"armature":"Rig","frameStart":1,"frameEnd":120,"groundObject":"Support","contactPoints":[{"bone":"pad","endpoint":"tail"}]}}
+```
+
+Sampling restores the original frame and subframe. Up to 24 samples cover the endpoints, distributed frames, selected action keys and nearby motion. Check `coverage.dense` before assuming every frame was visited. Sparse sampling can miss brief events. Acceleration uses Blender units per second squared at the scene frame rate.
+
+Each of up to 16 head/tail probes casts vertically within ±0.03 Blender units against the specified evaluated mesh. Use upward-facing ground normals. Ground contacts count probe hits. Without explicit support evidence the result is `not_run`. Sliding counts adjacent-frame hits on the same probe moving faster than 0.36 Blender units per second relative to the rigid support. Rolling and deforming supports need separate interpretation. The thresholds are heuristics. Neither mesh collision, physical stability nor aesthetic quality is certified. Bounding box overlap is no longer reported as penetration.
+
+Run `blender -b --factory-startup --python-exit-code 1 -P scripts/check-blender-motion.py` for the motion regressions.
