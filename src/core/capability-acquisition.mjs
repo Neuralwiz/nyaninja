@@ -295,11 +295,13 @@ function receiptCostUnits(entry, { allowToolReceipt = false } = {}) {
 }
 
 export function remainingCapabilityCostUnits({
-  journal = null, priorReceipts = [], maxCostUnits = CAPABILITY_ACQUISITION_BUDGET_UNITS
+  journal = null, priorReceipts = [], maxCostUnits = CAPABILITY_ACQUISITION_BUDGET_UNITS, missionId = null
 } = {}) {
   const seen = new Set();
   let spent = 0;
+  const currentMission = typeof missionId === 'string' && missionId ? missionId : null;
   for (const entry of Array.isArray(priorReceipts) ? priorReceipts : []) {
+    if (currentMission && typeof entry?.missionId === 'string' && entry.missionId !== currentMission) continue;
     const units = receiptCostUnits(entry, { allowToolReceipt: true });
     if (units < 1) continue;
     const key = typeof entry?.hash === 'string' ? entry.hash : `prior:${entry?.kind ?? ''}:${entry?.name ?? ''}:${entry?.seq ?? ''}:${units}`;
@@ -308,6 +310,7 @@ export function remainingCapabilityCostUnits({
     spent += units;
   }
   for (const entry of Array.isArray(journal?.entries) ? journal.entries : []) {
+    if (currentMission && typeof entry?.missionId === 'string' && entry.missionId !== currentMission) continue;
     const units = receiptCostUnits(entry);
     if (units < 1) continue;
     const key = typeof entry?.hash === 'string' ? entry.hash : `${entry?.kind ?? ''}:${entry?.name ?? ''}:${entry?.seq ?? ''}:${units}`;

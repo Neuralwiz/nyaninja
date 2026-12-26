@@ -451,6 +451,50 @@ test('capability acquisition budget ignores model units, charges synthesis once,
   assert.equal(reused.status, 'reused');
 });
 
+test('capability budget ignores other Mission charges and fails closed when accounting is unavailable', async () => {
+  const journal = new RunJournal({
+    runId: 'budget-scope', projectId: 'project-capability', missionId: 'mission-budget'
+  });
+  const tool = createCapabilityAcquisitionTool({
+    registry: new ToolRegistry(),
+    getJournal: () => journal,
+    getProjectId: () => 'project-capability',
+    getMissionId: () => 'mission-budget',
+    authorize: allow,
+    requireCompleteAccounting: true,
+    getPriorReceipts: () => null
+  });
+  const blocked = await tool.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }]
+  });
+  assert.equal(blocked.reason, 'BUDGET_EXHAUSTED');
+
+  const scoped = createCapabilityAcquisitionTool({
+    registry: new ToolRegistry(),
+    getJournal: () => journal,
+    getProjectId: () => 'project-capability',
+    getMissionId: () => 'mission-budget',
+    authorize: allow,
+    evaluateCandidate: async () => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox'
+    }),
+    getPriorReceipts: () => ([
+      { missionId: 'mission-other', name: 'capability.acquisition', status: 'completed', output: { costUnits: 3 } },
+      { missionId: 'mission-other', name: 'capability.acquisition', status: 'completed', output: { costUnits: 3 } }
+    ])
+  });
+  const acquired = await scoped.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }]
+  });
+  assert.equal(acquired.status, 'acquired');
+});
+
 test('failed synthesis settles a durable capability reservation', async () => {
   const settlements = [];
   const failed = await acquireMissionCapability({

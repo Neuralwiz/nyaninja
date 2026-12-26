@@ -25,7 +25,7 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing To
 - Isolated scripts run only after a Bubblewrap boundary probe proves host hiding, read-only inputs, denied network and a cleared environment.
 - Holdout cases are frozen outside candidate control.
 - Revocation is generation-fenced. A stale registry descriptor cannot restore a revoked package.
-- Cost units bind to a durable reservation when the caller supplies `reserveBudget`. Otherwise the Operator derives remaining units from the Mission journal and prior Mission receipts. The model cannot raise that remainder. Reuse of an already admitted package does not consume synthesis units. A failed synthesis settles its reservation as failed.
+- Cost units bind to a durable reservation when the caller supplies `reserveBudget`. Otherwise the Operator derives remaining units from this Mission's journals, including prior runs. The bounded evidence window and other Missions' experience receipts are not spending authority. The model cannot raise that remainder. If prior Mission accounting cannot be loaded, synthesis fails closed. Reuse of an already admitted package does not consume synthesis units. A failed synthesis settles its reservation as failed.
 
 ## Acceptance
 

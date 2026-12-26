@@ -42,6 +42,56 @@ export function continuityReceipts(priorReceipts, currentReceipts) {
   ];
 }
 
+/**
+ * Load every prior-run capability synthesis charge for one Mission.
+ * The bounded evidence window is not an accounting ledger: a later tool receipt
+ * must not erase an earlier acquisition charge, and another Mission's journal
+ * must not spend this Mission's allowance.
+ */
+export async function loadMissionCapabilityChargeReceipts({
+  coordinator,
+  projectId,
+  missionId,
+  currentRunId = null
+} = {}) {
+  if (!coordinator || typeof coordinator.listMissionEvents !== 'function' ||
+      typeof coordinator.listJournalEntries !== 'function' ||
+      typeof projectId !== 'string' || typeof missionId !== 'string') {
+    return Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+  }
+  let events;
+  try { events = await coordinator.listMissionEvents({ projectId, missionId }); } catch {
+    return Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+  }
+  const runIds = [...new Set((Array.isArray(events) ? events : [])
+    .filter(event => event?.type === 'mission.agent_run_started')
+    .map(event => event?.payload?.runId)
+    .filter(runId => typeof runId === 'string' && RUN_ID.test(runId) && runId !== currentRunId))];
+  const store = { list: prefix => coordinator.listJournalEntries({ prefix }) };
+  const receipts = [];
+  for (const runId of runIds) {
+    const journal = new RunJournal({ runId, store, projectId, missionId });
+    try {
+      await journal.hydrate();
+      if (!await journal.verify()) {
+        return Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+      }
+      if (journal.entries.some(row => row.runId !== runId || row.projectId !== projectId || row.missionId !== missionId)) {
+        return Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+      }
+      for (const receipt of journal.entries) {
+        if (receipt?.name === 'capability.acquisition' && receipt.status === 'completed' &&
+            Number.isSafeInteger(receipt.output?.costUnits) && receipt.output.costUnits > 0) {
+          receipts.push(receipt);
+        }
+      }
+    } catch {
+      return Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+    }
+  }
+  return Object.freeze({ status: 'loaded', receipts: Object.freeze(receipts) });
+}
+
 export async function loadPriorMissionReceipts({
   coordinator,
   projectId,
