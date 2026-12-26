@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,8 @@ import {
   parseMcpServerConfig,
   validateMcpCall
 } from '../src/core/mcp-capability-provider.mjs';
-import { validateBlenderOperations } from '../src/core/blender-operations.mjs';
+import { blenderBridgeCommand, validateBlenderOperations } from '../src/core/blender-operations.mjs';
+import { BLENDER_BRIDGE_SCRIPT } from '../src/core/blender-bridge-source.mjs';
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { composeTypedObservations } from '../src/core/observation-batch.mjs';
@@ -159,6 +160,12 @@ test('unknown Blender operations fail closed', () => {
   assert.equal(ops[0].op, 'add_primitive');
 });
 
+test('bundled Blender bridge matches the source script and runs from the workspace', async () => {
+  const source = await readFile(path.join(repoRoot, 'src/core/blender-bridge.py'), 'utf8');
+  assert.equal(BLENDER_BRIDGE_SCRIPT, source);
+  assert.match(blenderBridgeCommand(), /--python \/workspace\/assets\/application\/blender-bridge\.py /);
+});
+
 test('application tools register on the existing ToolRegistry', () => {
   const registry = new ToolRegistry();
   for (const tool of createApplicationBridgeTools({
@@ -194,7 +201,7 @@ test('mission chain advances through existing tools without a second scheduler',
 
 const blenderAvailable = await createLocalBlenderRunner({
   workspace: tmpdir(),
-  scriptPath: path.join(repoRoot, 'container/blender-bridge.py')
+  scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
 test('headless Blender bridge constructs, observes, resumes and exports a real scene', { skip: !blenderAvailable }, async () => {
@@ -202,7 +209,7 @@ test('headless Blender bridge constructs, observes, resumes and exports a real s
   try {
     const localBlender = createLocalBlenderRunner({
       workspace,
-      scriptPath: path.join(repoRoot, 'container/blender-bridge.py')
+      scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
     });
     const tools = Object.fromEntries(createApplicationBridgeTools({ localBlender, projectId: 'local-proof' }).map(tool => [tool.name, tool]));
     const discovered = await tools.application_discover.execute({});

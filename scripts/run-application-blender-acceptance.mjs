@@ -22,7 +22,7 @@ await mkdir(workspace, { recursive: true });
 
 const localBlender = createLocalBlenderRunner({
   workspace,
-  scriptPath: path.join(repoRoot, 'container/blender-bridge.py')
+  scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 });
 const tools = Object.fromEntries(createApplicationBridgeTools({
   localBlender,

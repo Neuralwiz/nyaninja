@@ -42,9 +42,6 @@ RUN python3 -m py_compile /usr/local/bin/cinematic-preview.py
 COPY glb-preview.py /usr/local/bin/glb-preview.py
 RUN python3 -m py_compile /usr/local/bin/glb-preview.py
 
-COPY blender-bridge.py /usr/local/bin/blender-bridge.py
-RUN python3 -m py_compile /usr/local/bin/blender-bridge.py
-
 COPY creative-cpu-probe.py /usr/local/bin/creative-cpu-probe.py
 COPY creative-cpu-postprocess.py /usr/local/bin/creative-cpu-postprocess.py
 COPY godot-headless-smoke.py /usr/local/bin/godot-headless-smoke.py

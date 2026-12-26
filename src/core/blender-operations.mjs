@@ -29,7 +29,7 @@ export function blenderBridgeCommand({
   requestPath = '/workspace/assets/application/request.json',
   resultPath = '/workspace/assets/application/result.json',
   workspace = '/workspace',
-  scriptPath = '/usr/local/bin/blender-bridge.py'
+  scriptPath = '/workspace/assets/application/blender-bridge.py'
 } = {}) {
   return 'blender --background --factory-startup --python-exit-code 1 --python ' + scriptPath +
     ' -- --request ' + requestPath + ' --result ' + resultPath + ' --workspace ' + workspace;
