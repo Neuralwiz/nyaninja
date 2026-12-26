@@ -1,0 +1,42 @@
+/**
+ * Creative observation feedback for the existing Operator loop.
+ * Reuses Product Reality Loop rules: stale revisions are not_run, pixel
+ * measurement is not aesthetic proof, and the generator cannot attest quality.
+ */
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export function creativeRealityFeedback(rows = [], revision = null) {
+  const list = Array.isArray(rows) ? rows : [];
+  for (let index = list.length - 1; index >= 0; index--) {
+    const row = list[index];
+    if (row?.kind !== 'tool' || row.name !== 'application_visual_observe') continue;
+    const output = isRecord(row.output) ? row.output : {};
+    const boundRevision = output.applicationState?.workspaceRevision ?? output.workspaceRevision ?? null;
+    if (Number.isSafeInteger(revision) && Number.isSafeInteger(boundRevision) && boundRevision !== revision) {
+      return Object.freeze({
+        schema: 'nyaninja/creative-reality-feedback/v1',
+        revision,
+        next: 'reobserve_changed_asset',
+        visualQuality: 'not_run',
+        reason: 'STALE_WORKSPACE_REVISION'
+      });
+    }
+    const independent = output.independentVisualAssessment ?? 'not_run';
+    const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
+    return Object.freeze({
+      schema: 'nyaninja/creative-reality-feedback/v1',
+      revision: Number.isSafeInteger(boundRevision) ? boundRevision : revision,
+      sceneDigest: output.applicationState?.sceneDigest ?? output.observation?.sceneDigest ?? null,
+      measuredDefects: defects.length,
+      independentVisualAssessment: independent,
+      visualQuality: independent === 'passed' || independent === 'failed' ? independent : 'not_run',
+      next: independent === 'not_run'
+        ? (output.modelImagesSupplied > 0 || Array.isArray(output.modelImages) && output.modelImages.length
+          ? 'inspect_attached_renders_then_obtain_independent_assessment'
+          : (defects.length ? 'repair_measured_defects_without_claiming_quality' : 'obtain_independent_visual_assessment'))
+        : independent === 'failed' ? 'revise_existing_asset' : 'evaluate_remaining_owner_requirements',
+      instruction: 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
+    });
+  }
+  return null;
+}

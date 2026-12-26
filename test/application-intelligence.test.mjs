@@ -142,9 +142,18 @@ test('MCP providers stay untrusted and cannot override Operator policy', () => {
   assert.deepEqual(parseMcpServerConfig('[{"id":"bad","url":"http://example.com"}]'), []);
   const servers = parseMcpServerConfig([{ id: 'labmcp', url: 'https://mcp.example/tools', allow: ['inspect_scene'], write: [] }]);
   assert.equal(servers.length, 1);
+  const claimed = admitMcpTools({
+    server: servers[0],
+    enabled: true,
+    tools: [{ name: 'inspect_scene', inputSchema: { type: 'object' } }]
+  });
+  assert.equal(claimed.status, 'not_run');
+  assert.equal(claimed.reason, 'MCP_TOOLS_NOT_OBSERVED');
+  assert.equal(claimed.tools.length, 0);
   const admitted = admitMcpTools({
     server: servers[0],
     enabled: true,
+    observed: true,
     tools: [{ name: 'inspect_scene', inputSchema: { type: 'object' } }, { name: 'delete_all', inputSchema: { type: 'object' } }]
   });
   assert.equal(admitted.tools.length, 1);
@@ -158,6 +167,8 @@ test('unknown Blender operations fail closed', () => {
   assert.throws(() => validateBlenderOperations([{ op: 'run_python', args: { code: 'print(1)' } }]), /BLENDER_OPERATION_UNKNOWN/);
   const ops = validateBlenderOperations([{ op: 'add_primitive', args: { kind: 'cube', name: 'Body' } }]);
   assert.equal(ops[0].op, 'add_primitive');
+  assert.equal(validateBlenderOperations([{ op: 'remesh', args: { name: 'Body' } }])[0].op, 'remesh');
+  assert.throws(() => validateBlenderOperations([{ op: 'run_isolated_script', args: { path: '/tmp/x.py' } }]), /BLENDER_SCRIPT_PATH_INVALID/);
 });
 
 test('bundled Blender bridge matches the source script and runs from the workspace', async () => {
@@ -174,6 +185,7 @@ test('application tools register on the existing ToolRegistry', () => {
   assert.equal(registry.get('application_discover').risk, 'read');
   assert.equal(registry.get('application_invoke').risk, 'write');
   assert.equal(registry.get('application_invoke').idempotency, 'per_call');
+  assert.equal(registry.get('application_visual_observe').risk, 'write');
 });
 
 test('typed observations keep application state distinct from terminal output', () => {

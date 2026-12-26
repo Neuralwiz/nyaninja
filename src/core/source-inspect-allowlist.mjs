@@ -37,6 +37,7 @@ export const SOURCE_INSPECT_DENIED_TOOLS = Object.freeze([
   'application_discover',
   'application_observe',
   'application_invoke',
+  'application_visual_observe',
   'application_mcp_inspect',
   'project_build',
   'laboratory_world',

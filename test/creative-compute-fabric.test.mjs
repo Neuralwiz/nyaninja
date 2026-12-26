@@ -63,6 +63,7 @@ test('Hunyuan3D is forbidden and job states stay distinct', () => {
   assert.equal(transitionCreativeStatus('planned', 'queued'), 'queued');
   assert.throws(() => transitionCreativeStatus('produced', 'running'), /CREATIVE_STATUS_TRANSITION_INVALID/);
   assert.equal(selectCreativePath({ mode: 'auto', neuralAvailable: false, conceptReady: false, remainingUsd: 5, draftCostUsd: 0.25 }).path, 'procedural_factory');
+  assert.equal(selectCreativePath({ mode: 'auto', neuralAvailable: false, conceptReady: false, remainingUsd: 5, draftCostUsd: 0.25, neuralRequired: true }).path, 'rejected');
   assert.equal(selectCreativePath({ mode: 'neural', neuralAvailable: false, conceptReady: true, remainingUsd: 5, draftCostUsd: 0.25 }).path, 'rejected');
 });
 
@@ -153,12 +154,32 @@ test('Voyager turbo adapter polls a succeeded job and refuses Hunyuan by constru
   assert.equal(adapter.reservationUsd(), 0.05);
 });
 
-test('auto mode falls back to the procedural factory and stores a hashed Vault entry', async () => {
+test('auto mode rejects a neural-required boss brief instead of substituting the factory', async () => {
   const store = memoryStore();
   const receipt = await runCreativeComputeJob({
     projectId: PROJECT,
     brief: BRIEF,
     mode: 'auto',
+    projectCoordinator: store.coordinator,
+    readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
+    neuralRegistry: createNeuralGeometryRegistry([
+      createFalTrellis2Adapter({ apiKey: '' }),
+      createVoyagerTrellisTurboAdapter({ apiKey: '' })
+    ]),
+    remainingUsd: 5
+  });
+  assert.equal(receipt.status, 'rejected');
+  assert.equal(receipt.path, 'neural_progressive');
+  assert.equal(receipt.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
+  assert.equal(store.assets.length, 0);
+});
+
+test('explicit procedural mode still stores a hashed factory candidate', async () => {
+  const store = memoryStore();
+  const receipt = await runCreativeComputeJob({
+    projectId: PROJECT,
+    brief: BRIEF,
+    mode: 'procedural',
     projectCoordinator: store.coordinator,
     readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
     neuralRegistry: createNeuralGeometryRegistry([
@@ -177,7 +198,7 @@ test('auto mode falls back to the procedural factory and stores a hashed Vault e
   const again = await runCreativeComputeJob({
     projectId: PROJECT,
     brief: BRIEF,
-    mode: 'auto',
+    mode: 'procedural',
     projectCoordinator: store.coordinator,
     readProjectAssetBytes: async () => { throw new Error('NO_READ'); },
     neuralRegistry: createNeuralGeometryRegistry([createFalTrellis2Adapter({ apiKey: '' })]),
@@ -248,6 +269,64 @@ test('neural mode without a provider is rejected and budget is reserved before F
   assert.ok(fetches >= 3);
   const neuralDoctor = inspectCreativeComputeGlb(glb, { profile: 'neural_static' });
   assert.equal(neuralDoctor.status, 'passed');
+});
+
+test('one compatible Voyager provider is sufficient for a neural boss brief', async () => {
+  const store = memoryStore();
+  const glb = factoryGlb();
+  const conceptSha = createHash('sha256').update(PNG).digest('hex');
+  store.assets.push({
+    assetId: 'concept-1', contentType: 'image/png', sha256: conceptSha, path: 'public/assets/concept-1.png'
+  });
+  let reserved = 0;
+  const receipt = await runCreativeComputeJob({
+    projectId: PROJECT,
+    brief: BRIEF,
+    mode: 'neural',
+    conceptAssetId: 'concept-1',
+    projectCoordinator: store.coordinator,
+    readProjectAssetBytes: async () => PNG,
+    neuralRegistry: createNeuralGeometryRegistry([
+      createFalTrellis2Adapter({ apiKey: '' }),
+      createVoyagerTrellisTurboAdapter({
+        apiKey: 'vy_test',
+        sleep: async () => {},
+        fetchImpl: async (url, init) => {
+          if (url === 'https://api.voyager.so/v1/jobs' && init.method === 'POST') {
+            return { ok: true, status: 201, async text() { return JSON.stringify({ id: 'job_12345678', status: 'queued' }); } };
+          }
+          if (String(url).startsWith('https://api.voyager.so/v1/jobs/job_12345678')) {
+            return {
+              ok: true, status: 200,
+              async text() {
+                return JSON.stringify({
+                  id: 'job_12345678',
+                  status: 'succeeded',
+                  outputs: [{ type: '3d', url: 'https://api.voyager.so/v1/files/file_1/content', content_type: 'model/gltf-binary' }],
+                  credits: { charged: 1 }
+                });
+              }
+            };
+          }
+          if (url === 'https://api.voyager.so/v1/files/file_1/content') {
+            return {
+              ok: true,
+              headers: { get() { return String(glb.byteLength); } },
+              async arrayBuffer() { return glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength); }
+            };
+          }
+          throw new Error('unexpected ' + url);
+        }
+      })
+    ]),
+    reserveSpend: async amount => { reserved = amount; return { amountUsd: amount, settled: false }; },
+    settleSpend: async () => {},
+    remainingUsd: 2
+  });
+  assert.equal(reserved, 0.05);
+  assert.equal(receipt.status, 'produced');
+  assert.equal(receipt.provider.modelId, 'trellis-turbo');
+  assert.equal(store.assets.some(asset => asset.role?.includes(':factory:')), false);
 });
 
 test('laboratory preflight reuses a receipt for the same toolchain identity', async () => {

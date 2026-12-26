@@ -10,7 +10,7 @@ import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentF
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
 import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch, applyCognitiveDeltaToHypotheses } from './cognitive-delta.mjs';
 import { projectCapabilityExperience } from './capability-experience.mjs';
-import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isModelDeliveryRequest } from './construction-finish-guard.mjs';
+import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest } from './construction-finish-guard.mjs';
 import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
@@ -385,7 +385,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
       observations.knowledgeGaps.includes('product_raster_missing') ||
       observations.knowledgeGaps.includes('product_visual_inputs_missing')) nextAction = 'observe';
-  else if (isModelDeliveryRequest(goal) && observations.computer?.latestLinux &&
+  else if ((isModelDeliveryRequest(goal) || isCreativeRevisionRequest(goal)) && observations.computer?.latestLinux &&
       observations.computer.latestLinux.blender !== true) nextAction = 'report_known_blocker';
   else if (experiment.status === 'selected_not_executed') nextAction = 'observe';
   else if (hypotheses.nextProbe === 'change_strategy') nextAction = 'change_strategy';

@@ -6,6 +6,7 @@ export const APPLICATION_MISSION_CHAIN = Object.freeze([
   Object.freeze({ id: 'construct', tool: 'application_invoke', evidence: 'scene_observation' }),
   Object.freeze({ id: 'verify_structure', tool: 'application_observe', evidence: 'scene_digest' }),
   Object.freeze({ id: 'render', tool: 'application_invoke', evidence: 'render_hashes' }),
+  Object.freeze({ id: 'visual_observe', tool: 'application_visual_observe', evidence: 'pixel_measurement' }),
   Object.freeze({ id: 'revise', tool: 'application_invoke', evidence: 'scene_delta' }),
   Object.freeze({ id: 'export', tool: 'application_invoke', evidence: 'glb_hash' }),
   Object.freeze({ id: 'deliver', tool: 'chat_asset_import_engine_manifest', evidence: 'stored_candidate' }),
@@ -24,6 +25,10 @@ export function nextApplicationMissionStep(receipts = []) {
       if (step.id === 'render' && !invokes.some(row => Array.isArray(row.output?.renders) && row.output.renders.length)) return step;
       if (step.id === 'revise' && invokes.length < 2) return step;
       if (step.id === 'export' && !invokes.some(row => row.output?.glb?.sha256)) return step;
+      continue;
+    }
+    if (step.tool === 'application_visual_observe') {
+      if (!names.has('application_visual_observe')) return step;
       continue;
     }
     if (!names.has(step.tool)) return step;

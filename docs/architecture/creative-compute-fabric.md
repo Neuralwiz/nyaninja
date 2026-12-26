@@ -44,7 +44,7 @@ Neural geometry (`nyaninja/neural-geometry-adapter/v1`):
 Implemented adapters:
 
 - Fal `fal-ai/trellis-2` queue API. Official price used as reservation: $0.25 / $0.30 / $0.35 for 512 / 1024 / 1536.
-- Voyager `trellis-turbo` jobs API. Credit-to-USD is unverified; reservation is a conservative $0.05 estimate.
+- Voyager `trellis-turbo` jobs API. Current published price is 1 credit per draft. Credit-to-USD depends on the plan; reservation stays a conservative $0.05 until a job credit mapping is observed.
 
 CPU Laboratory (`nyaninja/cpu-laboratory-adapter/v1`):
 
@@ -73,9 +73,9 @@ The disconnected `asset-vault.mjs` head protocol is not used.
 | Condition | `auto` | `neural` | `procedural` |
 |---|---|---|---|
 | Owner asked for procedural | factory | factory | factory |
-| No Fal/Voyager key | factory | rejected | factory |
-| No stored concept image | factory | rejected | factory |
-| Remaining budget below draft cost | factory | rejected | factory |
+| No Fal/Voyager key | rejected when the brief requires neural production; otherwise factory | rejected | factory |
+| No stored concept image | rejected when the brief requires neural production; otherwise factory | rejected | factory |
+| Remaining budget below draft cost | rejected when the brief requires neural production; otherwise factory | rejected | factory |
 | Provider timeout still queued/running | return `queued`/`running` + request id | same | n/a |
 | Doctor fail or provider error | factory | rejected | n/a |
 | Hunyuan requested | rejected | rejected | n/a |
@@ -92,7 +92,7 @@ Default construction remains `chat_asset_compile_graph`. The fabric is an additi
 
 ## Production notes
 
-- Optional secrets, not currently in the production secret inventory: `FAL_KEY`, `VOYAGER_API_KEY`. Without them the neural path stays dark and `auto` uses the factory.
+- Optional secrets, not currently in the production secret inventory: `FAL_KEY`, `VOYAGER_API_KEY`. Without them the neural path stays dark. Organic or cinematic briefs reject instead of substituting the factory. Explicit `procedural` mode may still use the factory.
 - Logs are Mission `emit` events: `creative.compute_planned`, `_queued`, `_produced`, `_fallback`, `_rejected`.
 - Cancellation aborts the provider job when a request id exists and settles the reservation as failed.
 - Worker `cpu_ms` is 120000. Fal/Voyager polling is bounded to 75 s and may return `queued` for Mission resume.

@@ -450,23 +450,26 @@ function terminalTypedObservation(entry) {
 }
 
 function applicationTypedObservation(entry) {
-  if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke'].includes(entry.name)) return null;
+  if (entry?.kind !== 'tool' || !['application_observe', 'application_invoke', 'application_visual_observe'].includes(entry.name)) return null;
   const output = isRecord(entry.output) ? entry.output : {};
   const state = isRecord(output.applicationState) ? output.applicationState : {};
   const contentDigest = SHA256.test(state.contentDigest ?? '') ? state.contentDigest : null;
   const sceneDigest = SHA256.test(state.sceneDigest ?? output.observation?.sceneDigest ?? '')
     ? (state.sceneDigest ?? output.observation.sceneDigest) : null;
+  const workspaceRevision = Number.isSafeInteger(state.workspaceRevision) ? state.workspaceRevision
+    : Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null;
   const incomplete = entry.status !== 'ok' || !contentDigest;
-  return typedObservation('application_state', ['application', state.applicationId ?? 'unknown', contentDigest ?? 'unknown'].join('@'), {
+  return typedObservation('application_state', ['application', state.applicationId ?? 'unknown', contentDigest ?? 'unknown', workspaceRevision ?? 'unpinned'].join('@'), {
     receiptId: clip(entry.id, 80),
     tool: entry.name,
     applicationId: clip(state.applicationId, 64),
     contentDigest,
     sceneDigest,
     processGeneration: Number.isSafeInteger(state.processGeneration) ? state.processGeneration : null,
+    workspaceRevision,
     status: incomplete ? 'incomplete' : 'observed',
-    freshness: contentDigest ? 'content_digest' : 'unbound',
-    invalidation: 'A later application content digest invalidates this observation. A process restart with the same content does not.'
+    freshness: workspaceRevision != null ? 'workspace_revision' : contentDigest ? 'content_digest' : 'unbound',
+    invalidation: 'A later application content digest or workspace revision invalidates this observation. A process restart with the same content does not.'
   });
 }
 

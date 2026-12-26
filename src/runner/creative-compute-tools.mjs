@@ -63,7 +63,7 @@ export function createCreativeComputeTools({
   return [
     {
       name: 'creative_compute_plan',
-      description: 'Compile a progressive creative production job: concept, draft geometry, selection, optional refine, CPU laboratory, rigging and animation. Does not spend budget or write assets. Hunyuan3D is forbidden. Missing neural credentials select the existing procedural factory.',
+      description: 'Compile a progressive creative production job: concept, draft geometry, selection, optional refine, CPU laboratory, rigging and animation. Does not spend budget or write assets. Hunyuan3D is forbidden. Organic or cinematic asset briefs reject when neural credentials are missing. Explicit procedural mode may still use the factory.',
       risk: 'read',
       version: '1.0.0',
       capabilities: ['workspace.read'],
@@ -112,7 +112,7 @@ export function createCreativeComputeTools({
     },
     {
       name: 'creative_compute_produce',
-      description: 'Run the progressive creative pipeline on this Mission. Neural image-to-3D requires a stored concept image, a hosted provider key and a budget reservation. Results are Doctor-checked and stored as immutable project GLBs with hash and provenance. If neural generation is unavailable, auto mode falls back to the existing procedural Asset Factory. Rigging via SkinTokens and Kimodo animation stay not_run. Visual quality and gameplay stay not_run.',
+      description: 'Run the progressive creative pipeline on this Mission. Neural image-to-3D requires a stored concept image, a hosted provider key and a budget reservation. Results are Doctor-checked and stored as immutable project GLBs with hash and provenance. Organic or cinematic briefs do not fall back to the procedural factory when neural generation is unavailable. Explicit procedural mode may still use the factory. Rigging via SkinTokens and Kimodo animation stay not_run. Visual quality and gameplay stay not_run.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],

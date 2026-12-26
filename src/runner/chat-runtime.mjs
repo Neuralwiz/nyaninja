@@ -19,12 +19,14 @@ import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, resolveBuildHtmlEntrypoint } from './artifact-browser-contract.mjs';
 import { createAssetPackTool } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { creativeRealityFeedback } from '../core/creative-reality-feedback.mjs';
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
 import { createApplicationBridgeTools } from '../core/application-bridge-tools.mjs';
 import { createCreativeComputeTools } from './creative-compute-tools.mjs';
+import { createCreativeVisualAssessor } from './creative-visual-assessor.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
@@ -2196,9 +2198,26 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       projectId,
       getMissionRunFence: currentMissionRunFence,
       mcpServersJson: env.APPLICATION_MCP_SERVERS_JSON ?? null,
-      loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-        workspaceFiles: snapshot.files, assetScope: projectAssetScope
-      })
+      loadBinaryAssets: async snapshot => {
+        if (typeof env.GAME_ASSETS?.get !== 'function') return [];
+        return loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+          workspaceFiles: snapshot.files,
+          assetScope: 'all',
+          includeUnreferencedModels: true,
+          maxTotalBytes: 32 * 1024 * 1024
+        });
+      },
+      falConfigured: typeof env.FAL_KEY === 'string' && env.FAL_KEY.trim().length > 0,
+      voyagerConfigured: typeof env.VOYAGER_API_KEY === 'string' && env.VOYAGER_API_KEY.trim().length > 0,
+      imageProviderConfigured: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0,
+      creativeComputeAvailable: typeof env.GAME_ASSETS?.put === 'function',
+      getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
+        ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
+        : null,
+      missionRequirements: [ownerGoal, body.message].filter(value => typeof value === 'string' && value.trim()).join('\n'),
+      assessVisuals: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() && missionModelCostBudget
+        ? createCreativeVisualAssessor({ apiKey: env.XAI_API_KEY, costBudget: missionModelCostBudget })
+        : null
     })) registry.register(tool);
     registry.register({
       name: 'engine_runtime_probe',
@@ -6485,18 +6504,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         } catch {}
       }
       const current = observation ?? base?.observationChain ?? null;
-      const constructionGoal = isModelDeliveryRequest(policyMessage) ? policyMessage : (isModelDeliveryRequest(ownerGoal) ? ownerGoal : policyMessage);
+      const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ? policyMessage
+        : (isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal) ? ownerGoal : policyMessage);
+      const creative = creativeRealityFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], revision);
       const construction = constructionFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], constructionGoal, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief',
         'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
-        'application_discover','application_observe','application_invoke'
+        'application_discover','application_observe','application_invoke','application_visual_observe'
       ].filter(name => registry.get(name)), { remainingUsd });
-      if (!base && !current && !construction) return null;
-      if (!current && !construction) return base;
+      if (!base && !current && !construction && !creative) return null;
+      if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}) };
+      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}), ...(creative ? { creative } : {}) };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
@@ -6521,8 +6542,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // Storage confirmation is not a visual quality assessment.
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
-    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph')), implementationId: PREVIEW_IMPLEMENTATION_ID });
+    finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) ? null : async (rows, context) => {
+      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;

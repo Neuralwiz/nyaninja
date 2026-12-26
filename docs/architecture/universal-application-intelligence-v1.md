@@ -19,6 +19,7 @@ New tools on that registry:
 | `application_discover` | Discover applications from `computer_observe` toolchain facts |
 | `application_observe` | Read structured Blender scene state |
 | `application_invoke` | Run an allowlisted headless Blender operation batch |
+| `application_visual_observe` | Render bound views and measure pixels without attesting aesthetic success |
 | `application_mcp_inspect` | Inspect configured MCP servers as untrusted providers |
 
 Blender execution uses the existing Linux computer:
@@ -51,3 +52,5 @@ Successful operations may propose a Skill Engine technique candidate. Candidates
 ## Verification boundary
 
 Local headless Blender 4.0.2 acceptance constructed an original six-limbed crawler, bound a 6-bone rig, stored a `Stride` action, rendered front, side and three-quarter views, exported a 426936-byte GLB (`bed1c25cbaf022a68b6de605a07f7c5187ec85a2e049818bac47bd9c3ed26423`, 6310 triangles, doctor passed), and restored the same scene digest from chunks after the `.blend` file was removed. That run used 7 application operations, 6 Blender invocations, 0 model calls and $0. Elapsed time was about 10.5 seconds. A separate inspect run executed the bundled script after it was written to `/workspace/assets/application/blender-bridge.py`. Visual quality, Studio delivery and ordinary-chat acceptance remain `not_run`. Production deploy and merge remain unauthorized.
+
+Creative observation, identity, targeted repair and expanded Blender vocabulary are specified in [Creative construction intelligence v1](./creative-construction-intelligence-v1.md).
