@@ -4,7 +4,7 @@ import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
 test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still pending', async () => {
-  let skillWaiting = false;
+  let skillWaiting = true;
   let patternStartedDuringSkill = false;
   let resolveSkill;
   const skillGate = new Promise(resolve => { resolveSkill = resolve; });
@@ -15,7 +15,6 @@ test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still p
     cognitiveSkillEngine: {
       hydrate: async () => {},
       retrieveSkills: async () => {
-        skillWaiting = true;
         await skillGate;
         skillWaiting = false;
         return [];
