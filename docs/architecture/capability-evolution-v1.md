@@ -1,8 +1,8 @@
 # Capability evolution v1
 
 Status: implemented on the candidate branch. Live Cloudflare Mission, production deploy and paid-model autonomy remain `not_run`.  
-Inspected production baseline: `999a26b2dc64fccaaa7a4c4a2b8b10db0c0bddc0`  
-Date: 2026-12-25 (Europe/Stockholm)
+Inspected production baseline: `710837ee576733eba9b701337cc7d4da8fcbfc25`  
+Date: 2026-12-26 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing ToolRegistry, Laboratory, Repair Sandbox and Skill Engine. This slice repairs capability-acquisition integrity and extends that path so a Mission can acquire a previously unavailable executable method and a later Mission can reuse the exact verified package.
 
@@ -29,6 +29,6 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing To
 
 ## Acceptance
 
-Local proof: `test/adaptive-capability.test.mjs`, `test/capability-evolution.test.mjs`, `npm run capability:reuse`.
+Local proof: `test/adaptive-capability.test.mjs`, `test/capability-evolution.test.mjs`, `npm run capability:reuse`. A later Mission must reload the exact admitted package from durable project memory after a simulated restart.
 
 Not claimed: production deploy, paid-model Mission autonomy, live Repair Sandbox container evaluation.

@@ -11,6 +11,6 @@ This procedure is prepared and was not executed against production.
 7. Revoke the acquired tool and confirm later calls fail closed.
 8. Run `node scripts/run-adaptive-capability-mission.mjs`.
 
-Also run `node scripts/run-capability-reuse-mission.mjs` for isolated construction-package reuse across two local Missions.
+Also run `node scripts/run-capability-reuse-mission.mjs` for isolated construction-package reuse across two local Missions, and `node --test test/capability-evolution.test.mjs` for durable restart reuse of the same admitted package.
 
 Live Cloudflare restore, production Mission and deploy remain `not_run` until separately authorized.

@@ -228,6 +228,70 @@ test('durable project memory rehydrates an admitted package and refuses stale re
   assert.equal(restored.count, 0);
 });
 
+test('a later Mission reuses the exact admitted package after a durable memory restart', async () => {
+  const storage = (() => {
+    const rows = new Map();
+    return {
+      kv: {
+        get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+        put(key, value) { rows.set(key, structuredClone(value)); },
+        delete(key) { return rows.delete(key); },
+        list({ prefix = '' } = {}) {
+          return [...rows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))
+            .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
+        }
+      },
+      transactionSync(callback) {
+        const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
+        try { return callback(); } catch (error) {
+          rows.clear();
+          for (const [key, value] of before) rows.set(key, value);
+          throw error;
+        }
+      }
+    };
+  })();
+  const projectMemory = createDurableObjectProjectMemoryStore({ storage });
+  const storeA = createProjectMemoryCapabilityPackageStore({
+    projectMemoryStore: projectMemory, projectId: 'project-capability',
+    missionId: 'mission-a', runId: 'run-a'
+  });
+  const journalA = new RunJournal({ runId: 'run-a', projectId: 'project-capability', missionId: 'mission-a' });
+  const registryA = new ToolRegistry();
+  const acquired = await acquireMissionCapability({
+    requiredName: 'construction_repair',
+    requirement: { requiredName: 'construction_repair', desiredEffects: ['construction repair'], domain: 'construction' },
+    registry: registryA, journal: journalA, packageStore: storeA, projectId: 'project-capability',
+    missionId: 'mission-a', sourceRevision: 'geom-a', expectedRevision: 'geom-a', authorize: allow,
+    observations: [{ geometry: geometry(0, true) }],
+    holdouts: [geometry(3, true)]
+  });
+  assert.equal(acquired.status, 'acquired');
+
+  const restartedMemory = createDurableObjectProjectMemoryStore({ storage });
+  const storeB = createProjectMemoryCapabilityPackageStore({
+    projectMemoryStore: restartedMemory, projectId: 'project-capability',
+    missionId: 'mission-b', runId: 'run-b'
+  });
+  await storeB.hydrate();
+  const registryB = new ToolRegistry();
+  const restored = await rehydrateAdmittedCapabilities({
+    registry: registryB, store: storeB, projectId: 'project-capability', authorize: allow
+  });
+  assert.equal(restored.restored.includes('construction_repair'), true);
+  const journalB = new RunJournal({ runId: 'run-b', projectId: 'project-capability', missionId: 'mission-b' });
+  const reused = await acquireMissionCapability({
+    requiredName: 'construction_repair',
+    registry: registryB, journal: journalB, packageStore: storeB, projectId: 'project-capability',
+    sourceRevision: 'geom-b', expectedRevision: 'geom-b', authorize: allow
+  });
+  assert.equal(reused.status, 'reused');
+  const repaired = await registryB.get('construction_repair').execute({ geometry: geometry(8, true) });
+  assert.equal(repaired.executableDigest, acquired.package.executableDigest);
+  assert.equal(repaired.identity, acquired.package.identity);
+  assert.equal(repaired.isolation.isolation.enforced, true);
+});
+
 test('adversarial acquisition rejects substitution, forged verification, holdout failure and budget revocation', async () => {
   const registry = new ToolRegistry();
   const forged = await acquireMissionCapability({
