@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harbour Ledger · Skärhamn berth office</title>
+  <style>
+    :root {
+      --ink: #14202a;
+      --ink-soft: #3d4b56;
+      --paper: #f3eadc;
+      --sheet: #fbf7f1;
+      --line: #d8ccb8;
+      --mast: #101820;
+      --mast-ink: #f6f1e8;
+      --brass: #6f4b24;
+      --sea: #1d4a46;
+      --paid: #1c5c42;
+      --overdue: #8a3328;
+      --shadow: 0 18px 40px rgba(20, 32, 42, 0.08);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--paper); color: var(--ink); }
+    body { min-height: 100vh; display: flex; flex-direction: column; }
+    body {
+      font: 16px/1.45 Inter, "Segoe UI", sans-serif;
+      font-feature-settings: "ss01", "tnum";
+    }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--sea); outline-offset: 3px; }
+    .mast {
+      display: flex; align-items: flex-end; justify-content: space-between; gap: 24px;
+      padding: 22px 40px 20px; background: var(--mast); color: var(--mast-ink);
+    }
+    .brand { display: flex; align-items: center; gap: 16px; }
+    .mark {
+      width: 42px; height: 42px; display: grid; place-items: center;
+      border: 1px solid rgba(246, 241, 232, 0.35); color: var(--mast-ink);
+      font-family: "Noto Serif", "Liberation Serif", serif; font-size: 15px; letter-spacing: 0.04em;
+    }
+    .kicker {
+      margin: 0 0 2px; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase;
+      color: #c8b08a;
+    }
+    h1 {
+      margin: 0; font-family: "Noto Serif", "Liberation Serif", serif;
+      font-weight: 500; font-size: 28px; letter-spacing: -0.03em; line-height: 1;
+    }
+    .period { margin: 0; font-size: 13px; color: #d7cbb8; text-align: right; }
+    .period strong { display: block; color: var(--mast-ink); font-weight: 560; font-size: 14px; }
+    .workspace {
+      display: grid; grid-template-columns: 280px minmax(0, 1fr) 340px;
+      flex: 1; min-height: calc(100vh - 148px); max-width: 1360px; margin: 0 auto; width: 100%;
+    }
+    .summary, .ledger, .detail { min-width: 0; }
+    .summary { padding: 36px 28px 40px 40px; }
+    .summary h2, .ledger h2, .detail h2 {
+      margin: 0; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+      font-weight: 600; color: var(--ink-soft);
+    }
+    .balance {
+      margin: 10px 0 8px; font-family: "Noto Serif", "Liberation Serif", serif;
+      font-size: 52px; line-height: 0.95; letter-spacing: -0.04em; font-weight: 500;
+    }
+    .balance span { font-size: 22px; letter-spacing: 0; margin-left: 4px; }
+    .lede { margin: 0 0 28px; color: var(--ink-soft); max-width: 22ch; }
+    dl { margin: 0; display: grid; gap: 14px; }
+    dt { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brass); }
+    dd { margin: 2px 0 0; }
+    .ledger { padding: 28px 8px 48px; }
+    .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .filters { display: flex; gap: 6px; }
+    .filters button, .collect {
+      min-height: 44px; border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 0 16px;
+    }
+    .filters button[aria-pressed="true"] { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+    .rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+    .row {
+      width: 100%; text-align: left; display: grid; grid-template-columns: 1.4fr 0.7fr 0.8fr auto;
+      gap: 12px; align-items: center; padding: 16px 18px; border: 1px solid var(--line);
+      background: var(--sheet); border-radius: 14px;
+    }
+    .row[aria-current="true"] { border-color: var(--ink); box-shadow: inset 3px 0 0 var(--brass); }
+    .vessel { display: block; font-weight: 600; }
+    .meta { display: block; color: var(--ink-soft); font-size: 13px; margin-top: 2px; }
+    .amount { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+    .status { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
+    .status.open { color: var(--sea); }
+    .status.overdue { color: var(--overdue); }
+    .status.paid { color: var(--paid); }
+    .detail {
+      margin: 28px 40px 40px 12px; padding: 24px; background: var(--sheet);
+      border: 1px solid var(--line); border-radius: 18px; align-self: start;
+      box-shadow: var(--shadow);
+    }
+    .detail h3 {
+      margin: 12px 0 4px; font-family: "Noto Serif", "Liberation Serif", serif;
+      font-size: 30px; font-weight: 500; letter-spacing: -0.03em;
+    }
+    .due { margin: 0 0 20px; color: var(--ink-soft); }
+    .fee {
+      display: flex; justify-content: space-between; align-items: baseline;
+      padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    }
+    .fee b { font-family: "Noto Serif", "Liberation Serif", serif; font-size: 28px; font-weight: 500; }
+    .collect {
+      width: 100%; margin-top: 18px; background: var(--sea); color: #f7fbf8; border-color: var(--sea);
+    }
+    .collect:disabled { background: #e4dccf; color: #3f3a34; border-color: #e4dccf; cursor: default; }
+    .receipt { min-height: 1.4em; margin: 12px 0 0; color: var(--paid); }
+    .close {
+      display: flex; justify-content: space-between; gap: 16px; align-items: baseline;
+      padding: 16px 40px 20px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 13px;
+    }
+    .close strong { color: var(--ink); font-weight: 600; }
+    @media (max-width: 980px) {
+      .mast { flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px 20px 18px; }
+      h1 { font-size: 28px; white-space: nowrap; }
+      .period { text-align: left; max-width: none; }
+      .kicker { letter-spacing: 0.1em; }
+      .workspace { display: flex; flex-direction: column; }
+      .summary { order: 1; padding: 22px 20px 4px; }
+      .balance { font-size: 44px; }
+      .lede { max-width: none; margin-bottom: 18px; }
+      dl { gap: 10px; }
+      .ledger { order: 2; padding: 12px 16px 20px; }
+      .toolbar { align-items: flex-end; }
+      .row { grid-template-columns: 1fr auto; padding: 14px 14px; }
+      .berth, .due-cell { display: none; }
+      .detail {
+        order: 3; position: static; align-self: stretch; margin: 0 16px 24px; border-radius: 18px;
+      }
+      .close { flex-direction: column; gap: 4px; padding: 16px 20px 22px; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <header class="mast">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">HL</div>
+      <div>
+        <p class="kicker">Skärhamn · Berth office</p>
+        <h1>Harbour Ledger</h1>
+      </div>
+    </div>
+    <p class="period"><strong>Fourth quarter</strong>Due 31 December 2026</p>
+  </header>
+  <div class="workspace">
+    <aside class="summary">
+      <h2>Outstanding</h2>
+      <p class="balance" id="balance">18&nbsp;640 <span>kr</span></p>
+      <p class="lede" id="lede">Three open berth fees for independent skippers. Paid invoices stay on the ledger.</p>
+      <dl>
+        <div><dt>Office</dt><dd>Hamnkontoret, kaj 2</dd></div>
+        <div><dt>Hours</dt><dd>Weekdays 07–16</dd></div>
+        <div><dt>Desk</dt><dd>Skipper accounts</dd></div>
+      </dl>
+    </aside>
+    <main class="ledger">
+      <div class="toolbar">
+        <h2>Invoices</h2>
+        <div class="filters" role="group" aria-label="Filter invoices">
+          <button type="button" data-filter="open" aria-pressed="true">Open</button>
+          <button type="button" data-filter="paid" aria-pressed="false">Paid</button>
+          <button type="button" data-filter="all" aria-pressed="false">All</button>
+        </div>
+      </div>
+      <ul class="rows" id="rows"></ul>
+    </main>
+    <section class="detail" aria-live="polite">
+      <h2>Selected fee</h2>
+      <h3 id="vessel">M/S Kajsa</h3>
+      <p class="due" id="due">Berth C2 · overdue 2 December</p>
+      <div class="fee"><span>Quarter fee</span><b id="fee">8&nbsp;000 kr</b></div>
+      <button class="collect" id="collect" type="button">Collect fee</button>
+      <p class="receipt" id="receipt"></p>
+    </section>
+  </div>
+  <footer class="close">
+    <p><strong id="collected-count">1 fee collected</strong> · <span id="collected-sum">3&nbsp;240 kr</span> booked this quarter</p>
+    <p>Independent skippers · Skärhamn</p>
+  </footer>
+  <script>
+    const invoices = [
+      { id: 'kajsa', vessel: 'M/S Kajsa', berth: 'C2', due: '2 December', amount: 8000, state: 'overdue' },
+      { id: 'vinga', vessel: 'M/Y Vinga', berth: 'B12', due: '12 January', amount: 6480, state: 'open' },
+      { id: 'alva', vessel: 'S/Y Alva', berth: 'A4', due: '18 January', amount: 4160, state: 'open' },
+      { id: 'nord', vessel: 'S/Y Nord', berth: 'A9', due: '4 November', amount: 3240, state: 'paid' }
+    ];
+    const money = value => new Intl.NumberFormat('sv-SE').format(value).replace(/\u00a0/g, '\u00a0') + ' kr';
+    let filter = 'open';
+    let selected = 'kajsa';
+    const rows = document.getElementById('rows');
+    const balance = document.getElementById('balance');
+    const lede = document.getElementById('lede');
+    const vessel = document.getElementById('vessel');
+    const due = document.getElementById('due');
+    const fee = document.getElementById('fee');
+    const collect = document.getElementById('collect');
+    const receipt = document.getElementById('receipt');
+    const collectedCount = document.getElementById('collected-count');
+    const collectedSum = document.getElementById('collected-sum');
+    function visible() {
+      return invoices.filter(item => filter === 'all' || (filter === 'paid' ? item.state === 'paid' : item.state !== 'paid'));
+    }
+    function render() {
+      const openItems = invoices.filter(item => item.state !== 'paid');
+      const paidItems = invoices.filter(item => item.state === 'paid');
+      const open = openItems.reduce((sum, item) => sum + item.amount, 0);
+      const booked = paidItems.reduce((sum, item) => sum + item.amount, 0);
+      balance.innerHTML = money(open).replace(' kr', ' <span>kr</span>');
+      lede.textContent = openItems.length
+        ? openItems.length + ' open berth fee' + (openItems.length === 1 ? '' : 's') + ' for independent skippers. Paid invoices stay on the ledger.'
+        : 'Every berth fee for this quarter is collected.';
+      collectedCount.textContent = paidItems.length + (paidItems.length === 1 ? ' fee collected' : ' fees collected');
+      collectedSum.textContent = money(booked);
+      const current = invoices.find(item => item.id === selected) || visible()[0] || invoices[0];
+      selected = current.id;
+      rows.innerHTML = '';
+      for (const item of visible()) {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'row';
+        button.dataset.id = item.id;
+        if (item.id === selected) button.setAttribute('aria-current', 'true');
+        button.innerHTML = '<span><span class="vessel"></span><span class="meta"></span></span><span class="berth"></span><span class="due-cell"></span><span class="amount"></span>';
+        button.querySelector('.vessel').textContent = item.vessel;
+        button.querySelector('.meta').textContent = item.state === 'paid' ? 'Paid' : item.state === 'overdue' ? 'Overdue' : 'Open';
+        button.querySelector('.berth').textContent = 'Berth ' + item.berth;
+        button.querySelector('.due-cell').innerHTML = '<span class="status ' + item.state + '"></span>';
+        button.querySelector('.status').textContent = item.state;
+        button.querySelector('.amount').textContent = money(item.amount);
+        button.addEventListener('click', () => { selected = item.id; receipt.textContent = ''; render(); });
+        li.append(button);
+        rows.append(li);
+      }
+      if (!visible().length) {
+        const empty = document.createElement('li');
+        empty.textContent = 'No invoices in this view.';
+        rows.append(empty);
+      }
+      vessel.textContent = current.vessel;
+      due.textContent = 'Berth ' + current.berth + ' · ' + (current.state === 'paid' ? 'paid ' : current.state === 'overdue' ? 'overdue ' : 'due ') + current.due;
+      fee.textContent = money(current.amount);
+      collect.disabled = current.state === 'paid';
+      collect.textContent = current.state === 'paid' ? 'Fee collected' : 'Collect fee';
+    }
+    document.querySelectorAll('[data-filter]').forEach(button => {
+      button.addEventListener('click', () => {
+        filter = button.dataset.filter;
+        document.querySelectorAll('[data-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        const next = visible()[0];
+        if (next) selected = next.id;
+        receipt.textContent = '';
+        render();
+      });
+    });
+    collect.addEventListener('click', () => {
+      const item = invoices.find(entry => entry.id === selected);
+      if (!item || item.state === 'paid') return;
+      item.state = 'paid';
+      receipt.textContent = 'Collected ' + money(item.amount) + ' for ' + item.vessel + '.';
+      render();
+    });
+    render();
+  </script>
+</body>
+</html>
