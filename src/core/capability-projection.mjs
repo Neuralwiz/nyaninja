@@ -75,7 +75,7 @@ function indexBy(descriptors, key) {
  * Callers must rebuild this from the current ToolRegistry; do not reuse it
  * across sessions, permission changes or availability updates.
  */
-export function projectToolCapabilities(tools = []) {
+export function projectToolCapabilities(tools = [], { catalogDigest = null } = {}) {
   const descriptors = Object.freeze(
     (Array.isArray(tools) ? tools : [])
       .filter(tool => tool && typeof tool.name === 'string')
@@ -131,10 +131,10 @@ export function projectToolCapabilities(tools = []) {
       .map(([name, score]) => Object.freeze({ name, score, descriptor: byName.get(name) }));
   };
 
-  const catalogDigest = capabilityCatalogDigest(tools);
+  const currentCatalogDigest = catalogDigest ?? capabilityCatalogDigest(tools);
   const body = {
     schema: 'nyaninja/capability-projection/v1',
-    catalogDigest,
+    catalogDigest: currentCatalogDigest,
     size: descriptors.length
   };
   return Object.freeze({
@@ -156,7 +156,7 @@ export function createCapabilityProjectionCache() {
       const next = capabilityCatalogDigest(tools);
       if (projection && digest === next) return projection;
       digest = next;
-      projection = projectToolCapabilities(tools);
+      projection = projectToolCapabilities(tools, { catalogDigest: next });
       return projection;
     }
   };
