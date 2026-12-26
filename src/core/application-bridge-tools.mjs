@@ -297,16 +297,17 @@ export function createApplicationBridgeTools({
       capabilities: ['process.execute'], effects: ['application.observe'],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => {
-        const observation = await observeComputer();
+        // Budget availability and computer observation are independent read-only
+        // operations. Their serial latency used to delay every application discovery.
+        const budgetRead = typeof getRemainingUsd === 'function'
+          ? Promise.resolve().then(() => getRemainingUsd()).catch(() => null)
+          : Promise.resolve(null);
+        const [observation, remainingUsd] = await Promise.all([observeComputer(), budgetRead]);
         const discovery = discoverApplications({
           observation,
           mcpServers: parseMcpServerConfig(mcpServersJson)
         });
         const blender = discovery.applications.find(item => item.applicationId === 'blender');
-        let remainingUsd = null;
-        if (typeof getRemainingUsd === 'function') {
-          try { remainingUsd = await getRemainingUsd(); } catch { remainingUsd = null; }
-        }
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
