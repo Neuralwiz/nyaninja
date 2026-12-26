@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { RunJournal } from '../src/core/journal.mjs';
 import { classifyCapabilityGap, createCapabilityRequirement } from '../src/core/capability-requirement.mjs';
+import { rehydrateAdmittedCapabilities } from '../src/core/capability-acquisition.mjs';
+import { createExecutableCapabilityPackage } from '../src/core/capability-package.mjs';
+import { createMemoryCapabilityPackageStore } from '../src/core/capability-package-store.mjs';
+import { deriveEnvironmentDigest } from '../src/core/capability-identity.mjs';
 import {
   bindEvidenceDrivenSkillRetrieval,
   projectReuseOutcomes,
@@ -195,4 +200,54 @@ test('negative reuse outcomes stay inside a compatible context', () => {
   });
   assert.equal(same.decision, 'fallback');
   assert.equal(same.reason, 'REUSE_BENEFIT_DISPROVEN');
+});
+
+test('successful execution without measured improvement leaves benefit unset', async () => {
+  const registry = new ToolRegistry();
+  registry.register({
+    name: 'echo_step',
+    version: '1.0.0',
+    description: 'Echo input for composition reuse.',
+    risk: 'read',
+    timeoutMs: 1_000,
+    capabilities: ['workspace.read'],
+    effects: ['workspace.read'],
+    inputSchema: { type: 'object' },
+    execute: async input => ({ echoed: input?.value ?? null })
+  });
+  const pkg = createExecutableCapabilityPackage({
+    name: 'composed_echo',
+    files: [],
+    entrypoint: null,
+    runtimeType: 'composition',
+    environmentDigest: deriveEnvironmentDigest({ isolation: 'composition' }),
+    projectId: 'project-reuse',
+    verificationContractDigest: digest,
+    evidenceDigest: digest,
+    composition: { steps: [{ tool: 'echo_step', argumentsFrom: 'input' }] },
+    observableEffects: ['echo']
+  });
+  const store = createMemoryCapabilityPackageStore();
+  await store.admit({ projectId: 'project-reuse', pkg, receipt: { id: 'admit-echo' } });
+  const journal = new RunJournal({
+    runId: 'reuse-exec', projectId: 'project-reuse', missionId: 'mission-reuse'
+  });
+  await rehydrateAdmittedCapabilities({
+    registry, store, projectId: 'project-reuse', authorize: async () => ({ allowed: true }), journal
+  });
+  const executed = await registry.get('composed_echo').execute({ value: 7 });
+  assert.equal(executed.status, 'completed');
+  const receipt = journal.entries.find(entry => entry.name === 'capability.reuse');
+  assert.equal(receipt.status, 'completed');
+  assert.equal(receipt.output.decision, 'reuse');
+  assert.equal(receipt.output.measuredBenefit, null);
+  const outcomes = projectReuseOutcomes(journal.entries);
+  assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
+  const selection = selectEvidenceDrivenReuse({
+    problem: { requiredName: 'composed_echo' },
+    packages: [{ ...pkg, lifecycle: 'admitted' }],
+    receipts: journal.entries
+  });
+  assert.equal(selection.decision, 'reuse');
+  assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
 });
