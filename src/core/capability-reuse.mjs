@@ -136,7 +136,8 @@ function skillApplicable(skill, problem) {
   const domain = problem?.domain ?? null;
   if (domain && Array.isArray(skill.validityScope?.domains) &&
       !skill.validityScope.domains.includes(domain) &&
-      !skill.validityScope.domains.includes('investigation')) {
+      !skill.validityScope.domains.includes('investigation') &&
+      !skill.validityScope.domains.includes('tool_ordering')) {
     return { applicable: false, reason: 'DOMAIN_MISMATCH' };
   }
   return { applicable: true, reason: null };
