@@ -85,3 +85,14 @@ test('rejects stale scene preconditions combined with destructive reset', async 
   }), /BLENDER_EXPECTED_SCENE_INVALID/);
   assert.equal(runs, 0);
 });
+
+test('application discovery exposes valid Blender operation names and basic argument hints', async () => {
+  const tools = toolsFor({
+    observe: async () => ({ toolchain: [{ name: 'blender', available: true, version: '4.0' }] })
+  });
+  const result = await tools.application_discover.execute({});
+  assert.equal(result.status, 'observed');
+  assert.ok(result.blenderOperationCatalog.operationNames.includes('add_primitive'));
+  assert.ok(result.blenderOperationCatalog.operationNames.includes('render_views'));
+  assert.deepEqual(result.blenderOperationCatalog.argumentHints.add_primitive.required, ['kind', 'name']);
+});
