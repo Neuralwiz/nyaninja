@@ -1,7 +1,7 @@
 # Creative construction intelligence v1
 
 Status: creative-production candidate stacked on Universal Application Intelligence; ordinary-chat acceptance, live neural geometry, Studio delivery and production deploy `not_run`  
-Inspected foundation: PR #681 at `27254f6080d8525578f10fe0f0c4a5e172336a9f`; current `main` at `710837ee576733eba9b701337cc7d4da8fcbfc25`  
+Inspected foundation: PR #681 at `c1e98fa98df3a31cf51dd5950573c82c4d417568`; current `main` at `710837ee576733eba9b701337cc7d4da8fcbfc25`  
 Date: 2026-12-26 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission lifecycle, one ToolRegistry, one Laboratory, one Asset Vault path and one evidence system. This slice adds creative observation, identity, method selection and targeted repair on the existing application tools. It does not add a creature generator, a second planner or a competing asset store.
@@ -34,7 +34,7 @@ Acceptance levels stay separate: application execution, technical artifact valid
 
 Application execution hydrates unreferenced project GLBs, including product-scoped Creative Compute candidates, so `import_mesh` can read `public/assets/models/*.glb`. Game builds keep the previous referenced-asset filter.
 
-Blender batches now include remesh, boolean, curves, metaballs, displacement, subdivision, bevel, shade smooth, constraints, shape keys, weight correction, loose-part separation, curvature analysis, motion sampling, mesh import and isolated scripts. The model still sees a small tool set; vocabulary lives in typed operations.
+Blender batches now include remesh, boolean, curves, metaballs, displacement, subdivision, bevel, shade smooth, constraints, shape keys, weight correction, loose-part separation, curvature analysis, motion sampling, mesh import and isolated scripts. The model still sees a small tool set; vocabulary lives in typed operations. The Operator writes the bundled bridge into `assets/application/blender-bridge.py` before each invocation, so this slice keeps `container/` identical to the pinned production Laboratory image.
 
 ## Integration integrity
 
