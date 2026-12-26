@@ -445,12 +445,17 @@ test("Studio conversation uses a quiet editorial transcript and a compact mobile
 
 test("Studio restores the confirmed open conversation after reload without starting a model run", () => {
   assert.match(html, /const requestedStartupMissionId=new URLSearchParams\(location\.search\)\.get\("mission"\)/);
-  assert.match(html, /if\(requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
+  assert.match(html, /if\(!requestedProjectPending&&requestedStartupMissionId&&\/\^\[A-Za-z0-9\]/);
   assert.match(html, /function missionBoundToOtherProject\(missionId\)/);
   assert.match(html, /!missionBoundToOtherProject\(requestedStartupMissionId\)/);
+  assert.match(html, /const requestedProjectPending=Boolean\(requestedStartupProjectId&&requestedStartupProjectId!==projectId\)/);
+  assert.match(html, /if\(requestedStartupMissionId&&!requestedProjectPending\)setMissionLocation\(null\)/);
   assert.doesNotMatch(html, /if\(prior&&confirmed===prior&&\/\^\[A-Za-z0-9\]/, "bare URL must not restore cached selection");
   assert.match(html, /if\(!activeMissionId\)return false/, "a first visit has no active Mission to restore");
-  assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);window\.nyaNinjaRememberWorkspaceActive\?\.\(\);\}\)/);
+  assert.match(html, /function openRequestedStartupProject\(\)/);
+  assert.match(html, /requestedStartupProjectId===projectId\|\|!projectKeyFor\(requestedStartupProjectId\)/);
+  assert.match(html, /switchProject\(requestedStartupProjectId,\{missionId:requestedStartupMissionId\}\)/);
+  assert.match(html, /void Promise\.resolve\(window\.nyaNinjaWorkspaceReady\)\.catch\(\(\)=>null\)\.then\(\(\)=>openRequestedStartupProject\(\)\?null:restoreChatSession\(\)\)\.then\(async\(\)=>\{renderProjectTitle\(\);await resumeFreshProjectDraft\(\);await loadMissionLibrary\(\);workspacePanel\.refresh\(\);window\.nyaNinjaRememberWorkspaceActive\?\.\(\);\}\)/);
   assert.match(html, /setMissionLocation\(missionId\)/, "an explicitly selected conversation survives a project switch");
   assert.match(html, /setMissionLocation\(null\)/, "starting a new chat removes the old conversation deep link");
   assert.match(html, /openOtherProjectChat\(id,missionId\)[\s\S]*?switchProject\(id,\{missionId\}\)/, "opening a chat in another project carries only that explicit Mission");
@@ -623,6 +628,7 @@ test("Studio uses one midnight and moonlight design-token system", async () => {
   const workspaceSync = await readFile(new URL("../demo/studio/workspace-sync.js", import.meta.url), "utf8");
   assert.match(workspaceSync, /location\.replace/, "opening the shared conversation replaces a leftover mission link");
   assert.match(workspaceSync, /publish its previous local project or mission/, "a device still opening the shared conversation does not overwrite it");
+  assert.match(workspaceSync, /requestedProject !== projectId/, "an unresolved project link does not publish the previous local project");
   assert.match(appScript, /MISSION_RUN_ALREADY_ACTIVE/, "a second send follows the run that is already active");
   assert.match(markup, /class="rail-action rail-tools-item" id="assetLibraryToggle"/, "Asset Library belongs inside the existing project-tools group");
   assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 10px/);

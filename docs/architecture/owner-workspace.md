@@ -51,6 +51,8 @@ A paired browser that already has local projects still opens the shared active p
 
 While a device is idle, it follows the shared active conversation, including messages, planning, verified results and pending owner decisions that are already stored on that Mission. A device that is sending, following a live run, or typing a draft stays on its current view until that action finishes.
 
+An explicit Studio link with `?projectId=` opens that project after the workspace session stores its key. The first paint may still show the browser's previous local project when the key is not stored yet. Background workspace sync does not replace that local selection.
+
 Disconnecting a device removes that browser's workspace session. The disconnected browser keeps the projects already stored on it and stops receiving the shared workspace. Project keys stay bound to the same workspace, so another workspace still cannot take those projects.
 
 Every device that passes the same Access login opens this workspace and its last confirmed project. Disconnecting a device removes that browser's session cookie. The projects stay on the workspace.
