@@ -71,6 +71,9 @@ export function inspectCandidateTree({ files, claimedDigest = null, maxFiles = 2
   if (!Array.isArray(files) || files.length < 1 || files.length > maxFiles) fail('CANDIDATE_TREE_FILES_INVALID');
   const rows = files.map(file => {
     if (typeof file?.path !== 'string' || typeof file.content !== 'string') fail('CANDIDATE_TREE_FILE_INVALID');
+    if (file.path.startsWith('/') || file.path.includes('\\') || file.path.split('/').includes('..')) {
+      fail('CANDIDATE_TREE_PATH_DENIED');
+    }
     return { path: file.path, sha256: createHash('sha256').update(file.content).digest('hex') };
   }).sort((left, right) => left.path.localeCompare(right.path));
   const treeDigest = digest(rows);

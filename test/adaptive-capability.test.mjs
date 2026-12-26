@@ -161,6 +161,7 @@ test('acquisition fails closed for stale revision, corruption, environment, perm
     const result = await acquireMissionCapability({
       requiredName: 'capability_connection_audit',
       registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1', inject,
+      projectId: 'project-adaptive',
       authorize: async () => ({ allowed: true })
     });
     assert.equal(result.reason, reason);
@@ -170,12 +171,13 @@ test('acquisition fails closed for stale revision, corruption, environment, perm
   const denied = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
     registry, sourceRevision: 'rev-1', permissions: ['workspace.write'],
+    projectId: 'project-adaptive',
     authorize: async () => ({ allowed: true })
   });
   assert.equal(denied.reason, 'PERMISSION_EXPANSION_DENIED');
   const missingAuthorize = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
-    registry: new ToolRegistry(), sourceRevision: 'rev-1'
+    registry: new ToolRegistry(), sourceRevision: 'rev-1', projectId: 'project-adaptive'
   });
   assert.equal(missingAuthorize.reason, 'PERMISSION_DENIED');
 });
@@ -185,6 +187,7 @@ test('rollback disables an acquired capability without deleting the registry ent
   const acquired = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
     registry, sourceRevision: 'rev-1', expectedRevision: 'rev-1',
+    projectId: 'project-adaptive',
     authorize: async () => ({ allowed: true })
   });
   const rolled = rollbackMissionCapability({ registry, name: acquired.name });
@@ -401,6 +404,7 @@ test('Operator acquires the missing audit capability and returns a real reposito
   const reused = await acquireMissionCapability({
     requiredName: 'capability_connection_audit',
     registry, journal: runtime.journal, sourceRevision: 'adaptive-local', expectedRevision: 'adaptive-local',
+    projectId: 'project-adaptive',
     authorize: async () => ({ allowed: true })
   });
   assert.equal(reused.status, 'reused');

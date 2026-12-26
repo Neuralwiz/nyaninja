@@ -1579,8 +1579,10 @@ export async function runAgent({
     }
     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
-    if(tool.name==='capability_acquire'&&typeof call.arguments?.requiredName==='string'&&registry.get(call.arguments.requiredName))
-     discoveredToolNames.add(call.arguments.requiredName);
+    if(tool.name==='capability_acquire'){
+     const acquiredName=typeof output?.name==='string'?output.name:call.arguments?.requiredName;
+     if(typeof acquiredName==='string'&&registry.get(acquiredName)) discoveredToolNames.add(acquiredName);
+    }
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
      if (typeof tool.toModelOutput === 'function') {

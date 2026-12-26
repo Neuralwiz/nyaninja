@@ -48,6 +48,9 @@ import { createResearchRoleProtocolTool } from '../core/mission-research-role-pr
 import { createResearchRoleRunnerTool } from '../core/mission-research-role-runner-tool.mjs';
 import { createIntelligenceCycleTool } from '../core/mission-intelligence-cycle-tool.mjs';
 import { createCapabilityAcquisitionTool, createCapabilityRevocationTool } from '../core/capability-acquisition-tool.mjs';
+import { rehydrateAdmittedCapabilities } from '../core/capability-acquisition.mjs';
+import { createProjectMemoryCapabilityPackageStore } from '../core/capability-package-store.mjs';
+import { contentDigest, deriveEnvironmentDigest } from '../core/capability-identity.mjs';
 import { compileMissionCapabilities, composeChatCapabilityView, environmentGenomeFromReceipts } from '../core/mission-capability-compile.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
@@ -4177,15 +4180,52 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     registry.register(createResearchRoleProtocolTool({ emit }));
     registry.register(createResearchRoleRunnerTool({ model: researchRoleModel, emit }));
     registry.register(createIntelligenceCycleTool({ emit, getJournal: () => runtime.journal, registry }));
+    const capabilityPackageStore = projectCoordinator && requestedProjectId &&
+      typeof projectCoordinator.listProjectMemory === 'function' &&
+      typeof projectCoordinator.rememberProjectMemory === 'function'
+      ? createProjectMemoryCapabilityPackageStore({
+        projectMemoryStore: {
+          list: input => projectCoordinator.listProjectMemory(input),
+          remember: input => projectCoordinator.rememberProjectMemory(input)
+        },
+        projectId: requestedProjectId,
+        missionId,
+        runId: runtime.journal.runId
+      })
+      : null;
+    if (capabilityPackageStore) {
+      await capabilityPackageStore.hydrate();
+      await rehydrateAdmittedCapabilities({
+        registry,
+        store: capabilityPackageStore,
+        projectId: requestedProjectId,
+        authorize: async () => authorizeChatTool({
+          tool: registry.get('capability_acquire'),
+          arguments: { sourceRevision: 'rehydrate' }
+        })
+      });
+    }
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
+      packageStore: capabilityPackageStore,
+      getProjectId: () => requestedProjectId ?? runtime.journal.projectId,
+      getMissionId: () => missionId ?? runtime.journal.missionId,
+      getAuthoritativeRevision: async () => {
+        if (!projectCoordinator || typeof projectCoordinator.getWorkspaceSnapshot !== 'function') return null;
+        const snapshot = await projectCoordinator.getWorkspaceSnapshot().catch(() => null);
+        return snapshot?.revision != null ? String(snapshot.revision) : null;
+      },
+      getEnvironmentDigest: async () => deriveEnvironmentDigest({ isolation: 'repair_sandbox' }),
+      persistExperience: runtime.cognitiveSkillEngine?.recordAcquiredCapabilityExperience
+        ? input => runtime.cognitiveSkillEngine.recordAcquiredCapabilityExperience(input)
+        : null,
       authorize: async ({ requiredName, permissions }) => {
         if (!Array.isArray(permissions) || permissions.some(permission => !['workspace.read', 'evidence.read'].includes(permission))) {
           return { allowed: false, reason: 'PERMISSION_EXPANSION_DENIED' };
         }
         const tool = registry.get('capability_acquire');
-        return authorizeChatTool({ tool, arguments: { requiredName, sourceRevision: 'authorize' } });
+        return authorizeChatTool({ tool, arguments: { requiredName: requiredName ?? 'requirement', sourceRevision: 'authorize' } });
       },
       getSkills: async () => {
         try {
@@ -4204,7 +4244,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (typeof file?.content !== 'string') throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
         return file.content;
       },
-      evaluateCandidate: async ({ candidateFiles, acceptanceTests, constructorId, evaluatorId }) => {
+      evaluateCandidate: async ({ candidateFiles, acceptanceTests, holdoutTests = [], constructorId, evaluatorId, contract }) => {
         const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
         if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
           return {
@@ -4212,28 +4252,49 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
           };
         }
-        const artifactDigest = createHash('sha256').update(JSON.stringify(candidateFiles.map(file => file.path))).digest('hex');
-        const environmentDigest = createHash('sha256').update('capability-acquisition').digest('hex');
-        const contract = createCandidateVerificationContract({
-          candidateId: 'capability-audit',
-          candidateFiles,
-          baselineFiles: candidateFiles,
-          acceptanceTests,
+        const files = candidateFiles;
+        const tests = [...acceptanceTests, ...holdoutTests];
+        const artifactDigest = contentDigest(files);
+        const environmentDigest = contract?.environmentDigest ?? deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+        const boundContract = contract ?? createCandidateVerificationContract({
+          candidateId: 'capability-candidate',
+          candidateFiles: files,
+          baselineFiles: files,
+          acceptanceTests: tests,
           environmentDigest,
           artifactDigest,
           missionId
         });
-        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract });
-        return {
+        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract: boundContract });
+        const bound = bindCandidateVerificationEvidence(boundContract, {
+          evaluatorId: evaluated?.evaluatorId,
+          contractDigest: evaluated?.contractDigest,
+          candidateDigest: evaluated?.candidateDigest,
+          missionId: evaluated?.missionId,
+          acceptanceTestDigest: evaluated?.acceptanceTestDigest,
+          environmentDigest: evaluated?.environmentDigest,
+          artifactDigest: evaluated?.artifactDigest,
           status: evaluated?.testPassed === true ? 'passed' : 'failed',
+          testPassed: evaluated?.testPassed === true,
+          logsDigest: evaluated?.logsDigest,
+          stale: evaluated?.stale === true
+        });
+        return {
+          status: bound.status === 'accepted' ? 'passed' : 'failed',
           independent: true,
           evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
           constructorId,
-          contractDigest: contract.digest
+          contractDigest: boundContract.digest,
+          logsDigest: evaluated?.logsDigest ?? null,
+          verification: bound
         };
       }
     }));
-    registry.register(createCapabilityRevocationTool({ registry }));
+    registry.register(createCapabilityRevocationTool({
+      registry,
+      packageStore: capabilityPackageStore,
+      getProjectId: () => requestedProjectId ?? runtime.journal.projectId
+    }));
     const researchRequested = isMissionResearchRequest(body.message, { ownerGoal });
     const gameSimulationRequested = isGameSimulationRequest(body.message, { ownerGoal });
     for (const name of [
