@@ -1,5 +1,5 @@
 import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
-import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
+import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts, loadMissionCapabilityChargeReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
@@ -4230,6 +4230,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       packageStore: capabilityPackageStore,
       getProjectId: () => requestedProjectId ?? runtime.journal.projectId,
       getMissionId: () => missionId ?? runtime.journal.missionId,
+      getPriorReceipts: () => capabilityChargeAccounting.status === 'loaded' ? capabilityChargeAccounting.receipts : null,
+      requireCompleteAccounting: Boolean(projectCoordinator && missionId),
       getAuthoritativeRevision: async () => {
         if (!projectCoordinator || typeof projectCoordinator.getWorkspaceSnapshot !== 'function') return null;
         const snapshot = await projectCoordinator.getWorkspaceSnapshot().catch(() => null);
@@ -6371,6 +6373,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     record?.kind === 'lesson' && record?.metadata?.schema === 'nyaninja/verified-experience-memory/v1' &&
     record.metadata.verificationStatus === 'passed' && record.metadata.independentVerifier === true
   ).slice(0, 3);
+  const capabilityChargeAccounting = missionId && projectCoordinator
+    ? await loadMissionCapabilityChargeReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId })
+    : { status: 'loaded', receipts: [] };
   const priorMissionReceipts = mergeHistoricalReceipts(
     missionId && projectCoordinator
       ? await loadPriorMissionReceipts({ coordinator: projectCoordinator, projectId, missionId, currentRunId: runId })

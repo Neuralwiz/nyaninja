@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import assert from 'node:assert/strict';
-import { projectPriorMissionReceipts, loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../src/core/mission-run-continuity.mjs';
+import { projectPriorMissionReceipts, loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts, loadMissionCapabilityChargeReceipts } from '../src/core/mission-run-continuity.mjs';
 
 test('historical projection excludes current run and non-evidence receipts', () => {
   const result = projectPriorMissionReceipts([
@@ -99,4 +99,44 @@ test('verified experience receipts are admitted only from a bound passed journal
 
   const merged = mergeHistoricalReceipts(admitted, admitted);
   assert.equal(merged.length, admitted.length);
+});
+
+test('capability charges survive the bounded evidence window and ignore other Missions', async () => {
+  const projectId = 'a'.repeat(32);
+  const store = memoryJournalStore();
+  const prior = new RunJournal({ runId: 'prior-run', projectId, missionId: 'mission-1', store });
+  await prior.append({
+    kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+    output: { status: 'acquired', costUnits: 3 }
+  });
+  for (let index = 0; index < 90; index += 1) {
+    await prior.append({ kind: 'tool', name: 'workspace_read_file', status: 'ok', output: { path: 'a.mjs' } });
+  }
+  const foreign = new RunJournal({ runId: 'foreign-run', projectId, missionId: 'mission-2', store });
+  await foreign.append({
+    kind: 'cognition', name: 'capability.acquisition', status: 'completed',
+    output: { status: 'acquired', costUnits: 3 }
+  });
+  const loaded = await loadMissionCapabilityChargeReceipts({
+    projectId, missionId: 'mission-1', currentRunId: 'current',
+    coordinator: {
+      listMissionEvents: async () => [
+        { type: 'mission.agent_run_started', payload: { runId: 'prior-run' } }
+      ],
+      listJournalEntries: async ({ prefix }) => store.list(prefix)
+    }
+  });
+  assert.equal(loaded.status, 'loaded');
+  assert.equal(loaded.receipts.length, 1);
+  assert.equal(loaded.receipts[0].output.costUnits, 3);
+  assert.equal(loaded.receipts[0].missionId, 'mission-1');
+
+  const unavailable = await loadMissionCapabilityChargeReceipts({
+    projectId, missionId: 'mission-1',
+    coordinator: {
+      listMissionEvents: async () => { throw Error('unavailable'); },
+      listJournalEntries: async () => assert.fail('unexpected read')
+    }
+  });
+  assert.equal(unavailable.status, 'unavailable');
 });

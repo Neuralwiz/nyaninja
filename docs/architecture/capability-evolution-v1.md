@@ -1,7 +1,7 @@
 # Capability evolution v1
 
-Status: implemented on the candidate branch. Live Cloudflare Mission, production deploy and paid-model autonomy remain `not_run`.  
-Inspected production baseline: `710837ee576733eba9b701337cc7d4da8fcbfc25`  
+Status: implemented on `main`. Live Cloudflare Mission, paid-model autonomy and ordinary-chat acceptance remain `not_run`.  
+Inspected production baseline before this budget repair: `ea595e9d23202f43a6d9a1d52a6402d53f32d02a`  
 Date: 2026-12-26 (Europe/Stockholm)
 
 NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing ToolRegistry, Laboratory, Repair Sandbox and Skill Engine. This slice repairs capability-acquisition integrity and extends that path so a Mission can acquire a previously unavailable executable method and a later Mission can reuse the exact verified package.
@@ -25,7 +25,7 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal, the existing To
 - Isolated scripts run only after a Bubblewrap boundary probe proves host hiding, read-only inputs, denied network and a cleared environment.
 - Holdout cases are frozen outside candidate control.
 - Revocation is generation-fenced. A stale registry descriptor cannot restore a revoked package.
-- Cost units bind to a durable reservation when the caller supplies `reserveBudget`; otherwise the result records `costAuthority: caller_units`.
+- Cost units bind to a durable reservation when the caller supplies `reserveBudget`. Otherwise the Operator derives remaining units from this Mission's journals, including prior runs. The bounded evidence window and other Missions' experience receipts are not spending authority. The model cannot raise that remainder. If prior Mission accounting cannot be loaded, synthesis fails closed. Reuse of an already admitted package does not consume synthesis units. A failed synthesis settles its reservation as failed.
 
 ## Acceptance
 

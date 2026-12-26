@@ -276,6 +276,52 @@ export async function rehydrateAdmittedCapabilities({
   return Object.freeze({ restored, count: restored.length });
 }
 
+export const CAPABILITY_ACQUISITION_COST_UNITS = 3;
+export const CAPABILITY_ACQUISITION_BUDGET_UNITS = 8;
+
+function receiptCostUnits(entry, { allowToolReceipt = false } = {}) {
+  const output = entry?.output;
+  if (!output || typeof output !== 'object') return 0;
+  if (entry.name === 'capability.acquisition' && entry.status === 'completed' &&
+      Number.isSafeInteger(output.costUnits) && output.costUnits > 0) {
+    return output.costUnits;
+  }
+  if (allowToolReceipt && entry.kind === 'tool' && entry.name === 'capability_acquire' &&
+      (entry.status === 'ok' || entry.status === 'completed') &&
+      Number.isSafeInteger(output.costUnits) && output.costUnits > 0) {
+    return output.costUnits;
+  }
+  return 0;
+}
+
+export function remainingCapabilityCostUnits({
+  journal = null, priorReceipts = [], maxCostUnits = CAPABILITY_ACQUISITION_BUDGET_UNITS, missionId = null
+} = {}) {
+  const seen = new Set();
+  let spent = 0;
+  const currentMission = typeof missionId === 'string' && missionId ? missionId : null;
+  for (const entry of Array.isArray(priorReceipts) ? priorReceipts : []) {
+    if (currentMission && typeof entry?.missionId === 'string' && entry.missionId !== currentMission) continue;
+    const units = receiptCostUnits(entry, { allowToolReceipt: true });
+    if (units < 1) continue;
+    const key = typeof entry?.hash === 'string' ? entry.hash : `prior:${entry?.kind ?? ''}:${entry?.name ?? ''}:${entry?.seq ?? ''}:${units}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    spent += units;
+  }
+  for (const entry of Array.isArray(journal?.entries) ? journal.entries : []) {
+    if (currentMission && typeof entry?.missionId === 'string' && entry.missionId !== currentMission) continue;
+    const units = receiptCostUnits(entry);
+    if (units < 1) continue;
+    const key = typeof entry?.hash === 'string' ? entry.hash : `${entry?.kind ?? ''}:${entry?.name ?? ''}:${entry?.seq ?? ''}:${units}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    spent += units;
+  }
+  const ceiling = Number.isSafeInteger(maxCostUnits) && maxCostUnits > 0 ? maxCostUnits : CAPABILITY_ACQUISITION_BUDGET_UNITS;
+  return Math.max(0, ceiling - spent);
+}
+
 export async function acquireMissionCapability({
   requiredName = null,
   requirement = null,
@@ -288,7 +334,7 @@ export async function acquireMissionCapability({
   authoritativeRevision = null,
   environmentGenome = null,
   previousGenome = null,
-  budget = { maxCostUnits: 8, remainingCostUnits: 8 },
+  budget = { maxCostUnits: CAPABILITY_ACQUISITION_BUDGET_UNITS, remainingCostUnits: CAPABILITY_ACQUISITION_BUDGET_UNITS },
   reserveBudget = null,
   settleBudget = null,
   authorize = async () => ({ allowed: false, reason: 'AUTHORIZATION_REQUIRED' }),
@@ -348,23 +394,6 @@ export async function acquireMissionCapability({
     return record('blocked', {
       schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'PERMISSION_EXPANSION_DENIED',
       grantsPermission: false
-    });
-  }
-
-  let reservation = null;
-  if (typeof reserveBudget === 'function') {
-    reservation = await reserveBudget({ units: 3, requirementId: req.requirementId });
-    if (reservation?.reserved !== true) {
-      return record('blocked', {
-        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
-        costAuthority: 'durable_reservation', grantsPermission: false
-      });
-    }
-  } else if (!Number.isSafeInteger(budget?.remainingCostUnits) || budget.remainingCostUnits < 1 ||
-      inject.exhaustedBudget === true) {
-    return record('blocked', {
-      schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
-      costAuthority: 'caller_units', grantsPermission: false
     });
   }
 
@@ -448,6 +477,30 @@ export async function acquireMissionCapability({
 
   const lockKey = resolvedProjectId + ':' + (req.requiredName ?? req.requirementId);
   return withAdmissionLock(lockKey, async () => {
+    let reservation = null;
+    let reservedSettled = false;
+    const settleReserved = async outcome => {
+      if (!reservation || reservedSettled || typeof settleBudget !== 'function') return;
+      reservedSettled = true;
+      await settleBudget({ reservation, units: CAPABILITY_ACQUISITION_COST_UNITS, outcome });
+    };
+    if (typeof reserveBudget === 'function') {
+      reservation = await reserveBudget({ units: CAPABILITY_ACQUISITION_COST_UNITS, requirementId: req.requirementId });
+      if (reservation?.reserved !== true) {
+        return record('blocked', {
+          schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
+          costAuthority: 'durable_reservation', grantsPermission: false
+        });
+      }
+    } else if (!Number.isSafeInteger(budget?.remainingCostUnits) ||
+        budget.remainingCostUnits < CAPABILITY_ACQUISITION_COST_UNITS ||
+        inject.exhaustedBudget === true) {
+      return record('blocked', {
+        schema: CAPABILITY_ACQUISITION_SCHEMA, status: 'blocked', reason: 'BUDGET_EXHAUSTED',
+        costAuthority: 'caller_units', grantsPermission: false
+      });
+    }
+    try {
     const catalog = req.requiredName ? CATALOG[req.requiredName] : null;
     let files;
     let acceptanceTests;
@@ -683,9 +736,7 @@ export async function acquireMissionCapability({
         sourceReceipts: [{ id: receipt.id, hash: receipt.hash }]
       }).catch(() => undefined);
     }
-    if (typeof settleBudget === 'function' && reservation) {
-      await settleBudget({ reservation, units: 3, outcome: 'completed' });
-    }
+    await settleReserved('completed');
 
     return record('completed', {
       schema: CAPABILITY_ACQUISITION_SCHEMA,
@@ -709,12 +760,15 @@ export async function acquireMissionCapability({
       search,
       synthesis,
       modelCalls: 0,
-      costUnits: 3,
+      costUnits: CAPABILITY_ACQUISITION_COST_UNITS,
       costAuthority: reservation ? 'durable_reservation' : 'caller_units',
       latencyMs: Date.now() - started,
       baselineWorkspaceMutated: false,
       grantsPermission: false
     });
+    } finally {
+      await settleReserved('failed');
+    }
   });
 }
 

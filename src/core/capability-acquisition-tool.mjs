@@ -1,5 +1,5 @@
 import {
-  acquireMissionCapability, identifyMissingCapability, revokeAdmittedCapability
+  acquireMissionCapability, identifyMissingCapability, remainingCapabilityCostUnits, revokeAdmittedCapability
 } from './capability-acquisition.mjs';
 import { createCapabilityRequirement } from './capability-requirement.mjs';
 
@@ -7,7 +7,8 @@ export function createCapabilityAcquisitionTool({
   registry, getJournal, getSkills = async () => [], authorize = async () => ({ allowed: false, reason: 'AUTHORIZATION_REQUIRED' }),
   evaluateCandidate = null, readSourceFile = null, packageStore = null, getProjectId = () => null,
   getMissionId = () => null, getAuthoritativeRevision = async () => null, getEnvironmentDigest = async () => null,
-  persistExperience = null, reserveBudget = null, settleBudget = null
+  persistExperience = null, reserveBudget = null, settleBudget = null, getPriorReceipts = () => [],
+  requireCompleteAccounting = false
 } = {}) {
   if (!registry || typeof registry.get !== 'function') throw new Error('CAPABILITY_ACQUISITION_REGISTRY_REQUIRED');
   if (typeof getJournal !== 'function') throw new Error('CAPABILITY_ACQUISITION_JOURNAL_REQUIRED');
@@ -24,7 +25,6 @@ export function createCapabilityAcquisitionTool({
         requiredName: { type: 'string', minLength: 2, maxLength: 64 },
         sourceRevision: { type: 'string', minLength: 1, maxLength: 128 },
         expectedRevision: { type: 'string', minLength: 1, maxLength: 128 },
-        remainingCostUnits: { type: 'integer', minimum: 0, maximum: 1000 },
         requirementId: { type: 'string', minLength: 2, maxLength: 80 },
         desiredEffects: { type: 'array', items: { type: 'string' }, maxItems: 12 },
         domain: { type: 'string', maxLength: 80 },
@@ -39,6 +39,9 @@ export function createCapabilityAcquisitionTool({
         return { status: 'failed', reason: 'CAPABILITY_REQUIREMENT_INVALID', grantsPermission: false };
       }
       const journal = getJournal();
+      const missionId = getMissionId() ?? journal?.missionId ?? null;
+      const priorReceipts = typeof getPriorReceipts === 'function' ? await getPriorReceipts() : [];
+      const accountingUnavailable = requireCompleteAccounting === true && !Array.isArray(priorReceipts);
       const authoritativeRevision = await getAuthoritativeRevision();
       const requirement = (input.requirementId || input.desiredEffects)
         ? createCapabilityRequirement({
@@ -57,10 +60,17 @@ export function createCapabilityAcquisitionTool({
         sourceRevision: input.sourceRevision,
         expectedRevision: input.expectedRevision ?? authoritativeRevision ?? input.sourceRevision,
         authoritativeRevision,
-        budget: { maxCostUnits: 8, remainingCostUnits: input.remainingCostUnits ?? 8 },
+        budget: {
+          maxCostUnits: 8,
+          remainingCostUnits: accountingUnavailable ? 0 : remainingCapabilityCostUnits({
+            journal,
+            priorReceipts: Array.isArray(priorReceipts) ? priorReceipts : [],
+            missionId
+          })
+        },
         authorize,
         projectId: getProjectId() ?? journal?.projectId ?? null,
-        missionId: getMissionId() ?? journal?.missionId ?? null,
+        missionId,
         packageStore,
         observations: input.observations ?? [],
         holdouts: input.holdouts ?? [],

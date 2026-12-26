@@ -382,3 +382,137 @@ test('evolution comparison refuses promotion when required behavior fails', () =
   });
   assert.equal(validity.applicable, false);
 });
+
+test('capability acquisition budget ignores model units, charges synthesis once, and still reuses after exhaustion', async () => {
+  const journal = new RunJournal({
+    runId: 'budget-run', projectId: 'project-capability', missionId: 'mission-budget'
+  });
+  const registry = new ToolRegistry();
+  const store = createMemoryCapabilityPackageStore();
+  const tool = createCapabilityAcquisitionTool({
+    registry,
+    getJournal: () => journal,
+    packageStore: store,
+    getProjectId: () => 'project-capability',
+    getMissionId: () => 'mission-budget',
+    authorize: allow,
+    evaluateCandidate: async () => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox'
+    })
+  });
+  assert.equal(Object.hasOwn(tool.inputSchema.properties, 'remainingCostUnits'), false);
+
+  const first = await tool.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }]
+  });
+  assert.equal(first.status, 'acquired');
+  assert.equal(first.costUnits, 3);
+  assert.equal(first.costAuthority, 'caller_units');
+
+  const second = await tool.execute({
+    requiredName: 'mesh_cleanup',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(3, true) }],
+    holdouts: [{ geometry: geometry(4, true) }]
+  });
+  assert.equal(second.status, 'acquired');
+
+  const exhausted = await tool.execute({
+    requiredName: 'face_filter',
+    sourceRevision: 'geom-budget',
+    remainingCostUnits: 1000,
+    observations: [{ geometry: geometry(5, true) }],
+    holdouts: [{ geometry: geometry(6, true) }]
+  });
+  assert.equal(exhausted.status, 'blocked');
+  assert.equal(exhausted.reason, 'BUDGET_EXHAUSTED');
+
+  const blocked = await acquireMissionCapability({
+    requiredName: 'face_filter',
+    registry,
+    journal,
+    packageStore: store,
+    projectId: 'project-capability',
+    sourceRevision: 'geom-budget',
+    authorize: allow,
+    budget: { maxCostUnits: 8, remainingCostUnits: 2 },
+    observations: [{ geometry: geometry(5, true) }],
+    holdouts: [{ geometry: geometry(6, true) }]
+  });
+  assert.equal(blocked.reason, 'BUDGET_EXHAUSTED');
+
+  const reused = await tool.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget'
+  });
+  assert.equal(reused.status, 'reused');
+});
+
+test('capability budget ignores other Mission charges and fails closed when accounting is unavailable', async () => {
+  const journal = new RunJournal({
+    runId: 'budget-scope', projectId: 'project-capability', missionId: 'mission-budget'
+  });
+  const tool = createCapabilityAcquisitionTool({
+    registry: new ToolRegistry(),
+    getJournal: () => journal,
+    getProjectId: () => 'project-capability',
+    getMissionId: () => 'mission-budget',
+    authorize: allow,
+    requireCompleteAccounting: true,
+    getPriorReceipts: () => null
+  });
+  const blocked = await tool.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }]
+  });
+  assert.equal(blocked.reason, 'BUDGET_EXHAUSTED');
+
+  const scoped = createCapabilityAcquisitionTool({
+    registry: new ToolRegistry(),
+    getJournal: () => journal,
+    getProjectId: () => 'project-capability',
+    getMissionId: () => 'mission-budget',
+    authorize: allow,
+    evaluateCandidate: async () => ({
+      status: 'passed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox'
+    }),
+    getPriorReceipts: () => ([
+      { missionId: 'mission-other', name: 'capability.acquisition', status: 'completed', output: { costUnits: 3 } },
+      { missionId: 'mission-other', name: 'capability.acquisition', status: 'completed', output: { costUnits: 3 } }
+    ])
+  });
+  const acquired = await scoped.execute({
+    requiredName: 'construction_repair',
+    sourceRevision: 'geom-budget',
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }]
+  });
+  assert.equal(acquired.status, 'acquired');
+});
+
+test('failed synthesis settles a durable capability reservation', async () => {
+  const settlements = [];
+  const failed = await acquireMissionCapability({
+    requiredName: 'construction_repair',
+    registry: new ToolRegistry(),
+    projectId: 'project-capability',
+    sourceRevision: 'geom-a',
+    authorize: allow,
+    reserveBudget: async () => ({ reserved: true, reservationId: 'cap-1' }),
+    settleBudget: async input => { settlements.push(input); },
+    observations: [{ geometry: geometry(1, true) }],
+    holdouts: [{ geometry: geometry(2, true) }],
+    evaluateCandidate: async () => ({
+      status: 'failed', independent: true, evaluatorId: 'NyaNinjaRepairSandbox'
+    })
+  });
+  assert.equal(failed.reason, 'INDEPENDENT_VERIFICATION_FAILED');
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].outcome, 'failed');
+  assert.equal(settlements[0].units, 3);
+});
