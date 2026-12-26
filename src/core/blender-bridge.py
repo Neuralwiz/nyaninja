@@ -151,6 +151,128 @@ def bounds_payload():
     }
 
 
+def scene_domains():
+    """Fingerprint source data separately from the bounded model-facing summary."""
+    hashes = {key: hashlib.sha256() for key in
+              ("geometry", "uv", "materials", "rig", "animation", "placement", "presentation")}
+    incomplete = set()
+
+    def add(key, *values):
+        hashes[key].update(json.dumps(values, separators=(",", ":")).encode() + b"\n")
+
+    def column(key, rows, name, width, dtype="f"):
+        from array import array
+        data = array(dtype, [0]) * (len(rows) * width)
+        if data:
+            rows.foreach_get(name, data)
+        if sys.byteorder != "little":
+            data.byteswap()
+        add(key, name, dtype, len(data))
+        hashes[key].update(data)
+
+    def value(v):
+        if v is None or isinstance(v, (int, float, str)):
+            return v
+        if hasattr(v, "name"):
+            return v.name
+        try:
+            return [value(x) for x in v]
+        except TypeError:
+            return type(v).__name__
+
+    def props(item):
+        return [(p.identifier, value(getattr(item, p.identifier)))
+                for p in item.bl_rna.properties
+                if p.type in {"FLOAT", "INT", "BOOLEAN", "ENUM"} and not p.is_readonly]
+
+    seen_images = set()
+    seen_trees = set()
+
+    def graph(tree, key):
+        if not tree or (key, tree.as_pointer()) in seen_trees:
+            return
+        seen_trees.add((key, tree.as_pointer()))
+        add(key, tree.name)
+        for node in sorted(tree.nodes, key=lambda n: n.name):
+            child = getattr(node, "node_tree", None)
+            add(key, node.name, node.bl_idname, props(node), child.name if child else None)
+            for sockets in (node.inputs, node.outputs):
+                add(key, [(s.identifier, value(getattr(s, "default_value", None))) for s in sockets])
+            image = getattr(node, "image", None)
+            if image:
+                add(key, image.name, image.colorspace_settings.name)
+                if (key, image.name) not in seen_images:
+                    seen_images.add((key, image.name))
+                    if not image.packed_files or image.is_dirty:
+                        incomplete.add(key)
+                    for packed in image.packed_files:
+                        add(key, digest_bytes(packed.packed_file.data))
+            graph(child, key)
+        add(key, sorted((link.from_node.name, link.from_socket.identifier,
+                         link.to_node.name, link.to_socket.identifier) for link in tree.links))
+
+    scene = bpy.context.scene
+    seen_materials = set()
+    for obj in sorted(scene.objects, key=lambda o: o.name):
+        pose_key = "presentation" if obj.type in {"CAMERA", "LIGHT"} else "placement"
+        add(pose_key, obj.name, obj.type, value(obj.matrix_world), obj.hide_render)
+        if obj.type in {"CAMERA", "LIGHT"}:
+            add("presentation", props(obj.data))
+        for mod in obj.modifiers:
+            key = "rig" if mod.type == "ARMATURE" else "geometry"
+            add(key, obj.name, mod.type, props(mod), value(getattr(mod, "object", None)))
+            graph(getattr(mod, "node_group", None), key)
+        if obj.type == "ARMATURE":
+            for bone in obj.data.bones:
+                add("rig", obj.name, bone.name, value(bone.parent), value(bone.matrix_local), bone.length)
+            for bone in obj.pose.bones:
+                for con in bone.constraints:
+                    add("rig", bone.name, con.type, props(con), value(getattr(con, "target", None)),
+                        getattr(con, "subtarget", None))
+        if obj.type != "MESH":
+            continue
+        mesh = obj.data
+        add("geometry", obj.name)
+        column("geometry", mesh.vertices, "co", 3)
+        column("geometry", mesh.edges, "vertices", 2, "i")
+        column("geometry", mesh.loops, "vertex_index", 1, "i")
+        column("geometry", mesh.polygons, "loop_start", 1, "i")
+        if mesh.shape_keys:
+            for shape in mesh.shape_keys.key_blocks:
+                add("geometry", shape.name, shape.value)
+                column("geometry", shape.data, "co", 3)
+        for layer in mesh.uv_layers:
+            add("uv", obj.name, layer.name, layer.active_render)
+            column("uv", layer.data, "uv", 2)
+        if obj.vertex_groups:
+            import struct
+            add("rig", obj.name, [g.name for g in obj.vertex_groups])
+            for vertex in mesh.vertices:
+                for entry in vertex.groups:
+                    hashes["rig"].update(struct.pack("<IIf", vertex.index, entry.group, entry.weight))
+        add("materials", obj.name, [s.name for s in obj.material_slots])
+        column("materials", mesh.polygons, "material_index", 1, "i")
+        for slot in obj.material_slots:
+            mat = slot.material
+            if mat and mat.name not in seen_materials:
+                seen_materials.add(mat.name)
+                add("materials", mat.name, value(mat.diffuse_color), mat.metallic, mat.roughness, mat.use_nodes)
+                graph(mat.node_tree, "materials")
+    if scene.world:
+        add("presentation", value(scene.world.color))
+        graph(scene.world.node_tree, "presentation")
+    for action in sorted(bpy.data.actions, key=lambda a: a.name):
+        add("animation", action.name)
+        for curve in action.fcurves:
+            add("animation", curve.data_path, curve.array_index, curve.extrapolation, curve.mute)
+            for point in curve.keyframe_points:
+                add("animation", value(point.co), value(point.handle_left), value(point.handle_right),
+                    point.interpolation, point.easing)
+            for point in curve.sampled_points:
+                add("animation", value(point.co))
+    return {key: h.hexdigest() for key, h in hashes.items()}, sorted(incomplete)
+
+
 def scene_observation():
     objects = []
     for obj in list(bpy.context.scene.objects)[:MAX_OBJECTS]:
@@ -237,6 +359,7 @@ def scene_observation():
             for constraint in item.get("constraints", [])
         ][:32],
     }
+    payload["domainDigests"], payload["incompleteDomains"] = scene_domains()
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["sceneDigest"] = digest_bytes(encoded)
     payload["contentIdentity"] = payload["sceneDigest"]
@@ -1200,16 +1323,318 @@ def pose_sample(armature, frame):
 
 
 def bone_step(previous, current):
-    peak = 0.0
-    count = min(len(previous.get("bones") or []), len(current.get("bones") or []))
-    for index in range(count):
-        a = previous["bones"][index]["head"]
-        b = current["bones"][index]["head"]
-        peak = max(peak, math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2))
-    return peak
+    return max(((Vector(a[end]) - Vector(b[end])).length
+                for a, b in zip(previous["bones"], current["bones"])
+                for end in ("head", "tail")), default=0.0)
+
+
+def spread_frames(selected, candidates, budget):
+    pending = sorted(set(candidates) - selected)
+    count = min(len(pending), budget - len(selected))
+    for i in range(count):
+        selected.add(pending[round(i * (len(pending) - 1) / max(1, count - 1))])
+
+
+def measure_contacts(args, armature, frames):
+    # Explicit probes only. Cast a short vertical segment in the evaluated support's space.
+    name = args.get("groundObject")
+    points = args.get("contactPoints")
+    if not name or not points:
+        return [], "GROUND_OR_PROBES_MISSING"
+    ground = bpy.context.scene.objects.get(name) if isinstance(name, str) else None
+    if not ground or ground.type != "MESH":
+        return [], "GROUND_MESH_MISSING"
+    if not isinstance(points, list) or len(points) > 16:
+        fail("BLENDER_CONTACT_POINTS_INVALID")
+    probes = []
+    for item in points:
+        bone = item.get("bone") if isinstance(item, dict) else None
+        if not isinstance(bone, str) or bone not in armature.pose.bones:
+            return [], "CONTACT_BONE_MISSING"
+        end = item.get("endpoint", "tail")
+        if end not in ("head", "tail") or (bone, end) in probes:
+            fail("BLENDER_CONTACT_POINTS_INVALID")
+        probes.append((bone, end))
+    result, previous = [], {}
+    scene = bpy.context.scene
+    fps = scene.render.fps / scene.render.fps_base
+    offset = Vector((0, 0, 0.03))
+    for frame in frames:
+        scene.frame_set(frame)
+        mesh = ground.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        matrix = mesh.matrix_world.copy()
+        try:
+            inverse = matrix.inverted()
+        except ValueError:
+            return [], "GROUND_TRANSFORM_INVALID"
+        for bone, end in probes:
+            point = armature.matrix_world @ getattr(armature.pose.bones[bone], end)
+            origin = inverse @ (point + offset)
+            ray = (inverse @ (point - offset)) - origin
+            hit, local, normal, _ = mesh.ray_cast(origin, ray.normalized(), distance=ray.length)
+            contact = hit and (inverse.to_3x3().transposed() @ normal).normalized().z > 0.1
+            prior = previous.pop((bone, end), None)
+            speed = None
+            if contact:
+                if prior and frame == prior[0] + 1:
+                    speed = (matrix.to_3x3() @ (local - prior[1])).length * fps
+                previous[bone, end] = (frame, local)
+            result.append({"frame": frame, "bone": bone, "endpoint": end, "contact": contact,
+                           "point": list(point), "relativeSpeed": speed,
+                           "sliding": speed > 0.36 if speed is not None else None})
+    return result, None
+
+
+def discover_support(args, rig, start, end):
+    """Suggest stationary windows only. Discovery never changes the active action."""
+    report = {"status": "not_run", "windows": [], "intentVerified": False}
+    if not args.get("armature") or not args.get("groundObject"):
+        return dict(report, reason="NAMED_RIG_AND_GROUND_REQUIRED")
+    if end - start >= 120:
+        return dict(report, reason="SELECT_AT_MOST_120_FRAMES")
+    probes = args.get("contactPoints")
+    if probes is None:
+        probes = [{"bone": b.name, "endpoint": "tail"} for b in rig.pose.bones if not b.children]
+    if not isinstance(probes, list) or not 1 <= len(probes) <= 16:
+        return dict(report, reason="SELECT_ONE_TO_SIXTEEN_PROBES")
+    rows, reason = measure_contacts(dict(args, contactPoints=probes), rig, range(start, end + 1))
+    if reason:
+        return dict(report, reason=reason)
+    windows = []
+    for i, probe in enumerate(probes):
+        run = []
+        for row in rows[i::len(probes)] + [None]:
+            if not row or not row["contact"] or row["sliding"]:
+                if len(run) >= 3:
+                    first, last = run[0]["frame"], run[-1]["frame"]
+                    windows.append({"bone": probe["bone"], "endpoint": probe.get("endpoint", "tail"),
+                                    "frameStart": first, "frameEnd": last,
+                                    "peakSpeed": max(r["relativeSpeed"] for r in run[1:]),
+                                    "needsShorterTrial": last - first >= 24})
+                run = []
+            if row and row["contact"]:
+                run.append(row)
+    windows.sort(key=lambda w: (w["frameStart"], w["bone"], w["endpoint"]))
+    return dict(report, status="measured", armature=rig.name, groundObject=args["groundObject"],
+                probes=len(probes), frames=end - start + 1, total=len(windows), windows=windows[:32])
+
+
+def solve_two_bone(rig, lower, target):
+    """Solve in armature space, using the original bend plane and no stretch."""
+    upper = lower.parent
+    root, joint, tip = upper.head.copy(), lower.head.copy(), lower.tail.copy()
+    axis = (rig.matrix_world.inverted() @ target) - root
+    distance, a, b = axis.length, (joint - root).length, (tip - joint).length
+    if distance <= abs(a - b) + 1e-6 or distance >= a + b - 1e-6:
+        return None, "IK_UNREACHABLE_OR_SINGULAR"
+    axis.normalize()
+    source = (tip - root).normalized()
+    bend = (joint - root) - source * (joint - root).dot(source)
+    if bend.length < 1e-6 or source.dot(axis) < -0.99999:
+        return None, "IK_BEND_UNDEFINED"
+    bend = source.rotation_difference(axis) @ bend
+    along = (a*a + distance*distance - b*b) / (2 * distance)
+    elbow = root + axis * along + bend.normalized() * math.sqrt(max(0, a*a - along*along))
+    goal = root + axis * distance
+    local_keys = []
+    parent_pose = upper.parent.matrix.copy() if upper.parent else None
+    for part, direction, position in ((upper, elbow-root, root), (lower, goal-elbow, elbow)):
+        if any(abs(s - 1) > 1e-5 for s in part.matrix.to_scale()):
+            return None, "IK_SCALED_CHAIN"
+        delta = (part.tail - part.head).rotation_difference(direction)
+        pose = delta.to_matrix().to_4x4() @ part.matrix
+        pose.translation = position
+        parent = dict(parent_matrix=parent_pose, parent_matrix_local=part.parent.bone.matrix_local) if part.parent else {}
+        basis = part.bone.convert_local_to_pose(pose, part.bone.matrix_local, invert=True, **parent)
+        rotation = basis.to_quaternion()
+        if part.rotation_mode == "QUATERNION":
+            if rotation.dot(part.rotation_quaternion) < 0:
+                rotation.negate()
+            local_keys.append((part, "rotation_quaternion", rotation))
+        else:
+            local_keys.append((part, "rotation_euler", rotation.to_euler(part.rotation_mode, part.rotation_euler)))
+        parent_pose = pose
+    return local_keys, None
+
+
+def plant_trial(args, baseline):
+    """Dry-run a single explicitly planted control. Never promote the trial action."""
+    report = {"status": "not_run", "applied": False, "independentVerification": "not_run"}
+    probes = args.get("contactPoints")
+    if not args.get("armature") or not isinstance(probes, list) or len(probes) != 1:
+        return dict(report, reason="ONE_EXPLICIT_PROBE_REQUIRED")
+    coverage = baseline.get("coverage", {})
+    start, end = coverage.get("start"), coverage.get("end")
+    if not coverage.get("dense") or start == end or "frameStart" not in args or "frameEnd" not in args:
+        return dict(report, reason="DENSE_PLANT_WINDOW_REQUIRED")
+    if baseline.get("contactStatus") != "measured":
+        return dict(report, reason=baseline.get("contactReason") or "NO_GROUND_EVIDENCE")
+    rig = object_by_name(args["armature"])
+    ground = object_by_name(args["groundObject"])
+    bone = rig.pose.bones[probes[0]["bone"]]
+    endpoint = probes[0].get("endpoint", "tail")
+    action = rig.animation_data.action if rig.animation_data else None
+    report.update(armature=rig.name, bone=bone.name, endpoint=endpoint, groundObject=ground.name,
+                  frameStart=start, frameEnd=end, action=action.name if action else None)
+    if not action or start < action.frame_range[0] or end > action.frame_range[1]:
+        return dict(report, reason="ACTIVE_ACTION_RANGE_REQUIRED")
+    ik = args.get("solver") == "two_bone"
+    if args.get("solver", "translate") not in ("translate", "two_bone"):
+        return dict(report, reason="UNKNOWN_PLANT_SOLVER")
+    report["solver"] = "two_bone" if ik else "translate"
+    if ik:
+        if not bone.parent or endpoint != "tail":
+            return dict(report, reason="IK_PARENT_AND_TAIL_REQUIRED")
+        report["chain"] = [bone.parent.name, bone.name]
+        for part in (bone.parent, bone):
+            if (part.constraints or any(part.lock_rotation) or part.lock_rotation_w or
+                    part.rotation_mode == "AXIS_ANGLE" or any(getattr(part, "use_ik_limit_" + ax) or
+                    getattr(part, "lock_ik_" + ax) for ax in "xyz")):
+                return dict(report, reason="IK_UNSUPPORTED_CONTROL")
+    if ((not ik and (bone.bone.use_connect or any(bone.lock_location))) or bone.constraints or rig.animation_data.drivers
+            or rig.animation_data.nla_tracks or ground.modifiers or ground.data.shape_keys or ground.parent == rig):
+        return dict(report, reason="UNSUPPORTED_CONTROL_OR_SUPPORT")
+    rows = baseline["contacts"]
+    if not all(row["contact"] for row in rows):
+        return dict(report, reason="CONTACT_LOST", missingFrames=[row["frame"] for row in rows if not row["contact"]])
+    scene = bpy.context.scene
+    targets, keys = [], []
+    anchor = None
+    for row in rows:
+        scene.frame_set(row["frame"])
+        world = ground.matrix_world.copy()
+        point = Vector(row["point"])
+        if anchor is None:
+            anchor = world.inverted() @ point
+        target = world @ anchor
+        targets.append(target)
+        # Calculate all keys on the original curves, before inserting any candidate keys.
+        if ik:
+            if (bone.head - bone.parent.tail).length > 1e-5:
+                return dict(report, reason="IK_DISCONNECTED_CHAIN")
+            solved, reason = solve_two_bone(rig, bone, target)
+            if reason:
+                return dict(report, reason=reason, failedFrame=row["frame"])
+            keys.append((row["frame"], solved))
+            continue
+        pose = bone.matrix.copy()
+        pose.translation += rig.matrix_world.inverted().to_3x3() @ (target - point)
+        local = rig.convert_space(pose_bone=bone, matrix=pose, from_space="POSE", to_space="LOCAL")
+        keys.append((row["frame"], [(bone, "location", local.translation.copy())]))
+
+    def metrics(contacts):
+        errors = [(Vector(row["point"]) - target).length for row, target in zip(contacts, targets)]
+        return {"maxDrift": max(errors), "worstFrame": start + errors.index(max(errors)),
+                "slidingSteps": sum(r["sliding"] is True for r in contacts),
+                "contactFrames": sum(r["contact"] for r in contacts)}
+
+    before = metrics(rows)
+    report["before"] = before
+    if before["maxDrift"] < 1e-5:
+        return dict(report, reason="ALREADY_PLANTED")
+    # Compare world-space endpoints independently of the contact metric.
+    guard_frames = [f for f in (start - 1, end + 1) if action.frame_range[0] <= f <= action.frame_range[1]]
+    def track():
+        poses = {}
+        for frame in [*range(start, end + 1), *guard_frames]:
+            scene.frame_set(frame)
+            poses[frame] = {(b.name, part): rig.matrix_world @ getattr(b, part)
+                            for b in rig.pose.bones for part in ("head", "tail")}
+        return poses
+
+    if len(rig.pose.bones) > MAX_BONES:
+        return dict(report, reason="RIG_COMPARISON_LIMIT")
+    if ik:
+        for frame in guard_frames:
+            scene.frame_set(frame)
+            keys.append((frame, [(part, attr, getattr(part, attr).copy()) for part, attr, _ in keys[0][1]]))
+    original = track()
+    saved_channels = [(part, attr, getattr(part, attr).copy()) for part, attr, _ in keys[0][1]]
+    candidate = action.copy()
+    try:
+        rig.animation_data.action = candidate
+        for frame, channels in keys:
+            for part, attr, value in channels:
+                setattr(part, attr, value)
+                part.keyframe_insert(data_path=attr, frame=frame, group=part.name)
+        trial, reason = measure_contacts(args, rig, range(start, end + 1))
+        if reason or len(trial) != len(rows):
+            return dict(report, reason=reason or "INCOMPLETE_COMPARISON")
+        after = metrics(trial)
+        reduced = (after["contactFrames"] == len(rows) and after["maxDrift"] < before["maxDrift"] - 1e-6
+                   and after["slidingSteps"] <= before["slidingSteps"])
+        changed = track()
+        other, outside = 0.0, 0.0
+        for frame, pose in original.items():
+            for key, position in pose.items():
+                distance = (changed[frame][key] - position).length
+                if frame in guard_frames:
+                    outside = max(outside, distance)
+                elif key[0] != bone.name and not (ik and key == (bone.parent.name, "tail")):
+                    other = max(other, distance)
+
+        def travel(poses):
+            return max((poses[f][key] - poses[start][key]).length
+                       for f in range(start + 1, end + 1) for key in poses[start])
+
+        issues = []
+        if ik:
+            def length(pose, name):
+                return (pose[name, "head"] - pose[name, "tail"]).length
+            stretch = max(abs(length(original[f], n) - length(changed[f], n))
+                          for f in original for n in report["chain"])
+            report["maxLengthDelta"] = stretch
+            # An accurate tip can hide a knee flip. Compare the joint rotation steps to the source.
+            def direction(poses, f, name):
+                return (poses[f][name, "tail"] - poses[f][name, "head"]).normalized()
+            peak = 0.0
+            for f in original:
+                if f-1 not in original:
+                    continue
+                for name in report["chain"]:
+                    angles = [direction(poses, f, name).angle(direction(poses, f-1, name), math.pi)
+                              for poses in (original, changed)]
+                    peak = max(peak, math.degrees(angles[1] - angles[0]))
+            report["maxAddedStepDegrees"] = peak
+            if peak > 15:
+                issues.append("ROTATION_STEP_SPIKE")
+            if stretch > 1e-5:
+                issues.append("SEGMENT_LENGTH_CHANGED")
+            if after["maxDrift"] > 1e-4:
+                issues.append("IK_TARGET_MISSED")
+        if travel(original) > 1e-5 and travel(changed) <= 1e-5:
+            issues.append("FROZEN_POSE")
+        if outside > 1e-5:
+            issues.append("OUTSIDE_WINDOW_CHANGED")
+        if other > 1e-5:
+            issues.append("OTHER_JOINTS_CHANGED")
+        report.update(regressions=issues, boundaryFrames=guard_frames, maxOtherJointDelta=other,
+                      maxOutsideDelta=outside, reviewable=reduced and not issues)
+        return dict(report, status="measured", after=after, driftReduced=reduced,
+                    reason="TRIAL_REGRESSION" if issues else ("PROBE_DRIFT_REDUCED" if reduced else "NO_MEASURED_IMPROVEMENT"))
+    finally:
+        rig.animation_data.action = action
+        for part, attr, value in saved_channels:
+            setattr(part, attr, value)
+        bpy.data.actions.remove(candidate)
 
 
 def op_sample_motion(args):
+    scene = bpy.context.scene
+    saved = scene.frame_current, scene.frame_subframe
+    try:
+        result = sample_motion(args)
+        if args.get("discoverContacts") is True and result.get("coverage"):
+            coverage = result["coverage"]
+            result["supportDiscovery"] = discover_support(args, object_by_name(result["armature"]), coverage["start"], coverage["end"])
+        if args.get("plantTrial") is True:
+            result["plantTrial"] = plant_trial(args, result)
+        return result
+    finally:
+        scene.frame_set(saved[0], subframe=saved[1])
+
+
+def sample_motion(args):
     requested = args.get("armature")
     if requested:
         armature = object_by_name(requested)
@@ -1220,88 +1645,43 @@ def op_sample_motion(args):
     if armature.type != "ARMATURE":
         fail("BLENDER_ARMATURE_REQUIRED")
     scene = bpy.context.scene
-    if "frameStart" in args:
-        start = int(args.get("frameStart"))
-    elif bpy.data.actions:
-        start = int(min(action.frame_range[0] for action in bpy.data.actions))
-    else:
-        start = int(scene.frame_start)
-    if "frameEnd" in args:
-        end = int(args.get("frameEnd"))
-    elif bpy.data.actions:
-        end = int(max(action.frame_range[1] for action in bpy.data.actions))
-    else:
-        end = int(scene.frame_end)
-    if end < start:
+    action = armature.animation_data.action if armature.animation_data else None
+    start = int(args.get("frameStart", math.floor(action.frame_range[0]) if action else scene.frame_start))
+    end = int(args.get("frameEnd", math.ceil(action.frame_range[1]) if action else scene.frame_end))
+    if not -1048574 <= start <= end <= 1048574:
         fail("BLENDER_MOTION_RANGE_INVALID")
-    if end - start > 48:
-        end = start + 48
-    span = max(1, end - start)
-    step = max(1, round(span / 6))
-    frames = list(range(start, end + 1, step))
-    if frames[-1] != end:
-        frames.append(end)
-    samples = [pose_sample(armature, frame) for frame in frames]
-    suspicious = []
-    for index in range(1, len(samples)):
-        if bone_step(samples[index - 1], samples[index]) > 0.04:
-            suspicious.append(samples[index]["frame"])
-    extra = []
-    known = set(frames)
-    for frame in suspicious:
-        for neighbor in (frame - 1, frame, frame + 1):
-            if start <= neighbor <= end and neighbor not in known:
-                extra.append(neighbor)
-                known.add(neighbor)
-    samples.extend(pose_sample(armature, frame) for frame in extra[:12])
-    samples.sort(key=lambda item: item["frame"])
-    contacts = []
-    if samples and samples[0]["bones"]:
-        min_z = min(bone["head"][2] for sample in samples for bone in sample["bones"])
-        previous = None
-        for sample in samples:
-            lowest = min(sample["bones"], key=lambda bone: bone["head"][2])
-            contact = lowest["head"][2] <= min_z + 0.03
-            sliding = False
-            if previous and contact and previous["contact"]:
-                sliding = math.hypot(
-                    lowest["head"][0] - previous["head"][0],
-                    lowest["head"][1] - previous["head"][1]
-                ) > 0.015
-            contacts.append({
-                "frame": sample["frame"],
-                "bone": lowest["name"],
-                "contact": contact,
-                "sliding": sliding
-            })
-            previous = {"contact": contact, "head": lowest["head"]}
+    frames = {start + round((end - start) * i / 6) for i in range(7)}
+    if end - start < 24:
+        frames.update(range(start, end + 1))
+    elif action:
+        keys = (round(p.co.x) for curve in action.fcurves for p in curve.keyframe_points)
+        spread_frames(frames, (f for f in keys if start <= f <= end), 16)
+    samples = [pose_sample(armature, frame) for frame in sorted(frames)]
+    suspicious = {s["frame"] for a, b in zip(samples, samples[1:])
+                  if bone_step(a, b) > 0.04 for s in (a, b)}
+    neighbors = (f + d for f in suspicious | {start, end} for d in (-1, 1) if start <= f + d <= end)
+    spread_frames(frames, neighbors, 24)
+    known = {s["frame"] for s in samples}
+    samples.extend(pose_sample(armature, f) for f in sorted(frames - known))
+    samples.sort(key=lambda s: s["frame"])
+    contacts, reason = measure_contacts(args, armature, sorted(frames))
     loop_delta = 0.0
     if len(samples) > 1:
         loop_delta = bone_step(samples[0], samples[-1])
-    interpenetration = "not_run"
-    meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and not obj.hide_get()]
-    if len(meshes) > 1:
-        boxes = []
-        for mesh in meshes[:16]:
-            corners = [mesh.matrix_world @ Vector(corner) for corner in mesh.bound_box]
-            xs = [corner.x for corner in corners]
-            ys = [corner.y for corner in corners]
-            zs = [corner.z for corner in corners]
-            boxes.append((min(xs), max(xs), min(ys), max(ys), min(zs), max(zs), mesh.name))
-        overlaps = []
-        for index, left in enumerate(boxes):
-            for right in boxes[index + 1:]:
-                if left[0] <= right[1] and right[0] <= left[1] and left[2] <= right[3] and right[2] <= left[3] and left[4] <= right[5] and right[4] <= left[5]:
-                    overlaps.append({"a": left[6], "b": right[6]})
-        interpenetration = {"status": "measured", "overlaps": overlaps[:8], "assumedHumanoid": False}
     return {
         "status": "measured",
         "armature": armature.name,
         "samples": samples,
         "contacts": contacts,
+        "contactStatus": "not_run" if reason else "measured",
+        "contactReason": reason,
+        "groundObject": args.get("groundObject"),
+        "clipPresent": action is not None,
+        "fps": scene.render.fps / scene.render.fps_base,
+        "coverage": {"start": start, "end": end, "dense": len(samples) == end - start + 1},
         "adaptiveFrames": [sample["frame"] for sample in samples],
         "loopDelta": round(loop_delta, 6),
-        "interpenetration": interpenetration,
+        "interpenetration": "not_run",
         "assumedHumanoid": False,
         "animationQuality": "not_run"
     }
@@ -1385,6 +1765,10 @@ def main():
         op_open_blend({"path": request["resumeBlend"]}, workspace)
     elif request.get("resetScene") is True:
         bpy.ops.wm.read_factory_settings(use_empty=True)
+    baseline = None
+    if request.get("resumeBlend") and not any(op.get("op") == "reset_scene" for op in operations if isinstance(op, dict)):
+        prior = scene_observation()
+        baseline = {k: prior[k] for k in ("sceneDigest", "domainDigests", "incompleteDomains")}
     receipts = []
     artifacts = {}
     for index, operation in enumerate(operations):
@@ -1395,8 +1779,9 @@ def main():
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
-    observation = scene_observation()
+    observation = receipts[-1]["output"] if receipts[-1]["op"] == "inspect" else scene_observation()
     result = {
+        "baseline": baseline,
         "schema": "nyaninja/blender-bridge-result/v1",
         "status": "ok",
         "blenderVersion": bpy.app.version_string,
