@@ -127,8 +127,10 @@ async function readPersistedRender(projectCoordinator, relativePath, localBlende
 async function workspaceHasBlend(projectCoordinator) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
-  return Array.isArray(files) && files.some(file =>
-    file.path === BLEND_PATH || file.path === 'assets/application/persist/blend-manifest.json');
+  return Array.isArray(files) && files.some(file => {
+    const relative = typeof file?.path === 'string' ? file.path.replace(/^\\/workspace\\//, '') : null;
+    return relative === BLEND_PATH || relative === 'assets/application/persist/blend-manifest.json';
+  });
 }
 
 async function currentWorkspaceRevision(projectCoordinator) {
