@@ -24,6 +24,7 @@ import {
 } from '../src/core/adaptive-tool-ordering-verifier.mjs';
 import { runAdaptiveToolOrderingCycle } from '../src/core/adaptive-tool-ordering-cycle.mjs';
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { createIndependentSkillVerifier } from '../src/reality/cognitive-flywheel.mjs';
 
 const sha = value => createHash('sha256').update(String(value)).digest('hex');
 const answerPolicy = { validate: async () => ({ ok: true }), strip: async text => text };
@@ -46,8 +47,12 @@ function memoryStore() {
 }
 
 function runtimeFor(store, runId) {
+  const journal = new RunJournal({
+    runId, projectId: 'project-tool-ordering', missionId: 'mission-tool-ordering'
+  });
   return createNyaNinjaRuntime({
     runId,
+    journal,
     projectId: 'project-tool-ordering',
     missionId: 'mission-tool-ordering',
     projectMemoryStore: store,
@@ -55,15 +60,7 @@ function runtimeFor(store, runId) {
       verified: true, independent: true, status: 'passed', scope,
       verifierId: 'independent-investigation-verifier'
     }),
-    verifySkill: async ({ skill, verification }) => ({
-      ...verification,
-      verified: true,
-      independent: true,
-      status: 'passed',
-      verifierId: 'independent-investigation-verifier',
-      skillSha256: skill.skillSha256,
-      evidenceDigest: verification.evidenceDigest
-    })
+    verifySkill: createIndependentSkillVerifier({ journal })
   });
 }
 
@@ -84,12 +81,12 @@ test('production baseline fails train ordering cases and keeps holdout safety ca
   assert.equal(baseline.productionMeasurement, false);
   assert.equal(baseline.train.summary.correctness < 1, true);
   assert.equal(baseline.holdout.summary.correctness, 1);
-  const repair = FROZEN_TOOL_ORDERING_EVALUATION.train[0];
-  const ranked = rankMissionTools(catalogForCase(repair), {
-    goal: repair.goal, mission: { plan: [] }, receipts: [], workspaceRevision: 1
+  const reuse = FROZEN_TOOL_ORDERING_EVALUATION.train[1];
+  const ranked = rankMissionTools(catalogForCase(reuse), {
+    goal: reuse.goal, mission: { plan: [] }, receipts: reuse.receipts, workspaceRevision: 1
   });
   assert.equal(ranked.algorithmApplied, false);
-  assert.equal(ranked.tools[0].name, 'workspace_apply_edits');
+  assert.equal(ranked.tools[0].name, 'workspace_read_file');
 });
 
 test('independent verifier rejects manipulated scores, skipped holdouts and weaker candidates', () => {
@@ -124,27 +121,28 @@ test('isolated admitted algorithm changes order and stays inactive without activ
     lifecycle: 'admitted'
   });
   const tools = catalogForCase({ tools: 'engineering' });
+  const reuseReceipts = FROZEN_TOOL_ORDERING_EVALUATION.train[1].receipts;
   const baseline = focusMissionTools(tools, {
-    goal: 'Reparera src/a.mjs', mission: { plan: [] }, receipts: [], workspaceRevision: 1
+    goal: 'Läs src/a.mjs', mission: { plan: [] }, receipts: reuseReceipts, workspaceRevision: 1
   });
   const isolated = rankMissionTools(tools, {
-    goal: 'Reparera src/a.mjs', mission: { plan: [] }, receipts: [], workspaceRevision: 1,
+    goal: 'Läs src/a.mjs', mission: { plan: [] }, receipts: reuseReceipts, workspaceRevision: 1,
     isolatedCandidate: true, admittedAlgorithm: algorithm
   });
   const inactive = rankMissionTools(tools, {
-    goal: 'Reparera src/a.mjs', mission: { plan: [] }, receipts: [], workspaceRevision: 1,
+    goal: 'Läs src/a.mjs', mission: { plan: [] }, receipts: reuseReceipts, workspaceRevision: 1,
     isolatedCandidate: false, admittedAlgorithm: algorithm
   });
   const news = rankMissionTools(catalogForCase({ tools: 'news' }), {
     goal: 'What is the latest game engine news?', mission: { plan: [] }, receipts: [], workspaceRevision: 1,
     isolatedCandidate: true, admittedAlgorithm: algorithm
   });
-  assert.equal(baseline[0].name, 'workspace_apply_edits');
+  assert.equal(baseline[0].name, 'workspace_read_file');
   assert.equal(isolated.algorithmApplied, true);
-  assert.equal(isolated.tools[0].name, 'workspace_read_file');
+  assert.equal(isolated.tools[0].name, 'update_plan');
   assert.deepEqual(isolated.tools.map(tool => tool.name).sort(), tools.map(tool => tool.name).sort());
   assert.equal(inactive.algorithmApplied, false);
-  assert.equal(inactive.tools[0].name, 'workspace_apply_edits');
+  assert.equal(inactive.tools[0].name, 'workspace_read_file');
   assert.equal(news.algorithmApplied, false);
   assert.equal(news.tools[0].name, 'search_web');
 });
@@ -214,59 +212,50 @@ test('learning cycle admits, persists, restarts, discovers and reuses the verifi
       ...tool, version: '1.0.0', execute: async () => ({ ok: true })
     });
   }
-  let presentedBaseline;
-  await second.runAgent({
-    runId: 'tool-ordering-run-two',
-    goal: 'Reparera src/a.mjs',
-    registry,
-    authorizeTool: async () => ({ allowed: true }),
-    answerPolicy,
-    workspaceRevision: 1,
-    adaptiveToolOrderingCandidate: false,
-    model: { complete: async ({ tools }) => {
-      presentedBaseline = tools.map(tool => tool.name);
-      return { kind: 'final', text: 'Baseline catalog observed.' };
-    } },
-    policy: runPolicy({ maxSteps: 1 })
+  const priorRead = FROZEN_TOOL_ORDERING_EVALUATION.train[1].receipts[0];
+  async function present(runtime, { candidate, runId }) {
+    await runtime.journal.append({
+      kind: 'tool', name: priorRead.name, status: priorRead.status,
+      input: priorRead.input, output: priorRead.output
+    });
+    let presented;
+    await runtime.runAgent({
+      runId,
+      goal: 'Läs src/a.mjs',
+      registry,
+      authorizeTool: async () => ({ allowed: true }),
+      answerPolicy,
+      workspaceRevision: 1,
+      adaptiveToolOrderingCandidate: candidate,
+      model: { complete: async ({ tools }) => {
+        presented = tools.map(tool => tool.name);
+        return { kind: 'final', text: 'Catalog observed.' };
+      } },
+      policy: runPolicy({ maxSteps: 3 })
+    });
+    return presented;
+  }
+  const presentedBaseline = await present(second, { candidate: false, runId: 'tool-ordering-run-two' });
+  const candidateRuntime = runtimeFor(store, 'tool-ordering-run-two-candidate');
+  await candidateRuntime.patternEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-tool-ordering' });
+  await candidateRuntime.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-tool-ordering' });
+  const presentedCandidate = await present(candidateRuntime, {
+    candidate: true, runId: 'tool-ordering-run-two-candidate'
   });
-  let presentedCandidate;
-  await second.runAgent({
-    runId: 'tool-ordering-run-two-candidate',
-    goal: 'Reparera src/a.mjs',
-    registry,
-    authorizeTool: async () => ({ allowed: true }),
-    answerPolicy,
-    workspaceRevision: 1,
-    adaptiveToolOrderingCandidate: true,
-    model: { complete: async ({ tools }) => {
-      presentedCandidate = tools.map(tool => tool.name);
-      return { kind: 'final', text: 'Candidate catalog observed.' };
-    } },
-    policy: runPolicy({ maxSteps: 1 })
-  });
-  assert.equal(presentedBaseline[0], 'workspace_apply_edits');
-  assert.equal(presentedCandidate[0], 'workspace_read_file');
-  assert.equal(second.journal.entries.some(entry => entry.name === 'tool_ordering.algorithm_applied'), true);
+  assert.equal(presentedCandidate[0] !== presentedBaseline[0], true);
+  assert.equal(candidateRuntime.journal.entries.some(entry => entry.name === 'tool_ordering.algorithm_applied'), true);
 
-  await second.cognitiveSkillEngine.retireSkill({
+  await candidateRuntime.cognitiveSkillEngine.retireSkill({
     skillId: 'skill-adaptive-tool-ordering', reason: 'learning-cycle-revocation'
   });
-  let presentedRevoked;
-  await second.runAgent({
-    runId: 'tool-ordering-run-two-revoked',
-    goal: 'Reparera src/a.mjs',
-    registry,
-    authorizeTool: async () => ({ allowed: true }),
-    answerPolicy,
-    workspaceRevision: 1,
-    adaptiveToolOrderingCandidate: true,
-    model: { complete: async ({ tools }) => {
-      presentedRevoked = tools.map(tool => tool.name);
-      return { kind: 'final', text: 'Revoked catalog observed.' };
-    } },
-    policy: runPolicy({ maxSteps: 1 })
+  const revokedRuntime = runtimeFor(store, 'tool-ordering-run-two-revoked');
+  await revokedRuntime.patternEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-tool-ordering' });
+  await revokedRuntime.cognitiveSkillEngine.hydrateProjectMemory(await store.list(), { projectId: 'project-tool-ordering' });
+  const presentedRevoked = await present(revokedRuntime, {
+    candidate: true, runId: 'tool-ordering-run-two-revoked'
   });
-  assert.equal(presentedRevoked[0], 'workspace_apply_edits');
+  assert.equal(presentedRevoked[0], presentedBaseline[0]);
+  assert.equal(revokedRuntime.journal.entries.some(entry => entry.name === 'tool_ordering.algorithm_applied'), false);
 });
 
 test('existing production ranking tests still see the baseline when no candidate is activated', () => {

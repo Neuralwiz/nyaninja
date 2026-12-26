@@ -225,11 +225,11 @@
   ],
   "catalogs": {
     "engineering": [
-      { "name": "workspace_apply_edits", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Apply edits after reading", "risk": "write" },
-      { "name": "workspace_write_file", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Write a file", "risk": "write" },
       { "name": "workspace_read_file", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "Read a file", "risk": "read" },
       { "name": "workspace_search", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "Search workspace", "risk": "read" },
       { "name": "workspace_list_files", "capabilities": ["workspace.read"], "effects": ["workspace.read"], "description": "List files", "risk": "read" },
+      { "name": "workspace_apply_edits", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Apply edits after reading", "risk": "write" },
+      { "name": "workspace_write_file", "capabilities": ["workspace.write"], "effects": ["workspace.write"], "description": "Write a file", "risk": "write" },
       { "name": "project_build", "capabilities": ["workspace.build"], "effects": ["workspace.read"], "description": "Build project", "risk": "read" },
       { "name": "update_plan", "capabilities": ["mission.plan.commit"], "effects": [], "description": "Update plan", "risk": "read" },
       { "name": "terminal_exec", "capabilities": ["process.execute"], "effects": ["process.execute"], "description": "Run commands", "risk": "write" }

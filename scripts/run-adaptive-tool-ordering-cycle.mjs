@@ -8,6 +8,8 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { runAdaptiveToolOrderingCycle } from '../src/core/adaptive-tool-ordering-cycle.mjs';
+import { createIndependentSkillVerifier } from '../src/reality/cognitive-flywheel.mjs';
+import { RunJournal } from '../src/core/journal.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'artifacts/adaptive-tool-ordering-cycle.json');
@@ -25,19 +27,22 @@ const projectMemoryStore = {
   async list() { return structuredClone(memories); }
 };
 
+const journal = new RunJournal({
+  runId: 'tool-ordering-cycle',
+  projectId: 'project-tool-ordering',
+  missionId: 'mission-tool-ordering'
+});
 const runtime = createNyaNinjaRuntime({
   runId: 'tool-ordering-cycle',
   projectId: 'project-tool-ordering',
   missionId: 'mission-tool-ordering',
+  journal,
   projectMemoryStore,
   verifyPatternProof: async ({ scope }) => ({
     verified: true, independent: true, status: 'passed', scope,
     verifierId: 'independent-investigation-verifier'
   }),
-  verifySkill: async ({ skill, verification }) => ({
-    ...verification, verified: true, independent: true, status: 'passed',
-    verifierId: 'independent-investigation-verifier', skillSha256: skill.skillSha256
-  })
+  verifySkill: createIndependentSkillVerifier({ journal })
 });
 
 const result = await runAdaptiveToolOrderingCycle({ runtime, persist: true });
