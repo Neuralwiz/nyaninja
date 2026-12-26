@@ -41,6 +41,9 @@ export function creativeRealityFeedback(rows = [], revision = null) {
         reason: 'SCENE_CHANGED_OR_UNBOUND'
       });
     }
+    const candidate = output.plantTrial;
+    const trial = candidate?.applied === false && /^[a-f0-9]{64}$/.test(scene ?? '') &&
+      candidate.sceneDigest === scene && candidate.workspaceRevision === boundRevision ? candidate : null;
     const independent = output.independentVisualAssessment ?? 'not_run';
     const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
     return Object.freeze({
@@ -50,12 +53,18 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       measuredDefects: defects.length,
       independentVisualAssessment: independent,
       visualQuality: independent === 'passed' || independent === 'failed' ? independent : 'not_run',
-      next: independent === 'not_run'
+      plantTrial: trial,
+      next: trial?.status === 'measured'
+        ? (trial.reviewable === true ? 'review_plant_boundaries_and_other_joints' : 'reject_plant_trial')
+        : trial?.reason === 'CONTACT_LOST' ? 'inspect_missing_contact_frames'
+        : independent === 'not_run'
         ? (output.modelImagesSupplied > 0 || Array.isArray(output.modelImages) && output.modelImages.length
           ? 'inspect_attached_renders_then_obtain_independent_assessment'
           : (defects.length ? 'repair_measured_defects_without_claiming_quality' : 'obtain_independent_visual_assessment'))
         : independent === 'failed' ? 'revise_existing_asset' : 'evaluate_remaining_owner_requirements',
-      instruction: 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
+      instruction: trial?.status === 'measured'
+        ? 'The temporary action was discarded. Check boundary continuity and unaffected joints before proposing a revision. The source clip is unchanged.'
+        : 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });
   }
   return null;

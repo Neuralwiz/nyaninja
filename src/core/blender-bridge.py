@@ -1385,11 +1385,125 @@ def measure_contacts(args, armature, frames):
     return result, None
 
 
+def plant_trial(args, baseline):
+    """Dry-run a single explicitly planted control. Never promote the trial action."""
+    report = {"status": "not_run", "applied": False, "independentVerification": "not_run"}
+    probes = args.get("contactPoints")
+    if not args.get("armature") or not isinstance(probes, list) or len(probes) != 1:
+        return dict(report, reason="ONE_EXPLICIT_PROBE_REQUIRED")
+    coverage = baseline.get("coverage", {})
+    start, end = coverage.get("start"), coverage.get("end")
+    if not coverage.get("dense") or start == end or "frameStart" not in args or "frameEnd" not in args:
+        return dict(report, reason="DENSE_PLANT_WINDOW_REQUIRED")
+    if baseline.get("contactStatus") != "measured":
+        return dict(report, reason=baseline.get("contactReason") or "NO_GROUND_EVIDENCE")
+    rig = object_by_name(args["armature"])
+    ground = object_by_name(args["groundObject"])
+    bone = rig.pose.bones[probes[0]["bone"]]
+    endpoint = probes[0].get("endpoint", "tail")
+    action = rig.animation_data.action if rig.animation_data else None
+    report.update(armature=rig.name, bone=bone.name, endpoint=endpoint, groundObject=ground.name,
+                  frameStart=start, frameEnd=end, action=action.name if action else None)
+    if not action or start < action.frame_range[0] or end > action.frame_range[1]:
+        return dict(report, reason="ACTIVE_ACTION_RANGE_REQUIRED")
+    if (bone.bone.use_connect or any(bone.lock_location) or bone.constraints or rig.animation_data.drivers
+            or rig.animation_data.nla_tracks or ground.modifiers or ground.data.shape_keys or ground.parent == rig):
+        return dict(report, reason="UNSUPPORTED_CONTROL_OR_SUPPORT")
+    rows = baseline["contacts"]
+    if not all(row["contact"] for row in rows):
+        return dict(report, reason="CONTACT_LOST", missingFrames=[row["frame"] for row in rows if not row["contact"]])
+    scene = bpy.context.scene
+    targets, keys = [], []
+    anchor = None
+    for row in rows:
+        scene.frame_set(row["frame"])
+        world = ground.matrix_world.copy()
+        point = Vector(row["point"])
+        if anchor is None:
+            anchor = world.inverted() @ point
+        target = world @ anchor
+        targets.append(target)
+        # Calculate all keys on the original curves, before inserting any candidate keys.
+        pose = bone.matrix.copy()
+        pose.translation += rig.matrix_world.inverted().to_3x3() @ (target - point)
+        local = rig.convert_space(pose_bone=bone, matrix=pose, from_space="POSE", to_space="LOCAL")
+        keys.append((row["frame"], local.translation.copy()))
+
+    def metrics(contacts):
+        errors = [(Vector(row["point"]) - target).length for row, target in zip(contacts, targets)]
+        return {"maxDrift": max(errors), "worstFrame": start + errors.index(max(errors)),
+                "slidingSteps": sum(r["sliding"] is True for r in contacts),
+                "contactFrames": sum(r["contact"] for r in contacts)}
+
+    before = metrics(rows)
+    report["before"] = before
+    if before["maxDrift"] < 1e-5:
+        return dict(report, reason="ALREADY_PLANTED")
+    # Compare world-space endpoints independently of the contact metric.
+    guard_frames = [f for f in (start - 1, end + 1) if action.frame_range[0] <= f <= action.frame_range[1]]
+    def track():
+        poses = {}
+        for frame in [*range(start, end + 1), *guard_frames]:
+            scene.frame_set(frame)
+            poses[frame] = {(b.name, part): rig.matrix_world @ getattr(b, part)
+                            for b in rig.pose.bones for part in ("head", "tail")}
+        return poses
+
+    if len(rig.pose.bones) > MAX_BONES:
+        return dict(report, reason="RIG_COMPARISON_LIMIT")
+    original = track()
+    saved_location = bone.location.copy()
+    candidate = action.copy()
+    try:
+        rig.animation_data.action = candidate
+        for frame, location in keys:
+            bone.location = location
+            bone.keyframe_insert(data_path="location", frame=frame, group=bone.name)
+        trial, reason = measure_contacts(args, rig, range(start, end + 1))
+        if reason or len(trial) != len(rows):
+            return dict(report, reason=reason or "INCOMPLETE_COMPARISON")
+        after = metrics(trial)
+        reduced = (after["contactFrames"] == len(rows) and after["maxDrift"] < before["maxDrift"] - 1e-6
+                   and after["slidingSteps"] <= before["slidingSteps"])
+        changed = track()
+        other, outside = 0.0, 0.0
+        for frame, pose in original.items():
+            for key, position in pose.items():
+                distance = (changed[frame][key] - position).length
+                if frame in guard_frames:
+                    outside = max(outside, distance)
+                elif key[0] != bone.name:
+                    other = max(other, distance)
+
+        def travel(poses):
+            return max((poses[f][key] - poses[start][key]).length
+                       for f in range(start + 1, end + 1) for key in poses[start])
+
+        issues = []
+        if travel(original) > 1e-5 and travel(changed) <= 1e-5:
+            issues.append("FROZEN_POSE")
+        if outside > 1e-5:
+            issues.append("OUTSIDE_WINDOW_CHANGED")
+        if other > 1e-5:
+            issues.append("OTHER_JOINTS_CHANGED")
+        report.update(regressions=issues, boundaryFrames=guard_frames, maxOtherJointDelta=other,
+                      maxOutsideDelta=outside, reviewable=reduced and not issues)
+        return dict(report, status="measured", after=after, driftReduced=reduced,
+                    reason="TRIAL_REGRESSION" if issues else ("PROBE_DRIFT_REDUCED" if reduced else "NO_MEASURED_IMPROVEMENT"))
+    finally:
+        rig.animation_data.action = action
+        bone.location = saved_location
+        bpy.data.actions.remove(candidate)
+
+
 def op_sample_motion(args):
     scene = bpy.context.scene
     saved = scene.frame_current, scene.frame_subframe
     try:
-        return sample_motion(args)
+        result = sample_motion(args)
+        if args.get("plantTrial") is True:
+            result["plantTrial"] = plant_trial(args, result)
+        return result
     finally:
         scene.frame_set(saved[0], subframe=saved[1])
 

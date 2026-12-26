@@ -13,6 +13,19 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
   if (!isRecord(defect) || typeof defect.kind !== 'string') {
     return Object.freeze({ status: 'not_run', reason: 'DEFECT_MISSING' });
   }
+  const trial = defect.plantTrial;
+  if (defect.kind === 'foot_sliding' && trial?.status === 'measured' && trial.applied === false &&
+      trial.sceneDigest === defect.sceneDigest && trial.bone === defect.bone && trial.armature === defect.object) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-repair-hypothesis/v1',
+      id: digest(trial).slice(0, 16), defect: defect.kind, object: defect.object,
+      hypothesis: 'Holding this endpoint relative to the support should reduce planted drift.',
+      trial, intervention: null, preserveUnaffected: true,
+      status: trial.reviewable === true ? 'measured_only' : 'rejected',
+      falsifiers: ['Contact loss', 'Increased sliding', 'Discontinuity at plant boundaries',
+        'Unexpected motion of other joints', 'Unchanged or larger drift']
+    });
+  }
   const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
   return Object.freeze({
     schema: 'nyaninja/creative-repair-hypothesis/v1',

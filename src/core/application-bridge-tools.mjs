@@ -31,7 +31,6 @@ import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mj
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
 import { projectCreativeMemory } from './creative-memory.mjs';
-import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
@@ -455,6 +454,7 @@ export function createApplicationBridgeTools({
           motionSamples: ran.result.receipts.filter(item => item.op === 'sample_motion').map(({ output }) => ({
             armature: output.armature ?? null,
             frames: output.adaptiveFrames ?? [],
+            plantTrial: output.plantTrial ?? null,
             ...measureAnimationObservation({ sampled: output, contacts: output.contacts, samples: output.samples,
               clipPresent: output.clipPresent === true }),
             ...(output.reason ? { reason: output.reason } : {})
@@ -494,7 +494,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_visual_observe',
-      description: 'Render bound Blender views and measure the actual pixels. Binds observations to scene digest, camera and object identities. Does not attest aesthetic success. Independent visual assessment stays not_run until a separate assessor inspects the published images.',
+      description: 'Render bound Blender views and measure the actual pixels. Binds observations to scene digest, camera and object identities. Does not attest aesthetic success. For an intended stationary contact only, provide plantWindow, armature, groundObject and one endpoint to dry-run a correction on a temporary action. Never applies edits.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.observe'],
@@ -507,6 +507,10 @@ export function createApplicationBridgeTools({
           frame: { type: 'integer', minimum: 0, maximum: 240 },
           armature: { type: 'string', minLength: 1, maxLength: 63 },
           groundObject: { type: 'string', minLength: 1, maxLength: 63 },
+          plantWindow: {
+            type: 'object', additionalProperties: false, required: ['frameStart', 'frameEnd'],
+            properties: { frameStart: { type: 'integer' }, frameEnd: { type: 'integer' } }
+          },
           contactPoints: {
             type: 'array', minItems: 1, maxItems: 16,
             items: {
@@ -520,7 +524,12 @@ export function createApplicationBridgeTools({
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints } = {}, context = {}) => {
+      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow } = {}, context = {}) => {
+        if (plantWindow && (!armature || !groundObject || !Array.isArray(contactPoints) || contactPoints.length !== 1 ||
+            !Number.isSafeInteger(plantWindow.frameStart) || !Number.isSafeInteger(plantWindow.frameEnd) ||
+            plantWindow.frameEnd <= plantWindow.frameStart || plantWindow.frameEnd - plantWindow.frameStart >= 24)) {
+          throw new Error('BLENDER_PLANT_WINDOW_INVALID');
+        }
         const boundRequirements = String(requirements || missionRequirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
           'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
@@ -534,7 +543,8 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
-              { op: 'sample_motion', args: { armature, groundObject, contactPoints } },
+              { op: 'sample_motion', args: { armature, groundObject, contactPoints,
+                ...(plantWindow ? { plantTrial: true, frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
               { op: 'inspect', args: {} }
             ]
           });
@@ -552,8 +562,20 @@ export function createApplicationBridgeTools({
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const identity = deriveCreativeIdentity({ requirements: boundRequirements, observation });
+        const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
+        const animation = measureAnimationObservation({
+          motion: null,
+          sampled,
+          samples: sampled?.samples ?? [],
+          contacts: sampled?.contacts ?? [],
+          clipPresent: sampled?.clipPresent === true
+        });
+        const trial = sampled?.plantTrial;
+        const plantTrial = trial ? { ...trial, sceneDigest: observation.sceneDigest, workspaceRevision } : null;
+        const drift = trial?.status === 'measured' && trial.before?.maxDrift > 0
+          ? [{ kind: 'foot_sliding', bone: trial.bone, armature: trial.armature, plantTrial }] : [];
         const grounded = groundVisualDefects({
-          defects: visual.defects,
+          defects: [...drift, ...visual.defects],
           observation,
           sceneDigest: observation.sceneDigest,
           renders,
@@ -562,7 +584,9 @@ export function createApplicationBridgeTools({
         const repair = proposeTargetedRepairs({ grounded, observation });
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
-          .map(defect => formulateCreativeRepairHypothesis({ defect, repair }));
+          .map(defect => formulateCreativeRepairHypothesis({
+            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation })
+          }));
         const modelImages = [];
         for (const render of renders.slice(0, 4)) {
           const bytes = await readBytes(render.path);
@@ -592,21 +616,6 @@ export function createApplicationBridgeTools({
           assessorId: assessed.assessorId ?? null,
           generatorId: assessed.generatorId ?? 'operator'
         });
-        let motion = null;
-        if (typeof localBlender?.readBytes === 'function') {
-          const glbBytes = await localBlender.readBytes(GLB_PATH);
-          if (glbBytes) {
-            try { motion = inspectMotion(glbBytes); } catch { motion = { status: 'not_run' }; }
-          }
-        }
-        const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
-        const animation = measureAnimationObservation({
-          motion,
-          sampled,
-          samples: sampled?.samples ?? [],
-          contacts: sampled?.contacts ?? [],
-          clipPresent: sampled?.clipPresent === true
-        });
         const state = projectApplicationState({
           applicationId: 'blender',
           sceneDigest: observation.sceneDigest,
@@ -624,6 +633,7 @@ export function createApplicationBridgeTools({
         });
         return {
           status: visual.status === 'measured' ? 'ok' : visual.status,
+          plantTrial,
           applicationState: state,
           observation,
           workspaceRevision,
@@ -661,7 +671,7 @@ export function createApplicationBridgeTools({
             type: 'input_text',
             text: 'Inspect the attached bound renders. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
-              JSON.stringify(summary).slice(0, 12_000)
+              JSON.stringify({ plantTrial: summary.plantTrial, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
           },
           ...images.filter(item => typeof item?.dataUrl === 'string').slice(0, 4).map(item => ({
             type: 'input_image',

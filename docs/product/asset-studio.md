@@ -68,3 +68,17 @@ Sampling restores the original frame and subframe. Up to 24 samples cover the en
 Each of up to 16 head/tail probes casts vertically within ±0.03 Blender units against the specified evaluated mesh. Use upward-facing ground normals. Ground contacts count probe hits. Without explicit support evidence the result is `not_run`. Sliding counts adjacent-frame hits on the same probe moving faster than 0.36 Blender units per second relative to the rigid support. Rolling and deforming supports need separate interpretation. The thresholds are heuristics. Neither mesh collision, physical stability nor aesthetic quality is certified. Bounding box overlap is no longer reported as penetration.
 
 Run `blender -b --factory-startup --python-exit-code 1 -P scripts/check-blender-motion.py` for the motion regressions.
+
+### Reversible plant trials
+
+Use only when the intended contact is stationary relative to a rigid support. A deliberate slide, swing or jump is not a plant. On `application_visual_observe`, pass a named armature, a ground mesh, a single endpoint and an inclusive two-to-24-frame interval in the active action.
+
+```json
+{"armature":"Rig","groundObject":"Support","contactPoints":[{"bone":"pad","endpoint":"tail"}],"plantWindow":{"frameStart":8,"frameEnd":16},"views":["front","side"]}
+```
+
+For `application_invoke`, use the same probe parameters with `sample_motion`, top-level operation arguments `frameStart`, `frameEnd`, and `plantTrial: true`. The usual batch save policy still applies. The trial action is always discarded. The experiment binds the endpoint to its initial position in support space and tests local translation keys on a temporary action. Connected or constrained controls, locked translation, drivers, NLA tracks and deforming support meshes are outside this first implementation. Incomplete contact, missing evidence and unsupported cases do not authorize a repair.
+
+Inspect `plantTrial.before`, `after`, `regressions` and `reviewable`. Reduced drift alone is insufficient. The comparison screens for frozen endpoints across the rig, displacement of other joints in the window and pose changes one frame outside either end when available. It cannot certify subframe continuity, twist, dynamics, surface deformation, or visual quality. No candidate is promoted. The visual observation uses current Blender samples instead of mixing in an unrelated GLB from an earlier export.
+
+Run `blender -b --factory-startup --python-exit-code 1 -P scripts/check-blender-plant.py` and then `node scripts/check-blender-plant.mjs` after the offline delivery fixture with the same artifact directory. The latter uses a temporary copy and checks that a lower-drift but frozen result is rejected through the observation, hypothesis and feedback paths.
