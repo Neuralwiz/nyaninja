@@ -305,10 +305,12 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async wakeAuthorizedMissionContinuations(missions = []) {
-    // The chat host alarm attempts one grant-bound wake after a completed or paused
-    // run. If Runner settlement is still pending then, that attempt is discarded.
-    // This alarm is only a later wakeup: the host rechecks authorization and the
-    // supervisor still owns the continue/wait/stop decision.
+    // The chat host alarm attempts one grant-bound or committed-mission wake after a
+    // completed, paused, or reset run. If Runner settlement is still pending then,
+    // that attempt is discarded. This alarm is only a later wakeup for owner-authorized
+    // grants: the host rechecks authorization and the supervisor still owns the
+    // continue/wait/stop decision. Ordinary committed-mission recovery stays on the
+    // host's single bounded alarm attempt and never retries unknown task outcomes.
     const stored = await this.ctx.storage.get(CONTINUATION_WAKE_KEY);
     const pending = new Map();
     for (const mission of [...(Array.isArray(stored) ? stored : []), ...(Array.isArray(missions) ? missions : [])]) {

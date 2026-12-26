@@ -7,10 +7,11 @@
 //
 // A new owner message starts a run through POST /start. Viewing, page loads and a live
 // watchdog never relaunch work. If the host is reset or the run is cut, the run is marked
-// "paused". After a completed or paused record, one owner-authorized compiled-plan
-// continuation may wake only when continueAuthorized is provided; stopped, failed and
-// timed-out runs stay idle. If that first wake finds Runner settlement still pending,
-// the project coordinator alarm may ask the same host to try again after settlement.
+// "paused". After a completed, paused, or reset/interrupted record, one bounded compiled-plan
+// continuation may wake when continueAuthorized is provided; stopped, failed and
+// timed-out runs stay idle. Unknown task outcomes stay fail-closed and never auto-resume.
+// If that first wake finds Runner settlement still pending, the project coordinator alarm
+// may ask the same host to try again after settlement for owner-authorized grants.
 // Recovery reuses journaled tool results, so a completed or unknown effect is not
 // executed again. An expired lease alone never authorizes resume.
 // After a host reset, a finished record is reported as ended or failed rather than
@@ -355,10 +356,14 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (record && ['running', 'interrupted'].includes(record.status)) {
         // This instance was reset while the run was live. Looking at it must never restart it (that spends
-        // model credits): it is recorded as paused and the viewer is told so. The owner continues explicitly.
+        // model credits): it is recorded as paused and the viewer is told so. A later alarm may continue a
+        // committed mission only through the fail-closed continueAuthorized gate.
         finished = { status: 'paused', at: now() };
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
-        await setAlarm(finished.at + rules.retainMs);
+        const continuationWake = Boolean(continueAuthorized);
+        await storage.put(LIVE_RUN_RECORD_KEY, {
+          ...record, status: 'paused', finishedAt: finished.at, continuationWake, continuationWakeAttempts: 0
+        });
+        await setAlarm(continuationWake ? finished.at + 2_000 : finished.at + rules.retainMs);
         return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen pausades när servern startades om. Den startas inte om automatiskt.' });
       }
       if (record?.status === 'paused') return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen är pausad. Den startas inte om automatiskt.' });

@@ -46,8 +46,24 @@ export async function commitCommanderMissionPlan({
   if (!isRecord(plan) || plan.projectId !== projectId || plan.missionId !== missionId) {
     fail('COMMANDER_PLAN_IDENTITY_MISMATCH');
   }
+  const alreadyCommittedHint = current => ({
+    created: false,
+    status: 'already_committed',
+    reason: 'MISSION_PLAN_ALREADY_COMMITTED',
+    missionId, projectId,
+    planDigest: current.planDigest,
+    taskCount: current.compiledPlan.tasks.length,
+    state: current.state,
+    next: ['mission_execute_committed', 'mission_laboratory_checkout', 'mission_laboratory_inspect', 'mission_laboratory_verify'],
+    hint: 'A plan is already committed for this mission. Call mission_execute_committed or a committed mission_laboratory_* tool, or extend the committed plan. Do not retry mission_commit_plan for the same run.'
+  });
   if (typeof coordinator.getMission === 'function') {
     const current = await coordinator.getMission({ projectId, missionId });
+    if (isRecord(current?.compiledPlan) && typeof current.planDigest === 'string' &&
+        current.compiledPlan.planDigest === current.planDigest &&
+        ['planned', 'executing', 'verifying'].includes(current.state)) {
+      return alreadyCommittedHint(current);
+    }
     const objectives = current?.requirementContract?.objectives;
     if (Array.isArray(objectives) && objectives.length > 0) {
       if (!Array.isArray(plan.tasks)) fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
@@ -65,13 +81,26 @@ export async function commitCommanderMissionPlan({
       }
     }
   }
-  const committed = await coordinator.appendMissionEvent({
-    projectId, missionId, type: 'mission.plan_committed',
-    actor: { kind: 'operator', id: actorId },
-    correlationId: missionId, causationId: runId,
-    idempotencyKey: 'chat-plan:' + runId,
-    payload: { plan }
-  });
+  let committed;
+  try {
+    committed = await coordinator.appendMissionEvent({
+      projectId, missionId, type: 'mission.plan_committed',
+      actor: { kind: 'operator', id: actorId },
+      correlationId: missionId, causationId: runId,
+      idempotencyKey: 'chat-plan:' + runId,
+      payload: { plan }
+    });
+  } catch (error) {
+    if (String(error?.message ?? '') === 'MISSION_IDEMPOTENCY_CONFLICT' &&
+        typeof coordinator.getMission === 'function') {
+      const current = await coordinator.getMission({ projectId, missionId });
+      if (isRecord(current?.compiledPlan) && typeof current.planDigest === 'string' &&
+          current.compiledPlan.planDigest === current.planDigest) {
+        return alreadyCommittedHint(current);
+      }
+    }
+    throw error;
+  }
   const mission = committed?.mission;
   if (!isRecord(mission) || !isRecord(mission.compiledPlan) ||
       typeof mission.planDigest !== 'string' ||
@@ -667,7 +696,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.runnerJobId ? { runnerJobId: event.runnerJobId } : {}),
             ...(event.resultDigest ? { resultDigest: event.resultDigest } : {}),
             ...(event.verification ? { verificationStatus: event.verification } : {}),
-            ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {})
+            ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
+            ...(typeof event.observedError === 'string' && event.observedError.trim()
+              ? { observedError: event.observedError.trim().slice(0, 120) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
           const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';

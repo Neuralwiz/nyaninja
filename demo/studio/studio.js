@@ -3045,6 +3045,7 @@ function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
  const code=(failure?.code||pendingRun?.reason)&&/^[A-Z0-9_]{3,80}$/.test(failure?.code||pendingRun?.reason)?(failure?.code||pendingRun.reason):null;
  const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
+ if(!assistant._turn)createTurn(assistant,{live:false});
  finishTurn(assistant,{state:"warning",text:failure||code?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
  setPlainBody(body,failure||code
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
@@ -3075,8 +3076,18 @@ async function attachIfLive(pendingRun,assistant){
  const probe=new AbortController();
  try{
   const response=await fetch(liveRunPath(boundMissionId)+"?after=0&epoch=",{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal:probe.signal});
+  if(!response.ok){
+   let detail={};try{detail=await response.json()}catch{}
+   probe.abort();
+   if(activeMissionId!==boundMissionId||!assistant.isConnected)return;
+   const code=["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED","LIVE_RUN_NOT_FOUND"].includes(detail.error)?detail.error:(pendingRun?.reason||"LIVE_RUN_NOT_FOUND");
+   if(pendingRun?.live===true||assistant._turn?.state==="working"){
+    const failure=Object.assign(new Error(detail.message||code),{code});
+    showPausedRun(assistant,{...pendingRun,reason:pendingRun?.reason||code},failure);
+   }
+   return;
+  }
   probe.abort();
-  if(!response.ok)return;
  }catch{return;}
  if(activeMissionId!==boundMissionId||!assistant.isConnected||$("#commandForm").classList.contains("busy"))return;
  assistant.querySelector(".approval-actions.paused-run")?.remove();assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
@@ -3118,6 +3129,8 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit}),attempt===0?1200:3500);
+   }else if(["LIVE_RUN_ENDED","LIVE_RUN_FAILED","LIVE_RUN_PAUSED"].includes(error?.code)){
+    showPausedRun(assistant,state.pendingRun?.status==="resume"?(state.pendingRun.runId===pendingRun.runId?pendingRun:{...pendingRun,...state.pendingRun}):pendingRun,error);
    }else if(state.pendingRun?.status==="resume"){
     // Nothing is running and nothing will appear by itself: say what happened and offer the same Continue as a paused run.
     showPausedRun(assistant,state.pendingRun.runId===pendingRun.runId?pendingRun:{...pendingRun,...state.pendingRun},error);
@@ -3181,8 +3194,14 @@ async function restoreChatSession({showError=false}={}){
    // The interrupted turn gets a live line; its saved steps are replayed into it, nothing is written into the answer.
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
-   showPausedRun(assistant,pending);
-   queueMicrotask(()=>attachIfLive(pending,assistant));
+   if(pending.live===true){
+    if(!assistant._turn||assistant._turn.state!=="working")createTurn(assistant);
+    setTurnLive(assistant._turn,"Arbetar");
+    queueMicrotask(()=>attachIfLive(pending,assistant));
+   }else{
+    showPausedRun(assistant,pending);
+    queueMicrotask(()=>attachIfLive(pending,assistant));
+   }
   }else if(pending?.status==="blocked"){
    const assistant=addChatMessage("assistant","");
    const body=assistant.querySelector(".message-body");

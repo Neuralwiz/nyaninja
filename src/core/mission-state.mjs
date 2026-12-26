@@ -484,7 +484,7 @@ export function reduceMission(current, event) {
           planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
-        'resultDigest', 'verificationStatus', 'reason',
+        'resultDigest', 'verificationStatus', 'reason', 'observedError',
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
         'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
         'evaluatorSha256', 'evidenceDigest', 'attestationRequired', 'verifierProfileDigest',
@@ -508,6 +508,10 @@ export function reduceMission(current, event) {
       if (payload.reason != null &&
           (typeof payload.reason !== 'string' || !payload.reason.trim() || payload.reason.length > 240)) {
         fail('MISSION_TASK_ACTIVITY_REASON_INVALID');
+      }
+      if (payload.observedError != null &&
+          (typeof payload.observedError !== 'string' || !payload.observedError.trim() || payload.observedError.length > 120)) {
+        fail('MISSION_TASK_ACTIVITY_OBSERVED_ERROR_INVALID');
       }
       if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
       if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');

@@ -4,6 +4,7 @@
  * taskId/claimId; the scheduler allocates the claim after a committed task exists.
  */
 import { canonicalJson } from '../core/journal.mjs';
+import { sanitizeObservedTaskError } from '../core/mission-task-scheduler.mjs';
 import { LABORATORY_MISSION_TOOL_BINDINGS } from './mission-laboratory-bindings.mjs';
 
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -227,12 +228,36 @@ export function createChatLaboratoryDispatch({
       ...(typeof assertMissionFence === 'function' ? { assertMissionRunFence: assertMissionFence } : {})
     });
 
-    const state = result?.taskStates?.[task.id];
-    if (!state || state.status !== 'completed' || !isRecord(state.result)) {
-      const reason = typeof state?.reason === 'string' ? state.reason
+    const taskStates = isRecord(result?.taskStates) ? result.taskStates : {};
+    const diagnostics = Object.entries(taskStates).map(([taskId, item]) => ({
+      taskId,
+      status: typeof item?.status === 'string' ? item.status : 'unknown',
+      reason: typeof item?.reason === 'string' ? item.reason : null,
+      observedError: typeof item?.observedError === 'string'
+        ? sanitizeObservedTaskError(item.observedError)
+        : null,
+      verification: item?.verification?.status ?? null
+    }));
+    const failed = diagnostics.find(item =>
+      ['unknown', 'failed', 'blocked', 'cancelled', 'verification_failed'].includes(item.status)
+    ) ?? null;
+    const state = taskStates[task.id];
+    if (failed || !state || state.status !== 'completed' || !isRecord(state.result)) {
+      const reason = typeof failed?.reason === 'string' ? failed.reason
+        : typeof state?.reason === 'string' ? state.reason
         : typeof result?.reason === 'string' ? result.reason
-        : 'LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED';
-      throw new Error(/^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : 'LABORATORY_EXECUTION_FAILED');
+        : 'LABORATORY_EXECUTION_FAILED';
+      return {
+        status: failed?.status === 'unknown' || state?.status === 'unknown' ? 'unknown' : 'failed',
+        reason: /^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : 'LABORATORY_EXECUTION_FAILED',
+        toolName,
+        taskId: failed?.taskId ?? task.id,
+        requestedTaskId: task.id,
+        observedError: failed?.observedError
+          ?? (typeof state?.observedError === 'string' ? sanitizeObservedTaskError(state.observedError) : null)
+          ?? (/^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : sanitizeObservedTaskError(reason)),
+        tasks: diagnostics
+      };
     }
     return {
       ...state.result,

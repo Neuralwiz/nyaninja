@@ -246,13 +246,33 @@ test('a resume that cannot continue says what happened and offers Continue again
   const studio = await import('node:fs/promises').then(fs => fs.readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8'));
   assert.equal(studio.includes('Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.'), false);
   assert.match(studio, /function showPausedRun\(assistant,pendingRun,failure=null\)/);
-  assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,260}showPausedRun\(assistant,[^;]*,error\)/);
+  assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,420}showPausedRun\(assistant,[^;]*,error\)/);
   assert.match(studio, /MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås/);
   assert.match(studio, /failure\?\.code\|\|pendingRun\?\.reason/);
   assert.match(studio, /LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar/);
   assert.match(studio, /LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern/);
   assert.match(studio, /detail\.error\|\|\(attach&&\(response\.status===404\|\|response\.status===410\)\?"LIVE_RUN_NOT_FOUND"/);
+  assert.match(studio, /LIVE_RUN_ENDED/);
+  assert.match(studio, /pending\.live===true/);
   assert.match(studio, /showPausedRun\(assistant,state\.pendingRun,failure\)/);
+});
+
+test('Studio restore follows a live pending run and still offers Continue after pause, failure, end, or a live 404', () => {
+  assert.match(source, /if\(pending\.live===true\)\{/);
+  assert.match(source, /setTurnLive\(assistant\._turn,"Arbetar"\)/);
+  assert.match(source, /\["LIVE_RUN_ENDED","LIVE_RUN_FAILED","LIVE_RUN_PAUSED"\]\.includes\(error\?\.code\)/);
+  assert.match(source, /showPausedRun\(assistant,state\.pendingRun\?\.status==="resume"/);
+  assert.match(source, /showPausedRun\(assistant,state\.pendingRun,failure\)/);
+  assert.match(source, /showPausedRun\(assistant,state\.pendingRun,error\);return;/);
+  assert.match(source, /resumeButton\.textContent=needsImage\?"Fortsätt i en ny chatt":"Fortsätt uppdraget"/);
+  const attach = source.slice(source.indexOf('async function attachIfLive('), source.indexOf('async function resumeInterruptedChat('));
+  assert.match(attach, /if\(!response\.ok\)\{/);
+  assert.match(attach, /LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED","LIVE_RUN_NOT_FOUND"/);
+  assert.match(attach, /pendingRun\?\.live===true\|\|assistant\._turn\?\.state==="working"/);
+  assert.match(attach, /showPausedRun\(assistant,\{\.\.\.pendingRun,reason:pendingRun\?\.reason\|\|code\},failure\)/);
+  const paused = source.slice(source.indexOf('function showPausedRun('), source.indexOf('async function attachIfLive('));
+  assert.match(paused, /if\(!assistant\._turn\)createTurn\(assistant,\{live:false\}\)/);
+  assert.match(paused, /finishTurn\(assistant,/);
 });
 
 test('explicit new game and project prompts switch to a clean project before the first write', () => {

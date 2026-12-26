@@ -325,6 +325,32 @@ export function createLaboratoryMissionTools({
           throw new Error('LABORATORY_COMMIT_UNCONFIRMED');
         }
       }
+      const inspectedExisting = await inspectCheckout(executionAgent, getMissionFence());
+      if (inspectedExisting?.status === 'ok' && inspectedExisting.commitSha === commitSha &&
+          remoteMatches(inspectedExisting.remote)) {
+        // Same revision is already present. Preserve a dirty tree from earlier
+        // product_source_checkout / local edits / save_patch instead of clobbering it.
+        const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+          commitSha: inspectedExisting.commitSha,
+          taskId: committed.taskId,
+          claimId: committed.claimId
+        });
+        return {
+          status: 'checked_out',
+          repository: PRODUCT_REPOSITORY,
+          commitSha: inspectedExisting.commitSha,
+          root: PRODUCT_SOURCE_ROOT,
+          reused: true,
+          dirtyFiles: Number.isSafeInteger(inspectedExisting.dirtyFiles) ? inspectedExisting.dirtyFiles : null,
+          fileCount: inspectedExisting.fileCount ?? null,
+          acceptanceTestDigest: acceptanceDigest(inspectedExisting),
+          workspaceImported: false,
+          studioProjection: true,
+          executionIdentity: bound.executionIdentity,
+          boundExecutionIdentity: bound.boundExecutionIdentity,
+          environmentDigest: bound.environmentDigest
+        };
+      }
       const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
       const result = await executionAgent.executeTerminal({
         command: productSourceCheckoutCommand({ repository: PRODUCT_REPOSITORY, ref: commitSha }),
@@ -730,7 +756,6 @@ export function createLaboratoryMissionVerifierTools({
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
         }
         if (inspected.status !== 'ok' || inspected.commitSha !== commitSha || !remoteMatches(inspected.remote) ||
-            inspected.dirtyFiles !== 0 ||
             input.result?.commitSha !== commitSha || input.result?.repository !== PRODUCT_REPOSITORY) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
         }
