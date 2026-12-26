@@ -13,7 +13,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-blender-bench-'));
 const runner = createLocalBlenderRunner({
   workspace,
-  scriptPath: path.join(repoRoot, 'container/blender-bridge.py')
+  scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 });
 
 const observation = await runner.observe();

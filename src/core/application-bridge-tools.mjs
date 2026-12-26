@@ -8,6 +8,7 @@ import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
 import { validateBlenderOperations, blenderBridgeCommand } from './blender-operations.mjs';
+import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
 import {
   projectApplicationState,
   reconcileUnknownApplicationOutcome
@@ -30,6 +31,7 @@ import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
+const BRIDGE_PATH = 'assets/application/blender-bridge.py';
 const BLEND_PATH = 'assets/application/scene.blend';
 const GLB_PATH = 'assets/application/export.glb';
 
@@ -37,8 +39,7 @@ function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
-async function writeJson(projectCoordinator, path, value, fence) {
-  const content = JSON.stringify(value);
+async function writeText(projectCoordinator, path, content, fence) {
   const files = typeof projectCoordinator.listWorkspaceFiles === 'function'
     ? await projectCoordinator.listWorkspaceFiles() : [];
   const existing = Array.isArray(files) ? files.find(file => file.path === path) : null;
@@ -50,6 +51,10 @@ async function writeJson(projectCoordinator, path, value, fence) {
     ...(fence ? { missionRunFence: fence } : {})
   });
   return sha256(content);
+}
+
+async function writeJson(projectCoordinator, path, value, fence) {
+  return writeText(projectCoordinator, path, JSON.stringify(value), fence);
 }
 
 function capturedJson(result, path) {
@@ -182,6 +187,7 @@ export function createApplicationBridgeTools({
     if (typeof localBlender?.run === 'function') return localBlender.run(request);
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
+    await writeText(projectCoordinator, BRIDGE_PATH, BLENDER_BRIDGE_SCRIPT, fence());
     const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
     if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
     const binaryAssets = typeof loadBinaryAssets === 'function' ? await loadBinaryAssets(snapshot) : [];
