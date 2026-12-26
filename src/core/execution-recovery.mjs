@@ -66,12 +66,15 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
   }
   const messageText = typeof message === 'string' ? message.slice(0, 500).toLowerCase() : '';
   const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\s+(?:is\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\s+(?:shell|terminal|command execution)/i.test(messageText);
-  if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID') {
+  const cwdDenied = reason === 'TERMINAL_CWD_OUTSIDE_WORKSPACE' ||
+    (typeof message === 'string' && message.startsWith('TERMINAL_CWD_OUTSIDE_WORKSPACE'));
+  if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID' ||
+      cwdDenied) {
     return Object.freeze({
       category: 'invalid_arguments',
       provider: null,
       action: 'correct_arguments',
-      reason,
+      reason: cwdDenied ? 'TERMINAL_CWD_OUTSIDE_WORKSPACE' : reason,
       safeToRetry: true,
       stopCurrentPath: false
     });
@@ -221,6 +224,9 @@ export function buildExecutionRecoveryInstruction({
   else lines.push('No alternative tool is currently registered and authorized for this run.');
   if (toolName === 'terminal_exec') {
     lines.push('If Git reports an ambiguous revision, inspect whether the checkout is shallow or missing history before retrying. For NyaNinja’s own source, use product_source_checkout instead of cloning into /tmp or /workspace.');
+    if (diagnosis?.reason === 'TERMINAL_CWD_OUTSIDE_WORKSPACE') {
+      lines.push('Allowed terminal cwd values are /workspace and the verified product-source checkout at /opt/nyaninja-source. After product_source_checkout, retry terminal_exec with cwd /opt/nyaninja-source. For independent Laboratory verification, call mission_commit_plan then mission_laboratory_* or mission_execute_committed.');
+    }
   }
   if (category === 'capability_unavailable') {
     lines.push('Choose a genuinely different available tool only if it can safely accomplish the same objective. Do not retry shell through another spelling or pretend a public web search can inspect private repository settings.');

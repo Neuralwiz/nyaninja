@@ -25,7 +25,7 @@ The journal chain is verified before any evidence is counted. An evidence entry 
 
 Whole-delivery verification is a separate composition. Distinct intermediate task result digests are not required to equal one another. After every required task is independently verified, the Commander records a `nyaninja/composite-delivery-manifest/v1` that binds the requirement digest, committed plan, required task set, each task result, dependency edges, final artifact identity and the independent composite evaluator. Outcome verification may pass for that Mission only when the composite digest is independently verified and every required task receipt matches the manifest. Task verification alone remains insufficient.
 
-While a committed plan is still active, ordinary chat cannot persist project files through direct workspace write tools, including `workspace_edit_file`, or through `terminal_exec` `/workspace` sync-back. Those writes return `COMMITTED_MISSION_REQUIRES_DAG_EXECUTION` or refuse the sync-back. Read-only `terminal_exec` inspection and committed `mission_laboratory_*` execution stay available.
+While a committed plan is still active, ordinary chat cannot persist project files through direct workspace write tools, including `workspace_edit_file`, or through `terminal_exec` `/workspace` sync-back. Those writes return `COMMITTED_MISSION_REQUIRES_DAG_EXECUTION` or refuse the sync-back. Read-only `terminal_exec` inspection, including `cwd` `/opt/nyaninja-source` after a verified product-source checkout, and committed `mission_laboratory_*` execution stay available. `update_plan` remains display-only and does not allocate `taskId` or `claimId`.
 
 ## Operational artifact trace versus requirement proof
 

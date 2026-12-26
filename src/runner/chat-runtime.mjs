@@ -156,7 +156,12 @@ import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
 } from '../core/investigation-target.mjs';
-import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
+import {
+  PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, assertVerifiedProductSourceCheckout,
+  isProductSourceTerminalCwd, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput,
+  productSourceCheckoutCommand, productSourceCheckoutModelResult, productSourcePatchCommand
+} from './product-source-workspace.mjs';
+import { validateTerminalCwd } from './terminal-session.mjs';
 import {
   authorizeGitHubWorkspaceMaterialize
 } from './github-workspace-materialization.mjs';
@@ -1565,7 +1570,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (executionAgent && projectCoordinator && projectOwned) {
     registry.register({
       name: 'product_source_checkout',
-      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
+      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. The receipt reports workingDirectory and terminalCwd as ' + PRODUCT_SOURCE_ROOT + '; inspect and test that tree with terminal_exec using that cwd. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. This checkout does not allocate Mission taskId/claimId. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
       risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'network.read'],
       concurrency: 'serial',
       inputSchema: {
@@ -1602,20 +1607,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         }
         const parsed = parseProductSourceCheckoutOutput(result.stdout);
         if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
-        return {
-          status: 'checked_out',
+        return productSourceCheckoutModelResult({
           repository: probe.repository,
           commitSha: parsed.commitSha,
-          root: PRODUCT_SOURCE_ROOT,
           shallow: parsed.shallow,
           dirtyFiles: parsed.dirtyFiles,
-          reused: parsed.reused === true,
-          workspaceImported: false,
-          durableProjectWorkspace: false,
-          persistence: 'execution_computer',
-          gitHubWrite: false,
-          pullRequest: false
-        };
+          reused: parsed.reused === true
+        });
       }
     });
     registry.register({
@@ -2157,7 +2155,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_exec',
-      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
+      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer (Debian, internet access, Node.js 22/npm, Python 3 with pip/venv, Git/Git LFS, curl, wget, jq, ripgrep, fd, build-essential, zip). It works like one real terminal session: the working directory and exported variables (cd, export, source .venv/bin/activate, nvm) carry over to the next call; pass cwd only to override. Allowed cwd values are /workspace (and paths under it) and the verified product_source_checkout root /opt/nyaninja-source. Paths such as /etc or /tmp are denied with TERMINAL_CWD_OUTSIDE_WORKSPACE. Installed packages and files outside /workspace persist in the computer, but only permitted /workspace files sync back to the durable project workspace. Product-source checkouts belong in /opt/nyaninja-source via product_source_checkout, not /tmp or /workspace. If git history commands fail with an ambiguous revision, check whether the clone is shallow before retrying. The current project workspace is synchronized into /workspace before each command and permitted source changes are synced back with hash/CAS checks. After a Mission plan is committed, /workspace writes still require DAG execution. Output keeps the beginning and the end of long runs (the summary and the last error are never cut off); exit 124 means the timeout (max 300 s) stopped it. For servers, watchers and anything longer, use terminal_job instead. Use it for git, package installation, builds, tests, Python/data work and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["process.execute","workspace.read","workspace.write"],
@@ -2178,6 +2176,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         additionalProperties: false
       },
       execute: async (input, context = {}) => {
+        if (typeof input?.cwd === 'string') {
+          validateTerminalCwd(input.cwd);
+          if (isProductSourceTerminalCwd(input.cwd)) {
+            const inspectReady = typeof executionAgent.inspectProductSourceReadiness === 'function'
+              ? () => executionAgent.inspectProductSourceReadiness(currentMissionRunFence())
+              : null;
+            if (!inspectReady) assertVerifiedProductSourceCheckout(null);
+            assertVerifiedProductSourceCheckout(await inspectReady());
+          }
+        }
         emit({ type: 'workspace.snapshot_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
@@ -2212,7 +2220,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           injectedSecretValues = loadedSecrets.secretValues;
         }
         const { secretNames: _ignoredSecretNames, ...terminalArgs } = input;
-        const reusable = secretEnv ? null : classifyReusableTerminalCommand(input.command);
+        let effectiveCwd = typeof input.cwd === 'string' ? input.cwd : '/workspace';
+        let sessionCwdUnknown = false;
+        if (typeof input.cwd !== 'string' && typeof executionAgent.readTerminalSessionCwd === 'function') {
+          try {
+            const sessionCwd = await executionAgent.readTerminalSessionCwd(currentMissionRunFence());
+            if (typeof sessionCwd === 'string' && sessionCwd) effectiveCwd = sessionCwd;
+            else sessionCwdUnknown = true;
+          } catch {
+            sessionCwdUnknown = true;
+          }
+        }
+        const productSourceCommand = isProductSourceTerminalCwd(effectiveCwd) || sessionCwdUnknown;
+        const reusable = secretEnv || productSourceCommand ? null : classifyReusableTerminalCommand(input.command);
         let reusedResult = null;
         let actionIdentity = null;
         if (reusable && ['install', 'typecheck'].includes(reusable.kind)) {
@@ -5462,7 +5482,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Primary execution path for substantial engineering: commit a bounded Mission DAG so the scheduler can allocate taskId and claimId. Use this for repository reproduction, code fixes and independent Laboratory verification. update_plan is display-only working memory and cannot allocate taskId or claimId. After this commit succeeds, run mission_execute_committed or the committed mission_laboratory_* tools. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
@@ -5535,7 +5555,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register({
         name: 'mission_execute_committed',
-        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Tasks assigned to configured bot profiles execute through the same trusted Operator dispatcher and isolated workspace boundary. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
+        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. This is the primary path for Laboratory checkout, construction, independent verification and export. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Direct mission_laboratory_* calls still require committed taskId and claimId. Tasks assigned to configured bot profiles execute through the same trusted Operator dispatcher and isolated workspace boundary. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.execute'],
@@ -6029,7 +6049,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         (/^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '') ? ' at deployed commit ' + env.CF_VERSION_METADATA.tag : '') +
         '. The current Studio project workspace is a separate user project and may be empty' +
         (Number.isSafeInteger(chatWorkspaceFileCount) ? ' (' + chatWorkspaceFileCount + ' file(s))' : '') +
-        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
+        '. First call github_diagnose_source, then inspect with github_inspect_public_source or product_source_checkout. After product_source_checkout, the usable working directory is /opt/nyaninja-source; run terminal_exec with that cwd to search and test. Do not search the web for NyaNinja’s own repository, do not clone it into /workspace or /tmp, and do not treat an empty workspace, a missing GitHub connection, or GitHub HTML as evidence that the codebase is unavailable. Files outside /workspace are not saved in the project workspace; persist edits with product_source_save_patch. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only and does not allocate taskId or claimId. Publishing uses github_writeback_prepare and github_writeback_publish on a new branch after owner approval, and only when the connected grant has contents write. Never push to the default branch. If git history commands fail, inspect whether the checkout is shallow before retrying.'
     }] : []),
     ...(Number.isSafeInteger(chatWorkspaceRevision) && chatWorkspaceRevision > 0 && !newGameCreation ? [{
       role: 'system',
