@@ -43,7 +43,7 @@
     { "name": "API_RATE_LIMITER", "namespace_id": "41002", "simple": { "limit": 120, "period": 60 } }
   ],
   "containers": [
-    { "class_name": "NyaNinjaExecutionAgent", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:c47cdbde07a0e336b02dc40ac7daeb887575b88ae48199cbe21a42180d1a242d" } } },
-    { "class_name": "NyaNinjaRepairSandbox", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:c47cdbde07a0e336b02dc40ac7daeb887575b88ae48199cbe21a42180d1a242d" } } }
+    { "class_name": "NyaNinjaExecutionAgent", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:79c6bd20e812a09eca6b37b6d17da1d7ae76d34f9129c55617f1792925ca1f2b" } } },
+    { "class_name": "NyaNinjaRepairSandbox", "scheduling_policy": "durable_object", "images": { "base": { "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:79c6bd20e812a09eca6b37b6d17da1d7ae76d34f9129c55617f1792925ca1f2b" } } }
   ]
 }
