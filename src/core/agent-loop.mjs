@@ -24,6 +24,7 @@ import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
+import { argumentFingerprint } from './capability-experience.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
@@ -123,6 +124,19 @@ function compactToolMessage(message,limit) {
   return {...message,content:images.length?[{type:'input_text',text},...images]:text};
  }
  return message;
+}
+function compactNamedFileEvidence(message,limit) {
+ if(message?.role!=='system'||typeof message.content!=='string')return message;
+ if(!message.content.startsWith('DETERMINISTIC NAMED-FILE INSPECTION'))return message;
+ return message.content.length>limit?{...message,content:message.content.slice(0,limit)+'…[compacted]'}:message;
+}
+function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,olderLimit}) {
+ return messages.map((message,index)=>{
+  const latest=index>=lastStepStart;
+  const limit=latest?latestLimit:olderLimit;
+  if(index<baseLength)return compactNamedFileEvidence(message,latestLimit);
+  return compactNamedFileEvidence(compactToolMessage(message,limit),limit);
+ });
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
@@ -344,7 +358,7 @@ export async function runAgent({
   }));
   const guidance='MISSION DAG EXECUTION CONTEXT (operator supplied; not permission): '+JSON.stringify({
    projectId:missionIdentity.projectId,missionId:missionIdentity.missionId,verifiedBindings:catalogText
-  })+'. For a substantial task with multiple bounded work units, dependencies, parallelizable reads or a need for durable per-task verification, use this committed Mission path instead of duplicating the same work with direct tools. First use update_plan for the human-readable mission outline. Then call mission_commit_plan with plan {schema:"nyaninja/mission-plan/v1",projectId,missionId,maxParallelism,tasks}. Use the exact projectId and missionId above. Each task must have unique id, precise goal, capability copied exactly from one listed binding, risk no higher than its executor, permissions:[], dependsOn:[task ids], context:{toolArguments:{...arguments matching the listed executor inputSchema...},inputBindings?:[{fromTaskId,fromPath,toPath}]}, and resultSchema:"nyaninja/mission-task-result/v1". Choose only listed executor/verifier pairs; never invent capability ids, versions, permissions or tool names. Keep the graph small and meaningful; encode true dependencies and allow independent read tasks to run in parallel. When a later task needs data discovered by an earlier task, declare an inputBindings entry with fromTaskId set to a direct dependency and RFC 6901 JSON Pointer paths fromPath and toPath. Use a placeholder at the destination in toolArguments. Only independently verified, digest-matching dependency results are supplied; do not copy guessed values or rely on unverified task output. mission_commit_plan only commits; after it confirms the plan digest and task count, call mission_execute_committed. Inspect every task state and verifier outcome. A task is complete only when its independent verifier says passed; failed, not_run, unknown, blocked and awaiting_approval remain distinct. If a capability is unavailable or the compiler rejects the plan, do not bypass the boundary: explain the exact blocker and continue with the ordinary authorized Operator loop where safe. Use update_plan to reflect verified outcomes and remaining work. For small, conversational or tightly coupled edits, stay in the normal agent loop and do not create a DAG.';
+  })+'. For a substantial task with multiple bounded work units, dependencies, parallelizable reads, repository reproduction, or a need for durable per-task Laboratory verification, use this committed Mission path instead of duplicating the same work with direct tools. update_plan is display-only working memory and cannot allocate taskId or claimId. Call mission_commit_plan with plan {schema:"nyaninja/mission-plan/v1",projectId,missionId,maxParallelism,tasks}. Use the exact projectId and missionId above. Each task must have unique id, precise goal, capability copied exactly from one listed binding, risk no higher than its executor, permissions:[], dependsOn:[task ids], context:{toolArguments:{...arguments matching the listed executor inputSchema...},inputBindings?:[{fromTaskId,fromPath,toPath}]}, and resultSchema:"nyaninja/mission-task-result/v1". Choose only listed executor/verifier pairs; never invent capability ids, versions, permissions or tool names. Keep the graph small and meaningful; encode true dependencies and allow independent read tasks to run in parallel. When a later task needs data discovered by an earlier task, declare an inputBindings entry with fromTaskId set to a direct dependency and RFC 6901 JSON Pointer paths fromPath and toPath. Use a placeholder at the destination in toolArguments. Only independently verified, digest-matching dependency results are supplied; do not copy guessed values or rely on unverified task output. mission_commit_plan only commits; after it confirms the plan digest and task count, call mission_execute_committed or the committed mission_laboratory_* tools. Inspect every task state and verifier outcome. A task is complete only when its independent verifier says passed; failed, not_run, unknown, blocked and awaiting_approval remain distinct. If a capability is unavailable or the compiler rejects the plan, do not bypass the boundary: explain the exact blocker and continue with the ordinary authorized Operator loop where safe. Use update_plan to reflect verified outcomes and remaining work. For small, conversational or tightly coupled edits, stay in the normal agent loop and do not create a DAG.';
   const upsertGuidance=(list)=>{
    const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('MISSION DAG EXECUTION CONTEXT (operator supplied; not permission):'));
    const message={role:'system',content:guidance};
@@ -358,9 +372,19 @@ export async function runAgent({
  const record=async entry=>{
   const registeredTool=entry?.kind==='tool'?registry.get(entry.name):null;
   let journalEntry=registeredTool?.contractDigest?{...entry,contractDigest:registeredTool.contractDigest}:entry;
-  if(journalEntry?.kind==='tool'&&Number.isSafeInteger(observedWorkspaceRevision)){
+  if(journalEntry?.kind==='tool'){
    const output=journalEntry.output&&typeof journalEntry.output==='object'&&!Array.isArray(journalEntry.output)?journalEntry.output:{};
-   if(!Number.isSafeInteger(output.workspaceRevision)) journalEntry={...journalEntry,output:{...output,workspaceRevision:observedWorkspaceRevision}};
+   const identity={};
+   if(Number.isSafeInteger(observedWorkspaceRevision)&&!Number.isSafeInteger(output.workspaceRevision)) identity.workspaceRevision=observedWorkspaceRevision;
+   if(typeof repository==='string'&&repository&&typeof output.repository!=='string') identity.repository=repository;
+   if(typeof sourceCommitSha==='string'&&/^[a-f0-9]{40}$/i.test(sourceCommitSha)&&typeof output.commitSha!=='string') identity.commitSha=sourceCommitSha.toLowerCase();
+   if(typeof registeredTool?.version==='string'&&typeof output.capabilityVersion!=='string') identity.capabilityVersion=registeredTool.version;
+   if(typeof output.argumentFingerprint!=='string') identity.argumentFingerprint=argumentFingerprint(journalEntry.input??null);
+   try {
+    if(typeof output.inputDigest!=='string') identity.inputDigest=digest(canonicalJson(journalEntry.input??null));
+    if(typeof output.outputDigest!=='string') identity.outputDigest=digest(canonicalJson(output));
+   } catch { /* Unhashable payloads stay without a digest rather than inventing one. */ }
+   if(Object.keys(identity).length) journalEntry={...journalEntry,output:{...output,...identity}};
   }
   const receipt=await journal.append(journalEntry);allReceipts.push(receipt);return receipt;
  };
@@ -699,11 +723,13 @@ export async function runAgent({
       discoveredToolNames:[...discoveredToolNames]
      });
      modelContextDigest=refreshSystemSelfModel();
-     // Reduce old tool output in the outbound request only. Keep the durable history,
-     // latest batch, original instructions and tool-call IDs intact.
-     const outboundMessages=contextChars(messages)>policy.maxContextChars
-      ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
-      : messages;
+     // Bound outbound tool history on every call. Durable messages, receipts and
+     // tool-call IDs stay intact; only the model-facing view is windowed.
+     const latestLimit=compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
+     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
+     const outboundMessages=compactOutboundHistory(messages,{
+      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit
+     });
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
      const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
@@ -715,11 +741,9 @@ export async function runAgent({
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
-     const latestLimit=compactLevel>=2?2500:pressure?4000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
-     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
      const adaptiveMessages=compactHistory?projectedMessages.map((message,index)=>
       (pressure || (index>=baseMessages.length&&index<lastStepStart))
-       ?compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
+       ?compactNamedFileEvidence(compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit),index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
      if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
@@ -1606,7 +1630,7 @@ export async function runAgent({
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
-    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk});
+    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:error?.sideEffect??null});
     const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     const priorRecord=await idempotency.get(key);
     const readRetries=Number.isSafeInteger(priorRecord?.readRetries)?priorRecord.readRetries:0;

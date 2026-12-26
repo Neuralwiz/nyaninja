@@ -305,10 +305,12 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async wakeAuthorizedMissionContinuations(missions = []) {
-    // The chat host alarm attempts one grant-bound wake after a completed or paused
-    // run. If Runner settlement is still pending then, that attempt is discarded.
-    // This alarm is only a later wakeup: the host rechecks authorization and the
-    // supervisor still owns the continue/wait/stop decision.
+    // The chat host alarm attempts one grant-bound or committed-mission wake after a
+    // completed, paused, or reset run. If Runner settlement is still pending then,
+    // that attempt is discarded. This alarm is only a later wakeup for owner-authorized
+    // grants: the host rechecks authorization and the supervisor still owns the
+    // continue/wait/stop decision. Ordinary committed-mission recovery stays on the
+    // host's single bounded alarm attempt and never retries unknown task outcomes.
     const stored = await this.ctx.storage.get(CONTINUATION_WAKE_KEY);
     const pending = new Map();
     for (const mission of [...(Array.isArray(stored) ? stored : []), ...(Array.isArray(missions) ? missions : [])]) {
@@ -409,9 +411,13 @@ export class RepairCoordinator extends DurableObject {
     const observations = this.githubEventAdmissionStore.list({ projectId: activeProjectId, limit: 200 })
       .map(record => record.observation);
     if (!observations.length) return { processed: 0, findings: 0, admitted: 0 };
+    const deploymentRevision = typeof this.env?.CF_VERSION_METADATA?.tag === 'string' &&
+      /^[a-f0-9]{40}$/.test(this.env.CF_VERSION_METADATA.tag)
+      ? this.env.CF_VERSION_METADATA.tag : null;
     let projection = rebuildRepositoryProjection({
       repository: observations[0].repository,
-      observations
+      observations,
+      deploymentRevision
     });
     if (projection.needsReconciliation === true) {
       const githubState = await reconcileRepositoryProjectionFromGitHub({
@@ -423,7 +429,8 @@ export class RepairCoordinator extends DurableObject {
         projection = rebuildRepositoryProjection({
           repository: observations[0].repository,
           observations,
-          githubState
+          githubState,
+          deploymentRevision
         });
       }
     }
@@ -603,7 +610,8 @@ export class RepairCoordinator extends DurableObject {
     const nextAt = nextFinanceAlarmAt({ watch: state.watch, lastReviewedAt: state.review?.reviewedAt ?? null });
     if (nextAt == null) return;
     const current = typeof this.ctx.storage.getAlarm === 'function' ? await this.ctx.storage.getAlarm() : null;
-    if (current == null || nextAt < current) await this.ctx.storage.setAlarm(nextAt);
+    const futureAlarmAt = Number.isSafeInteger(current) && current > Date.now() ? current : null;
+    if (futureAlarmAt == null || nextAt < futureAlarmAt) await this.ctx.storage.setAlarm(nextAt);
   }
 
   getFinanceState() { return this.financeStore.get(); }
@@ -893,6 +901,21 @@ export class RepairCoordinator extends DurableObject {
 
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
+  migrateMissionTaskPlanDigest(input) { return this.missionTaskStore.migratePlanDigest(input); }
+  getProjectAccessPolicy({ projectId } = {}) {
+    const stored = this.storage.kv.get('nyaninja:project-access-policy:v1:' + projectId);
+    return stored ?? { schema: 'nyaninja/project-access-policy/v1', github: true, cloudflare: true };
+  }
+  putProjectAccessPolicy({ projectId, github = true, cloudflare = true } = {}) {
+    if (typeof projectId !== 'string' || !projectId.trim()) throw new Error('PROJECT_ACCESS_POLICY_INVALID');
+    const policy = {
+      schema: 'nyaninja/project-access-policy/v1',
+      github: github !== false,
+      cloudflare: cloudflare !== false
+    };
+    this.storage.kv.put('nyaninja:project-access-policy:v1:' + projectId, policy);
+    return policy;
+  }
   async claimMissionTask(input) {
     if (isStewardMissionId(input?.missionId)) {
       const authority = await this.currentStewardMutationAuthority({

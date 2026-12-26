@@ -11,7 +11,8 @@ import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.m
 import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
-  TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
+  TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput,
+  validateTerminalCwd
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { isContainerReadPath, isContainerWritePath } from "./workspace-artifact-bus.mjs";
@@ -29,7 +30,7 @@ import { composeComputationCompatibility, composeExecutionIdentity, inspectConta
 import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
 import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import {
-  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_PATCH_READ_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_ROOT
+  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_PATCH_READ_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_READY_SCRIPT, PRODUCT_SOURCE_ROOT
 } from "./product-source-workspace.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
@@ -310,10 +311,7 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
     throw new Error("TERMINAL_COMMAND_INVALID");
   }
-  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) ||
-      cwd.split(/[\\/]+/).includes("..")) {
-    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
-  }
+  validateTerminalCwd(cwd);
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_TERMINAL_TIMEOUT_SECONDS) {
     throw new Error("TERMINAL_TIMEOUT_INVALID");
   }
@@ -2381,6 +2379,35 @@ export class NyaNinjaExecutionAgent extends Agent {
       const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_INSPECT_SCRIPT, {}));
       if (guard) await guard.assertCurrent();
       return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectProductSourceReadiness(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_READY_SCRIPT, {}));
+      if (guard) await guard.assertCurrent();
+      return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async readTerminalSessionCwd(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
+      const out = await probe.output();
+      if (guard) await guard.assertCurrent();
+      if (out.exitCode !== 0) return "/workspace";
+      const cwd = decoder.decode(out.stdout).trim().slice(0, 240);
+      return cwd || "/workspace";
+    } catch {
+      return null;
     } finally {
       guard?.close();
     }

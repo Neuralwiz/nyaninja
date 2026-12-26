@@ -92,7 +92,8 @@ test('check_run and workflow_run extract branch and revision metadata', () => {
   });
   assert.equal(check.branch, 'nyaninja/abc123def456');
   assert.equal(check.afterSha, sha);
-  assert.equal(check.selfGenerated, true);
+  assert.equal(check.selfGenerated, false);
+  assert.equal(check.writebackBranch, true);
   assert.equal(workflow.branch, 'feature/login');
   assert.equal(workflow.afterSha, sha);
 });
@@ -440,4 +441,27 @@ test('alarm retry after a claimed admission recovers the same Mission identity',
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('GitHub admission re-arms projection after an overdue Durable Object alarm', async () => {
+  const storage = projectStorage();
+  const writes = [];
+  let alarmAt = Date.now() - 60_000;
+  storage.getAlarm = async () => alarmAt;
+  storage.setAlarm = async value => { alarmAt = value; writes.push(value); };
+  storage.deleteAlarm = async () => { alarmAt = null; };
+  const coordinator = new RepairCoordinator({ storage }, {
+    RUNNER_RECEIPT_SIGNING_KEY: signingKey
+  });
+  const observation = observe('push', 'delivery-overdue-alarm', {
+    ref: 'refs/heads/main', before: 'a'.repeat(40), after: sha, commits: [],
+    sender: { login: 'octocat' }
+  }, 10);
+  const before = Date.now();
+  await coordinator.admitGitHubEvent({
+    projectId, deliveryId: observation.deliveryId, observation
+  });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0] > before, true);
+  assert.equal(coordinator.listGitHubEventAdmissions({ projectId }).length, 1);
 });

@@ -6,6 +6,7 @@ import {
   parseProductSourceCheckoutOutput,
   parseProductSourcePatchOutput,
   productSourceCheckoutCommand,
+  productSourceCheckoutModelResult,
   productSourcePatchCommand
 } from '../src/runner/product-source-workspace.mjs';
 
@@ -25,6 +26,11 @@ test('product source checkout uses a fixed isolated root and rejects unsafe targ
   assert.match(command, /if \[ "\$DIRTY" != 0 \]; then\n  printf "status=dirty_checkout/);
   assert.doesNotMatch(command, /\/tmp|\/workspace\/nyaninja/);
   assert.doesNotMatch(command, /rm -rf \//);
+  const receipt = productSourceCheckoutModelResult({
+    repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40), shallow: true, dirtyFiles: 0, reused: true
+  });
+  assert.equal(receipt.workingDirectory, PRODUCT_SOURCE_ROOT);
+  assert.match(receipt.next, /mission_commit_plan/);
 });
 
 test('checkout and patch receipts require an exact commit and bounded patch path', () => {

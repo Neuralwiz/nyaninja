@@ -67,6 +67,38 @@ test('missing process telemetry is rejected rather than treated as idle capacity
   }), /MISSION_CONCURRENCY_TELEMETRY_INVALID/);
 });
 
+test('absent optional PSI telemetry still yields a usable concurrency budget', () => {
+  for (const pressure of [null, undefined]) {
+    const result = deriveMissionConcurrencyBudget({
+      planMaxParallelism: 4,
+      nowMs: 1_000_500,
+      telemetry: fresh({
+        availableMemoryBytes: 64_000, memoryPerTaskBytes: 4_000,
+        cpuPressure: pressure, memoryPressure: pressure
+      })
+    });
+    assert.equal(result.maxParallelism >= 1, true);
+    assert.equal(result.source, 'resource-telemetry');
+  }
+});
+
+test('invalid optional PSI telemetry still fails closed', () => {
+  for (const cpuPressure of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, 1.01, 'high']) {
+    assert.throws(() => deriveMissionConcurrencyBudget({
+      planMaxParallelism: 4,
+      nowMs: 1_000_500,
+      telemetry: fresh({ cpuPressure, availableMemoryBytes: 64_000, memoryPerTaskBytes: 4_000 })
+    }), /MISSION_CONCURRENCY_TELEMETRY_INVALID/);
+  }
+  for (const memoryPressure of [Number.NaN, Number.POSITIVE_INFINITY, -1, 'high']) {
+    assert.throws(() => deriveMissionConcurrencyBudget({
+      planMaxParallelism: 4,
+      nowMs: 1_000_500,
+      telemetry: fresh({ memoryPressure, availableMemoryBytes: 64_000, memoryPerTaskBytes: 4_000 })
+    }), /MISSION_CONCURRENCY_TELEMETRY_INVALID/);
+  }
+});
+
 test('stale or foreign runtime telemetry is rejected', () => {
   assert.throws(() => deriveMissionConcurrencyBudget({
     planMaxParallelism: 4,
