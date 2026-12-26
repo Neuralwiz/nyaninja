@@ -855,6 +855,43 @@ test('project chat history activity follows the interrupted run, not the previou
   });
 });
 
+test('chat history reports why a resume is waiting when the live host is idle', async () => {
+  const missionId = 'studio-history-live-idle';
+  const events = [
+    { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Inspect the repository.' } },
+    { eventId: 'evt-2', type: 'mission.agent_run_started', seq: 2, occurredAt: '2026-12-04T10:00:01.000Z', payload: { runId: 'run-idle', attemptId: 'attempt-idle' } }
+  ];
+  const chatCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(query) {
+      return { missionId: query.missionId, projectId: query.projectId, state: 'understanding', updatedAt: events.at(-1).occurredAt };
+    },
+    async listMissionEvents() { return structuredClone(events); }
+  };
+  const chatEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return chatCoordinator; } },
+    CHAT_RUN_HOST: { getByName() { return { async fetch() {
+      return new Response(JSON.stringify({ ok: true, live: false, status: 'failed', recorded: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    } }; } }
+  };
+  const result = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), chatEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.pendingRun.status, 'resume');
+  assert.equal(result.body.pendingRun.reason, 'LIVE_RUN_FAILED');
+  assert.equal(result.body.pendingRun.live, false);
+  assert.equal(result.body.pendingRun.liveStatus, 'failed');
+});
+
 test('owner Mission Replay serves hash-verified durable run history without private payloads', async () => {
   const missionId = 'mission-replay-route';
   const runId = 'replay-route-run';
@@ -2975,6 +3012,39 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   assert.equal(invalidLimit.status, 400);
 });
 
+test('Mission Library does not keep lastAgentRun running after the live host is idle', async () => {
+  const missions = [{
+    projectId: previewProjectId, missionId: 'mission-library-idle', goal: 'Inspect the repository.',
+    state: 'understanding', createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T10:00:01.000Z',
+    lastSeq: 2, messageCount: 1, responseCount: 0, agentRunCount: 1,
+    lastAgentRun: { status: 'running', receiptCount: 0 }
+  }];
+  const libraryCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async listRecentMissions() { return { missions: structuredClone(missions), backfillComplete: true }; }
+  };
+  const idleEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName() { return libraryCoordinator; } },
+    CHAT_RUN_HOST: { getByName() { return { async fetch(url) {
+      assert.match(String(url), /\/state$/);
+      return new Response(JSON.stringify({ ok: true, live: false, status: 'failed', recorded: true }), {
+        status: 200, headers: { 'content-type': 'application/json' }
+      });
+    } }; } }
+  };
+  const listed = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/missions?limit=30',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), idleEnv));
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.missions[0].lastAgentRun.status, 'failed');
+});
+
 test('Mission continuation can only be enabled, inspected and revoked with the project owner key', async () => {
   const missionId = 'mission-continuation';
   const planDigest = 'a'.repeat(64);
@@ -3270,6 +3340,8 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   const assetBudgetSource = await readFile(new URL('../src/core/mission-asset-cost-budget.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /name: 'project_visual_asset_generate'/);
+  assert.match(source, /generateAssetTool\?\.inputSchema && typeof generateAssetTool\.execute === 'function'/);
+  assert.match(source, /Bounded scopes skip unused write tools/);
   assert.match(source, /name: 'project_asset_list'/);
   assert.match(source, /name: 'project_asset_upload'/);
   assert.match(source, /name: 'project_asset_budget'/);

@@ -4772,20 +4772,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
         });
         const generateAssetTool = registry.get('game_asset_generate');
-        const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties).filter(([key]) => key !== 'binding'));
-        registry.register({
+        const editAssetTool = registry.get('game_asset_edit');
+        // Bounded scopes skip unused write tools. Never assume a skipped registration is present.
+        if (generateAssetTool?.inputSchema && typeof generateAssetTool.execute === 'function' &&
+            editAssetTool?.inputSchema && typeof editAssetTool.execute === 'function') {
+          const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties ?? {}).filter(([key]) => key !== 'binding'));
+          registry.register({
           ...generateAssetTool,
           name: 'project_visual_asset_generate',
           description: 'Generate an original raster visual for a website or web app using the shared project asset pipeline. This tool is locked to product scope and accepts ui, icon or background kinds; it cannot create game-object bindings. The generated asset is stored in the same project-owned R2 store and automatically hydrated into project_build, where source references, packaged presence and browser loading are audited. Uses the existing durable project visual-asset budget and no per-image owner prompt is required.',
           inputSchema: {
             ...generateAssetTool.inputSchema,
             properties: { ...productAssetProperties, kind: { type: 'string', enum: ['ui','icon','background'] }, scope: { type: 'string', enum: ['product'] } },
-            required: [...generateAssetTool.inputSchema.required, 'scope']
+            required: [...(generateAssetTool.inputSchema.required ?? []), 'scope']
           },
           execute: (args, context) => generateAssetTool.execute({ ...args, scope: 'product', binding: undefined }, context)
-        });
-        const editAssetTool = registry.get('game_asset_edit');
-        registry.register(createGameAssetSetTool({
+          });
+          registry.register(createGameAssetSetTool({
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
@@ -4817,8 +4820,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             return { sha256: saved.sha256 };
           },
           emit
-        }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+          }));
+          registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+        }
       }
       registry.register({
         name: 'game_asset_upload',
@@ -6741,6 +6745,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
   } catch (error) {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
+    // A thrown start/setup failure must not leave lastAgentRun stuck at running
+    // after the live host has already marked the attempt failed or gone idle.
+    if (projectCoordinator && missionId && missionRunStarted) {
+      const failedStatus = signal?.aborted ? 'cancelled' : 'failed';
+      try {
+        await appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId, type: 'mission.agent_run_completed',
+          payload: {
+            runId, attemptId, status: failedStatus, receiptCount: 0,
+            receiptDigest: chatReceiptDigest([]),
+            runCostUsd: 0,
+            reason: String(error?.message ?? 'AGENT_RUN_FAILED').slice(0, 80)
+          }
+        });
+      } catch {}
+      try {
+        await projectCoordinator.settleMissionRun({
+          missionId, runId, attemptId, generation: missionLeaseGeneration,
+          status: failedStatus, now: Date.now()
+        });
+      } catch {}
+    }
     throw error;
   }
 }

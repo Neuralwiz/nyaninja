@@ -52,6 +52,19 @@ test('scoped registration keeps ToolRegistry authoritative and skips unused fami
   research.register(readTool('workspace_write_file', ['workspace.write']));
   assert.deepEqual(research.names(), ['search_web', 'web_read']);
   assert.equal(chatCapabilityAllowedForScope(readTool('project_build', ['project.build']), 'full'), true);
+
+  const writeTool = (name, capabilities) => ({
+    name, risk: 'write', description: name, capabilities, effects: capabilities,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    execute: async () => ({ ok: true })
+  });
+  const inspectWrites = bindScopedToolRegistry(new ToolRegistry(), 'source_inspect', {
+    repositoryKnown: true, workspaceRead: true
+  });
+  inspectWrites.register(writeTool('game_asset_generate', ['workspace.write']));
+  inspectWrites.register(writeTool('game_asset_edit', ['workspace.write']));
+  assert.equal(inspectWrites.get('game_asset_generate'), null, 'bounded inspect scope skips unused image write tools');
+  assert.equal(inspectWrites.get('game_asset_edit'), null);
 });
 
 test('lazy execution agent binds the stub only on first use and stays request-local', () => {

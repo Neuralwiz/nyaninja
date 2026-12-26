@@ -167,6 +167,13 @@ export class NyaNinjaChatRunHost extends DurableObject {
         headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
       });
     }
+    if (url.pathname === '/state' && request.method === 'GET') {
+      const snapshot = await this.host.snapshot();
+      return new Response(JSON.stringify({ ok: true, ...snapshot }), {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+      });
+    }
     if (url.pathname === '/idle-proof' && request.method === 'GET') {
       const identity = this.identity();
       const idle = await this.host.idleProof({ missionId: identity?.missionId ?? null });
