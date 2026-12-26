@@ -190,7 +190,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
       const status = stopped
         ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped')
         : terminal === 'done'
-          ? (terminalStatus === 'failed' ? 'failed' : terminalStatus === 'cancelled' ? 'stopped' : 'completed')
+          ? (terminalStatus === 'failed' ? 'failed' : terminalStatus === 'cancelled' ? 'stopped' : terminalStatus === 'blocked' ? 'paused' : 'completed')
           : 'failed';
       finished = { status, at: now() };
       const continuationWake = Boolean(continueAuthorized) && status === 'completed';

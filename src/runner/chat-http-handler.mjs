@@ -57,6 +57,10 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
     answer = typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.';
   } else if (result?.status === 'awaiting_input') {
     answer = typeof result.answer === 'string' ? result.answer : 'Jag behöver ditt val innan jag fortsätter. Välj i kortet, så tar jag vid i samma uppdrag.';
+  } else if (['ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED'].includes(result?.reason)) {
+    answer = typeof result.answer === 'string' && result.answer.trim()
+      ? result.answer
+      : 'Jag pausade innan ett betalt modellanrop, eftersom xAI-krediterna är slut. Det som redan gjorts finns kvar. Fortsätt samma uppdrag när krediterna är återställda.';
   } else if (result?.reason === 'COST_CEILING_EXCEEDED') {
     answer = 'Jag pausade innan nästa modellsteg, eftersom det inte rymdes i den återstående budgeten. Det som redan gjorts finns kvar.';
     const remaining = result.budgetDetails?.remainingMicroUsd ?? result.missionBudget?.remainingMicroUsd;
@@ -82,7 +86,7 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
   } else {
     answer = 'Agentkörningen stoppades säkert (' + String(result?.reason || result?.status || 'unknown') + '). Inga obekräftade åtgärder rapporteras som utförda.';
   }
-  if (['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET'].includes(result?.reason)) {
+  if (['COST_CEILING_EXCEEDED', 'ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED', 'RUN_TIME_BUDGET'].includes(result?.reason)) {
     const read = sourcesReadFromReceipts(result.receipts);
     const readUrls = new Set(read.map(source => source.url));
     const candidates = searchCandidatesFromReceipts(result.receipts).filter(source => !readUrls.has(source.url));
@@ -313,7 +317,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
               reason: event.reason ?? 'RUN_TIME_BUDGET',
               label: event.reason === 'COST_CEILING_EXCEEDED'
                 ? 'Pausad · kostnadsgränsen nådd'
-                : 'Körningens tidsbudget är slut · återstående arbete är inte verifierat'
+                : ['ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED'].includes(event.reason)
+                  ? 'Pausad · xAI-krediterna är slut'
+                  : 'Körningens tidsbudget är slut · återstående arbete är inte verifierat'
             });
             else if (event.type === 'agent.model_failed') send('status', {
               phase: 'model_failed', tone: 'error',

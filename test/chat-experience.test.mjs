@@ -58,6 +58,7 @@ test('chat failures are localized and never expose provider internals by default
   assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /Skriv fortsätt/);
   assert.match(chatFailureMessage('MODEL_TIMEOUT', 'Kan du fortsätta?'), /sparade framsteg/);
   assert.match(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /återstående budgeten/);
+  assert.match(chatFailureMessage('ZERO_CREDITS', 'Kan du fortsätta?'), /xAI-krediterna är slut/);
   assert.doesNotMatch(chatFailureMessage('COST_CEILING_EXCEEDED', 'Kan du fortsätta?'), /0\.\d{4}|USD/);
   assert.match(chatFailureMessage('OWNER_CONTINUATION_NOT_WAITING', 'Kan du publicera utkastet?'), /väntande godkännande eller val/);
   assert.match(chatFailureMessage('MISSION_NOT_ACTIVE', 'Continue the previous work.'), /already closed/);

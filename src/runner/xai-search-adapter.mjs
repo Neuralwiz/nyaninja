@@ -114,7 +114,8 @@ export async function runXaiSearchRequest({
       await settle(costBudget, reservationId, actualMicroUsd,
         measured.costSource === 'provider' ? 'provider' : 'estimate', 'failed');
     }
-    const creditsExhausted = /credits|spending limit/i.test(String(message)) && [402, 403, 429].includes(response.status);
+    const creditsExhausted = response.status === 402 ||
+      (/credits|spending limit/i.test(String(message)) && [402, 403, 429].includes(response.status));
     const code = creditsExhausted ? 'XAI_CREDITS_EXHAUSTED'
       : response.status === 429 ? 'XAI_RATE_LIMITED'
         : tool === 'x_search' ? 'XAI_X_SEARCH_FAILED' : 'XAI_WEB_SEARCH_FAILED';

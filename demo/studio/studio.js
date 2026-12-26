@@ -1291,7 +1291,7 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
  const receiptsPresent=Number.isSafeInteger(meta?.receiptCount)?meta.receiptCount>0:Array.isArray(meta?.receipts)&&meta.receipts.length>0;
  const independentlyVerified=meta?.outcomeVerification==="passed"&&meta?.deliveryStatus!=="completed_unverified"&&receiptsPresent;
  let state,text;
- if(status==="blocked"&&["COST_CEILING_EXCEEDED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
+ if(status==="blocked"&&["COST_CEILING_EXCEEDED","ZERO_CREDITS","XAI_CREDITS_EXHAUSTED","MODEL_TIMEOUT"].includes(meta?.reason)){state="warning";text="Pausad · arbetet finns kvar";}
  else if(status==="failed"){state="error";text="Körningen misslyckades";}
  else if(outcome?.reason==="PROJECT_CHANGED_AFTER_BUILD"){state="warning";text="Projektet har ändrats och behöver byggas om";}
  else if(outcome?.reason==="PROJECT_ASSET_DELIVERY_FAILED"){state="error";text="Resurserna kunde inte verifieras";}

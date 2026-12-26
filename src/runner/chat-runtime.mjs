@@ -83,6 +83,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { createXaiCredits } from '../core/xai-credits.mjs';
 import { runXaiSearchRequest } from './xai-search-adapter.mjs';
 import { createWebImageSearchTool } from '../core/web-image-search-tool.mjs';
 import { createOllamaChatModel } from './ollama-chat-model.mjs';
@@ -1159,9 +1160,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionModelCostBudget = wrapDelegatedGrantCostBudget(missionModelCostBudget, agentGrant.remainingUsd);
   }
   const localModelSelected = env.MODEL_PROVIDER === 'ollama';
+  const simulatedCreditsUsd = env.NYANINJA_SIMULATED_XAI_CREDITS_USD == null || env.NYANINJA_SIMULATED_XAI_CREDITS_USD === ''
+    ? null : Number(env.NYANINJA_SIMULATED_XAI_CREDITS_USD);
+  const priorCreditsExhausted = Array.isArray(missionContext?.events) && missionContext.events.some(event =>
+    ['ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED'].includes(event?.payload?.reason)
+  );
+  const paidCreditsAvailable = Number.isFinite(simulatedCreditsUsd)
+    ? simulatedCreditsUsd > 0
+    : priorCreditsExhausted ? false : null;
+  const creditsReader = typeof env.XAI_MANAGEMENT_KEY === 'string' && env.XAI_MANAGEMENT_KEY.trim()
+    ? createXaiCredits({ managementKey: env.XAI_MANAGEMENT_KEY, teamId: env.XAI_TEAM_ID })
+    : null;
+  const readPaidCredits = async () => {
+    if (Number.isFinite(simulatedCreditsUsd)) {
+      return { connected: true, remainingUsd: simulatedCreditsUsd, availableUsd: simulatedCreditsUsd };
+    }
+    if (paidCreditsAvailable === false) return { connected: true, remainingUsd: 0, availableUsd: 0 };
+    if (!creditsReader) return { connected: false };
+    return creditsReader.read();
+  };
   const createConfiguredChatModel = maxOutputTokens => localModelSelected
     ? createOllamaChatModel({ baseUrl: env.OLLAMA_BASE_URL, model: env.OLLAMA_MODEL || 'qwen3.5:4b', maxOutputTokens })
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: 'grok-4.3', maxOutputTokens, reasoningEffort: 'low', costBudget: missionModelCostBudget, requireCostBudget: true, creditsAvailable: paidCreditsAvailable, readCredits: readPaidCredits });
   const subNinjaModel = localModelSelected
     ? createConfiguredChatModel(1200)
     : (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() ? createConfiguredChatModel(1200) : null);
@@ -6184,7 +6204,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     !(Array.isArray(images) && images.length) && webSearch !== true;
   const model = deterministicHealth ? null : localModelSelected
     ? createConfiguredChatModel(8192)
-    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: resourcePlan.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true });
+    : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: resourcePlan.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true, creditsAvailable: paidCreditsAvailable, readCredits: readPaidCredits });
   const history = [
     { role: 'system', content: composeChatOperatorSystemPrompt({
       promptScope: resourcePlan.promptScope,
@@ -6734,7 +6754,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   }
   if (typeof result.answer !== 'string' || !result.answer.trim() ||
       result.integrationBlocker?.provider === 'github' || result.connectionHandoff?.provider === 'github' ||
-      ['COST_CEILING_EXCEEDED', 'RUN_TIME_BUDGET', 'MODEL_TIMEOUT'].includes(result.reason) ||
+      ['COST_CEILING_EXCEEDED', 'ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED', 'RUN_TIME_BUDGET', 'MODEL_TIMEOUT'].includes(result.reason) ||
       ['failed', 'cancelled', 'blocked'].includes(result.status)) {
     result = { ...result, answer: composeChatDeliveryAnswer(result, { requestUrl, projectId }) };
   }

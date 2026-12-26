@@ -279,7 +279,10 @@ export async function bindChatAssetToOpenGame({
   if (!(bytes instanceof Uint8Array) || createHash('sha256').update(bytes).digest('hex') !== focus.sha256) {
     return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_HASH_MISMATCH', answer: 'Den sparade modellens bytes matchar inte den registrerade hashen. Inget har bundits.' };
   }
-  const doctor = inspectChatAssetGlb(bytes, { category: meta.kind === 'horror' || focus.kind === 'enemy' ? 'boss' : 'character' });
+  const doctor = inspectChatAssetGlb(bytes, {
+    category: meta.kind === 'horror' || focus.kind === 'enemy' ? 'boss' : 'character',
+    profile: focus.scope === 'product' || String(focus.role || '').startsWith('candidate') ? 'generic' : 'rigged-character'
+  });
   if (doctor.status !== 'passed') {
     return { status: 'completed_with_caveat', reason: 'CHAT_ASSET_DOCTOR_FAILED', answer: 'Den sparade modellen klarar inte Asset Doctor (' + doctor.errors.join(', ') + '). Den bands inte in i spelet.' };
   }

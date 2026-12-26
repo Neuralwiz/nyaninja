@@ -4,6 +4,10 @@
  */
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
@@ -227,7 +231,31 @@ export function createApplicationBridgeTools({
 
   const packageGlb = async glb => {
     if (!glb?.path) return null;
-    if (typeof localBlender?.run === 'function') return null;
+    if (typeof localBlender?.run === 'function') {
+      const workspace = typeof localBlender.workspace === 'string' ? localBlender.workspace : null;
+      if (!workspace) return null;
+      const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/engine-export-glb.py');
+      const packed = await new Promise((resolve, reject) => {
+        const child = spawn('python3', [script, path.join(workspace, glb.path), '--workspace', workspace], {
+          cwd: workspace, stdio: ['ignore', 'pipe', 'pipe']
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', chunk => { stdout += chunk; });
+        child.stderr.on('data', chunk => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', exitCode => resolve({ exitCode, stdout, stderr }));
+      });
+      if (packed.exitCode !== 0) return { status: 'failed', reason: 'GLB_PACKAGE_FAILED' };
+      try {
+        const line = String(packed.stdout ?? '').trim().split('\n').filter(Boolean).at(-1);
+        const manifest = JSON.parse(line);
+        if (manifest?.glbSha256 !== glb.sha256) return { status: 'failed', reason: 'GLB_PACKAGE_HASH_MISMATCH' };
+        return { status: 'packaged', ...manifest };
+      } catch {
+        return { status: 'failed', reason: 'GLB_PACKAGE_UNBOUND' };
+      }
+    }
     if (!executionAgent?.executeTerminal || !projectCoordinator) return null;
     const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
     if (!snapshot || !Array.isArray(snapshot.files)) return null;
@@ -367,6 +395,7 @@ export function createApplicationBridgeTools({
           operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
         });
         const validated = validateBlenderOperations(operations);
+        if (validated.length > 62) throw new Error('BLENDER_OPERATIONS_INVALID');
         const requestOps = validated.map(item => ({ op: item.op, args: item.args }));
         if (saveBlend !== false && !requestOps.some(item => item.op === 'save_blend')) {
           requestOps.push({ op: 'save_blend', args: { path: BLEND_PATH } });
@@ -410,6 +439,9 @@ export function createApplicationBridgeTools({
         if (glb?.path) {
           let bytes = null;
           if (typeof localBlender?.readBytes === 'function') bytes = await localBlender.readBytes(glb.path);
+          else if (typeof localBlender?.workspace === 'string') {
+            try { bytes = await readFile(path.join(localBlender.workspace, glb.path)); } catch { bytes = null; }
+          }
           if (bytes) doctor = inspectChatAssetGlb(bytes, { profile: 'generic' });
         }
         return {
@@ -433,7 +465,7 @@ export function createApplicationBridgeTools({
           independentVerification: 'not_run',
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
-            technicalArtifactValidity: doctor?.status === 'passed' ? 'passed' : (glb ? 'failed' : 'not_run'),
+            technicalArtifactValidity: doctor?.status === 'passed' ? 'passed' : doctor?.status === 'failed' ? 'failed' : 'not_run',
             autonomousConstruction: 'not_run',
             visualQuality: 'not_run',
             animationQuality: 'not_run'

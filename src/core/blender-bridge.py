@@ -21,7 +21,8 @@ MAX_RENDER_VIEWS = 12
 MAX_SCRIPT_BYTES = 24000
 BLOCKED_SCRIPT = (
     "import os", "import sys", "import subprocess", "import socket", "import urllib",
-    "from os", "from sys", "from subprocess", "from socket", "__import__",
+    "from os", "from sys", "from subprocess", "from socket", "import pathlib", "import shutil", "import ctypes",
+    "from pathlib", "from shutil", "from ctypes", "__import__",
     "eval(", "exec(", "open(", "compile(", "breakpoint(",
 )
 PRIMITIVES = {
@@ -306,11 +307,9 @@ def restore_blend_from_chunks(workspace, blend_rel):
 
 def op_open_blend(args, workspace):
     rel = args.get("path") or "assets/application/scene.blend"
-    path = workspace / rel
+    path = workspace_path(workspace, rel, suffix=".blend")
     if not path.is_file():
         path = restore_blend_from_chunks(workspace, rel)
-    else:
-        path = workspace_path(workspace, rel, must_exist=True, suffix=".blend")
     bpy.ops.wm.open_mainfile(filepath=str(path))
 
 
@@ -964,7 +963,7 @@ def render_contact_sheet(path, camera, center, offsets, width, height):
 def op_export_glb(args, workspace):
     path = application_write_path(workspace, args.get("path") or "assets/application/export.glb", suffix=".glb")
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", export_animations=True)
+    bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", export_animations=True, export_apply=True)
     if not path.is_file() or path.stat().st_size < 12:
         fail("BLENDER_GLB_EXPORT_FAILED")
     data = path.read_bytes()

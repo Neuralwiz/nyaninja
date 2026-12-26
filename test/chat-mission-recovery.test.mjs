@@ -223,6 +223,15 @@ test('a persisted cost-ceiling pause remains continuable on the original run',()
  assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
  assert.deepEqual(resolveChatMissionRecovery(rows,'New task'),{status:'blocked',reason:'MISSION_RECOVERY_REQUIRED'});
 });
+test('a persisted zero-credit pause remains continuable on the original run',()=>{
+ const rows=[
+  event('mission.accepted',null,{goal:'Build a model'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'blocked',reason:'ZERO_CREDITS'}),
+  event('mission.assistant_response','run-stable',{message:'Credits paused',status:'blocked',reason:'ZERO_CREDITS'})
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Build a model'),{status:'resume',runId:'run-stable'});
+});
 test('a persisted runtime-budget or timeout pause remains continuable on the original run',()=>{
  for (const reason of ['RUN_TIME_BUDGET','MODEL_TIMEOUT','STEP_BUDGET','TOOL_CALL_BUDGET']) {
   const rows=[

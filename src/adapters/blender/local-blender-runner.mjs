@@ -46,6 +46,7 @@ export function createLocalBlenderRunner({
   });
 
   return {
+    workspace: root,
     async observe() {
       const version = await runProcess(blenderBin, ['--background', '--factory-startup', '--version'], 15000);
       const available = version.exitCode === 0;

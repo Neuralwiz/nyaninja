@@ -151,6 +151,7 @@ function providerError(response, payload) {
   const code = status === 401 || status === 403 ? 'XAI_AUTHENTICATION_FAILED'
     : status === 404 ? 'XAI_MODEL_UNAVAILABLE'
     : status === 413 ? 'XAI_REQUEST_TOO_LARGE'
+    : status === 402 ? 'XAI_CREDITS_EXHAUSTED'
     : status === 400 || status === 422 || (status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 425 && status !== 429)
       ? 'XAI_REQUEST_REJECTED'
       : status === 429 ? 'XAI_RATE_LIMITED'
@@ -158,7 +159,8 @@ function providerError(response, payload) {
         ? 'XAI_UPSTREAM_UNAVAILABLE' : 'XAI_UPSTREAM_FAILED';
   const rawMessage = payload?.error?.message ?? payload?.message ?? (typeof payload?.error === 'string' ? payload.error : null);
   // Spent credits / spending limit is an account state, not a key problem; name it so the owner knows what to fix.
-  const creditsExhausted = typeof rawMessage === 'string' && /credits|spending limit/i.test(rawMessage) && [402, 403, 429].includes(status);
+  const creditsExhausted = status === 402 ||
+    (typeof rawMessage === 'string' && /credits|spending limit/i.test(rawMessage) && [402, 403, 429].includes(status));
   const finalCode = creditsExhausted ? 'XAI_CREDITS_EXHAUSTED' : code;
   const error = new Error(finalCode);
   error.code = finalCode;
@@ -190,7 +192,7 @@ function modelTelemetry(result, model) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 10_000, allowEconomyFallback = false } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costBudget = null, requireCostBudget = false, costReservationMicroUsd = 10_000, allowEconomyFallback = false, creditsAvailable = null, readCredits = null } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
@@ -206,7 +208,39 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       Math.ceil((inputBytes * price.input + outputTokens * price.output) * multiplier * 1.25));
     return { inputBytes, price, multiplier, estimate };
   };
+  const assertPaidCallAllowed = async () => {
+    if (creditsAvailable === false) {
+      const error = new Error('ZERO_CREDITS');
+      error.code = 'ZERO_CREDITS';
+      error.retryable = false;
+      throw error;
+    }
+    if (typeof readCredits === 'function') {
+      let credits = null;
+      try { credits = await readCredits(); } catch { credits = null; }
+      const available = Number.isFinite(credits?.availableUsd) ? credits.availableUsd
+        : Number.isFinite(credits?.remainingUsd) ? credits.remainingUsd : null;
+      if (credits?.connected === true && available !== null && available <= 0) {
+        const error = new Error('ZERO_CREDITS');
+        error.code = 'ZERO_CREDITS';
+        error.retryable = false;
+        throw error;
+      }
+    }
+    if (typeof costBudget?.remaining === 'function') {
+      const remaining = await costBudget.remaining();
+      if (Number.isSafeInteger(remaining) && remaining <= 0) {
+        const error = new Error('COST_CEILING_EXCEEDED');
+        error.code = 'COST_CEILING_EXCEEDED';
+        error.budget = { remainingMicroUsd: remaining };
+        error.reservationReason = 'MISSION_COST_CEILING_EXCEEDED';
+        error.requestedMicroUsd = costReservationMicroUsd;
+        throw error;
+      }
+    }
+  };
   const reserveCall = async ({ messages, tools, requestModel }) => {
+    await assertPaidCallAllowed();
     if (!costBudget) return null;
     // UTF-8 bytes conservatively bound text-token count. Reserve against the full request
     // and maximum output before contacting the provider, so large contexts cannot silently
@@ -378,6 +412,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         ({ response, reservationId, reservedMicroUsd } = await send());
       } catch (cause) {
         if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' ||
+            cause?.code === 'ZERO_CREDITS' || cause?.code === 'XAI_CREDITS_EXHAUSTED' ||
             cause?.code === 'COST_SETTLEMENT_UNAVAILABLE' || cause?.code === 'XAI_NETWORK_ERROR') throw cause;
         const error = new Error('XAI_NETWORK_ERROR');
         error.code = 'XAI_NETWORK_ERROR';
@@ -395,6 +430,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
             ({ response, reservationId, reservedMicroUsd } = await send());
           } catch (cause) {
             if (signal?.aborted || cause?.code === 'COST_CEILING_EXCEEDED' ||
+                cause?.code === 'ZERO_CREDITS' || cause?.code === 'XAI_CREDITS_EXHAUSTED' ||
                 cause?.code === 'COST_SETTLEMENT_UNAVAILABLE' || cause?.code === 'XAI_NETWORK_ERROR') throw cause;
             const error = new Error('XAI_NETWORK_ERROR');
             error.code = 'XAI_NETWORK_ERROR';

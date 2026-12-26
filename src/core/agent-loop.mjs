@@ -789,6 +789,10 @@ export async function runAgent({
     if(!budgetContextRetry&&budgetCompactLevel<2&&typeof model.budgetFit==='function'){
      let fit=null;
      try{fit=await withTimeout(()=>model.budgetFit({messages:built.callMessages,tools:built.requestTools}),Math.max(1,Math.min(remainingRunMs(),policy.toolTimeoutMs,2000)),'BUDGET_SNAPSHOT_TIMEOUT',signal);}catch{}
+     if(fit&&fit.remainingMicroUsd<=0){
+      emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED'});
+      return {status:'blocked',reason:'COST_CEILING_EXCEEDED',budgetDetails:{remainingMicroUsd:0,requestedMicroUsd:fit.minimumMicroUsd??null},receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};
+     }
      if(fit&&fit.remainingMicroUsd>0&&fit.minimumMicroUsd>fit.remainingMicroUsd&&!signal?.aborted){
       const compact=await buildCall(true,2,true);
       if(compact.footprint<built.footprint){
@@ -877,7 +881,7 @@ export async function runAgent({
   if(modelError) {
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
-   const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED';
+   const budgetExhausted=failureCode==='RUN_TIME_BUDGET'||failureCode==='COST_CEILING_EXCEEDED'||failureCode==='ZERO_CREDITS'||failureCode==='XAI_CREDITS_EXHAUSTED';
    // A budget denial is the authoritative terminal state even if the owner also
    // cancelled while the denied reservation was being reported.
    const cancelled=!budgetExhausted&&(modelError.message==='AGENT_ABORTED'||signal?.aborted);
@@ -1699,6 +1703,11 @@ export async function runAgent({
     }
     if(error?.message==='AGENT_ABORTED')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:deliveredReceipts(),journal};}
+    if(['COST_CEILING_EXCEEDED','MISSION_COST_CEILING_EXCEEDED','ZERO_CREDITS','XAI_CREDITS_EXHAUSTED'].includes(failureCode)){
+     const reason=failureCode==='MISSION_COST_CEILING_EXCEEDED'?'COST_CEILING_EXCEEDED':failureCode==='XAI_CREDITS_EXHAUSTED'?'ZERO_CREDITS':failureCode;
+     emit({type:'agent.run_budget_exhausted',step,tool:tool.name,reason});
+     return {status:'blocked',reason,receipts:deliveredReceipts(),journal};
+    }
    }
    return null;
    };
