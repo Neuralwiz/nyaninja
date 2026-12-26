@@ -90,6 +90,9 @@ export async function createMissionReplaySnapshot({
   if (!chainVerified) fail('MISSION_REPLAY_JOURNAL_INTEGRITY_FAILED');
 
   const matching = journal.entries.filter(entry => resolveJournalEntryMissionId(entry) === missionId);
+  const scoped = matching.find(entry => entry?.projectId || entry?.input?.planDigest) ?? matching[0] ?? null;
+  const projectId = typeof scoped?.projectId === 'string' ? scoped.projectId : null;
+  const planDigest = matching.map(entry => entry?.input?.planDigest).find(value => typeof value === 'string') ?? null;
   const selected = matching.slice(-limit);
   const items = selected.map(entry => {
     const validPreviousHash = entry.seq === 1
@@ -121,7 +124,9 @@ export async function createMissionReplaySnapshot({
 
   const outcome = composeMissionOutcomeVerification({
     receipts: matching, chainIntegrity: chainVerified ? 'verified' : 'failed', goal, executionStatus,
-    missionId, resultDigest: findDeliveredResultDigest(matching)
+    missionId, projectId, planDigest, committedDelivery: matching.some(entry =>
+      entry?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(entry?.name)),
+    resultDigest: findDeliveredResultDigest(matching)
   });
   return Object.freeze({
     schema: 'nyaninja/mission-replay-snapshot/v1',

@@ -88,6 +88,12 @@ import { createLazyExecutionAgent } from './lazy-execution-agent.mjs';
 import { createWorkspaceReconcileTool } from '../tools/workspace-reconcile.mjs';
 import { createFinanceReviewTool } from '../tools/finance-review.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
+import {
+  blockedTerminalWorkspaceSync,
+  evaluateCommittedMissionDirectWriteBlock,
+  isCommittedDagExecutionContext,
+  terminalWorkspaceMutations
+} from './committed-mission-write-guard.mjs';
 import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { createNinjaBuildPlan, filesForBuildRoot, runNinjaBuildPlan, selectBuildRoot, workspaceHasBuildTarget } from '../build/ninja-build-plan.mjs';
@@ -722,6 +728,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let missionLeaseGeneration = missionContext?.leaseGeneration ?? null;
   const currentMissionRunFence = () => projectCoordinator && missionId
     ? { projectId, missionId, runId, attemptId, generation: missionLeaseGeneration } : null;
+  const committedMissionDirectWriteBlock = () => evaluateCommittedMissionDirectWriteBlock({
+    missionId, projectId, projectCoordinator
+  });
   const assertCurrentMissionRunFence = async () => {
     const fence = currentMissionRunFence();
     if (!fence) throw new Error('MISSION_RUN_FENCE_REQUIRED');
@@ -2168,7 +2177,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['command'],
         additionalProperties: false
       },
-      execute: async (input) => {
+      execute: async (input, context = {}) => {
         emit({ type: 'workspace.snapshot_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
@@ -2284,42 +2293,68 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
-          if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
-            if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
-            try {
-              await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256, missionRunFence: currentMissionRunFence() });
-              sync.deleted.push(path);
-            } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
-          }
-          for (const [path, file] of current) {
-            const previous = prior.get(path);
-            if (previous?.sha256 === file.sha256) continue;
-            try {
-              const saved = await projectCoordinator.writeWorkspaceFile({
-                path, content: file.content,
-                mode: previous ? 'replace' : 'create',
-                expectedSha256: previous?.sha256 ?? null,
-                missionRunFence: currentMissionRunFence()
-              });
-              sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
-              emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
-            } catch (error) {
-              sync.rejected.push({ path, reason: String(error?.message ?? 'WRITE_REJECTED').slice(0, 100) });
-            }
-          }
-          const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
-          sync.revision = refreshed.revision;
-          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isUserProjectWorkspacePath));
-          sync.complete = sync.exportComplete && sync.rejected.length === 0;
-          emit({
-            type: 'workspace.sync_completed',
-            saved: sync.saved.length,
-            deleted: sync.deleted.length,
-            rejected: sync.rejected.length,
-            complete: sync.complete,
-            exportComplete: sync.exportComplete,
-            revision: sync.revision
+          const mutations = terminalWorkspaceMutations({
+            snapshotFiles: snapshot.files,
+            workspaceFiles: result.workspaceFiles,
+            exportComplete: result.workspaceExportComplete === true,
+            isWritablePath: isUserProjectWorkspacePath
           });
+          const writeBlock = isCommittedDagExecutionContext(context)
+            ? null
+            : await committedMissionDirectWriteBlock();
+          if (writeBlock && mutations.changed) {
+            Object.assign(sync, blockedTerminalWorkspaceSync({
+              snapshot, mutations, reason: writeBlock.reason
+            }));
+            await executionAgent.setWorkspaceManifest(snapshot.files.map(file => file.path).filter(isUserProjectWorkspacePath));
+            emit({
+              type: 'workspace.sync_completed',
+              saved: 0,
+              deleted: 0,
+              rejected: sync.rejected.length,
+              complete: false,
+              exportComplete: false,
+              revision: sync.revision,
+              reason: writeBlock.reason
+            });
+          } else {
+            if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
+              if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
+              try {
+                await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256, missionRunFence: currentMissionRunFence() });
+                sync.deleted.push(path);
+              } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
+            }
+            for (const [path, file] of current) {
+              const previous = prior.get(path);
+              if (previous?.sha256 === file.sha256) continue;
+              try {
+                const saved = await projectCoordinator.writeWorkspaceFile({
+                  path, content: file.content,
+                  mode: previous ? 'replace' : 'create',
+                  expectedSha256: previous?.sha256 ?? null,
+                  missionRunFence: currentMissionRunFence()
+                });
+                sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
+                emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
+              } catch (error) {
+                sync.rejected.push({ path, reason: String(error?.message ?? 'WRITE_REJECTED').slice(0, 100) });
+              }
+            }
+            const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
+            sync.revision = refreshed.revision;
+            await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isUserProjectWorkspacePath));
+            sync.complete = sync.exportComplete && sync.rejected.length === 0;
+            emit({
+              type: 'workspace.sync_completed',
+              saved: sync.saved.length,
+              deleted: sync.deleted.length,
+              rejected: sync.rejected.length,
+              complete: sync.complete,
+              exportComplete: sync.exportComplete,
+              revision: sync.revision
+            });
+          }
         }
         emit({
           type: 'execution.terminal_completed',
@@ -4931,7 +4966,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       execute: async ({ path, version, offset = 0, maxChars = 12000 }) =>
         projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
     });
-    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) registry.register(tool);
+    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit, getMissionRunFence: currentMissionRunFence })) {
+      registry.register({
+        ...tool,
+        execute: async (input, context) => {
+          const blocked = await committedMissionDirectWriteBlock();
+          if (blocked) return blocked;
+          return tool.execute(input, context);
+        }
+      });
+    }
     if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
     if (missionId && typeof projectCoordinator?.getMission === 'function' &&
         typeof projectCoordinator?.appendMissionEvent === 'function' &&
@@ -4956,6 +5000,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'mode', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, mode, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.write_started', path, mode });
         const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5015,6 +5061,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'content', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, content, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.append_started', path });
         const result = await projectCoordinator.appendWorkspaceFile({ path, content, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5043,6 +5091,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'version', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, version, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         emit({ type: 'workspace.restore_started', path, version });
         const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256, missionRunFence: currentMissionRunFence() });
         emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
@@ -5070,6 +5120,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['path', 'expectedSha256'], additionalProperties: false
       },
       execute: async ({ path, expectedSha256 }) => {
+        const blocked = await committedMissionDirectWriteBlock();
+        if (blocked) return blocked;
         const result = await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256, missionRunFence: currentMissionRunFence() });
         if (executionAgent && typeof executionAgent.invalidateActionMemory === 'function') {
           await executionAgent.invalidateActionMemory({
@@ -5079,7 +5131,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return result;
       }
     });
-    registry.register(createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence }));
+    {
+      const applyEdits = createWorkspaceApplyEditsTool({ coordinator: projectCoordinator, emit, getMissionRunFence: currentMissionRunFence });
+      registry.register({
+        ...applyEdits,
+        execute: async (input, context) => {
+          if (input?.dry_run !== true) {
+            const blocked = await committedMissionDirectWriteBlock();
+            if (blocked) return blocked;
+          }
+          return applyEdits.execute(input, context);
+        }
+      });
+    }
     const missionWorkspaceList = createMissionWorkspaceListTool({ coordinator: projectCoordinator });
     if (missionWorkspaceList) registry.register(missionWorkspaceList);
     const productionBindingsForTools = resolveProductionMissionBindings(env);
@@ -5582,6 +5646,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             missionId: result.missionId,
             planDigest: result.planDigest,
             taskStates: result.taskStates ?? {},
+            deliveryDigest: result.deliveryDigest ?? null,
             subninjaReview
           };
         }
@@ -6281,7 +6346,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
         if (engineeringNudge) return engineeringNudge;
         const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
-          (isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
+          (engineering === true ||
+            isRepositoryEngineeringRequest(policyMessage) || isRepositoryEngineeringRequest(ownerGoal) ||
+            isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
             isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
         if (!substantialRepair) return null;
         try {
@@ -6575,10 +6642,33 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       emit({ type: 'mission.revalidation_failed', reason: String(error?.message ?? 'CHAT_ASSET_IDENTITY_VERIFY_FAILED').slice(0, 120) });
     }
   }
+  let chainIntegrity = null;
+  try {
+    const journal = result.journal ?? runtime?.journal;
+    if (journal && typeof journal.verify === 'function') {
+      chainIntegrity = (await journal.verify()) ? 'verified' : 'failed';
+    }
+  } catch {
+    chainIntegrity = 'failed';
+  }
+  let planDigest = null;
+  let requiredTaskIds = null;
+  let committedDelivery = false;
+  if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function') {
+    try {
+      const mission = await projectCoordinator.getMission({ projectId, missionId });
+      planDigest = typeof mission?.planDigest === 'string' ? mission.planDigest : null;
+      requiredTaskIds = Array.isArray(mission?.compiledPlan?.tasks)
+        ? mission.compiledPlan.tasks.map(task => task.id).filter(id => typeof id === 'string')
+        : null;
+      committedDelivery = Boolean(mission?.compiledPlan);
+    } catch {}
+  }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
-    missionId, revision: result.workspaceRevision ?? null,
+    missionId, planDigest, revision: result.workspaceRevision ?? null,
+    chainIntegrity, requiredTaskIds, committedDelivery,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
