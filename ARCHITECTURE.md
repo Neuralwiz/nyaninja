@@ -16,7 +16,7 @@ A candidate starts from a recorded baseline. Candidate write paths are technical
 Build and test one vertical slice at a time. Avoid placeholder directories, duplicate registries, parallel job engines and broad dependencies until a demonstrated requirement justifies them.
 
 
-Capability acquisition searches registered tools, verified executable packages and reference skills before synthesizing a candidate. Isolated scripts execute only through the Laboratory/Repair Sandbox boundary. See [Capability evolution v1](docs/architecture/capability-evolution-v1.md).
+Capability acquisition searches registered tools, verified executable packages and reference skills before synthesizing a candidate. Isolated scripts execute only through the Laboratory/Repair Sandbox boundary. See [Capability evolution v1](docs/architecture/capability-evolution-v1.md). Algorithm contracts, Pareto comparison and restart reuse are described in [Algorithm evolution v1](docs/architecture/algorithm-evolution-v1.md).
 
 ## Ecosystem ownership
 

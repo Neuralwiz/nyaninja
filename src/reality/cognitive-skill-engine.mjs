@@ -766,6 +766,9 @@ export function createCognitiveSkillEngine({
     if (experience.packageIdentity != null && !HASH.test(experience.packageIdentity)) {
       fail('ACQUIRED_CAPABILITY_PACKAGE_UNBOUND');
     }
+    if (experience.algorithmContractDigest != null && !HASH.test(experience.algorithmContractDigest)) {
+      fail('ACQUIRED_CAPABILITY_ALGORITHM_UNBOUND');
+    }
     if (experience.revoked === true) fail('ACQUIRED_CAPABILITY_REVOKED');
     const recorded = Object.freeze({
       schema: 'nyaninja/acquired-capability-experience/v1',
@@ -776,12 +779,14 @@ export function createCognitiveSkillEngine({
       verificationDigest: experience.verificationDigest ?? null,
       packageIdentity: experience.packageIdentity ?? null,
       executableDigest: experience.executableDigest ?? null,
+      algorithmContractDigest: experience.algorithmContractDigest ?? null,
       skillSha256: digest({
         experienceId,
         name: experience.name ?? 'laboratory_tree_inspect',
         verificationDigest: experience.verificationDigest ?? null,
         packageIdentity: experience.packageIdentity ?? null,
-        executableDigest: experience.executableDigest ?? null
+        executableDigest: experience.executableDigest ?? null,
+        ...(experience.algorithmContractDigest ? { algorithmContractDigest: experience.algorithmContractDigest } : {})
       }),
       eligible: true,
       revoked: false,

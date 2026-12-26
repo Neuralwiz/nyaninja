@@ -1,0 +1,50 @@
+# Algorithm evolution v1
+
+Status: implemented on the candidate branch and merged with current `development`. Production deploy, live Cloudflare Mission and paid-model autonomy remain `not_run` until exact-head checks and the release path complete.  
+Inspected baseline: `development` `be5bd033177359085655b8bd9a5dbc65159b5476`  
+Date: 2026-12-26 (Europe/Stockholm)
+
+NyaNinja keeps one Operator, one Mission scheduler, one RunJournal, the existing capability packages, Project Memory, Skill Engine, Laboratory isolation and independent verification. This slice adds algorithm contracts and a Genome Vault projection. It does not add a second scheduler, journal, memory store or agent loop.
+
+## Source inspection
+
+| System | Implementation | Production caller | Gap |
+|---|---|---|---|
+| Cognitive Skill Engine | `src/reality/cognitive-skill-engine.mjs` | runtime, factory, agent-loop, chat acquisition | Skills remain reference-only |
+| Capability evolution helpers | `src/core/capability-evolution.mjs` | previously test-only | Now called by algorithm comparison |
+| Capability packages and discovery | `capability-package.mjs`, `capability-acquisition.mjs`, `capability-requirement.mjs` | chat `capability_acquire` and restart rehydrate | Algorithm packages reuse this admission path |
+| Linux Laboratory | execution agent, isolated candidate worlds, Repair Sandbox | chat and laboratory bindings | Algorithm experiment uses isolated worlds and the Mission scheduler |
+| Mission scheduler | `mission-task-scheduler.mjs`, `mission-task-graph.mjs` | runtime and commander | No separate hypothesis DAG exists; causal hypotheses remain a set |
+| Independent verification | candidate contract, Repair Sandbox, skill verifier | chat and runtime factory | Plant benchmark uses a separate evaluator identity |
+| Project Memory | `project-memory.mjs` | coordinator, factory, chat | Algorithm versions persist as typed lesson metadata |
+| RunJournal | `journal.mjs` | runtime and coordinator | One journal |
+| Evolution cycle | `mission-evolution-cycle.mjs`, `laboratory-evolution.mjs` | intelligence cycle when supplied | Production promotion stays forbidden |
+| Causal learning | `src/reality/causal-learning.mjs` | lesson lookup | Chat does not record new causal experiments |
+| Pattern Engine | `src/patterns/pattern-engine.mjs` | runtime and chat | Unchanged |
+| Prediction calibration | `src/reality/prediction-calibration.mjs` | runtime, pulse, flywheel | Unchanged |
+
+## Contracts
+
+`src/core/algorithm-contract.mjs` binds stable identity, source digest, lineage, typed ports, preconditions, postconditions, environment, determinism, resource limits, benchmark and holdout digests, observed metrics, failure domains, compatibility, verification status and recovery path.
+
+An algorithm cannot grant permission, change acceptance rules, admit itself or mark itself production-promoted. Optional `algorithmContractDigest` on an executable package changes package identity only when present, so historical packages keep their identities.
+
+Genome Vault (`src/core/algorithm-genome.mjs`) is a projection over Project Memory and the capability package store. Discovery, verification, admission and promotion stay separate. Revocation removes a version from discovery.
+
+## Experiments
+
+Plant benchmark: `src/core/plant-algorithm-benchmark.mjs` runs the existing Blender bridge solvers. The baseline is the default `translate` plant. Candidates are the existing `two_bone` solver and a topology selector over those solvers. The evaluator recomputes reviewability and rejects self-scoring, frozen-pose wins, original mutation and holdout leakage.
+
+Scheduling benchmark: `src/core/scheduling-replay-benchmark.mjs` replays compiled Mission plans against `selectReadyTasks`. Replay is simulated. It is not evidence of better live performance. Production scheduling is unchanged.
+
+Admission is fail-closed. A candidate is stored as `plant_solver_select` only after independent measurement, a correctness improvement over the baseline, and membership on the Pareto front. If no candidate improves the baseline, the result is `no_improvement`.
+
+## Reuse
+
+A later runtime rehydrates the admitted package through the existing capability package store, rediscovers `plant_solver_select`, and executes the exact digest in Bubblewrap. The skill reference remains `reference_only`. Controlled production replacement still requires the GitHub and release process.
+
+## Local proof
+
+`npm run algorithm:evolution` and `node --test test/algorithm-evolution.test.mjs`.
+
+Blender memory is `not_run` unless a separate measurement is recorded. CI without Blender still runs the contract and falsification tests; the live plant mission requires Blender.
