@@ -35,3 +35,57 @@ test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still p
   assert.equal(patternStartedDuringSkill, true);
   assert.ok(result.status);
 });
+
+test('explicit authorized first read starts without blocking on optional references', async () => {
+  let skillCalls = 0;
+  let patternCalls = 0;
+  let actualReads = 0;
+  let modelCalls = 0;
+  const events = [];
+  const registry = new ToolRegistry().register({
+    name: 'read_probe', description: 'Read an authorized project observation.',
+    risk: 'read', execute: async () => { actualReads++; return { value: 'ready' }; }
+  });
+  const result = await runAgent({
+    runId: 'fast-first-read',
+    goal: 'Read project observation',
+    initialInspection: 'read_probe', registry,
+    cognitiveSkillEngine: {
+      retrieveSkills: async () => { skillCalls++; return []; }
+    },
+    patternEngine: {
+      retrieve: async () => { patternCalls++; return []; }
+    },
+    model: { complete: async () => { modelCalls++; return { kind: 'final', text: 'Read completed.' }; } },
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    onEvent: event => events.push(event),
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(actualReads, 1);
+  assert.equal(skillCalls, 0);
+  assert.equal(patternCalls, 0);
+  assert.ok(modelCalls >= 1);
+  assert.ok(events.some(e => e.type === 'agent.reference_preflight_ready' &&
+    e.referencePreflightSkipped === true));
+  assert.equal(result.status, 'completed');
+});
+
+test('no deterministic first read keeps optional reference lookups enabled', async () => {
+  let skillCalls = 0;
+  let patternCalls = 0;
+  const result = await runAgent({
+    runId: 'regular-reference-preflight',
+    goal: 'Explain and compare alternative project methods',
+    registry: new ToolRegistry(),
+    cognitiveSkillEngine: { retrieveSkills: async () => { skillCalls++; return []; } },
+    patternEngine: { retrieve: async () => { patternCalls++; return []; } },
+    model: { complete: async () => ({ kind: 'final', text: 'No project evidence yet.' }) },
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+  assert.equal(skillCalls, 1);
+  assert.equal(patternCalls, 1);
+  assert.equal(result.status, 'completed');
+});
