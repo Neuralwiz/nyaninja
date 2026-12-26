@@ -4230,6 +4230,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       packageStore: capabilityPackageStore,
       getProjectId: () => requestedProjectId ?? runtime.journal.projectId,
       getMissionId: () => missionId ?? runtime.journal.missionId,
+      getPriorReceipts: () => priorMissionReceipts,
       getAuthoritativeRevision: async () => {
         if (!projectCoordinator || typeof projectCoordinator.getWorkspaceSnapshot !== 'function') return null;
         const snapshot = await projectCoordinator.getWorkspaceSnapshot().catch(() => null);
