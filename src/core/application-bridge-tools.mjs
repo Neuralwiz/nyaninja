@@ -128,7 +128,7 @@ async function workspaceHasBlend(projectCoordinator) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
   return Array.isArray(files) && files.some(file => {
-    const relative = typeof file?.path === 'string' ? file.path.replace(/^\\/workspace\\//, '') : null;
+    const relative = typeof file?.path === 'string' ? (file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path) : null;
     return relative === BLEND_PATH || relative === 'assets/application/persist/blend-manifest.json';
   });
 }
