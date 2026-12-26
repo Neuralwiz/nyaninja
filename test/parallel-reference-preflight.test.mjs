@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { resolveDeterministicFirstRead } from '../src/core/deterministic-first-read.mjs';
 
 test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still pending', { timeout: 5000 }, async () => {
   let skillWaiting = true;
@@ -91,5 +92,42 @@ test('no deterministic first read keeps optional reference lookups enabled', asy
   });
   assert.equal(skillCalls, 1);
   assert.equal(patternCalls, 1);
+  assert.equal(result.status, 'completed');
+});
+
+test('explicit Blender construction uses read-only discovery as its first authorized step', () => {
+  const tools = [{ name: 'application_discover', risk: 'read' }];
+  const first = resolveDeterministicFirstRead({
+    goal: 'Skapa en originell Cinder Warden boss i Blender',
+    tools
+  });
+  assert.equal(first.ready, true);
+  assert.deepEqual(first.call, { name: 'application_discover', arguments: {} });
+  assert.equal(resolveDeterministicFirstRead({
+    goal: 'Vad är Blender och hur fungerar dess modifierare?', tools
+  }).ready, false);
+  assert.equal(resolveDeterministicFirstRead({
+    goal: 'Skapa en original boss i Blender', tools: []
+  }).ready, false);
+});
+
+test('Blender discovery starts without paid model tool selection', async () => {
+  let discoveries = 0;
+  let modelCalls = 0;
+  const registry = new ToolRegistry().register({
+    name: 'application_discover', risk: 'read', description: 'Discover Blender tools.',
+    execute: async () => { discoveries++; return { status: 'observed' }; }
+  });
+  const result = await runAgent({
+    runId: 'blender-direct-discovery',
+    goal: 'Skapa en originell boss i Blender',
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    model: { complete: async () => { modelCalls++; return { kind: 'final', text: 'Discovery completed.' }; } },
+    policy: runPolicy({ maxSteps: 3 })
+  });
+  assert.equal(discoveries, 1);
+  assert.ok(modelCalls >= 1);
   assert.equal(result.status, 'completed');
 });
