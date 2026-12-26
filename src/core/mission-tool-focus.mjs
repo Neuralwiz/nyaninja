@@ -353,7 +353,12 @@ function rankMissionToolsBaseline(tools, {
     const bFailed = (failures.get(b.tool.name) ?? 0) >= 2 ? 1 : 0;
     return aFailed - bFailed;
   });
-  const receiptNames = new Set([...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
+  // Keep the *recent* working set, not every tool ever used in past runs.
+  // Historical receipts still inform evidence and failure scoring above, but must
+  // not force unrelated tools into every expensive outbound model catalog.
+  const recentPriorTools = (Array.isArray(priorReceipts) ? priorReceipts : [])
+    .filter(row => row?.kind === 'tool' && typeof row.name === 'string').slice(-8);
+  const receiptNames = new Set([...recentPriorTools, ...recent]
     .filter(row => row?.kind === 'tool' && typeof row.name === 'string')
     .map(row => row.name));
   const operatingChain = new Set([
