@@ -362,7 +362,13 @@ test('an engineering repair catalog stays focused while Laboratory, GitHub and v
     'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify',
     'workspace_list_files', 'workspace_read_file', 'workspace_search', 'workspace_apply_edits',
     'terminal_exec', 'terminal_batch', 'project_build', 'repository_repair',
-    'computer_observe', 'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository'
+    'computer_observe', 'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository',
+    'laboratory_tree_inspect',
+    'mission_laboratory_checkout', 'mission_laboratory_inspect', 'mission_laboratory_construct',
+    'mission_laboratory_verify', 'mission_laboratory_export', 'mission_laboratory_writeback_prepare',
+    'mission_verify_laboratory_checkout', 'mission_verify_laboratory_inspect', 'mission_verify_laboratory_construct',
+    'mission_verify_laboratory_verify', 'mission_verify_laboratory_export', 'mission_verify_laboratory_writeback_prepare',
+    'mission_commit_plan', 'mission_execute_committed'
   ];
   const tools = [
     ...engineering.map(name => ({ name, description: name.replaceAll('_', ' ') })),

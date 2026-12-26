@@ -55,6 +55,11 @@ const ENGINEERING_FOCUS_KEEP = new Set([
   'terminal_exec', 'terminal_job', 'terminal_job_inspect', 'terminal_batch',
   'computer_observe', 'engine_runtime_probe',
   'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository', 'laboratory_tree_inspect',
+  'mission_laboratory_checkout', 'mission_laboratory_inspect', 'mission_laboratory_construct',
+  'mission_laboratory_verify', 'mission_laboratory_export', 'mission_laboratory_writeback_prepare',
+  'mission_verify_laboratory_checkout', 'mission_verify_laboratory_inspect', 'mission_verify_laboratory_construct',
+  'mission_verify_laboratory_verify', 'mission_verify_laboratory_export', 'mission_verify_laboratory_writeback_prepare',
+  'mission_commit_plan', 'mission_execute_committed',
   'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'github_connection_check',
   'product_source_checkout', 'product_source_save_patch',
   'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'
@@ -404,7 +409,10 @@ export function rankMissionTools(tools, {
     }
     return isBrowserFocusGoal(goal) && BROWSER_FOCUS_KEEP.includes(name);
   };
-  const focused = engineeringFocus ? exposed.filter(keepEngineeringTool) : exposed;
+  // Apply the engineering keep-set to the full authorized ranking. Decision
+  // exposure can otherwise drop committed Laboratory tools that never entered
+  // the generic top-N working set.
+  const focused = engineeringFocus ? ranked.filter(keepEngineeringTool) : exposed;
   const ensureDiscovery = list => {
     const names = new Set(list.map(item => item.tool.name));
     const extra = ranked.filter(item =>
@@ -445,7 +453,9 @@ export function rankMissionTools(tools, {
     (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
   const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
-  const pressured = engineeringFocus ? ensureDiscovery(selected.filter(keepEngineeringTool)) : selected;
+  // Budget pressure must not strip committed Laboratory or verification tools
+  // that the engineering keep-set already retained.
+  const pressured = engineeringFocus ? visible : selected;
   return { tools: (pressured.length ? pressured : selected).map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
 }
 

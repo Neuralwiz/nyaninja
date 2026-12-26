@@ -21,7 +21,11 @@ test('an ordinary engineering mission presents a focused catalog instead of the 
     'github_diagnose_source', 'github_inspect_public_source', 'product_source_checkout',
     'product_source_save_patch', 'github_writeback_prepare', 'workspace_read_file',
     'workspace_apply_edits', 'terminal_exec', 'project_build', 'computer_observe',
-    'laboratory_world', 'laboratory_verify', 'capability_acquire'
+    'laboratory_world', 'laboratory_verify', 'laboratory_tree_inspect', 'capability_acquire',
+    'mission_laboratory_checkout', 'mission_laboratory_inspect', 'mission_laboratory_construct',
+    'mission_laboratory_verify', 'mission_laboratory_export', 'mission_laboratory_writeback_prepare',
+    'mission_verify_laboratory_checkout', 'mission_verify_laboratory_verify',
+    'mission_commit_plan', 'mission_execute_committed'
   ];
   const incidental = [
     'search_web', 'game_asset_generate', 'chat_asset_compile_graph', 'web_scaffold_app',
@@ -48,7 +52,7 @@ test('an ordinary engineering mission presents a focused catalog instead of the 
     }
   });
   assert.equal(result.status, 'completed');
-  assert.ok(presented.length < 40, 'engineering missions must not attach the full ~86-tool catalog');
+  assert.ok(presented.length < 48, 'engineering missions must not attach the full ~86-tool catalog');
   assert.ok(presented.length < registry.names().length / 2);
   for (const name of engineering) assert.equal(presented.includes(name), true, name);
   for (const name of incidental) assert.equal(presented.includes(name), false, name);
