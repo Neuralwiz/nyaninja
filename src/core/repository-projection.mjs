@@ -171,6 +171,14 @@ function applyPush(projection, observation, name) {
       keepDeletedBranch(projection, name, prior, observation);
       return;
     }
+    // A creation-shaped push whose commit was already seen on this branch cannot
+    // be distinguished from a late original create-push. Keep the branch deleted
+    // and require GitHub state instead of treating the SHA match as stale.
+    if (provenBranchRecreation(observation)) {
+      noteAmbiguity(projection, 'BRANCH_ORDER_AMBIGUOUS', name);
+      keepDeletedBranch(projection, name, prior, observation);
+      return;
+    }
     const seen = new Set(rememberShas(prior, prior.sha, prior.beforeSha));
     const provenStale = Boolean(
       (observation.afterSha && observation.afterSha === prior.sha) ||
