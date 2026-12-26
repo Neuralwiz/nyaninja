@@ -348,3 +348,40 @@ test('previous identical-failure stagnation changes tool ranking on the next tur
   assert.ok(ranked.indexOf('workspace_search') < ranked.indexOf('terminal_exec') ||
     ranked.indexOf('update_plan') < ranked.indexOf('terminal_exec'));
 });
+
+test('an engineering repair catalog stays focused while Laboratory, GitHub and verification tools remain', () => {
+  const specialists = [
+    'search_web', 'web_read', 'game_asset_generate', 'chat_asset_compile_graph',
+    'web_scaffold_app', 'engineering_aero_screening', 'mission_research_role_run',
+    'game_inspect_project', 'slot_design_math'
+  ];
+  const engineering = [
+    'update_plan', 'capability_acquire', 'mission_requirement_status',
+    'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
+    'product_source_checkout', 'product_source_save_patch',
+    'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify',
+    'workspace_list_files', 'workspace_read_file', 'workspace_search', 'workspace_apply_edits',
+    'terminal_exec', 'terminal_batch', 'project_build', 'repository_repair',
+    'computer_observe', 'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository'
+  ];
+  const tools = [
+    ...engineering.map(name => ({ name, description: name.replaceAll('_', ' ') })),
+    ...specialists.map(name => ({ name, description: name.replaceAll('_', ' ') })),
+    ...Array.from({ length: 50 }, (_, index) => ({ name: 'incidental_' + index, description: 'Unrelated catalog entry.' }))
+  ];
+  assert.ok(tools.length >= 80);
+  const focused = focusMissionTools(tools, {
+    goal: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja where product_source_checkout is missing from LINUX_MUTATION_TOOLS.',
+    decisionExposure: true
+  }).map(tool => tool.name);
+  assert.ok(focused.length < tools.length / 2, 'engineering focus must drop a large incidental catalog');
+  for (const name of engineering) assert.equal(focused.includes(name), true, name);
+  for (const name of specialists) assert.equal(focused.includes(name), false, name);
+  const widened = focusMissionTools(tools, {
+    goal: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja where product_source_checkout is missing from LINUX_MUTATION_TOOLS.',
+    decisionExposure: true,
+    evidenceToolHints: ['game_inspect_project']
+  }).map(tool => tool.name);
+  assert.equal(widened.includes('capability_acquire'), true);
+  assert.equal(widened.includes('game_inspect_project'), true);
+});

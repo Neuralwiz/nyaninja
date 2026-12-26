@@ -35,6 +35,33 @@ const REPAIR_KEEP = new Set([
 ]);
 const isRepairGoal = goal =>
   /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg|verifiera|verify|workspace|preview)\b/i.test(String(goal ?? ''));
+const isBrowserFocusGoal = goal =>
+  /\b(?:browser|page|sida|sidan|flik|tab|preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''));
+const isEngineeringFocusGoal = goal => {
+  const value = String(goal ?? '');
+  if (isConstructionGoal(value) || isGameCreationGoal(value)) return false;
+  return isRepairGoal(value) ||
+    [...terms(value)].some(word => CODEBASE_TERMS.has(word)) ||
+    /\b(?:repository|codebase|kodbas\w*|källkod\w*|source code|linux_mutation)\b/i.test(value) ||
+    /\b(?:src|test|docs|scripts)\//.test(value) ||
+    /\.(?:mjs|js|ts|json)\b/i.test(value);
+};
+const ENGINEERING_FOCUS_KEEP = new Set([
+  'update_plan', 'mission_requirement_status', 'capability_acquire', 'ask_owner', 'project_memory',
+  'project_build', 'repository_repair',
+  'workspace_list_files', 'workspace_read_file', 'workspace_read_file_version', 'workspace_search',
+  'workspace_analyze_project', 'workspace_analyze_product_experience', 'workspace_write_file',
+  'workspace_apply_edits', 'workspace_edit_file', 'workspace_delete_file', 'workspace_reconcile',
+  'terminal_exec', 'terminal_job', 'terminal_job_inspect', 'terminal_batch',
+  'computer_observe', 'engine_runtime_probe',
+  'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository', 'laboratory_tree_inspect',
+  'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'github_connection_check',
+  'product_source_checkout', 'product_source_save_patch',
+  'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'
+]);
+const BROWSER_FOCUS_KEEP = Object.freeze([
+  'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_find', 'browser_tabs'
+]);
 const isConstructionGoal = goal => {
   const value = String(goal ?? '');
   if (/\b(?:3d|glb|gltf|mesh|rigg\w*|creature)\b/i.test(value)) return true;
@@ -210,7 +237,8 @@ export function rankMissionTools(tools, {
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
   // capability that can produce the missing observation.
-  const required = new Set(Array.isArray(requiredCapabilities) ? requiredCapabilities.filter(value => typeof value === 'string') : []);
+  const callerRequired = new Set(Array.isArray(requiredCapabilities) ? requiredCapabilities.filter(value => typeof value === 'string') : []);
+  const required = new Set(callerRequired);
   if (evidenceBound && (nextAction === 'reconcile' ||
       intelligence.observations.knowledgeGaps.some(gap => /source_|stale_|check_/.test(gap)))) {
     required.add('workspace.read');
@@ -219,6 +247,10 @@ export function rankMissionTools(tools, {
     required.add('browser.inspect');
   }
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
+  // Caller-declared needs may keep a specialist visible. Internally inferred
+  // workspace.read / browser.inspect boosts ranking only; they must not re-expand
+  // a large catalog to every tool that happens to share that generic capability.
+  const coversCallerRequirement = tool => (tool.capabilities ?? []).some(capability => callerRequired.has(capability));
   const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
     (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
   const evidenceHints = new Set([
@@ -362,16 +394,35 @@ export function rankMissionTools(tools, {
   const exposed = decisionExposure && ranked.length > catalogLimit
     ? (decisionSet.length ? decisionSet : ranked.slice(0, 8))
     : ranked;
+  const engineeringFocus = (decisionExposure || tools.length > 16) && isEngineeringFocusGoal(goal) &&
+    !construction && !isGameCreationGoal(goal);
+  const keepEngineeringTool = item => {
+    const name = item.tool.name;
+    if (name === alternative || name === 'capability_acquire' || name === 'update_plan') return true;
+    if (ENGINEERING_FOCUS_KEEP.has(name) || evidenceHints.has(name) || receiptNames.has(name) || coversCallerRequirement(item.tool)) {
+      return true;
+    }
+    return isBrowserFocusGoal(goal) && BROWSER_FOCUS_KEEP.includes(name);
+  };
+  const focused = engineeringFocus ? exposed.filter(keepEngineeringTool) : exposed;
+  const ensureDiscovery = list => {
+    const names = new Set(list.map(item => item.tool.name));
+    const extra = ranked.filter(item =>
+      (item.tool.name === 'capability_acquire' || item.tool.name === 'update_plan') && !names.has(item.tool.name)
+    );
+    return extra.length ? [...list, ...extra] : list;
+  };
+  const visible = engineeringFocus ? ensureDiscovery(focused.length ? focused : exposed.slice(0, 8)) : focused;
   const ranking = ranked.map(item => ({
     name: item.tool.name,
     score: item.score,
     reasons: item.reasons,
-    exposed: exposed.includes(item)
+    exposed: visible.includes(item)
   }));
   if (!budgetPressure) {
-    return { tools: exposed.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+    return { tools: visible.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
   }
-  const rankedForPressure = exposed;
+  const rankedForPressure = visible;
   const repair = isRepairGoal(goal);
   const gameCreate = isGameCreationGoal(goal);
   if (construction) {
@@ -390,11 +441,12 @@ export function rankMissionTools(tools, {
     ['workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
     ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
     (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
-    boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
+    boosted.has(item.tool.name) || coversCallerRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
     (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
   );
   const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
-  return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  const pressured = engineeringFocus ? ensureDiscovery(selected.filter(keepEngineeringTool)) : selected;
+  return { tools: (pressured.length ? pressured : selected).map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
 }
 
 export function focusMissionTools(tools, options = {}) {

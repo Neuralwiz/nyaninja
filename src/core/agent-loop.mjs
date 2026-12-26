@@ -125,6 +125,19 @@ function compactToolMessage(message,limit) {
  }
  return message;
 }
+function compactNamedFileEvidence(message,limit) {
+ if(message?.role!=='system'||typeof message.content!=='string')return message;
+ if(!message.content.startsWith('DETERMINISTIC NAMED-FILE INSPECTION'))return message;
+ return message.content.length>limit?{...message,content:message.content.slice(0,limit)+'…[compacted]'}:message;
+}
+function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,olderLimit}) {
+ return messages.map((message,index)=>{
+  const latest=index>=lastStepStart;
+  const limit=latest?latestLimit:olderLimit;
+  if(index<baseLength)return compactNamedFileEvidence(message,latestLimit);
+  return compactNamedFileEvidence(compactToolMessage(message,limit),limit);
+ });
+}
 /**
  * Provider-neutral think → tool → verify → continue loop.
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
@@ -710,11 +723,13 @@ export async function runAgent({
       discoveredToolNames:[...discoveredToolNames]
      });
      modelContextDigest=refreshSystemSelfModel();
-     // Reduce old tool output in the outbound request only. Keep the durable history,
-     // latest batch, original instructions and tool-call IDs intact.
-     const outboundMessages=contextChars(messages)>policy.maxContextChars
-      ? messages.map((message,index)=>index>=baseMessages.length&&index<lastStepStart?compactToolMessage(message,policy.rebasedToolChars):message)
-      : messages;
+     // Bound outbound tool history on every call. Durable messages, receipts and
+     // tool-call IDs stay intact; only the model-facing view is windowed.
+     const latestLimit=compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
+     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
+     const outboundMessages=compactOutboundHistory(messages,{
+      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit
+     });
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
      const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
@@ -726,11 +741,9 @@ export async function runAgent({
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
-     const latestLimit=compactLevel>=2?2500:pressure?4000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
-     const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(1500,Math.floor(policy.rebasedToolChars/2));
      const adaptiveMessages=compactHistory?projectedMessages.map((message,index)=>
       (pressure || (index>=baseMessages.length&&index<lastStepStart))
-       ?compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
+       ?compactNamedFileEvidence(compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit),index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
      if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
