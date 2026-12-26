@@ -240,6 +240,10 @@ function rankMissionToolsBaseline(tools, {
   });
   const failures = experience.toolFailures;
   const verifiedSuccess = experience.verifiedSuccess;
+  // Project once; avoid scanning every argument-failure fingerprint for every
+  // tool in the outbound catalog on each model step.
+  const argumentFailedTools = new Set([...experience.argumentFailures.keys()]
+    .map(key => key.slice(0, key.indexOf(':'))));
   const repeatedFailure = [...failures.values()].some(count => count >= 2);
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
@@ -341,7 +345,7 @@ function rankMissionToolsBaseline(tools, {
     if (evidenceHints.has(tool.name)) reasons.push('evidence_hint');
     if (verifiedSuccess.has(tool.name)) reasons.push('verified_experience');
     if (toolFailureCount > 0) reasons.push('strategy_or_tool_failure');
-    if ([...experience.argumentFailures.keys()].some(key => key.startsWith(tool.name + ':'))) {
+    if (argumentFailedTools.has(tool.name)) {
       reasons.push('argument_failure_kept_tool_available');
     }
     if ((experience.environmentFailures.get(tool.name) ?? 0) > 0) reasons.push('environment_failure_not_disproven');
@@ -353,7 +357,12 @@ function rankMissionToolsBaseline(tools, {
     const bFailed = (failures.get(b.tool.name) ?? 0) >= 2 ? 1 : 0;
     return aFailed - bFailed;
   });
-  const receiptNames = new Set([...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]
+  // Keep the *recent* working set, not every tool ever used in past runs.
+  // Historical receipts still inform evidence and failure scoring above, but must
+  // not force unrelated tools into every expensive outbound model catalog.
+  const recentPriorTools = (Array.isArray(priorReceipts) ? priorReceipts : [])
+    .filter(row => row?.kind === 'tool' && typeof row.name === 'string').slice(-8);
+  const receiptNames = new Set([...recentPriorTools, ...recent]
     .filter(row => row?.kind === 'tool' && typeof row.name === 'string')
     .map(row => row.name));
   const operatingChain = new Set([
