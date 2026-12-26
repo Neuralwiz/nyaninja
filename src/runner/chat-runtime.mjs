@@ -12,7 +12,7 @@ import { coordinator } from './repair-control-http.mjs';
 import { CHAT_IMAGE, CHAT_IMAGE_LIMIT } from './chat-http-contract.mjs';
 import { missionHistoryFromEvents, buildProjectMemoryContext } from './project-memory-projection.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
-import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost } from './chat-policy.mjs';
+import { isRepositoryEngineeringRequest, isOwnProductSourceRequest, isBoundedSourceInspectRequest, isPublicResearchRequest, isMissionResearchRequest, isGameSimulationRequest, missionPolicyMessage, chatAgentPolicy, composeAdaptiveResourcePlan, isOrdinaryChatQuestion, isDirectKnowledgeQuestion, isSimpleConversation, shouldResumeRepairVerification, projectAssetScopeForGoal, shouldOfferGameAssetTools, swedishToolLabel, isIndependentWebMission, isBrowserExecutionRequest, isConstructionExecutionRequest, isNewGameCreationRequest, isGameContinuationRequest, resolveCreativeGameGoal, isSourceInspectionRequest, isEngineeringRepairRequest, isWorkspaceMissionWorkRequest, isReadOnlyUrlInquiry, mentionsPublicUrlOrHost, partialReadExcerpts } from './chat-policy.mjs';
 import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspectCapabilities } from '../core/source-inspect-allowlist.mjs';
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
@@ -6751,6 +6751,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     const prompt = ownerDecisionRequests[0]?.prompt;
     result = { ...result, answer: 'Jag behöver ditt val innan jag fortsätter' +
       (prompt ? ': ' + prompt : '') + '. Välj i kortet, så tar jag vid i samma uppdrag.' };
+  }
+  if (['COST_CEILING_EXCEEDED', 'ZERO_CREDITS', 'XAI_CREDITS_EXHAUSTED', 'RUN_TIME_BUDGET'].includes(result.reason)) {
+    result = { ...result, partialEvidence: partialReadExcerpts([...evidencePages.values()], result.receipts) };
   }
   if (typeof result.answer !== 'string' || !result.answer.trim() ||
       result.integrationBlocker?.provider === 'github' || result.connectionHandoff?.provider === 'github' ||
