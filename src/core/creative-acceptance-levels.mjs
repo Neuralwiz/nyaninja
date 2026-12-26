@@ -41,14 +41,14 @@ export function projectCreativeAcceptanceLevels({
     animationQuality: statusOf(animationQuality),
     productionReadiness: statusOf(productionReadiness)
   };
-  if (levels.technicalArtifactValidity === 'passed' && levels.visualQuality === 'passed' &&
+  if (levels.visualQuality === 'passed' &&
       independentVisualAssessment !== 'passed') {
     levels.visualQuality = 'not_run';
   }
   if (Number(modelCalls) === 0 && ordinaryChat !== 'passed') {
     if (levels.autonomousConstruction === 'passed') levels.autonomousConstruction = 'not_run';
   }
-  if (levels.visualQuality !== 'passed' || levels.animationQuality !== 'passed' ||
+  if (levels.technicalArtifactValidity !== 'passed' || levels.visualQuality !== 'passed' || levels.animationQuality !== 'passed' ||
       levels.requirementSatisfaction !== 'passed') {
     if (levels.productionReadiness === 'passed') levels.productionReadiness = 'not_run';
   }

@@ -616,6 +616,7 @@ export function createApplicationBridgeTools({
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',
+            independentVisualAssessment: critic.independentVisualAssessment,
             visualQuality: critic.visualQuality ?? 'not_run',
             animationQuality: animation.status === 'measured' ? 'measured' : 'not_run'
           }),
