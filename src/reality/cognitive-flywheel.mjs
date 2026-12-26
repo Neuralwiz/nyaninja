@@ -3,6 +3,8 @@ import { canonicalJson } from '../core/journal.mjs';
 import { independentlyVerifyInvestigation, identifyInvestigationObject } from './investigation-runtime.mjs';
 import { recordPrediction, resolvePrediction, PREDICTION_SCHEMA } from './prediction-calibration.mjs';
 import { FROZEN_SKILL_VERIFICATION } from './cognitive-skill-engine.mjs';
+import { FROZEN_TOOL_ORDERING_EVALUATION_DIGEST } from '../core/adaptive-tool-ordering-contract.mjs';
+import { independentlyVerifyToolOrderingCandidate } from '../core/adaptive-tool-ordering-verifier.mjs';
 import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, recordCausalExperiment
 } from './causal-learning.mjs';
@@ -383,6 +385,36 @@ export function createIndependentSkillVerifier({ journal, observer = null, liveF
     const observedGoal = typeof verification?.goal === 'string' && verification.goal.trim()
       ? verification.goal : goal;
     const observedResult = verification?.investigationResult ?? investigationResult;
+    if (skill?.algorithm?.schema === 'nyaninja/adaptive-tool-ordering-algorithm/v1') {
+      if (skill.algorithm.evaluationDigest !== FROZEN_TOOL_ORDERING_EVALUATION_DIGEST ||
+          !HASH.test(skill.algorithm.sourceDigest ?? '')) {
+        return { verified: false, independent: true, status: 'failed', reason: 'ALGORITHM_EVIDENCE_UNBOUND' };
+      }
+      const recomputed = independentlyVerifyToolOrderingCandidate({
+        candidate: {
+          identity: skill.algorithm.identity,
+          version: skill.algorithm.version,
+          sourceDigest: skill.algorithm.sourceDigest
+        }
+      });
+      const cited = HASH.test(verification?.evidenceDigest ?? '') &&
+        journal.entries.some(entry => entry.hash === verification.evidenceDigest);
+      if (recomputed.verified !== true || recomputed.improved !== true ||
+          recomputed.independent !== true || !cited ||
+          skill.algorithm.verificationEvidence !== recomputed.evidenceDigest) {
+        return {
+          verified: false, independent: true, status: 'failed',
+          reason: recomputed.reason ?? 'ALGORITHM_REVERIFICATION_FAILED',
+          skillSha256: skill.skillSha256
+        };
+      }
+      return {
+        verified: true, independent: true, status: 'passed',
+        verifierId: FROZEN_SKILL_VERIFICATION.verifierId,
+        skillSha256: skill.skillSha256,
+        evidenceDigest: verification.evidenceDigest
+      };
+    }
     if (observer && observedResult && observedGoal) {
       const independent = await independentlyVerifyInvestigation({
         goal: observedGoal, result: observedResult, observer, liveFetch

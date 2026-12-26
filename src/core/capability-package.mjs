@@ -34,7 +34,8 @@ export function createExecutableCapabilityPackage({
   revocationGeneration = 0,
   falsificationConditions = [],
   reverificationConditions = [],
-  composition = null
+  composition = null,
+  algorithm = null
 } = {}) {
   if (typeof name !== 'string' || !CAPABILITY_NAME.test(name)) fail('CAPABILITY_PACKAGE_NAME_INVALID');
   if (typeof version !== 'string' || !SEMVER.test(version)) fail('CAPABILITY_PACKAGE_VERSION_INVALID');
@@ -86,7 +87,20 @@ export function createExecutableCapabilityPackage({
     reverificationConditions: Array.isArray(reverificationConditions) ? reverificationConditions.slice(0, 8) : [],
     composition: runtimeType === 'composition' ? composition : null,
     authority: 'runtime_admission_required',
-    grantsPermission: false
+    grantsPermission: false,
+    ...(algorithm && typeof algorithm === 'object' ? {
+      algorithm: {
+        identity: algorithm.identity ?? null,
+        version: algorithm.version ?? null,
+        sourceDigest: algorithm.sourceDigest ?? null,
+        parentLineage: Array.isArray(algorithm.parentLineage) ? algorithm.parentLineage.slice(0, 8) : [],
+        applicability: algorithm.applicability ?? {},
+        benchmarkEvidence: algorithm.benchmarkEvidence ?? null,
+        verificationEvidence: algorithm.verificationEvidence ?? null,
+        limitations: Array.isArray(algorithm.limitations) ? algorithm.limitations.slice(0, 8) : [],
+        recoveryPath: algorithm.recoveryPath ?? 'rankMissionTools'
+      }
+    } : {})
   };
   return Object.freeze({
     ...body,

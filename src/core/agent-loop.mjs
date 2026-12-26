@@ -147,7 +147,7 @@ export async function runAgent({
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,toolNameAllowlist=null,deterministicNamedFile=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
- resumeNote=null,requiredCapabilities=[],previousFailureClass=null
+ resumeNote=null,requiredCapabilities=[],previousFailureClass=null,adaptiveToolOrderingCandidate=false
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -701,7 +701,7 @@ export async function runAgent({
      const feedback=await projectFeedback?.(currentReceipts(),workspaceRevision);
      const catalog=toolsForModel();
      const catalogNames=catalog.map(tool=>tool.name);
-     const skillToolHints=[...new Set(retrievedSkills.flatMap(skill=>[...(skill.primitives??[]),...(skill.preconditions??[]),...(skill.observableEffects??[])].flatMap(text=>String(text).match(/[a-z][a-z0-9_]{2,64}/g)??[])).filter(name=>catalogNames.includes(name)))].slice(0,12);
+     const skillToolHints=[...new Set(retrievedSkills.filter(skill=>!skill?.algorithm||adaptiveToolOrderingCandidate===true).flatMap(skill=>[...(skill.primitives??[]),...(skill.preconditions??[]),...(skill.observableEffects??[])].flatMap(text=>String(text).match(/[a-z][a-z0-9_]{2,64}/g)??[])).filter(name=>catalogNames.includes(name)))].slice(0,12);
      const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd()):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd()):null;
      const capability=predictCapabilityBlockers({
       receipts:currentReceipts(),
@@ -715,7 +715,11 @@ export async function runAgent({
       capability,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
       goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
      });
-     const ranked=rankMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,skillToolHints,capabilityProjection:capabilityProjectionCache.get(catalog),intelligence,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24)});
+     const admittedAlgorithm=adaptiveToolOrderingCandidate===true?retrievedSkills.find(skill=>skill?.algorithm&&skill.status==='proven_in_scope'&&(typeof cognitiveSkillEngine?.evaluateApplicability!=='function'||cognitiveSkillEngine.evaluateApplicability({skill,goal})?.applicable===true))?.algorithm??null:null;
+     const ranked=rankMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,skillToolHints,capabilityProjection:capabilityProjectionCache.get(catalog),intelligence,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24),isolatedCandidate:adaptiveToolOrderingCandidate===true,admittedAlgorithm});
+     if(ranked.algorithmApplied===true){
+      await journal.append({kind:'cognition',name:'tool_ordering.algorithm_applied',status:'ok',input:{goalDigest,identity:ranked.algorithmIdentity,version:ranked.algorithmVersion},output:{firstTool:ranked.tools[0]?.name??null,authority:'advisory_only',grantsPermission:false}});
+     }
      lastFocusRanking=ranked;
      const focusedTools=syncRuntimeToolMap(ranked.tools);
      const requestTools=exposeToolSchemas(focusedTools,{

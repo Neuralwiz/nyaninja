@@ -6464,6 +6464,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     workspaceRevision: chatWorkspaceRevision ?? projectMemoryContext?.workspaceRevision ?? null,
     priorMissionReceipts,
     previousFailureClass: previousFailureClass(missionContext?.events),
+    adaptiveToolOrderingCandidate: env?.NYANINJA_ADAPTIVE_TOOL_ORDERING === 'candidate' ||
+      (projectOwned === true && body?.adaptiveToolOrdering === 'candidate'),
     priorVerifiedLessons,
     repository: isOwnProductSourceRequest(policyMessage) ? 'Neuralwiz/nyaninja' : null,
     sourceCommitSha: isOwnProductSourceRequest(policyMessage) && /^[a-f0-9]{40}$/i.test(env.CF_VERSION_METADATA?.tag ?? '')
