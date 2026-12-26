@@ -13,6 +13,9 @@ import { resolveNamedFileInspectionTarget } from './named-file-inspection.mjs';
 export const DETERMINISTIC_FIRST_READ_SCHEMA = 'nyaninja/deterministic-first-read/v1';
 
 const WRITE_REQUEST = /\b(?:write|edit|apply|delete|commit|publish|repair|fix|implement|patch|skriv|ändra|reparera|implementera)\b/i;
+// Deliberately narrow: only explicit Blender construction work, not a question
+// that merely mentions Blender, can start read-only capability discovery.
+const BLENDER_CONSTRUCTION = /\b(?:skapa|bygg|bygga|modellera|rigga|animera|rendera|exportera|create|build|construct|model|rig|animate|render|export)\b/i;
 
 function offered(tools, name) {
   return Array.isArray(tools) && tools.some(tool => tool?.name === name);
@@ -50,6 +53,16 @@ export function resolveDeterministicFirstRead({
         name: 'github_diagnose_source',
         arguments: Object.freeze({ repository: named.repository })
       })])
+    });
+  }
+  if (/\bblender\b/i.test(String(goal ?? '')) &&
+      BLENDER_CONSTRUCTION.test(String(goal ?? '')) &&
+      offered(tools, 'application_discover')) {
+    const call = Object.freeze({ name: 'application_discover', arguments: Object.freeze({}) });
+    return Object.freeze({
+      schema: DETERMINISTIC_FIRST_READ_SCHEMA, ready: true, reason: null,
+      path: null, repository: null, call,
+      calls: Object.freeze([call])
     });
   }
   const files = extractNamedFilePaths(goal);
