@@ -188,10 +188,13 @@ import { requirementProofFinishGuard } from '../core/requirement-proof-finish-gu
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
 import {
   compiledPlanOmitsAllRequirementIds,
+  compiledPlanUsesOnlyFallbackRequirement,
+  contractContainsFallbackRequirement,
   deriveOwnerRequirementContract,
   normalizePlanCapabilities,
   populateOmittedRequirementIds,
-  rawPlanFromCompiled
+  rawPlanFromCompiled,
+  remapFallbackRequirementIds
 } from './mission-requirement-plan.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
@@ -905,11 +908,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (!projectCoordinator || !missionId || typeof projectCoordinator.getMission !== 'function') return;
     const mission = await projectCoordinator.getMission({ projectId, missionId });
     if (mission?.state !== 'planned' || !mission.requirementContract ||
-        !compiledPlanOmitsAllRequirementIds(mission.compiledPlan) ||
         typeof mission.planDigest !== 'string') {
       return;
     }
-    const plan = populateOmittedRequirementIds(rawPlanFromCompiled(mission.compiledPlan), mission.requirementContract);
+    const rawPlan = rawPlanFromCompiled(mission.compiledPlan);
+    const unmapped = compiledPlanOmitsAllRequirementIds(mission.compiledPlan);
+    const staleFallback = compiledPlanUsesOnlyFallbackRequirement(mission.compiledPlan) &&
+      !contractContainsFallbackRequirement(mission.requirementContract);
+    if (!unmapped && !staleFallback) return;
+    const plan = unmapped
+      ? populateOmittedRequirementIds(rawPlan, mission.requirementContract)
+      : remapFallbackRequirementIds(rawPlan, mission.requirementContract);
     const previousPlanDigest = mission.planDigest;
     const repaired = await projectCoordinator.appendMissionEvent({
       projectId, missionId, type: 'mission.plan_requirement_mapping_attached',

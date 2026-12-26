@@ -24,16 +24,69 @@ export function planOmitsAllRequirementIds(plan) {
     plan.tasks.every(task => !Array.isArray(task?.requirementIds) || task.requirementIds.length === 0);
 }
 
+function taskCapabilityId(task) {
+  if (typeof task?.capability === 'string') {
+    const value = task.capability.trim();
+    const separator = value.lastIndexOf('@');
+    return separator > 0 ? value.slice(0, separator) : value;
+  }
+  return typeof task?.capability?.id === 'string' ? task.capability.id : '';
+}
+
+/** Laboratory setup/construct/verify receipts do not carry artifactDigest or sha256. */
+export function taskCanBindRequirementArtifact(task) {
+  const capabilityId = taskCapabilityId(task);
+  if (capabilityId === 'laboratory.inspect' || capabilityId === 'laboratory.export') return true;
+  if (capabilityId.startsWith('laboratory.')) return false;
+  return capabilityId.length > 0;
+}
+
+export const FALLBACK_OWNER_REQUIREMENT_ID = 'owner-request';
+
+function mappedRequirementIds(plan) {
+  return (plan?.tasks ?? []).flatMap(task => Array.isArray(task?.requirementIds) ? task.requirementIds : []);
+}
+
+export function compiledPlanUsesOnlyFallbackRequirement(compiledPlan) {
+  const ids = mappedRequirementIds(compiledPlan);
+  return ids.length > 0 && ids.every(id => id === FALLBACK_OWNER_REQUIREMENT_ID);
+}
+
+export function contractContainsFallbackRequirement(contract) {
+  return (contract?.objectives ?? []).some(objective => objective?.id === FALLBACK_OWNER_REQUIREMENT_ID);
+}
+
+function mapRequirementIdsOntoPlan(plan, objectiveIds) {
+  const artifactTasks = plan.tasks.filter(taskCanBindRequirementArtifact);
+  const mappedIds = new Set((artifactTasks.length ? artifactTasks : [plan.tasks.at(-1)]).map(task => task.id));
+  return {
+    ...plan,
+    tasks: plan.tasks.map(task => {
+      if (!mappedIds.has(task.id)) {
+        const { requirementIds, ...rest } = task;
+        return rest;
+      }
+      return { ...task, requirementIds: [...objectiveIds] };
+    })
+  };
+}
+
 export function populateOmittedRequirementIds(plan, contract) {
   if (!planOmitsAllRequirementIds(plan)) return plan;
   const objectiveIds = (contract?.objectives ?? [])
     .map(objective => objective?.id)
     .filter(id => typeof id === 'string' && id.trim());
   if (objectiveIds.length < 1) return plan;
-  return {
-    ...plan,
-    tasks: plan.tasks.map(task => ({ ...task, requirementIds: [...objectiveIds] }))
-  };
+  return mapRequirementIdsOntoPlan(plan, objectiveIds);
+}
+
+export function remapFallbackRequirementIds(plan, contract) {
+  if (!compiledPlanUsesOnlyFallbackRequirement(plan) || contractContainsFallbackRequirement(contract)) return plan;
+  const objectiveIds = (contract?.objectives ?? [])
+    .map(objective => objective?.id)
+    .filter(id => typeof id === 'string' && id.trim());
+  if (objectiveIds.length < 1) return plan;
+  return mapRequirementIdsOntoPlan(plan, objectiveIds);
 }
 
 export function normalizePlanCapabilities(plan, capabilityProfiles) {

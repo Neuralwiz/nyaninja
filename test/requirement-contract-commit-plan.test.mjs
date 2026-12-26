@@ -150,6 +150,41 @@ test('omitted requirementIds are populated and explicit mappings are preserved',
   assert.deepEqual(explicit.tasks[0].requirementIds, ['read-value']);
 });
 
+test('omitted requirement mapping leaves artifactless Laboratory setup tasks unmapped', () => {
+  const contract = deriveOwnerRequirementContract('Inspect NyaNinja in Laboratory and confirm the file digest.');
+  const plan = {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId,
+    missionId: 'mission-1',
+    maxParallelism: 1,
+    tasks: [
+      {
+        id: 'lab-checkout',
+        goal: 'Pin the Laboratory checkout.',
+        capability: { id: 'laboratory.checkout', version: '1.0.0' },
+        risk: 'write',
+        permissions: ['process.execute', 'workspace.read'],
+        dependsOn: [],
+        context: { toolArguments: { commitSha: 'a'.repeat(40) } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      },
+      {
+        id: 'lab-inspect',
+        goal: 'Inspect one Laboratory file.',
+        capability: { id: 'laboratory.inspect', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['process.execute', 'workspace.read'],
+        dependsOn: ['lab-checkout'],
+        context: { toolArguments: { path: 'src/core/example.mjs', commitSha: 'a'.repeat(40) } },
+        resultSchema: 'nyaninja/mission-task-result/v1'
+      }
+    ]
+  };
+  const mapped = populateOmittedRequirementIds(plan, contract);
+  assert.equal(mapped.tasks[0].requirementIds, undefined);
+  assert.deepEqual(mapped.tasks[1].requirementIds, ['owner-request']);
+});
+
 test('registered string capabilities normalize and unknown values stay invalid', () => {
   const normalized = normalizePlanCapabilities(
     laboratoryPlan('mission-1', 'laboratory.inspect@1.0.0'),
@@ -381,6 +416,162 @@ test('mission_commit_plan still fails closed for an unknown capability', async (
     assert.match(String(failed?.output?.failureCode ?? failed?.output?.error ?? ''), /MISSION_TASK_CAPABILITY_INVALID|MISSION_CAPABILITY_VERSION_NOT_REGISTERED/);
     const mission = await coordinator.getMission({ projectId, missionId });
     assert.equal(mission.compiledPlan == null, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+async function driveFallbackThenCustomRegister(env, missionId, message, { sameTurn, coordinator = null } = {}) {
+  if (sameTurn) {
+    let turns = 0;
+    globalThis.fetch = async () => {
+      turns += 1;
+      if (turns === 1) return call('mission_commit_plan', { plan: readPlan(missionId) }, 'commit-fallback');
+      if (turns === 2) {
+        return call('project_register_requirements', {
+          objectives: [{
+            id: 'read-value',
+            sourceText: 'src/value.mjs',
+            outcome: 'The current file digest is independently verified.',
+            importance: 1
+          }]
+        }, 'register-custom');
+      }
+      if (turns === 3) return call('mission_execute_committed', {}, 'execute-repaired');
+      return answer('The replaced requirement contract was remapped and executed.');
+    };
+    return chat(env, { missionId, message, clientMessageId: 'fallback-same-turn-0001' });
+  }
+  let commitTurns = 0;
+  globalThis.fetch = async () => {
+    commitTurns += 1;
+    if (commitTurns === 1) return call('mission_commit_plan', { plan: readPlan(missionId) }, 'commit-fallback-turn');
+    return answer('The fallback owner-request plan is committed.');
+  };
+  const committed = await chat(env, { missionId, message, clientMessageId: 'fallback-turn-0001' });
+  const afterCommit = coordinator ? await coordinator.getMission({ projectId, missionId }) : null;
+  let turns = 0;
+  globalThis.fetch = async () => {
+    turns += 1;
+    if (turns === 1) {
+      return call('project_register_requirements', {
+        objectives: [{
+          id: 'read-value',
+          sourceText: 'src/value.mjs',
+          outcome: 'The current file digest is independently verified.',
+          importance: 1
+        }]
+      }, 'register-custom-turn');
+    }
+    if (turns === 2) return call('mission_execute_committed', {}, 'execute-repaired-turn');
+    return answer('The later custom contract remapped the fallback plan and executed.');
+  };
+  const executed = await chat(env, {
+    missionId,
+    message: 'Register the concrete owner requirements and execute the committed plan.',
+    clientMessageId: 'fallback-turn-0002'
+  });
+  return { committed, executed, afterCommit };
+}
+
+test('replacing the auto-derived owner-request contract remaps and executes in the same turn', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({ files: [{ path: 'src/value.mjs', content: 'export const value = 1;\n' }] });
+  const missionId = 'mission-fallback-replace-same-turn';
+  const message = 'Read src/value.mjs and confirm the current file digest with independent verification.';
+  try {
+    const result = await driveFallbackThenCustomRegister(env, missionId, message, { sameTurn: true });
+    assert.equal(result.status, 200, result.stream.slice(0, 500));
+    const mission = await coordinator.getMission({ projectId, missionId });
+    assert.deepEqual(mission.requirementContract.objectives.map(item => item.id), ['read-value']);
+    assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
+    const events = await coordinator.listMissionEvents({ projectId, missionId });
+    assert.equal(events.some(event => event.type === 'mission.plan_requirement_mapping_attached'), true);
+    assert.equal(result.done.outcomeVerification, 'passed');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('replacing the auto-derived owner-request contract remaps and executes across turns', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({ files: [{ path: 'src/value.mjs', content: 'export const value = 1;\n' }] });
+  const missionId = 'mission-fallback-replace-across-turns';
+  const message = 'Read src/value.mjs and confirm the current file digest with independent verification.';
+  try {
+    const { committed, executed, afterCommit } = await driveFallbackThenCustomRegister(env, missionId, message, { sameTurn: false, coordinator });
+    assert.equal(committed.status, 200, committed.stream.slice(0, 400));
+    assert.deepEqual(afterCommit.compiledPlan.tasks[0].requirementIds, ['owner-request']);
+    assert.equal(executed.status, 200, executed.stream.slice(0, 500));
+    const mission = await coordinator.getMission({ projectId, missionId });
+    assert.deepEqual(mission.requirementContract.objectives.map(item => item.id), ['read-value']);
+    assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
+    const events = await coordinator.listMissionEvents({ projectId, missionId });
+    assert.equal(events.some(event => event.type === 'mission.plan_requirement_mapping_attached'), true);
+    assert.equal(executed.done.outcomeVerification, 'passed');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('explicit incomplete or unknown requirementIds still fail closed on commit', async () => {
+  const originalFetch = globalThis.fetch;
+  const { env, coordinator } = await harness({ files: [{ path: 'src/value.mjs', content: 'export const value = 1;\n' }] });
+  const message = 'Read src/value.mjs and src/other.mjs after registering both owner requirements.';
+  try {
+    const unknownMissionId = 'mission-explicit-unknown-mapping';
+    let turns = 0;
+    globalThis.fetch = async () => {
+      turns += 1;
+      if (turns === 1) {
+        return call('project_register_requirements', {
+          objectives: [{
+            id: 'read-value',
+            sourceText: 'src/value.mjs',
+            outcome: 'The current file digest is independently verified.',
+            importance: 1
+          }]
+        }, 'register-unknown');
+      }
+      if (turns === 2) {
+        return call('mission_commit_plan', {
+          plan: readPlan(unknownMissionId, { requirementIds: ['read-value', 'not-registered'] })
+        }, 'commit-unknown');
+      }
+      return answer('The unknown requirement mapping was rejected.');
+    };
+    const unknown = await chat(env, { missionId: unknownMissionId, message, clientMessageId: 'explicit-unknown-0001' });
+    assert.equal(unknown.status, 200, unknown.stream.slice(0, 400));
+    const unknownJournal = await coordinator.listJournalEntries({ prefix: 'run:' + unknown.done.runId + ':' });
+    const unknownFailed = unknownJournal.find(row => row.name === 'mission_commit_plan' && row.status === 'failed');
+    assert.match(String(unknownFailed?.output?.failureCode ?? unknownFailed?.output?.error ?? ''), /COMMANDER_PLAN_REQUIREMENT_MAPPING_UNKNOWN/);
+    assert.equal((await coordinator.getMission({ projectId, missionId: unknownMissionId })).compiledPlan == null, true);
+
+    const incompleteMissionId = 'mission-explicit-incomplete-mapping';
+    turns = 0;
+    globalThis.fetch = async () => {
+      turns += 1;
+      if (turns === 1) {
+        return call('project_register_requirements', {
+          objectives: [
+            { id: 'read-value', sourceText: 'src/value.mjs', outcome: 'Value is verified.', importance: 1 },
+            { id: 'read-other', sourceText: 'src/other.mjs', outcome: 'Other is verified.', importance: 1 }
+          ]
+        }, 'register-incomplete');
+      }
+      if (turns === 2) {
+        return call('mission_commit_plan', {
+          plan: readPlan(incompleteMissionId, { requirementIds: ['read-value'] })
+        }, 'commit-incomplete');
+      }
+      return answer('The incomplete requirement mapping was rejected.');
+    };
+    const incomplete = await chat(env, { missionId: incompleteMissionId, message, clientMessageId: 'explicit-incomplete-0001' });
+    assert.equal(incomplete.status, 200, incomplete.stream.slice(0, 400));
+    const incompleteJournal = await coordinator.listJournalEntries({ prefix: 'run:' + incomplete.done.runId + ':' });
+    const incompleteFailed = incompleteJournal.find(row => row.name === 'mission_commit_plan' && row.status === 'failed');
+    assert.match(String(incompleteFailed?.output?.failureCode ?? incompleteFailed?.output?.error ?? ''), /COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE/);
+    assert.equal((await coordinator.getMission({ projectId, missionId: incompleteMissionId })).compiledPlan == null, true);
   } finally {
     globalThis.fetch = originalFetch;
   }

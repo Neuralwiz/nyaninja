@@ -335,7 +335,10 @@ export function reduceMission(current, event) {
           payload.compiledPlan.tasks.length !== compiledPlan.tasks.length) {
         fail('MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED');
       }
-      if (compiledPlan.tasks.some(task => (task.requirementIds ?? []).length > 0)) {
+      const currentMapped = compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      const fallbackOnly = currentMapped.length > 0 && currentMapped.every(id => id === 'owner-request');
+      const contractHasFallback = requirementContract.objectives.some(objective => objective.id === 'owner-request');
+      if (currentMapped.length > 0 && !(fallbackOnly && !contractHasFallback)) {
         fail('MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED');
       }
       const nextById = new Map(payload.compiledPlan.tasks.map(task => [task.id, task]));
