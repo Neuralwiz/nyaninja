@@ -50,3 +50,38 @@ test('explicit reset and resume cannot silently select different Blender state',
   }), /BLENDER_SCENE_STATE_CONFLICT/);
   assert.equal(runs, 0);
 });
+
+test('mutation forwards optimistic scene identity to Blender before any changes', async () => {
+  let request;
+  const tools = toolsFor({
+    blendExists: async () => true,
+    run: async value => {
+      request = value;
+      return { status: 'failed', reason: 'INTENTIONAL_STOP_BEFORE_BLENDER' };
+    }
+  });
+  const expected = 'a'.repeat(64);
+  const result = await tools.application_invoke.execute({
+    applicationId: 'blender',
+    expectedSceneDigest: expected,
+    operations: [{ op: 'inspect', args: {} }]
+  });
+  assert.equal(result.reason, 'INTENTIONAL_STOP_BEFORE_BLENDER');
+  assert.equal(request.expectedSceneDigest, expected);
+  assert.equal(request.resumeBlend, 'assets/application/scene.blend');
+});
+
+test('rejects stale scene preconditions combined with destructive reset', async () => {
+  let runs = 0;
+  const tools = toolsFor({
+    blendExists: async () => true,
+    run: async () => { runs++; throw new Error('BLENDER_SHOULD_NOT_RUN'); }
+  });
+  await assert.rejects(() => tools.application_invoke.execute({
+    applicationId: 'blender',
+    expectedSceneDigest: 'a'.repeat(64),
+    resetScene: true,
+    operations: [{ op: 'inspect', args: {} }]
+  }), /BLENDER_EXPECTED_SCENE_INVALID/);
+  assert.equal(runs, 0);
+});
