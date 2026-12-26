@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
-test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still pending', async () => {
+test('Pattern Engine retrieval begins while Cognitive Skill retrieval is still pending', { timeout: 5000 }, async () => {
   let skillWaiting = true;
   let patternStartedDuringSkill = false;
   let resolveSkill;
