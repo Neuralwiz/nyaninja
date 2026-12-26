@@ -1761,6 +1761,8 @@ def main():
     operations = request.get("operations")
     if not isinstance(operations, list) or not operations or len(operations) > MAX_OPS:
         fail("BLENDER_OPERATIONS_INVALID")
+    if request.get("resetScene") is True and request.get("resumeBlend"):
+        fail("BLENDER_SCENE_STATE_CONFLICT")
     if not bpy.data.filepath and request.get("resumeBlend"):
         op_open_blend({"path": request["resumeBlend"]}, workspace)
     elif request.get("resetScene") is True:
