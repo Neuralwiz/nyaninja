@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
-import { validateBlenderOperations, blenderBridgeCommand } from './blender-operations.mjs';
+import { validateBlenderOperations, blenderBridgeCommand, BLENDER_BRIDGE_OPS, BLENDER_OPERATION_HINTS } from './blender-operations.mjs';
 import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
 import {
   projectApplicationState,
@@ -313,6 +313,12 @@ export function createApplicationBridgeTools({
         return {
           ...discovery,
           blenderCapability: blender?.available ? blenderApplicationCapability() : null,
+          blenderOperationCatalog: blender?.available ? {
+            schema: 'nyaninja/blender-operation-catalog/v1',
+            operationNames: BLENDER_BRIDGE_OPS,
+            argumentHints: BLENDER_OPERATION_HINTS,
+            note: 'Hints cover common operations. Other operations require their specific contract. A persisted scene should be observed before mutation.'
+          } : null,
           method: blender ? selectApplicationMethod({ application: blender }) : null,
           construction
         };
