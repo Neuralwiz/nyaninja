@@ -473,6 +473,7 @@ test('a rejected start (auth, validation) is returned as is and keeps nothing al
   assert.equal(record.status, 'rejected');
   assert.equal(record.headers, undefined);
   assert.equal((await host.subscribe({ after: 0 })).status, 404);
+  assert.equal((await (await host.subscribe({ after: 0 })).json()).error, 'LIVE_RUN_FAILED');
 });
 
 test('finished runs are forgotten after the replay window', async () => {
@@ -486,6 +487,29 @@ test('finished runs are forgotten after the replay window', async () => {
   await host.alarm();
   assert.equal(await storage.get(LIVE_RUN_RECORD_KEY), undefined);
   assert.equal((await host.subscribe({ after: 0 })).status, 404);
+  assert.equal((await (await host.subscribe({ after: 0 })).json()).error, 'LIVE_RUN_NOT_FOUND');
+});
+
+test('a failed or finished record is not reported as missing after the host resets', async () => {
+  const storage = memoryStorage();
+  await storage.put(LIVE_RUN_RECORD_KEY, {
+    epoch: 'epoch-failed', status: 'failed', startedAt: 1_000, finishedAt: 2_000,
+    message: 'Inspect the repository', clientMessageId: 'client-message-failed', requestFingerprint: 'abc'
+  });
+  const host = createChatLiveRunHost({
+    storage, runChat: async () => { throw new Error('must not relaunch'); },
+    setAlarm: () => {}, waitUntil: () => {}, now: () => 3_000
+  });
+  const viewed = await host.subscribe({ after: 0 });
+  assert.equal(viewed.status, 404);
+  const body = await viewed.json();
+  assert.equal(body.error, 'LIVE_RUN_FAILED');
+  assert.equal(body.status, 'failed');
+  const snapshot = await host.snapshot();
+  assert.equal(snapshot.live, false);
+  assert.equal(snapshot.status, 'failed');
+  assert.equal(snapshot.recorded, true);
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'failed', 'snapshot never mutates a finished record');
 });
 
 test('the Worker hosts project chats in the live run host and exposes owner-only live routes', async () => {
