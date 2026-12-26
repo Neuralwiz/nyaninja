@@ -101,7 +101,8 @@ export function blenderApplicationCapability() {
         properties: {
           operations: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'object' } },
           resumeBlend: { type: 'string', minLength: 1, maxLength: 240 },
-          resetScene: { type: 'boolean' }
+          resetScene: { type: 'boolean' },
+          expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }
         },
         required: ['operations'],
         additionalProperties: false

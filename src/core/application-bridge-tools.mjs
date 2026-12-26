@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
-import { validateBlenderOperations, blenderBridgeCommand } from './blender-operations.mjs';
+import { validateBlenderOperations, blenderBridgeCommand, BLENDER_BRIDGE_OPS, BLENDER_OPERATION_HINTS } from './blender-operations.mjs';
 import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
 import {
   projectApplicationState,
@@ -45,7 +45,12 @@ function sha256(value) {
 async function writeText(projectCoordinator, path, content, fence) {
   const files = typeof projectCoordinator.listWorkspaceFiles === 'function'
     ? await projectCoordinator.listWorkspaceFiles() : [];
-  const existing = Array.isArray(files) ? files.find(file => file.path === path) : null;
+  const existing = Array.isArray(files) ? files.find(file =>
+    file?.path === path || file?.path === '/workspace/' + path) : null;
+  const contentSha = sha256(content);
+  // Repeated Blender probes use the exact same bridge source and request.
+  // Avoid rewriting unchanged workspace files (and incrementing revisions).
+  if (existing?.sha256 === contentSha) return contentSha;
   await projectCoordinator.writeWorkspaceFile({
     path,
     content,
@@ -127,8 +132,11 @@ async function readPersistedRender(projectCoordinator, relativePath, localBlende
 async function workspaceHasBlend(projectCoordinator) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
-  return Array.isArray(files) && files.some(file =>
-    file.path === BLEND_PATH || file.path === 'assets/application/persist/blend-manifest.json');
+  return Array.isArray(files) && files.some(file => {
+    const relative = typeof file?.path === 'string'
+      ? (file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path) : null;
+    return relative === BLEND_PATH || relative === 'assets/application/persist/blend-manifest.json';
+  });
 }
 
 async function currentWorkspaceRevision(projectCoordinator) {
@@ -313,6 +321,12 @@ export function createApplicationBridgeTools({
         return {
           ...discovery,
           blenderCapability: blender?.available ? blenderApplicationCapability() : null,
+          blenderOperationCatalog: blender?.available ? {
+            schema: 'nyaninja/blender-operation-catalog/v1',
+            operationNames: BLENDER_BRIDGE_OPS,
+            argumentHints: BLENDER_OPERATION_HINTS,
+            note: 'Hints cover common operations. Other operations require their specific contract. Observe persisted scene before mutation.'
+          } : null,
           method: blender ? selectApplicationMethod({ application: blender }) : null,
           construction
         };
@@ -331,9 +345,16 @@ export function createApplicationBridgeTools({
       execute: async ({ resumeBlend } = {}) => {
         const shouldResume = resumeBlend ||
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+        if (!shouldResume) {
+          return {
+            status: 'not_initialized', reason: 'BLENDER_SCENE_NOT_PERSISTED',
+            applicationId: 'blender', workspaceRevision: await currentWorkspaceRevision(projectCoordinator),
+            visualQuality: 'not_run'
+          };
+        }
         const request = {
           schema: 'nyaninja/blender-bridge-request/v1',
-          ...(shouldResume ? { resumeBlend: resumeBlend || BLEND_PATH } : { resetScene: true }),
+          resumeBlend: resumeBlend || BLEND_PATH,
           operations: [{ op: 'inspect', args: {} }]
         };
         const ran = await runBlender(request);
@@ -386,13 +407,18 @@ export function createApplicationBridgeTools({
           operations: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'object' } },
           resumeBlend: { type: 'string', minLength: 1, maxLength: 240 },
           resetScene: { type: 'boolean' },
+          expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           saveBlend: { type: 'boolean' }
         },
         required: ['applicationId', 'operations'],
         additionalProperties: false
       },
-      execute: async ({ applicationId, operations, resumeBlend, resetScene, saveBlend }) => {
+      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend }) => {
         if (applicationId !== 'blender') throw new Error('APPLICATION_UNSUPPORTED');
+        if (resetScene === true && resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
+        if (expectedSceneDigest && (!/^[a-f0-9]{64}$/.test(expectedSceneDigest) || resetScene === true)) {
+          throw new Error('BLENDER_EXPECTED_SCENE_INVALID');
+        }
         const capability = blenderApplicationCapability();
         validateOperationArguments(capability.operations.find(item => item.id === 'construct_batch'), {
           operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
@@ -410,7 +436,8 @@ export function createApplicationBridgeTools({
           schema: 'nyaninja/blender-bridge-request/v1',
           resetScene: resetScene === true,
           ...(resumeBlend || autoResume ? { resumeBlend: resumeBlend || BLEND_PATH } : {}),
-          operations: requestOps
+          operations: requestOps,
+          ...(expectedSceneDigest ? { expectedSceneDigest } : {})
         });
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;

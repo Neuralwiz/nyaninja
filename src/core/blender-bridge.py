@@ -1761,14 +1761,28 @@ def main():
     operations = request.get("operations")
     if not isinstance(operations, list) or not operations or len(operations) > MAX_OPS:
         fail("BLENDER_OPERATIONS_INVALID")
+    if request.get("resetScene") is True and request.get("resumeBlend"):
+        fail("BLENDER_SCENE_STATE_CONFLICT")
     if not bpy.data.filepath and request.get("resumeBlend"):
         op_open_blend({"path": request["resumeBlend"]}, workspace)
     elif request.get("resetScene") is True:
         bpy.ops.wm.read_factory_settings(use_empty=True)
     baseline = None
+    expected_scene_digest = request.get("expectedSceneDigest")
+    if expected_scene_digest is not None:
+        if (not isinstance(expected_scene_digest, str)
+                or len(expected_scene_digest) != 64
+                or any(c not in "0123456789abcdef" for c in expected_scene_digest)
+                or request.get("resetScene") is True
+                or not request.get("resumeBlend")):
+            fail("BLENDER_EXPECTED_SCENE_INVALID")
     if request.get("resumeBlend") and not any(op.get("op") == "reset_scene" for op in operations if isinstance(op, dict)):
         prior = scene_observation()
+        if expected_scene_digest is not None and prior["sceneDigest"] != expected_scene_digest:
+            fail("BLENDER_SCENE_DIGEST_MISMATCH")
         baseline = {k: prior[k] for k in ("sceneDigest", "domainDigests", "incompleteDomains")}
+    elif expected_scene_digest is not None:
+        fail("BLENDER_EXPECTED_SCENE_INVALID")
     receipts = []
     artifacts = {}
     for index, operation in enumerate(operations):

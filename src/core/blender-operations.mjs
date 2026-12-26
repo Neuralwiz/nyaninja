@@ -19,6 +19,23 @@ export const BLENDER_RENDER_VIEWS = Object.freeze([
   'silhouette', 'wireframe', 'skeleton', 'contact_sheet', 'neutral', 'inspection'
 ]);
 
+/** Discoverable argument hints for common bridge operations, not creative presets. */
+export const BLENDER_OPERATION_HINTS = Object.freeze({
+  inspect: Object.freeze({ required: [], args: {} }),
+  add_primitive: Object.freeze({
+    required: ['kind', 'name'],
+    args: { kind: ['cube', 'uv_sphere', 'ico_sphere', 'cylinder', 'cone', 'plane', 'torus'],
+      name: 'string (1-63 chars)', location: '[x,y,z]', rotation: '[x,y,z]', scale: '[x,y,z]' }
+  }),
+  transform: Object.freeze({ required: ['name'], args: {
+    name: 'existing object name', location: '[x,y,z]', rotation: '[x,y,z]', scale: '[x,y,z]' } }),
+  join: Object.freeze({ required: ['names'], args: { names: 'array of 2-32 mesh object names', name: 'optional result object name' } }),
+  save_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
+  open_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
+  render_views: Object.freeze({ required: [], args: { views: BLENDER_RENDER_VIEWS, width: 'integer', height: 'integer' } }),
+  export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } })
+});
+
 const OPS = new Set(BLENDER_BRIDGE_OPS);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const BLOCKED_SCRIPT = /(?:^|\n)\s*(?:import|from)\s+(?:os|sys|subprocess|socket|urllib|pathlib|shutil|ctypes)\b|__import__|eval\(|exec\(|open\(|compile\(/;
