@@ -210,8 +210,20 @@ const phone = await openDevice({ width: 390, height: 844 }, {
   projectId: phoneProject, projectKey: phoneKey, title: 'Telefonspel', missionId: 'mission-phone-1'
 });
 check('the phone retains its own selected project on startup', await phone.page.evaluate(id => localStorage.getItem('nyaninja.project.v1') === id, phoneProject));
+await phone.page.waitForFunction(id => Boolean(localStorage.getItem('nyaninja.project-key.v1:' + id)), desktopProject, { timeout: 10000 });
+// The shared link can arrive before that key is stored. The page must still open it.
+await phone.page.evaluate(id => localStorage.removeItem('nyaninja.project-key.v1:' + id), desktopProject);
 await phone.page.goto(base + '?projectId=' + desktopProject + '&mission=' + encodeURIComponent(sharedMission), { waitUntil: 'load' });
-await phone.page.waitForFunction(projectId => localStorage.getItem('nyaninja.project.v1') === projectId && document.querySelector('#chatLog')?.textContent.includes('Tornet står i journalen.'), desktopProject, { timeout: 15000 });
+try {
+  await phone.page.waitForFunction(projectId => localStorage.getItem('nyaninja.project.v1') === projectId && document.querySelector('#chatLog')?.textContent.includes('Tornet står i journalen.'), desktopProject, { timeout: 15000 });
+} catch (error) {
+  const state = await phone.page.evaluate(id => ({
+    project: localStorage.getItem('nyaninja.project.v1'),
+    desktopKey: Boolean(localStorage.getItem('nyaninja.project-key.v1:' + id)),
+    chat: document.querySelector('#chatLog')?.textContent.slice(0, 160) || ''
+  }), desktopProject);
+  throw new Error('shared conversation did not open: ' + JSON.stringify(state), { cause: error });
+}
 check('the phone explicitly opens the shared computer conversation', true);
 check('the phone keeps its earlier local project in the list', await phone.page.evaluate(id => JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]').some(item => item.id === id), phoneProject));
 await phone.page.screenshot({ path: resolve(OUTPUT, 'phone-shared-mission.png') });
