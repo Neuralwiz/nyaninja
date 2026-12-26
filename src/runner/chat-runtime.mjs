@@ -2179,10 +2179,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (typeof input?.cwd === 'string') {
           validateTerminalCwd(input.cwd);
           if (isProductSourceTerminalCwd(input.cwd)) {
-            if (typeof executionAgent.inspectProductSource !== 'function') {
-              assertVerifiedProductSourceCheckout(null);
-            }
-            assertVerifiedProductSourceCheckout(await executionAgent.inspectProductSource(currentMissionRunFence()));
+            const inspectReady = typeof executionAgent.inspectProductSourceReadiness === 'function'
+              ? () => executionAgent.inspectProductSourceReadiness(currentMissionRunFence())
+              : null;
+            if (!inspectReady) assertVerifiedProductSourceCheckout(null);
+            assertVerifiedProductSourceCheckout(await inspectReady());
           }
         }
         emit({ type: 'workspace.snapshot_started' });
@@ -2219,7 +2220,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           injectedSecretValues = loadedSecrets.secretValues;
         }
         const { secretNames: _ignoredSecretNames, ...terminalArgs } = input;
-        const reusable = secretEnv ? null : classifyReusableTerminalCommand(input.command);
+        let effectiveCwd = typeof input.cwd === 'string' ? input.cwd : '/workspace';
+        let sessionCwdUnknown = false;
+        if (typeof input.cwd !== 'string' && typeof executionAgent.readTerminalSessionCwd === 'function') {
+          try {
+            const sessionCwd = await executionAgent.readTerminalSessionCwd(currentMissionRunFence());
+            if (typeof sessionCwd === 'string' && sessionCwd) effectiveCwd = sessionCwd;
+            else sessionCwdUnknown = true;
+          } catch {
+            sessionCwdUnknown = true;
+          }
+        }
+        const productSourceCommand = isProductSourceTerminalCwd(effectiveCwd) || sessionCwdUnknown;
+        const reusable = secretEnv || productSourceCommand ? null : classifyReusableTerminalCommand(input.command);
         let reusedResult = null;
         let actionIdentity = null;
         if (reusable && ['install', 'typecheck'].includes(reusable.kind)) {

@@ -154,6 +154,20 @@ export function parseProductSourceCheckoutOutput(stdout = '') {
   };
 }
 
+/** Lightweight checkout readiness. Independent of acceptance-test inventory limits. */
+export const PRODUCT_SOURCE_READY_SCRIPT = [
+  'import json, pathlib, subprocess',
+  'root = pathlib.Path("/opt/nyaninja-source")',
+  'try:',
+  '  if str(root) != "/opt/nyaninja-source": raise RuntimeError("PRODUCT_SOURCE_ROOT_DENIED")',
+  '  if not (root / ".git").is_dir():',
+  '    print(json.dumps({"status": "missing", "root": str(root)})); raise SystemExit(0)',
+  '  commit = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()',
+  '  print(json.dumps({"status": "ok", "root": str(root), "commitSha": commit}, separators=(",", ":")))',
+  'except Exception as error:',
+  '  print(json.dumps({"status": "failed", "reason": str(error)[:80], "root": str(root)}))'
+].join('\n');
+
 export const PRODUCT_SOURCE_INSPECT_SCRIPT = [
   'import hashlib, json, pathlib, subprocess, sys',
   'payload = json.load(sys.stdin)',

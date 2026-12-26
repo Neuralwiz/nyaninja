@@ -8,6 +8,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import {
   PRODUCT_SOURCE_ROOT,
+  PRODUCT_SOURCE_READY_SCRIPT,
   assertVerifiedProductSourceCheckout,
   isProductSourceTerminalCwd,
   productSourceCheckoutModelResult,
@@ -140,7 +141,12 @@ test('verified product-source inspect is required before treating the checkout c
     status: 'ok', root: PRODUCT_SOURCE_ROOT, commitSha: COMMIT
   }).commitSha, COMMIT);
   assert.throws(() => assertVerifiedProductSourceCheckout({ status: 'missing' }), /PRODUCT_SOURCE_CHECKOUT_REQUIRED/);
+  assert.throws(() => assertVerifiedProductSourceCheckout({
+    status: 'failed', reason: 'PRODUCT_SOURCE_TEST_LIMIT', root: PRODUCT_SOURCE_ROOT
+  }), /PRODUCT_SOURCE_CHECKOUT_REQUIRED/);
   assert.throws(() => assertVerifiedProductSourceCheckout(null), /mission_commit_plan/);
+  assert.match(PRODUCT_SOURCE_READY_SCRIPT, /rev-parse/);
+  assert.doesNotMatch(PRODUCT_SOURCE_READY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest|ls-files/);
 });
 
 test('terminal_exec can run inside a mapped product-source checkout and still rejects /etc', { skip: !usable }, async () => {
@@ -197,7 +203,9 @@ test('ordinary engineering chat exposes committed Laboratory tools and keeps ide
   assert.match(chatRuntime, /name: 'mission_commit_plan'/);
   assert.match(chatRuntime, /name: 'mission_execute_committed'/);
   assert.match(chatRuntime, /wrapLaboratoryToolForChat/);
-  assert.match(chatRuntime, /inspectProductSource/);
+  assert.match(chatRuntime, /inspectProductSourceReadiness/);
+  assert.match(chatRuntime, /readTerminalSessionCwd/);
+  assert.match(chatRuntime, /productSourceCommand/);
   assert.match(chatRuntime, /committedMissionDirectWriteBlock/);
   assert.match(chatRuntime, /COMMITTED_MISSION_REQUIRES_DAG_EXECUTION|committedMissionDirectWriteBlock/);
   assert.equal(COMMITTED_MISSION_REQUIRES_DAG_EXECUTION, 'COMMITTED_MISSION_REQUIRES_DAG_EXECUTION');
