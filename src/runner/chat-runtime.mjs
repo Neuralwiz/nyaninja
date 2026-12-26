@@ -23,6 +23,7 @@ import { constructionFeedback, constructionFinishGuard, constructionProductUnder
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { createChatAssetTools, chatAssetFromToolReceipts, chatAssetCapabilityNote, readProjectAssetBytes } from '../core/chat-asset-tools.mjs';
+import { createApplicationBridgeTools } from '../core/application-bridge-tools.mjs';
 import { createCreativeComputeTools } from './creative-compute-tools.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
@@ -2189,6 +2190,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   }
 
   if (executionAgent && projectCoordinator) {
+    for (const tool of createApplicationBridgeTools({
+      executionAgent,
+      projectCoordinator,
+      projectId,
+      getMissionRunFence: currentMissionRunFence,
+      mcpServersJson: env.APPLICATION_MCP_SERVERS_JSON ?? null,
+      loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+        workspaceFiles: snapshot.files, assetScope: projectAssetScope
+      })
+    })) registry.register(tool);
     registry.register({
       name: 'engine_runtime_probe',
       description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=inventory to check Blender, Python and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
@@ -6479,7 +6490,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief',
-        'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume'
+        'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
+        'application_discover','application_observe','application_invoke'
       ].filter(name => registry.get(name)), { remainingUsd });
       if (!base && !current && !construction) return null;
       if (!current && !construction) return base;

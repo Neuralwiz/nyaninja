@@ -166,7 +166,7 @@ function genomeFromObservation(observation) {
 
 const ENVIRONMENT_MUTATING_TOOLS = new Set([
   'terminal_exec', 'project_build', 'workspace_write_file', 'workspace_append_file',
-  'workspace_delete_file', 'chat_asset_compile_graph', 'chat_asset_revise_graph'
+  'workspace_delete_file', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'application_invoke'
 ]);
 
 function environmentObservationStale(rows, observation) {

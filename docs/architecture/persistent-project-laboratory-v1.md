@@ -35,6 +35,8 @@ Committed Mission execution can use the same Laboratory through reviewed `labora
 
 GPU, creative specialists and production deploy are outside this slice.
 
+Application environments reuse this Laboratory identity. Blender native projects persist as workspace text chunks and reopen on wake. Application control ports stay unpublished. See [Universal Application Intelligence v1](universal-application-intelligence-v1.md).
+
 Continuity across a second compatible Mission is recorded in [Computational continuity v1](computational-continuity-v1.md).
 
 P0 correctness repairs and the source-grounded connection matrix are in [Deep system integration — 2026-12-24](deep-system-integration-2026-12-24.md).

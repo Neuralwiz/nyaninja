@@ -391,3 +391,23 @@ test('an engineering repair catalog stays focused while Laboratory, GitHub and v
   assert.equal(widened.includes('capability_acquire'), true);
   assert.equal(widened.includes('game_inspect_project'), true);
 });
+
+test('construction budget pressure keeps Blender delivery on the existing asset importer', () => {
+  const tools = [
+    { name: 'application_discover' },
+    { name: 'application_observe' },
+    { name: 'application_invoke' },
+    { name: 'chat_asset_import_chunks' },
+    { name: 'chat_asset_import_engine_manifest' },
+    { name: 'chat_asset_render_preview' },
+    { name: 'habitat_unrelated_tool' },
+    { name: 'finance_unrelated_tool' }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Create an original 3D GLB asset, rig it and deliver the model',
+    budgetPressure: true
+  }).map(tool => tool.name);
+  assert.equal(focused.includes('application_invoke'), true);
+  assert.equal(focused.includes('chat_asset_import_engine_manifest'), true);
+  assert.equal(focused.includes('habitat_unrelated_tool'), false);
+});
