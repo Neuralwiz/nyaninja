@@ -68,6 +68,10 @@ test('explicit authorized first read starts without blocking on optional referen
   assert.ok(modelCalls >= 1);
   assert.ok(events.some(e => e.type === 'agent.reference_preflight_ready' &&
     e.referencePreflightSkipped === true));
+  const firstExecution = events.filter(e => e.type === 'agent.first_tool_execution');
+  assert.equal(firstExecution.length, 1);
+  assert.equal(firstExecution[0].tool, 'read_probe');
+  assert.ok(firstExecution[0].timeToFirstToolMs >= 0);
   assert.equal(result.status, 'completed');
 });
 
