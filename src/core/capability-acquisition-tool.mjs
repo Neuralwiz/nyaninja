@@ -75,6 +75,7 @@ export function createCapabilityAcquisitionTool({
         observations: input.observations ?? [],
         holdouts: input.holdouts ?? [],
         persistExperience,
+        priorReceipts: Array.isArray(priorReceipts) ? priorReceipts : [],
         reserveBudget,
         settleBudget,
         environmentGenomeDigest: await getEnvironmentDigest(),
