@@ -277,7 +277,7 @@ async function registerPackageTool({
           }
           await recordReuseOutcome(journal, {
             name: pkg.name, identity: pkg.identity, status: 'completed',
-            decision: 'reuse', reason: null, measuredBenefit: true
+            decision: 'reuse', reason: null, measuredBenefit: null
           });
           return { status: 'completed', outputs, executableDigest: pkg.executableDigest, identity: pkg.identity };
         }
@@ -290,7 +290,7 @@ async function registerPackageTool({
         if (executed.status !== 'completed') throw new Error(executed.reason ?? 'CAPABILITY_PACKAGE_EXECUTION_FAILED');
         await recordReuseOutcome(journal, {
           name: pkg.name, identity: pkg.identity, status: 'completed',
-          decision: 'reuse', reason: null, measuredBenefit: true
+          decision: 'reuse', reason: null, measuredBenefit: null
         });
         return {
           ...executed.output,
