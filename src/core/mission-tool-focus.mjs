@@ -240,6 +240,10 @@ function rankMissionToolsBaseline(tools, {
   });
   const failures = experience.toolFailures;
   const verifiedSuccess = experience.verifiedSuccess;
+  // Project once; avoid scanning every argument-failure fingerprint for every
+  // tool in the outbound catalog on each model step.
+  const argumentFailedTools = new Set([...experience.argumentFailures.keys()]
+    .map(key => key.slice(0, key.indexOf(':'))));
   const repeatedFailure = [...failures.values()].some(count => count >= 2);
   // Requirements are supplied by the caller, never inferred from untrusted tool output.
   // Current knowledge gaps and the fail-closed next action may still name the
@@ -341,7 +345,7 @@ function rankMissionToolsBaseline(tools, {
     if (evidenceHints.has(tool.name)) reasons.push('evidence_hint');
     if (verifiedSuccess.has(tool.name)) reasons.push('verified_experience');
     if (toolFailureCount > 0) reasons.push('strategy_or_tool_failure');
-    if ([...experience.argumentFailures.keys()].some(key => key.startsWith(tool.name + ':'))) {
+    if (argumentFailedTools.has(tool.name)) {
       reasons.push('argument_failure_kept_tool_available');
     }
     if ((experience.environmentFailures.get(tool.name) ?? 0) > 0) reasons.push('environment_failure_not_disproven');
