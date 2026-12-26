@@ -218,6 +218,36 @@ test('a late redelivery of the original create-push cannot revive a deleted bran
   );
   assert.equal(live.branches.feat.deleted, true);
   assert.equal(live.branches.feat.sha, shaC);
+  assert.equal(projection.needsReconciliation, true);
+});
+
+test('recreating a deleted branch at the same commit requires GitHub state', () => {
+  const created = observe('push', 'delivery-same-sha-recreate-create', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+  }, 10);
+  const deleted = observe('delete', 'delivery-same-sha-recreate-gone', {
+    ref: 'feat', ref_type: 'branch'
+  }, 20);
+  const recreated = observe('push', 'delivery-same-sha-recreate-again', {
+    ref: 'refs/heads/feat', before: '0'.repeat(40), after: shaC, commits: [], created: true
+  }, 30);
+  const projection = rebuildRepositoryProjection({
+    repository: repo.full_name, observations: [created, deleted, recreated]
+  });
+  assert.equal(projection.branches.feat.deleted, true);
+  assert.equal(projection.branches.feat.sha, shaC);
+  assert.equal(projection.needsReconciliation, true);
+  const restored = rebuildRepositoryProjection({
+    repository: repo.full_name,
+    observations: [created, deleted, recreated],
+    githubState: {
+      available: true,
+      branches: { feat: { sha: shaC, deleted: false } }
+    }
+  });
+  assert.equal(restored.branches.feat.deleted, false);
+  assert.equal(restored.branches.feat.sha, shaC);
+  assert.equal(restored.needsReconciliation, false);
 });
 
 test('a late create event cannot revive a deleted branch', () => {
