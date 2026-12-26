@@ -367,6 +367,27 @@ export async function runStewardshipReliabilityScenarios(recordScenario) {
       : { status: 'failed', reasons: ['DELAYED_SHA_LESS_DELETE_ERASED_RECREATED_BRANCH'] };
   }));
 
+  scenarios.push(await recordScenario('same_sha_branch_recreation_requires_github_state', async () => {
+    const created = observe('push', 'lab-same-sha-recreate-create', {
+      ref: 'refs/heads/feat', before: '0'.repeat(40), after: NEXT, commits: [], created: true,
+      sender: { login: 'octocat' }
+    }, 10);
+    const deleted = observe('delete', 'lab-same-sha-recreate-gone', {
+      ref: 'feat', ref_type: 'branch', sender: { login: 'octocat' }
+    }, 20);
+    const recreated = observe('push', 'lab-same-sha-recreate-again', {
+      ref: 'refs/heads/feat', before: '0'.repeat(40), after: NEXT, commits: [], created: true,
+      sender: { login: 'octocat' }
+    }, 30);
+    const projection = rebuildRepositoryProjection({
+      repository: REPO.full_name, observations: [created, deleted, recreated]
+    });
+    return projection.branches.feat?.deleted === true &&
+      projection.needsReconciliation === true
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['SAME_SHA_RECREATION_SKIPPED_GITHUB_STATE'] };
+  }));
+
   return scenarios;
 }
 
