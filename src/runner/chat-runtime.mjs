@@ -186,6 +186,13 @@ import { canonicalJson } from '../core/journal.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import {
+  compiledPlanOmitsAllRequirementIds,
+  deriveOwnerRequirementContract,
+  normalizePlanCapabilities,
+  populateOmittedRequirementIds,
+  rawPlanFromCompiled
+} from './mission-requirement-plan.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 import { createSubNinjaSpecialists, runSubNinjaReview } from '../core/subninja-review.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
@@ -250,13 +257,17 @@ const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
 ]);
 
 function restoreGameRequirementContract(events, ownerGoal) {
-  const priorRequirementActivity = (Array.isArray(events) ? events : []).flatMap(event =>
+  const history = Array.isArray(events) ? events : [];
+  const dedicated = [...history].reverse().find(event =>
+    event?.type === 'mission.requirement_contract_registered' &&
+    event.payload?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
+  const priorRequirementActivity = history.flatMap(event =>
     event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
   ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
     item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
-  if (!priorRequirementActivity?.details?.requirementContract) return null;
+  const saved = dedicated?.payload?.requirementContract ?? priorRequirementActivity?.details?.requirementContract;
+  if (!saved) return null;
   try {
-    const saved = priorRequirementActivity.details.requirementContract;
     const restored = validateGameRequirementContract(
       { objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) },
       saved.intent ?? ownerGoal
@@ -862,13 +873,58 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       toolOutcomeTone
     });
     if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
-    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
+    const requirementRegistration = typeof activity.activityType === 'string' &&
+      activity.activityType.endsWith('requirements_contract_registered');
+    if (activityPersistError || (!requirementRegistration && activityIndex >= MAX_CHAT_AGENT_ACTIVITY)) {
       activityDropped += 1;
       return;
     }
     activityIndex += 1;
     activityBuffer.push({ index: activityIndex, ...activity });
     if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
+  };
+  const persistRequirementContract = async contract => {
+    if (!projectCoordinator || !missionId || !contract?.digest) {
+      throw new Error('MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+    }
+    await appendChatMissionEvent(projectCoordinator, {
+      projectId, missionId, runId, attemptId,
+      type: 'mission.requirement_contract_registered',
+      idempotencyKey: 'requirement-contract:' + runId + ':' + contract.digest,
+      payload: { requirementContract: contract }
+    });
+    const persisted = typeof projectCoordinator.getMission === 'function'
+      ? await projectCoordinator.getMission({ projectId, missionId })
+      : null;
+    if (persisted?.requirementContract?.digest !== contract.digest) {
+      throw new Error('MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+    }
+    return persisted;
+  };
+  const repairUnmappedCommittedRequirementMapping = async () => {
+    if (!projectCoordinator || !missionId || typeof projectCoordinator.getMission !== 'function') return;
+    const mission = await projectCoordinator.getMission({ projectId, missionId });
+    if (mission?.state !== 'planned' || !mission.requirementContract ||
+        !compiledPlanOmitsAllRequirementIds(mission.compiledPlan) ||
+        typeof mission.planDigest !== 'string') {
+      return;
+    }
+    const plan = populateOmittedRequirementIds(rawPlanFromCompiled(mission.compiledPlan), mission.requirementContract);
+    const previousPlanDigest = mission.planDigest;
+    const repaired = await projectCoordinator.appendMissionEvent({
+      projectId, missionId, type: 'mission.plan_requirement_mapping_attached',
+      actor: { kind: 'operator', id: 'studio-chat' },
+      correlationId: missionId, causationId: runId,
+      idempotencyKey: 'requirement-mapping:' + previousPlanDigest,
+      payload: { plan, previousPlanDigest }
+    });
+    const nextDigest = repaired?.mission?.planDigest;
+    if (typeof nextDigest === 'string' && nextDigest !== previousPlanDigest &&
+        typeof projectCoordinator.migrateMissionTaskPlanDigest === 'function') {
+      await projectCoordinator.migrateMissionTaskPlanDigest({
+        projectId, missionId, fromPlanDigest: previousPlanDigest, toPlanDigest: nextDigest
+      });
+    }
   };
 
   let projectMemoryContext = null;
@@ -3951,17 +4007,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       },
       execute: async input => {
         const contract = validateRequirementContract(input, ownerGoal);
-        const beforeActivity = activityIndex;
+        await persistRequirementContract(contract);
         emit({ type: 'project.requirements_contract_registered', intent: contract.intent,
           contractDigest: contract.digest, sourceDigest: contract.sourceDigest,
           objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
-        const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
         await activityWriteTail;
-        if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
-          throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
-        }
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
@@ -4017,16 +4069,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       },
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
-        const beforeActivity = activityIndex;
+        await persistRequirementContract(contract);
         emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
           requirementContract: contract, contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
-        const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
         await activityWriteTail;
-        if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
-          throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
-        }
         gameRequirementContract = contract;
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
@@ -5482,14 +5530,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Primary execution path for substantial engineering: commit a bounded Mission DAG so the scheduler can allocate taskId and claimId. Use this for repository reproduction, code fixes and independent Laboratory verification. update_plan is display-only working memory and cannot allocate taskId or claimId. After this commit succeeds, run mission_execute_committed or the committed mission_laboratory_* tools. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Primary execution path for substantial engineering: commit a bounded Mission DAG so the scheduler can allocate taskId and claimId. Use this for repository reproduction, code fixes and independent Laboratory verification. update_plan is display-only working memory and cannot allocate taskId or claimId. After this commit succeeds, run mission_execute_committed or the committed mission_laboratory_* tools. Each task.capability must be { id, version } for a registered profile. Laboratory profiles are laboratory.checkout@1.0.0, laboratory.inspect@1.0.0, laboratory.construct@1.0.0, laboratory.verify@1.0.0, laboratory.export@1.0.0 and laboratory.writeback_prepare@1.0.0. A unique registered string such as laboratory.checkout@1.0.0 or laboratory.checkout is normalized; unknown or ambiguous capability values fail closed with MISSION_TASK_CAPABILITY_INVALID. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; omitted requirementIds are filled from the registered contract, while incomplete or unknown explicit requirementIds are rejected. If no contract is registered yet for non-game work, the server registers an owner-grounded contract from the owner request before commit. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
         effects: ['mission.plan'],
         inputSchema: {
           type: 'object',
-          properties: { plan: { type: 'object' } },
+          properties: {
+            plan: {
+              type: 'object',
+              description: 'Mission DAG with tasks[].capability as { id, version }. Registered Laboratory IDs: laboratory.checkout@1.0.0, laboratory.inspect@1.0.0, laboratory.construct@1.0.0, laboratory.verify@1.0.0, laboratory.export@1.0.0, laboratory.writeback_prepare@1.0.0.'
+            }
+          },
           required: ['plan'],
           additionalProperties: false
         },
@@ -5502,11 +5555,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             }
           }
           emit({ type: 'mission.plan_commit_started' });
+          let preparedPlan = normalizePlanCapabilities(plan, productionBindings.capabilityProfiles);
+          const currentMission = typeof projectCoordinator.getMission === 'function'
+            ? await projectCoordinator.getMission({ projectId, missionId })
+            : null;
+          if (!currentMission?.requirementContract && !isGameWorkIntent(ownerGoal)) {
+            const contract = deriveOwnerRequirementContract(ownerGoal);
+            await persistRequirementContract(contract);
+            emit({
+              type: 'project.requirements_contract_registered', intent: contract.intent,
+              contractDigest: contract.digest, sourceDigest: contract.sourceDigest,
+              objectiveCount: contract.objectives.length,
+              objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance }))
+            });
+            preparedPlan = populateOmittedRequirementIds(preparedPlan, contract);
+          } else if (currentMission?.requirementContract) {
+            preparedPlan = populateOmittedRequirementIds(preparedPlan, currentMission.requirementContract);
+          }
           const committed = await commitCommanderMissionPlan({
             coordinator: projectCoordinator,
             projectId,
             missionId,
-            plan,
+            plan: preparedPlan,
             runId
           });
           emit({
@@ -5562,6 +5632,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         effects: ['mission.execute'],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => {
+          // Repair only a fully unmapped committed plan after a contract is registered.
+          // Genuine mismatches and unreadable requirement state still fail closed below.
+          try {
+            await repairUnmappedCommittedRequirementMapping();
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_REQUIREMENT_MAPPING_REPAIR_FAILED',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
           // Enforce the persisted requirement decision at the dispatch boundary as well
           // as in the model prompt. A read failure must never become permission to run.
           let requirementControl;

@@ -1127,3 +1127,41 @@ test('adaptive experiment proposals append evidence without changing Mission lif
     stepCount: 2, executionStatus: 'passed'
   }), /MISSION_EXPERIMENT_PROPOSAL_INVALID/);
 });
+
+test('dedicated requirement registration and unmapped-plan repair stay append-only', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  const intent = 'Build a web app with a searchable project list.';
+  const body = {
+    schema: 'nyaninja/requirement-contract/v1',
+    intent,
+    objectives: [{
+      id: 'search-projects',
+      sourceText: 'searchable project list',
+      outcome: 'Search filters the project list',
+      importance: 0.9
+    }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const contract = { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+  const unmapped = compiledPlanFor(m.missionId, m.projectId);
+  m = apply(m, 'mission.plan_committed', {
+    compiledPlan: unmapped, planDigest: unmapped.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  });
+  m = apply(m, 'mission.requirement_contract_registered', { requirementContract: contract });
+  assert.equal(m.requirementContract.digest, contract.digest);
+  const mapped = compiledPlanFor(m.missionId, m.projectId, ['search-projects']);
+  const repaired = apply(m, 'mission.plan_requirement_mapping_attached', {
+    previousPlanDigest: m.planDigest,
+    compiledPlan: mapped,
+    planDigest: mapped.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64)
+  });
+  assert.deepEqual(repaired.compiledPlan.tasks[0].requirementIds, ['search-projects']);
+  assert.equal(repaired.compiledPlan.tasks[0].id, 'research');
+  assert.throws(() => apply(repaired, 'mission.plan_requirement_mapping_attached', {
+    previousPlanDigest: repaired.planDigest,
+    compiledPlan: mapped,
+    planDigest: mapped.planDigest
+  }), /MISSION_PLAN_REQUIREMENT_MAPPING_REPAIR_DENIED/);
+});
