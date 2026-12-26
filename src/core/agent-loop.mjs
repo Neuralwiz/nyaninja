@@ -220,6 +220,13 @@ export async function runAgent({
   baseMessages=baseMessages.filter(keepMessage);
  }
  const references=[];
+ // Independent reference lookups may run concurrently, but their results are
+ // consumed in the original deterministic order below. Optional Pattern Engine
+ // latency should not add to Cognitive Skill Engine preflight latency.
+ const patternLookup=typeof patternEngine?.retrieve==='function'
+  ?Promise.resolve().then(()=>patternEngine.retrieve({query:goal,limit:5,includeCandidates:false}))
+   .then(patterns=>({patterns}),error=>({error}))
+  :null;
  let retrievedSkills=[];
  if(cognitiveSkillEngine?.retrieveSkills){
   try {
@@ -252,12 +259,12 @@ export async function runAgent({
    await journal.append({kind:'cognition',name:'skill.retrieval',status:'unknown',input:{goalDigest},output:{reason:'COGNITIVE_SKILL_RETRIEVAL_UNAVAILABLE'}});
   }
  }
- if(patternEngine?.retrieve){
-  try {
-   const patterns=await patternEngine.retrieve({query:goal,limit:5,includeCandidates:false});
-   if(Array.isArray(patterns)&&patterns.length)references.push({role:'system',content:patternPrefix+bounded(patterns,8000)});
-  } catch {
+ if(patternLookup){
+  const lookup=await patternLookup;
+  if(lookup.error){
    await journal.append({kind:'pattern',name:'retrieval',status:'unknown',input:{goalDigest},output:{reason:'PATTERN_RETRIEVAL_UNAVAILABLE'}});
+  } else if(Array.isArray(lookup.patterns)&&lookup.patterns.length){
+   references.push({role:'system',content:patternPrefix+bounded(lookup.patterns,8000)});
   }
  }
  messages.unshift(...references);
