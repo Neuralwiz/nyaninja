@@ -1,9 +1,62 @@
 const REPOSITORY = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const REF = /^[A-Za-z0-9._\/-]{1,120}$/;
+const COMMIT_SHA = /^[a-f0-9]{40}$/;
 export const PRODUCT_SOURCE_ROOT = '/opt/nyaninja-source';
 export const PRODUCT_REPOSITORY = 'Neuralwiz/nyaninja';
+export const TERMINAL_WORKSPACE_ROOT = '/workspace';
 
 function fail(code) { throw new Error(code); }
+
+export function isConfinedTerminalCwd(cwd, root) {
+  return typeof cwd === 'string' && typeof root === 'string' &&
+    (cwd === root || cwd.startsWith(root + '/'));
+}
+
+export function isProductSourceTerminalCwd(cwd) {
+  return isConfinedTerminalCwd(cwd, PRODUCT_SOURCE_ROOT) &&
+    !cwd.split(/[\\/]+/).includes('..') && !cwd.includes('\\');
+}
+
+export function terminalCwdOutsideWorkspaceMessage() {
+  return 'TERMINAL_CWD_OUTSIDE_WORKSPACE: allowed working directories are /workspace (and paths under it) and the verified product-source checkout at ' +
+    PRODUCT_SOURCE_ROOT + '. After product_source_checkout, pass cwd: "' + PRODUCT_SOURCE_ROOT +
+    '". Arbitrary paths such as /etc or /tmp are denied. For independent Laboratory verification, call mission_commit_plan then mission_laboratory_* or mission_execute_committed. update_plan does not allocate taskId or claimId.';
+}
+
+export function assertVerifiedProductSourceCheckout(inspected) {
+  if (inspected?.status === 'ok' && inspected?.root === PRODUCT_SOURCE_ROOT &&
+      typeof inspected?.commitSha === 'string' && COMMIT_SHA.test(inspected.commitSha)) {
+    return inspected;
+  }
+  throw new Error(
+    'PRODUCT_SOURCE_CHECKOUT_REQUIRED: terminal_exec cwd ' + PRODUCT_SOURCE_ROOT +
+    ' is allowed only for a verified active product_source_checkout. Call product_source_checkout, then retry with cwd "' +
+    PRODUCT_SOURCE_ROOT + '". For independent Laboratory verification, call mission_commit_plan then mission_laboratory_* or mission_execute_committed.'
+  );
+}
+
+export function productSourceCheckoutModelResult({
+  repository, commitSha, shallow, dirtyFiles, reused
+} = {}) {
+  return {
+    status: 'checked_out',
+    repository,
+    commitSha,
+    root: PRODUCT_SOURCE_ROOT,
+    workingDirectory: PRODUCT_SOURCE_ROOT,
+    terminalCwd: PRODUCT_SOURCE_ROOT,
+    shallow,
+    dirtyFiles,
+    reused: reused === true,
+    workspaceImported: false,
+    durableProjectWorkspace: false,
+    persistence: 'execution_computer',
+    gitHubWrite: false,
+    pullRequest: false,
+    next: 'Inspect and test this checkout with terminal_exec using cwd "' + PRODUCT_SOURCE_ROOT +
+      '". For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_checkout, mission_laboratory_inspect, mission_laboratory_verify or mission_execute_committed. update_plan is display-only and does not allocate taskId or claimId.'
+  };
+}
 
 export function normalizeProductSourceTarget({ repository = PRODUCT_REPOSITORY, ref = 'main' } = {}) {
   if (typeof repository !== 'string' || !REPOSITORY.test(repository) ||

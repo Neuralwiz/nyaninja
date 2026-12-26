@@ -11,7 +11,8 @@ import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.m
 import { buildActProgram, buildScopedBrowserProgram, buildTabsProgram, MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   COMPUTER_OBSERVE_SCRIPT, CONTAINER_FILE_SCRIPT, EXECUTION_CAPACITY_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
-  TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput
+  TERMINAL_SESSION_WRAPPER, readHeadTail, redactTerminalOutput, terminalText, validateJobInput, validateTerminalBatchInput,
+  validateTerminalCwd
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 import { isContainerReadPath, isContainerWritePath } from "./workspace-artifact-bus.mjs";
@@ -310,10 +311,7 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
     throw new Error("TERMINAL_COMMAND_INVALID");
   }
-  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) ||
-      cwd.split(/[\\/]+/).includes("..")) {
-    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
-  }
+  validateTerminalCwd(cwd);
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_TERMINAL_TIMEOUT_SECONDS) {
     throw new Error("TERMINAL_TIMEOUT_INVALID");
   }

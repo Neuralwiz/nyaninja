@@ -302,7 +302,7 @@ export function createLaboratoryMissionTools({
 
   tools.push(Object.freeze({
     name: 'mission_laboratory_checkout',
-    description: 'Revision-pin the existing product-source checkout to Neuralwiz/nyaninja at an exact commit. Dirty trees are preserved. Studio workspace limits are unchanged.',
+    description: 'Revision-pin the existing product-source checkout to Neuralwiz/nyaninja at an exact commit. Dirty trees are preserved. Studio workspace limits are unchanged. Ordinary chat must reach this tool through a committed Mission task: call mission_commit_plan first, then this tool or mission_execute_committed. Direct execution without taskId and claimId fails closed with LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED.',
     risk: 'write',
     version: '1.0.0',
     capabilities: Object.freeze(['process.execute', 'workspace.read']),
