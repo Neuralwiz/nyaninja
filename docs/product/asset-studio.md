@@ -82,3 +82,17 @@ For `application_invoke`, use the same probe parameters with `sample_motion`, to
 Inspect `plantTrial.before`, `after`, `regressions` and `reviewable`. Reduced drift alone is insufficient. The comparison screens for frozen endpoints across the rig, displacement of other joints in the window and pose changes one frame outside either end when available. It cannot certify subframe continuity, twist, dynamics, surface deformation, or visual quality. No candidate is promoted. The visual observation uses current Blender samples instead of mixing in an unrelated GLB from an earlier export.
 
 Run `blender -b --factory-startup --python-exit-code 1 -P scripts/check-blender-plant.py` and then `node scripts/check-blender-plant.mjs` after the offline delivery fixture with the same artifact directory. The latter uses a temporary copy and checks that a lower-drift but frozen result is rejected through the observation, hypothesis and feedback paths.
+
+### Support discovery and rotation-only trials
+
+On `application_visual_observe`, set `discoverContacts: true`, `armature` and `groundObject`. Without explicit contact points Blender scans terminal bone tails. Each candidate requires at least three consecutive contact samples without a relative step above the sliding threshold. Contact loss and fast motion split intervals. Discovery samples every integer frame, up to 120 frames and 16 probes, returning the first 32 candidate intervals and total count. For longer actions use `sample_motion` with explicit `frameStart` and `frameEnd` in overlapping chunks. A candidate can be intentional sliding. Confirm plant intent against the brief before testing any correction.
+
+For a confirmed stationary endpoint use a separate visual observation with the same rig and rigid support. Example request for the test rig
+
+```json
+{"armature":"Crawler","groundObject":"Deck","contactPoints":[{"bone":"B","endpoint":"tail"}],"plantWindow":{"solver":"two_bone","frameStart":1,"frameEnd":12},"views":["front"]}
+```
+
+With `sample_motion` pass `solver: "two_bone"` next to `plantTrial: true`. The two-bone solver rotates a contiguous parent and child in armature space, using the source bend plane. It does not translate the chain base. The legacy translation experiment remains the default. The rotation experiment requires a reachable, non-singular target, unit segment scale and supported unconstrained rotations. It rejects locked or IK-limited controls. It records segment length error, extra angular step, target error and changes to other joint endpoints. The 15-degree added step threshold is a conservative heuristic for a sampled frame, not a physical limit. Adjacent action frames are guarded where available. Reviewable only means the disposable experiment cleared these checks. Twist, subframe behavior, deformation and runtime appearance still require review.
+
+Run `blender -b --factory-startup --python-exit-code 1 -P scripts/check-blender-ik.py` and `node scripts/check-blender-ik.mjs` to exercise the solver and the complete local tool path. Both tests operate on temporary data.

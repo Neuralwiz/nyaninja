@@ -373,7 +373,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Saves native .blend state. For sample_motion specify armature, frameStart, frameEnd, groundObject and contactPoints [{bone, endpoint: head or tail}] for support measurements. Does not run free-form Python, does not open public control ports, and does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Saves native .blend state. For sample_motion specify armature, frameStart, frameEnd, groundObject and contactPoints [{bone, endpoint: head or tail}] for support measurements. discoverContacts:true scans up to 120 frames for likely support intervals. Set solver to two_bone on a plantTrial for rotational IK. Does not run free-form Python, does not open public control ports, and does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -454,6 +454,7 @@ export function createApplicationBridgeTools({
           motionSamples: ran.result.receipts.filter(item => item.op === 'sample_motion').map(({ output }) => ({
             armature: output.armature ?? null,
             frames: output.adaptiveFrames ?? [],
+            supportDiscovery: output.supportDiscovery ?? null,
             plantTrial: output.plantTrial ?? null,
             ...measureAnimationObservation({ sampled: output, contacts: output.contacts, samples: output.samples,
               clipPresent: output.clipPresent === true }),
@@ -494,7 +495,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_visual_observe',
-      description: 'Render bound Blender views and measure the actual pixels. Binds observations to scene digest, camera and object identities. Does not attest aesthetic success. For an intended stationary contact only, provide plantWindow, armature, groundObject and one endpoint to dry-run a correction on a temporary action. Never applies edits.',
+      description: 'Render bound Blender views and measure the actual pixels. Binds observations to scene digest, camera and object identities. Does not attest aesthetic success. Set discoverContacts with armature and groundObject to locate candidate contacts at terminal bone tails. For an intended stationary contact only, provide plantWindow, armature, groundObject and one endpoint to dry-run a correction on a temporary action. plantWindow.solver two_bone rotates a two-segment chain without stretching. Never applies edits.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.observe'],
@@ -507,9 +508,10 @@ export function createApplicationBridgeTools({
           frame: { type: 'integer', minimum: 0, maximum: 240 },
           armature: { type: 'string', minLength: 1, maxLength: 63 },
           groundObject: { type: 'string', minLength: 1, maxLength: 63 },
+          discoverContacts: { type: 'boolean' },
           plantWindow: {
             type: 'object', additionalProperties: false, required: ['frameStart', 'frameEnd'],
-            properties: { frameStart: { type: 'integer' }, frameEnd: { type: 'integer' } }
+            properties: { frameStart: { type: 'integer' }, frameEnd: { type: 'integer' }, solver: { type: 'string', enum: ['translate', 'two_bone'] } }
           },
           contactPoints: {
             type: 'array', minItems: 1, maxItems: 16,
@@ -524,8 +526,12 @@ export function createApplicationBridgeTools({
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow } = {}, context = {}) => {
+      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow, discoverContacts = false } = {}, context = {}) => {
+        if (discoverContacts && (!armature || !groundObject || plantWindow)) {
+          throw new Error('BLENDER_DISCOVERY_SCOPE_INVALID');
+        }
         if (plantWindow && (!armature || !groundObject || !Array.isArray(contactPoints) || contactPoints.length !== 1 ||
+            (plantWindow.solver === 'two_bone' && contactPoints[0]?.endpoint !== 'tail') ||
             !Number.isSafeInteger(plantWindow.frameStart) || !Number.isSafeInteger(plantWindow.frameEnd) ||
             plantWindow.frameEnd <= plantWindow.frameStart || plantWindow.frameEnd - plantWindow.frameStart >= 24)) {
           throw new Error('BLENDER_PLANT_WINDOW_INVALID');
@@ -543,8 +549,8 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
-              { op: 'sample_motion', args: { armature, groundObject, contactPoints,
-                ...(plantWindow ? { plantTrial: true, frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
+              { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
+                ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
               { op: 'inspect', args: {} }
             ]
           });
@@ -634,6 +640,8 @@ export function createApplicationBridgeTools({
         return {
           status: visual.status === 'measured' ? 'ok' : visual.status,
           plantTrial,
+          supportDiscovery: sampled?.supportDiscovery
+            ? { ...sampled.supportDiscovery, sceneDigest: observation.sceneDigest, workspaceRevision } : null,
           applicationState: state,
           observation,
           workspaceRevision,
@@ -671,7 +679,7 @@ export function createApplicationBridgeTools({
             type: 'input_text',
             text: 'Inspect the attached bound renders. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
-              JSON.stringify({ plantTrial: summary.plantTrial, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
+              JSON.stringify({ plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
           },
           ...images.filter(item => typeof item?.dataUrl === 'string').slice(0, 4).map(item => ({
             type: 'input_image',

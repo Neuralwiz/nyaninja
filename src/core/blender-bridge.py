@@ -1385,6 +1385,78 @@ def measure_contacts(args, armature, frames):
     return result, None
 
 
+def discover_support(args, rig, start, end):
+    """Suggest stationary windows only. Discovery never changes the active action."""
+    report = {"status": "not_run", "windows": [], "intentVerified": False}
+    if not args.get("armature") or not args.get("groundObject"):
+        return dict(report, reason="NAMED_RIG_AND_GROUND_REQUIRED")
+    if end - start >= 120:
+        return dict(report, reason="SELECT_AT_MOST_120_FRAMES")
+    probes = args.get("contactPoints")
+    if probes is None:
+        probes = [{"bone": b.name, "endpoint": "tail"} for b in rig.pose.bones if not b.children]
+    if not isinstance(probes, list) or not 1 <= len(probes) <= 16:
+        return dict(report, reason="SELECT_ONE_TO_SIXTEEN_PROBES")
+    rows, reason = measure_contacts(dict(args, contactPoints=probes), rig, range(start, end + 1))
+    if reason:
+        return dict(report, reason=reason)
+    windows = []
+    for i, probe in enumerate(probes):
+        run = []
+        for row in rows[i::len(probes)] + [None]:
+            if not row or not row["contact"] or row["sliding"]:
+                if len(run) >= 3:
+                    first, last = run[0]["frame"], run[-1]["frame"]
+                    windows.append({"bone": probe["bone"], "endpoint": probe.get("endpoint", "tail"),
+                                    "frameStart": first, "frameEnd": last,
+                                    "peakSpeed": max(r["relativeSpeed"] for r in run[1:]),
+                                    "needsShorterTrial": last - first >= 24})
+                run = []
+            if row and row["contact"]:
+                run.append(row)
+    windows.sort(key=lambda w: (w["frameStart"], w["bone"], w["endpoint"]))
+    return dict(report, status="measured", armature=rig.name, groundObject=args["groundObject"],
+                probes=len(probes), frames=end - start + 1, total=len(windows), windows=windows[:32])
+
+
+def solve_two_bone(rig, lower, target):
+    """Solve in armature space, using the original bend plane and no stretch."""
+    upper = lower.parent
+    root, joint, tip = upper.head.copy(), lower.head.copy(), lower.tail.copy()
+    axis = (rig.matrix_world.inverted() @ target) - root
+    distance, a, b = axis.length, (joint - root).length, (tip - joint).length
+    if distance <= abs(a - b) + 1e-6 or distance >= a + b - 1e-6:
+        return None, "IK_UNREACHABLE_OR_SINGULAR"
+    axis.normalize()
+    source = (tip - root).normalized()
+    bend = (joint - root) - source * (joint - root).dot(source)
+    if bend.length < 1e-6 or source.dot(axis) < -0.99999:
+        return None, "IK_BEND_UNDEFINED"
+    bend = source.rotation_difference(axis) @ bend
+    along = (a*a + distance*distance - b*b) / (2 * distance)
+    elbow = root + axis * along + bend.normalized() * math.sqrt(max(0, a*a - along*along))
+    goal = root + axis * distance
+    local_keys = []
+    parent_pose = upper.parent.matrix.copy() if upper.parent else None
+    for part, direction, position in ((upper, elbow-root, root), (lower, goal-elbow, elbow)):
+        if any(abs(s - 1) > 1e-5 for s in part.matrix.to_scale()):
+            return None, "IK_SCALED_CHAIN"
+        delta = (part.tail - part.head).rotation_difference(direction)
+        pose = delta.to_matrix().to_4x4() @ part.matrix
+        pose.translation = position
+        parent = dict(parent_matrix=parent_pose, parent_matrix_local=part.parent.bone.matrix_local) if part.parent else {}
+        basis = part.bone.convert_local_to_pose(pose, part.bone.matrix_local, invert=True, **parent)
+        rotation = basis.to_quaternion()
+        if part.rotation_mode == "QUATERNION":
+            if rotation.dot(part.rotation_quaternion) < 0:
+                rotation.negate()
+            local_keys.append((part, "rotation_quaternion", rotation))
+        else:
+            local_keys.append((part, "rotation_euler", rotation.to_euler(part.rotation_mode, part.rotation_euler)))
+        parent_pose = pose
+    return local_keys, None
+
+
 def plant_trial(args, baseline):
     """Dry-run a single explicitly planted control. Never promote the trial action."""
     report = {"status": "not_run", "applied": False, "independentVerification": "not_run"}
@@ -1406,7 +1478,20 @@ def plant_trial(args, baseline):
                   frameStart=start, frameEnd=end, action=action.name if action else None)
     if not action or start < action.frame_range[0] or end > action.frame_range[1]:
         return dict(report, reason="ACTIVE_ACTION_RANGE_REQUIRED")
-    if (bone.bone.use_connect or any(bone.lock_location) or bone.constraints or rig.animation_data.drivers
+    ik = args.get("solver") == "two_bone"
+    if args.get("solver", "translate") not in ("translate", "two_bone"):
+        return dict(report, reason="UNKNOWN_PLANT_SOLVER")
+    report["solver"] = "two_bone" if ik else "translate"
+    if ik:
+        if not bone.parent or endpoint != "tail":
+            return dict(report, reason="IK_PARENT_AND_TAIL_REQUIRED")
+        report["chain"] = [bone.parent.name, bone.name]
+        for part in (bone.parent, bone):
+            if (part.constraints or any(part.lock_rotation) or part.lock_rotation_w or
+                    part.rotation_mode == "AXIS_ANGLE" or any(getattr(part, "use_ik_limit_" + ax) or
+                    getattr(part, "lock_ik_" + ax) for ax in "xyz")):
+                return dict(report, reason="IK_UNSUPPORTED_CONTROL")
+    if ((not ik and (bone.bone.use_connect or any(bone.lock_location))) or bone.constraints or rig.animation_data.drivers
             or rig.animation_data.nla_tracks or ground.modifiers or ground.data.shape_keys or ground.parent == rig):
         return dict(report, reason="UNSUPPORTED_CONTROL_OR_SUPPORT")
     rows = baseline["contacts"]
@@ -1424,10 +1509,18 @@ def plant_trial(args, baseline):
         target = world @ anchor
         targets.append(target)
         # Calculate all keys on the original curves, before inserting any candidate keys.
+        if ik:
+            if (bone.head - bone.parent.tail).length > 1e-5:
+                return dict(report, reason="IK_DISCONNECTED_CHAIN")
+            solved, reason = solve_two_bone(rig, bone, target)
+            if reason:
+                return dict(report, reason=reason, failedFrame=row["frame"])
+            keys.append((row["frame"], solved))
+            continue
         pose = bone.matrix.copy()
         pose.translation += rig.matrix_world.inverted().to_3x3() @ (target - point)
         local = rig.convert_space(pose_bone=bone, matrix=pose, from_space="POSE", to_space="LOCAL")
-        keys.append((row["frame"], local.translation.copy()))
+        keys.append((row["frame"], [(bone, "location", local.translation.copy())]))
 
     def metrics(contacts):
         errors = [(Vector(row["point"]) - target).length for row, target in zip(contacts, targets)]
@@ -1451,14 +1544,19 @@ def plant_trial(args, baseline):
 
     if len(rig.pose.bones) > MAX_BONES:
         return dict(report, reason="RIG_COMPARISON_LIMIT")
+    if ik:
+        for frame in guard_frames:
+            scene.frame_set(frame)
+            keys.append((frame, [(part, attr, getattr(part, attr).copy()) for part, attr, _ in keys[0][1]]))
     original = track()
-    saved_location = bone.location.copy()
+    saved_channels = [(part, attr, getattr(part, attr).copy()) for part, attr, _ in keys[0][1]]
     candidate = action.copy()
     try:
         rig.animation_data.action = candidate
-        for frame, location in keys:
-            bone.location = location
-            bone.keyframe_insert(data_path="location", frame=frame, group=bone.name)
+        for frame, channels in keys:
+            for part, attr, value in channels:
+                setattr(part, attr, value)
+                part.keyframe_insert(data_path=attr, frame=frame, group=part.name)
         trial, reason = measure_contacts(args, rig, range(start, end + 1))
         if reason or len(trial) != len(rows):
             return dict(report, reason=reason or "INCOMPLETE_COMPARISON")
@@ -1472,7 +1570,7 @@ def plant_trial(args, baseline):
                 distance = (changed[frame][key] - position).length
                 if frame in guard_frames:
                     outside = max(outside, distance)
-                elif key[0] != bone.name:
+                elif key[0] != bone.name and not (ik and key == (bone.parent.name, "tail")):
                     other = max(other, distance)
 
         def travel(poses):
@@ -1480,6 +1578,30 @@ def plant_trial(args, baseline):
                        for f in range(start + 1, end + 1) for key in poses[start])
 
         issues = []
+        if ik:
+            def length(pose, name):
+                return (pose[name, "head"] - pose[name, "tail"]).length
+            stretch = max(abs(length(original[f], n) - length(changed[f], n))
+                          for f in original for n in report["chain"])
+            report["maxLengthDelta"] = stretch
+            # An accurate tip can hide a knee flip. Compare the joint rotation steps to the source.
+            def direction(poses, f, name):
+                return (poses[f][name, "tail"] - poses[f][name, "head"]).normalized()
+            peak = 0.0
+            for f in original:
+                if f-1 not in original:
+                    continue
+                for name in report["chain"]:
+                    angles = [direction(poses, f, name).angle(direction(poses, f-1, name), math.pi)
+                              for poses in (original, changed)]
+                    peak = max(peak, math.degrees(angles[1] - angles[0]))
+            report["maxAddedStepDegrees"] = peak
+            if peak > 15:
+                issues.append("ROTATION_STEP_SPIKE")
+            if stretch > 1e-5:
+                issues.append("SEGMENT_LENGTH_CHANGED")
+            if after["maxDrift"] > 1e-4:
+                issues.append("IK_TARGET_MISSED")
         if travel(original) > 1e-5 and travel(changed) <= 1e-5:
             issues.append("FROZEN_POSE")
         if outside > 1e-5:
@@ -1492,7 +1614,8 @@ def plant_trial(args, baseline):
                     reason="TRIAL_REGRESSION" if issues else ("PROBE_DRIFT_REDUCED" if reduced else "NO_MEASURED_IMPROVEMENT"))
     finally:
         rig.animation_data.action = action
-        bone.location = saved_location
+        for part, attr, value in saved_channels:
+            setattr(part, attr, value)
         bpy.data.actions.remove(candidate)
 
 
@@ -1501,6 +1624,9 @@ def op_sample_motion(args):
     saved = scene.frame_current, scene.frame_subframe
     try:
         result = sample_motion(args)
+        if args.get("discoverContacts") is True and result.get("coverage"):
+            coverage = result["coverage"]
+            result["supportDiscovery"] = discover_support(args, object_by_name(result["armature"]), coverage["start"], coverage["end"])
         if args.get("plantTrial") is True:
             result["plantTrial"] = plant_trial(args, result)
         return result

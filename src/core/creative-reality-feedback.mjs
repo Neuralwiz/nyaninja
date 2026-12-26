@@ -44,6 +44,11 @@ export function creativeRealityFeedback(rows = [], revision = null) {
     const candidate = output.plantTrial;
     const trial = candidate?.applied === false && /^[a-f0-9]{64}$/.test(scene ?? '') &&
       candidate.sceneDigest === scene && candidate.workspaceRevision === boundRevision ? candidate : null;
+    const discovery = output.supportDiscovery;
+    const windows = !trial && discovery?.status === 'measured' && discovery.intentVerified === false &&
+      /^[a-f0-9]{64}$/.test(scene ?? '') && discovery.sceneDigest === scene &&
+      discovery.workspaceRevision === boundRevision && Array.isArray(discovery.windows)
+      ? discovery.windows.slice(0, 8) : [];
     const independent = output.independentVisualAssessment ?? 'not_run';
     const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
     return Object.freeze({
@@ -54,7 +59,8 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       independentVisualAssessment: independent,
       visualQuality: independent === 'passed' || independent === 'failed' ? independent : 'not_run',
       plantTrial: trial,
-      next: trial?.status === 'measured'
+      supportWindows: windows,
+      next: windows.length ? 'review_support_intent' : trial?.status === 'measured'
         ? (trial.reviewable === true ? 'review_plant_boundaries_and_other_joints' : 'reject_plant_trial')
         : trial?.reason === 'CONTACT_LOST' ? 'inspect_missing_contact_frames'
         : independent === 'not_run'
@@ -62,7 +68,9 @@ export function creativeRealityFeedback(rows = [], revision = null) {
           ? 'inspect_attached_renders_then_obtain_independent_assessment'
           : (defects.length ? 'repair_measured_defects_without_claiming_quality' : 'obtain_independent_visual_assessment'))
         : independent === 'failed' ? 'revise_existing_asset' : 'evaluate_remaining_owner_requirements',
-      instruction: trial?.status === 'measured'
+      instruction: windows.length
+        ? 'Check whether the endpoint should remain stationary on the support. Do not lock an intended slide. Use a short plantWindow only for a confirmed plant.'
+        : trial?.status === 'measured'
         ? 'The temporary action was discarded. Check boundary continuity and unaffected joints before proposing a revision. The source clip is unchanged.'
         : 'Pixel measurements and successful export are not professional visual quality. Revise the existing asset; do not replace it unless the owner asked for a new identity.'
     });
