@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
 
 function toolsFor(localBlender, projectCoordinator = null) {
@@ -95,4 +96,37 @@ test('application discovery exposes valid Blender operation names and basic argu
   assert.ok(result.blenderOperationCatalog.operationNames.includes('add_primitive'));
   assert.ok(result.blenderOperationCatalog.operationNames.includes('render_views'));
   assert.deepEqual(result.blenderOperationCatalog.argumentHints.add_primitive.required, ['kind', 'name']);
+});
+
+test('repeated Blender observations reuse unchanged bridge and request without CAS writes', async () => {
+  const files = new Map([
+    ['assets/application/scene.blend', { path: '/workspace/assets/application/scene.blend', sha256: 'a'.repeat(64) }]
+  ]);
+  let writes = 0;
+  let executions = 0;
+  const coordinator = {
+    listWorkspaceFiles: async () => [...files.values()],
+    writeWorkspaceFile: async ({ path, content }) => {
+      writes++;
+      files.set(path, { path: '/workspace/' + path,
+        sha256: createHash('sha256').update(content).digest('hex') });
+    },
+    getWorkspaceExecutionSnapshot: async () => ({ files: [...files.values()] })
+  };
+  const executionAgent = {
+    executeTerminal: async () => {
+      executions++;
+      return { exitCode: 1, stderr: 'INTENTIONAL_STOP' };
+    }
+  };
+  const tools = Object.fromEntries(createApplicationBridgeTools({
+    executionAgent, projectCoordinator: coordinator, projectId: 'blender-cost'
+  }).map(tool => [tool.name, tool]));
+  const first = await tools.application_observe.execute({});
+  assert.equal(first.status, 'failed');
+  assert.equal(writes, 2, 'first observation persists request and Blender bridge');
+  const second = await tools.application_observe.execute({});
+  assert.equal(second.status, 'failed');
+  assert.equal(writes, 2, 'identical observation should not rewrite unchanged workspace files');
+  assert.equal(executions, 2, 'observations still execute; only redundant storage writes are skipped');
 });
