@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { rankMissionTools, focusMissionTools } from '../src/core/mission-tool-focus.mjs';
 import { createExecutableCapabilityPackage, verifyExecutableCapabilityPackage } from '../src/core/capability-package.mjs';
 import {
+  ADAPTIVE_TOOL_ORDERING_SOURCE_DIGEST,
   FROZEN_TOOL_ORDERING_EVALUATION,
   FROZEN_TOOL_ORDERING_EVALUATION_DIGEST,
   assertFrozenEvaluationIntact,
@@ -64,7 +66,9 @@ function runtimeFor(store, runId) {
   });
 }
 
-test('frozen evaluation digest stays intact and synthetic cases are labelled', () => {
+test('frozen evaluation digest stays intact and synthetic cases are labelled', async () => {
+  const source = await readFile(new URL('../src/core/adaptive-tool-ordering.mjs', import.meta.url));
+  assert.equal(createHash('sha256').update(source).digest('hex'), ADAPTIVE_TOOL_ORDERING_SOURCE_DIGEST);
   assert.equal(assertFrozenEvaluationIntact(), true);
   assert.equal(frozenEvaluationDigest(), FROZEN_TOOL_ORDERING_EVALUATION_DIGEST);
   assert.equal(FROZEN_TOOL_ORDERING_EVALUATION.historicalJournals, 'unavailable_in_repository');
