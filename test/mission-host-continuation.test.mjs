@@ -265,7 +265,7 @@ test('host continuation executes remaining committed work on the same Mission wi
   }
 });
 
-test('an unauthorized host wake stays idle and does not execute the committed plan', async () => {
+test('a host wake without a continuation grant recovers a committed unfinished plan without replaying chat', async () => {
   const originalFetch = globalThis.fetch;
   const { env, coordinator } = await harness();
   const missionId = 'mission-host-continue-denied';
@@ -296,13 +296,16 @@ test('an unauthorized host wake stays idle and does not execute the committed pl
       throw new Error('MODEL_MUST_NOT_RUN');
     };
     const continued = await live.host.continueAuthorized({});
-    assert.equal(continued.continued, false);
-    assert.equal(continued.reason, 'MISSION_CONTINUATION_NOT_AUTHORIZED');
+    assert.equal(continued.continued, true, JSON.stringify(continued));
+    assert.equal(continued.chatReplayed, false);
     const mission = await coordinator.getMission({ projectId, missionId });
     const states = await coordinator.getMissionTaskStates({
       projectId, missionId, planDigest: mission.planDigest
     });
-    assert.equal(states['inspect-a'] == null || states['inspect-a'].status !== 'completed', true);
+    assert.equal(states['inspect-a'].verification.status, 'passed');
+    assert.equal(states['inspect-b'].verification.status, 'passed');
+    const journal = await coordinator.listJournalEntries({ prefix: 'mission-alarm-wake:' + missionId });
+    assert.equal(journal.some(row => row?.armed === true), true);
   } finally {
     globalThis.fetch = originalFetch;
   }

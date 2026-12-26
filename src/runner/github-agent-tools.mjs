@@ -7,6 +7,12 @@ import {
   withCacheFlight
 } from '../core/source-read-budget.mjs';
 import { createGitHubPublicRepositoryProvider, createGitHubRepositoryProvider } from './github-repository-provider.mjs';
+import { loadGitHubConnection } from './github-connection-credentials.mjs';
+import {
+  OWNER_CONNECTION_PROJECT_ID,
+  ownerCoordinator
+} from './owner-connections.mjs';
+import { projectAllowsResource, readProjectAccessPolicy } from './project-access-policy.mjs';
 import {
   consumeGitHubWorkspaceMaterializePermit,
   runStoredGitHubWorkspaceMaterialization
@@ -22,6 +28,27 @@ import {
 const ACCOUNT_ID = /^\d{1,20}$/;
 const SNAPSHOT_ID = /^[a-f0-9-]{36}$/i;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+async function assertGitHubProjectAccess(coordinator, projectId) {
+  const policy = await readProjectAccessPolicy(coordinator, projectId);
+  if (!projectAllowsResource(policy, 'github')) throw new Error('PROJECT_ACCESS_POLICY_DENIED');
+}
+
+async function listGitHubVaultConnections(coordinator, projectId) {
+  if (!coordinator || typeof coordinator.projectConnectionVaultAvailable !== 'function' ||
+      typeof coordinator.listProjectConnections !== 'function' || typeof projectId !== 'string') {
+    return [];
+  }
+  if (!(await coordinator.projectConnectionVaultAvailable())) return [];
+  return (await coordinator.listProjectConnections({ projectId }))
+    .filter(item => item?.provider === 'github' && ACCOUNT_ID.test(item.accountId ?? ''));
+}
+
+async function readOwnerGitHubConnections({ coordinator, projectId, env, ownerDirectAccess }) {
+  if (ownerDirectAccess !== true) return [];
+  await assertGitHubProjectAccess(coordinator, projectId);
+  return listGitHubVaultConnections(ownerCoordinator(env), OWNER_CONNECTION_PROJECT_ID);
+}
 
 function validateInput({ coordinator, projectId, loadConnection, providerFactory }) {
   if (!isRecord(coordinator) ||
@@ -307,9 +334,13 @@ async function inspectSnapshotSource(provider, { repository, ref, path, prefix =
 export function createGitHubSourceDiagnoseTool({
   coordinator = null,
   projectId = null,
-  providerFactory = createGitHubPublicRepositoryProvider
+  providerFactory = createGitHubPublicRepositoryProvider,
+  resolveProvider = null,
+  env = {},
+  ownerDirectAccess = false
 } = {}) {
   if (typeof providerFactory !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
+  if (resolveProvider != null && typeof resolveProvider !== 'function') throw new Error('GITHUB_AGENT_TOOLS_CONFIGURATION_INVALID');
   return Object.freeze({
     name: 'github_diagnose_source',
     description: 'Read-only preflight for repository work. Reports product repository identity, whether the named GitHub repository is confirmed public, whether a project GitHub connection exists, and whether writeback tools are available. Publishing still requires contents write and owner approval. Call this before searching the web for NyaNinja’s own source or treating a missing connection as a missing codebase.',
@@ -321,21 +352,92 @@ export function createGitHubSourceDiagnoseTool({
       additionalProperties: false
     },
     execute: async ({ repository = 'Neuralwiz/nyaninja' } = {}) => {
-      const provider = providerFactory();
+      if (coordinator && typeof projectId === 'string' &&
+          (typeof coordinator.getProjectAccessPolicy === 'function' || ownerDirectAccess === true)) {
+        try {
+          await assertGitHubProjectAccess(coordinator, projectId);
+        } catch (error) {
+          if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') {
+            return {
+              status: 'denied',
+              repository,
+              visibility: 'unknown',
+              commitSha: null,
+              publicError: 'PROJECT_ACCESS_POLICY_DENIED',
+              connection: 'policy_denied',
+              publicRead: false,
+              privateRead: false,
+              privateReadVerification: 'unavailable',
+              sourceReadiness: 'not_confirmed',
+              authenticatedRead: false,
+              workspaceImport: 'separate_and_limited',
+              gitHubWrite: false,
+              pullRequest: false,
+              writebackTools: 'unavailable',
+              failureCode: 'PROJECT_ACCESS_POLICY_DENIED',
+              next: 'Project access policy denies GitHub for this project. Do not fall back to unauthenticated public GitHub reads. Exact error: PROJECT_ACCESS_POLICY_DENIED.'
+            };
+          }
+          throw error;
+        }
+      }
+      let authorized = null;
+      if (typeof resolveProvider === 'function') {
+        try { authorized = await resolveProvider(); } catch (error) {
+          if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') {
+            return {
+              status: 'denied',
+              repository,
+              visibility: 'unknown',
+              commitSha: null,
+              publicError: 'PROJECT_ACCESS_POLICY_DENIED',
+              connection: 'policy_denied',
+              publicRead: false,
+              privateRead: false,
+              privateReadVerification: 'unavailable',
+              sourceReadiness: 'not_confirmed',
+              authenticatedRead: false,
+              workspaceImport: 'separate_and_limited',
+              gitHubWrite: false,
+              pullRequest: false,
+              writebackTools: 'unavailable',
+              failureCode: 'PROJECT_ACCESS_POLICY_DENIED',
+              next: 'Project access policy denies GitHub for this project. Do not fall back to unauthenticated public GitHub reads. Exact error: PROJECT_ACCESS_POLICY_DENIED.'
+            };
+          }
+          authorized = null;
+        }
+      }
+      const publicProvider = providerFactory();
       let visibility = 'unknown';
       let commitSha = null;
       let publicError = null;
+      let authenticated = false;
+      const probeWith = async provider => {
+        if (typeof provider?.confirmPublicRepository === 'function') {
+          const confirmed = await provider.confirmPublicRepository({ repository });
+          const snapshot = await provider.createSnapshot({ repository: confirmed.repository });
+          return {
+            repository: confirmed.repository,
+            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha ?? null
+          };
+        }
+        if (typeof provider?.probePublicRepository === 'function') {
+          return provider.probePublicRepository({ repository });
+        }
+        return provider.createSnapshot({ repository });
+      };
       try {
-        const probe = typeof provider.probePublicRepository === 'function'
-          ? await provider.probePublicRepository({ repository })
-          : await provider.createSnapshot({ repository });
+        const probe = authorized ? await probeWith(authorized) : await probeWith(publicProvider);
         visibility = 'public';
         commitSha = probe?.commitSha ?? probe?.manifest?.resolvedCommitSha ?? null;
+        authenticated = Boolean(authorized);
       } catch (error) {
         publicError = String(error?.message ?? 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE').slice(0, 120);
         visibility = publicError === 'GITHUB_PUBLIC_REPOSITORY_UNAVAILABLE' ? 'unavailable' : 'unknown';
       }
       let connection = 'unavailable';
+      let source = null;
       if (coordinator && typeof coordinator.projectConnectionVaultAvailable === 'function' &&
           typeof coordinator.listProjectConnections === 'function' && typeof projectId === 'string') {
         try {
@@ -343,12 +445,49 @@ export function createGitHubSourceDiagnoseTool({
           else {
             const stored = (await coordinator.listProjectConnections({ projectId }))
               .filter(item => item?.provider === 'github');
-            connection = stored.length ? 'connected' : 'missing';
+            connection = stored.length || authenticated ? 'connected' : 'missing';
+            if (stored.length) source = 'connection';
           }
         } catch {
-          connection = 'unknown';
+          connection = authenticated ? 'connected' : 'unknown';
+        }
+      } else if (authenticated) {
+        connection = 'connected';
+      }
+      if (connection !== 'connected' && connection !== 'policy_denied') {
+        try {
+          const ownerStored = await readOwnerGitHubConnections({
+            coordinator, projectId, env, ownerDirectAccess
+          });
+          if (ownerStored.length) {
+            connection = 'connected';
+            source = 'owner_connection';
+          }
+        } catch (error) {
+          if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') {
+            return {
+              status: 'denied',
+              repository,
+              visibility: 'unknown',
+              commitSha: null,
+              publicError: 'PROJECT_ACCESS_POLICY_DENIED',
+              connection: 'policy_denied',
+              publicRead: false,
+              privateRead: false,
+              privateReadVerification: 'unavailable',
+              sourceReadiness: 'not_confirmed',
+              authenticatedRead: false,
+              workspaceImport: 'separate_and_limited',
+              gitHubWrite: false,
+              pullRequest: false,
+              writebackTools: 'unavailable',
+              failureCode: 'PROJECT_ACCESS_POLICY_DENIED',
+              next: 'Project access policy denies GitHub for this project. Do not fall back to unauthenticated public GitHub reads. Exact error: PROJECT_ACCESS_POLICY_DENIED.'
+            };
+          }
         }
       }
+      const rateLimited = publicError === 'GITHUB_RATE_LIMITED';
       return {
         status: 'ok',
         repository,
@@ -356,19 +495,22 @@ export function createGitHubSourceDiagnoseTool({
         commitSha,
         publicError,
         connection,
-        publicRead: visibility === 'public',
+        ...(source ? { source } : {}),
+        publicRead: visibility === 'public' ? true : (rateLimited ? null : false),
         privateRead: false,
         privateReadVerification: connection === 'connected' ? 'not_run' : 'unavailable',
         sourceReadiness: visibility === 'public' ? 'public_repository_confirmed' : 'not_confirmed',
+        authenticatedRead: authenticated,
         workspaceImport: 'separate_and_limited',
         gitHubWrite: false,
         pullRequest: false,
         writebackTools: typeof coordinator?.putGitHubWriteback === 'function' &&
           typeof coordinator?.getGitHubWriteback === 'function' ? 'available' : 'unavailable',
-        next: publicError === 'GITHUB_RATE_LIMITED'
-          ? (connection === 'connected'
-            ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized project installation identity. Do not bypass the rate limit or invent credentials.'
-            : 'Unauthenticated public GitHub reads are rate-limited and no project installation identity is connected. Do not retry the same unauthenticated call, do not treat a missing private connection as a public-read substitute, and do not bypass the rate limit. Wait for backoff or ask the owner to connect an authorized GitHub identity.')
+        failureCode: publicError,
+        next: rateLimited
+          ? (connection === 'connected' || authenticated
+            ? 'Unauthenticated public GitHub reads are rate-limited. Retry public inspection with the authorized GitHub identity. Do not bypass the rate limit or invent credentials. Exact error: GITHUB_RATE_LIMITED.'
+            : 'Unauthenticated public GitHub reads are rate-limited and no authorized GitHub identity is available. Do not retry the same unauthenticated call, do not treat a missing private connection as a public-read substitute, and do not bypass the rate limit. Wait for backoff or ask the owner to connect an authorized GitHub identity. Exact error: GITHUB_RATE_LIMITED.')
           : visibility === 'public'
           ? 'Inspect with github_inspect_public_source or product_source_checkout. A missing connection does not block public reads. Save edits with product_source_save_patch, then use github_writeback_prepare. Publishing requires a connected grant with contents write and owner approval.'
           : 'Public source is unavailable. Private access requires a verified project GitHub connection and repository grant.'
@@ -398,7 +540,8 @@ export function createGitHubPublicInspectTool({
     if (!resolveProvider) return publicProvider;
     try {
       return await resolveProvider() ?? publicProvider;
-    } catch {
+    } catch (error) {
+      if (String(error?.message ?? '') === 'PROJECT_ACCESS_POLICY_DENIED') throw error;
       return publicProvider;
     }
   };
@@ -459,7 +602,9 @@ export function createGitHubAgentTools({
   loadConnection,
   providerFactory = createGitHubRepositoryProvider,
   readPatch = null,
-  readBudget = null
+  readBudget = null,
+  env = {},
+  ownerDirectAccess = false
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
   const sourceCaches = new Map();
@@ -518,17 +663,55 @@ export function createGitHubAgentTools({
         additionalProperties: false
       },
       execute: async ({ accountId } = {}) => {
+        await assertGitHubProjectAccess(coordinator, projectId);
         let stored;
         try {
           stored = await listStoredConnections();
         } catch (error) {
           if (String(error?.message ?? '') === 'GITHUB_CONNECTION_NOT_FOUND') {
+            const ownerStored = await readOwnerGitHubConnections({
+              coordinator, projectId, env, ownerDirectAccess
+            });
+            if (!ownerStored.length) {
+              return {
+                status: 'missing',
+                provider: 'github',
+                privateRead: false,
+                publicReadUnaffected: true,
+                next: 'A missing private GitHub connection does not block confirmed-public source reads. Connect GitHub only when private repository access is required.'
+              };
+            }
+            if (!accountId && ownerStored.length > 1) {
+              return {
+                status: 'account_selection_required',
+                source: 'owner_connection',
+                accounts: ownerStored.map(item => ({ accountId: item.accountId, subject: item.subject ?? item.accountId }))
+              };
+            }
+            const selectedAccountId = accountId ?? ownerStored[0].accountId;
+            if (!ACCOUNT_ID.test(selectedAccountId) || !ownerStored.some(item => item.accountId === selectedAccountId)) {
+              throw new Error('GITHUB_CONNECTION_NOT_FOUND');
+            }
+            const owner = ownerCoordinator(env);
+            const loaded = await loadGitHubConnection(owner, OWNER_CONNECTION_PROJECT_ID, selectedAccountId, env);
+            if (!loaded?.credentials || typeof loaded.credentials.accessToken !== 'string' ||
+                !loaded.credentials.accessToken) throw new Error('GITHUB_CONNECTION_CREDENTIAL_INVALID');
+            const provider = providerFactory({ accessToken: loaded.credentials.accessToken });
+            if (typeof provider?.verifyConnection !== 'function' ||
+                typeof provider?.listAccessibleRepositories !== 'function') {
+              throw new Error('GITHUB_AGENT_PROVIDER_INVALID');
+            }
+            const identity = await provider.verifyConnection();
+            if (identity?.accountId !== selectedAccountId) throw new Error('GITHUB_ACCOUNT_IDENTITY_MISMATCH');
             return {
-              status: 'missing',
+              status: 'verified',
               provider: 'github',
-              privateRead: false,
-              publicReadUnaffected: true,
-              next: 'A missing private GitHub connection does not block confirmed-public source reads. Connect GitHub only when private repository access is required.'
+              source: 'owner_connection',
+              accountId: selectedAccountId,
+              subject: identity.login,
+              installationCount: identity.installationCount,
+              hasInstallations: identity.installationCount > 0,
+              settingsWriteCapability: false
             };
           }
           throw error;

@@ -649,10 +649,25 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
+        let chainIntegrity = null;
+        try {
+          if (result.journal && typeof result.journal.verify === 'function') {
+            chainIntegrity = (await result.journal.verify()) ? 'verified' : 'failed';
+          }
+        } catch {
+          chainIntegrity = 'failed';
+        }
+        const planDigest = (Array.isArray(result.receipts) ? result.receipts : [])
+          .map(row => row?.input?.planDigest ?? row?.output?.planDigest)
+          .find(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) ?? null;
         const outcome = composeMissionOutcomeVerification({
           receipts: result.receipts, executionStatus: result.status, goal: body.message,
           projectId: body.projectId ?? null, missionId: result.missionId ?? body.missionId ?? null,
-          revision: result.workspaceRevision ?? null,
+          planDigest, revision: result.workspaceRevision ?? null, chainIntegrity,
+          committedDelivery: Boolean(result.missionId ?? body.missionId) &&
+            Array.isArray(result.receipts) &&
+            result.receipts.some(row => row?.kind === 'mission' &&
+              ['mission.task_completed', 'mission.task_reverified'].includes(row?.name)),
           resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
         });
         const accruedCostUsd = accruedRunCostUsd(result);

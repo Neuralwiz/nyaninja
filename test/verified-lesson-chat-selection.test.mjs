@@ -71,9 +71,9 @@ async function seedVerifiedExperience(coordinator) {
   const journal = new RunJournal({
     runId: 'verified-run', projectId, missionId: 'mission-old', store
   });
-  await journal.append({ kind: 'tool', name: 'workspace_write_file', status: 'failed', output: { error: 'STALE' } });
-  await journal.append({ kind: 'tool', name: 'workspace_write_file', status: 'failed', output: { error: 'STALE' } });
-  await journal.append({ kind: 'tool', name: 'workspace_search', status: 'ok', output: { matches: ['src/a.mjs'] } });
+  await journal.append({ kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'src/a.mjs' }, output: { error: 'STALE', workspaceRevision: 1 } });
+  await journal.append({ kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'src/a.mjs' }, output: { error: 'STALE', workspaceRevision: 1 } });
+  await journal.append({ kind: 'tool', name: 'workspace_search', status: 'ok', input: { query: 'failing check' }, output: { matches: ['src/a.mjs'], workspaceRevision: 1 } });
   await journal.append({
     kind: 'verification', name: 'independent', status: 'passed',
     output: { status: 'passed', resultDigest: 'b'.repeat(64) }

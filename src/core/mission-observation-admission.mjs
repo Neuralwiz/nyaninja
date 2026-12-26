@@ -11,17 +11,32 @@ import { parseStewardshipPolicy, stewardMayAdmitMissions } from '../policy/stewa
 export const OBSERVATION_ADMISSION_SCHEMA = 'nyaninja/observation-mission-admission/v1';
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const DERIVED_EVENTS = new Set(['check_run', 'check_suite', 'workflow_run']);
 
-export function observationAdmissionIdentity({ projectId, finding }) {
+export function findingAdmissionIdentity({ projectId, finding }) {
   return digest({
     projectId,
-    findingId: finding.findingId,
-    kind: finding.kind,
     repository: finding.repository,
+    kind: finding.kind,
     revision: finding.revision ?? null,
     pullNumber: finding.pullNumber ?? null,
-    branch: finding.branch ?? null
+    pullNumbers: Array.isArray(finding.pullNumbers) ? [...finding.pullNumbers].sort((a, b) => a - b) : null,
+    branch: finding.branch ?? null,
+    conclusion: finding.conclusion ?? null,
+    baseSha: finding.baseSha ?? null
   });
+}
+
+export function observationAdmissionIdentity({ projectId, finding }) {
+  return findingAdmissionIdentity({ projectId, finding });
+}
+
+function inferredProvenanceStatus(observation, provenance) {
+  if (typeof provenance?.status === 'string') return provenance.status;
+  if (observation.selfGenerated === true) return 'self';
+  if (DERIVED_EVENTS.has(observation.event)) return 'unknown';
+  if (observation.senderNormalized || observation.sender) return 'external';
+  return 'unknown';
 }
 
 export function decideObservationMissionAdmission({
@@ -31,7 +46,8 @@ export function decideObservationMissionAdmission({
   projection,
   policy,
   admittedIdentities = [],
-  budgetAvailable = true
+  budgetAvailable = true,
+  provenance = null
 } = {}) {
   const resolved = parseStewardshipPolicy(policy);
   const reject = (reason, extra = {}) => Object.freeze({
@@ -49,7 +65,8 @@ export function decideObservationMissionAdmission({
   }
   if (!isRecord(finding) || finding.schema !== REPOSITORY_FINDING_SCHEMA) return reject('FINDING_INVALID');
   if (finding.repository !== observation.repository) return reject('REPOSITORY_SCOPE_MISMATCH');
-  if (observation.selfGenerated === true) return reject('GITHUB_SELF_EVENT_FILTERED');
+  const provenanceStatus = inferredProvenanceStatus(observation, provenance);
+  if (provenanceStatus === 'self' || observation.selfGenerated === true) return reject('GITHUB_SELF_EVENT_FILTERED');
   if (finding.actionable !== true) return reject('FINDING_NOT_ACTIONABLE');
   if (!findingStillPresent(finding, projection)) {
     return Object.freeze({
@@ -60,10 +77,12 @@ export function decideObservationMissionAdmission({
       grantsExecution: false
     });
   }
+  if (projection?.needsReconciliation === true) return reject('GITHUB_RECONCILIATION_REQUIRED');
   if (!stewardMayAdmitMissions(resolved)) return reject('STEWARDSHIP_ADMISSION_DISABLED');
+  if (provenanceStatus !== 'external') return reject('GITHUB_PROVENANCE_UNKNOWN');
   if (budgetAvailable !== true) return reject('BUDGET_RESERVATION_UNAVAILABLE');
 
-  const admissionId = observationAdmissionIdentity({ projectId, finding });
+  const admissionId = findingAdmissionIdentity({ projectId, finding });
   if (admittedIdentities.includes(admissionId)) {
     return Object.freeze({
       schema: OBSERVATION_ADMISSION_SCHEMA,
@@ -80,7 +99,7 @@ export function decideObservationMissionAdmission({
     finding.problem,
     'Repository: ' + finding.repository,
     'Revision: ' + (finding.revision ?? 'unknown'),
-    'Observation: ' + observation.observationId
+    'Finding: ' + finding.findingId
   ].join('\n');
 
   return Object.freeze({
@@ -95,7 +114,7 @@ export function decideObservationMissionAdmission({
       goal,
       actor: Object.freeze({ kind: 'system', id: 'repository-steward' }),
       correlationId: admissionId,
-      causationId: observation.observationId,
+      causationId: finding.findingId,
       idempotencyKey: 'observation-admission:' + admissionId,
       payload: Object.freeze({
         goal,

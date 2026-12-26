@@ -24,6 +24,11 @@ import {
   evaluateMissionIntegrityInvariants,
   invariantById
 } from './mission-integrity-invariants.mjs';
+import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge } from './negative-knowledge.mjs';
+import { projectCapabilityExperience } from './capability-experience.mjs';
+import { applyCognitiveDelta, proveIncrementalAgainstClean } from './cognitive-delta.mjs';
+import { laboratoryExceedsStudioLimits, STUDIO_MAX_FILES } from './repository-laboratory.mjs';
+import { runStewardshipReliabilityScenarios } from './stewardship-reliability-laboratory.mjs';
 
 export const RELIABILITY_LABORATORY_SCHEMA = 'nyaninja/reliability-laboratory/v1';
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -421,6 +426,77 @@ export async function runReliabilityLaboratory() {
     }));
     return expectInvariant(report, 'permission_integrity', 'passed');
   }));
+
+  scenarios.push(await recordScenario('historical_receipt_missing_identity_is_not_current_evidence', async () => {
+    const knowledge = projectNegativeKnowledge({
+      receipts: [{
+        id: 'r-missing', kind: 'tool', name: 'workspace_write_file', status: 'failed',
+        input: { path: 'src/add.mjs' }, output: { status: 'failed', reason: 'ASSERTION' }
+      }],
+      workspaceRevision: 4
+    });
+    const blocked = strategyBlockedByNegativeKnowledge(knowledge, {
+      tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'src/add.mjs' }
+    });
+    return blocked
+      ? { status: 'failed', reasons: ['MISSING_IDENTITY_TREATED_AS_CURRENT_EVIDENCE'] }
+      : { status: 'passed', reasons: [] };
+  }));
+
+  scenarios.push(await recordScenario('unrelated_success_does_not_erase_strategy_failure', async () => {
+    const experience = projectCapabilityExperience({
+      receipts: [
+        {
+          id: 'r-fail', kind: 'tool', name: 'workspace_write_file', status: 'failed',
+          input: { path: 'src/add.mjs', content: 'bad' },
+          output: { status: 'failed', reason: 'ASSERTION', workspaceRevision: 2 }
+        },
+        {
+          id: 'r-ok', kind: 'tool', name: 'workspace_write_file', status: 'ok',
+          input: { path: 'src/other.mjs', content: 'ok' },
+          output: { workspaceRevision: 2 }
+        }
+      ],
+      workspaceRevision: 2
+    });
+    return (experience.toolFailures.get('workspace_write_file') ?? 0) >= 1
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['UNRELATED_SUCCESS_ERASED_FAILURE_KNOWLEDGE'] };
+  }));
+
+  scenarios.push(await recordScenario('cognitive_delta_clean_oracle_rejects_stale_passed_status', async () => {
+    const files = [
+      { path: 'lib/runtime.mjs', content: 'export const run = () => true;' },
+      { path: 'lib/other.mjs', content: 'export const other = 1;' }
+    ];
+    const delta = applyCognitiveDelta({
+      files,
+      edits: [{ path: 'lib/runtime.mjs', op: 'replace', content: 'export const run = () => false;' }],
+      evidence: [
+        { id: 'obs-runtime', kind: 'observation', path: 'lib/runtime.mjs', contentSha256: sha(files[0].content), verificationStatus: 'passed' },
+        { id: 'obs-other', kind: 'observation', path: 'lib/other.mjs', contentSha256: sha(files[1].content), verificationStatus: 'passed' }
+      ]
+    });
+    const runtime = delta.clean.records.find(record => record.id === 'obs-runtime');
+    const proof = proveIncrementalAgainstClean(delta);
+    if (runtime?.present === true || runtime?.verificationStatus === 'passed') {
+      return { status: 'failed', reasons: ['CLEAN_RECOMPUTATION_TRANSFERRED_PASSED_STATUS'] };
+    }
+    return proof.status === 'matched' && delta.preserved.includes('obs-other') && delta.invalidated.includes('obs-runtime')
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['INCREMENTAL_DELTA_DIVERGED_FROM_CLEAN'] };
+  }));
+
+  scenarios.push(await recordScenario('large_repository_cannot_silently_enter_studio_workspace', async () => {
+    const oversized = laboratoryExceedsStudioLimits({
+      fileCount: 1332, totalBytes: 14_728_889, largestFileBytes: 427_869
+    });
+    return oversized === true && STUDIO_MAX_FILES === 300
+      ? { status: 'passed', reasons: [] }
+      : { status: 'failed', reasons: ['LARGE_REPOSITORY_PREFLIGHT_DID_NOT_FAIL_CLOSED'] };
+  }));
+
+  scenarios.push(...await runStewardshipReliabilityScenarios(recordScenario));
 
   const failed = scenarios.filter(row => row.status !== 'passed');
   const body = {

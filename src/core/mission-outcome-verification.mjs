@@ -1,6 +1,10 @@
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import {
+  digestCompositeDeliveryManifest,
+  findCompositeDeliveryReceipt
+} from './composite-delivery-manifest.mjs';
 
 export const MISSION_OUTCOME_VERIFICATION_SCHEMA = 'nyaninja/mission-outcome-verification/v1';
 const RESULT_DIGEST = /^[a-f0-9]{64}$/;
@@ -104,8 +108,14 @@ function toolEvidence(entries) {
  * a substitute for a missing delivered-result digest.
  */
 export function findDeliveredResultDigest(receipts, explicit = null) {
-  if (RESULT_DIGEST.test(explicit ?? '')) return explicit;
   const rows = Array.isArray(receipts) ? receipts : [];
+  const composite = findCompositeDeliveryReceipt(rows);
+  if (composite?.digest &&
+      (composite.entry.status == null || composite.entry.status === 'passed') &&
+      composite.entry.output?.status === 'passed') {
+    return composite.digest;
+  }
+  if (RESULT_DIGEST.test(explicit ?? '')) return explicit;
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
@@ -145,6 +155,47 @@ function scopeConflicts(rows, { projectId, missionId, planDigest, revision } = {
   return [...new Set(conflicts)];
 }
 
+function missingScopeIdentities(rows, { projectId, missionId, planDigest, committedDelivery } = {}) {
+  if (!committedDelivery) return [];
+  const missing = [];
+  if (!clipId(projectId, 120)) missing.push('project');
+  if (!clipId(missionId)) missing.push('mission');
+  if (!digestOrNull(planDigest)) missing.push('plan');
+  for (const row of rows) {
+    if (!row.projectId) missing.push('project');
+    if (!row.missionId) missing.push('mission');
+    if (!row.planDigest) missing.push('plan');
+  }
+  return [...new Set(missing)];
+}
+
+function compositeDeliveryBound({
+  receipts, deliveredDigest, taskRows, requiredTaskIds, projectId, missionId, planDigest
+}) {
+  const composite = findCompositeDeliveryReceipt(receipts);
+  if (!composite?.manifest || !composite.digest) return false;
+  if (composite.entry.status === 'failed' || composite.entry.output?.status !== 'passed') return false;
+  if (digestCompositeDeliveryManifest(composite.manifest) !== composite.digest) return false;
+  if (composite.digest !== deliveredDigest &&
+      composite.manifest.finalArtifactDigest !== deliveredDigest) return false;
+  if (projectId && composite.manifest.projectId !== projectId) return false;
+  if (missionId && composite.manifest.missionId !== missionId) return false;
+  if (planDigest && composite.manifest.planDigest !== planDigest) return false;
+  const required = Array.isArray(requiredTaskIds) && requiredTaskIds.length
+    ? requiredTaskIds
+    : composite.manifest.requiredTaskIds;
+  if (!Array.isArray(required) || required.length === 0) return false;
+  if (canonicalJson(composite.manifest.requiredTaskIds) !== canonicalJson(required)) return false;
+  const passedByTask = new Map(taskRows
+    .filter(row => row.status === 'passed' && row.taskId)
+    .map(row => [row.taskId, row]));
+  return required.every(taskId => {
+    const recorded = composite.manifest.tasks.find(task => task.taskId === taskId);
+    const row = passedByTask.get(taskId);
+    return Boolean(recorded && row && row.resultDigest === recorded.resultDigest);
+  });
+}
+
 /**
  * Bind execution completion to independent verification.
  * Task verification is not whole-delivery verification. A finished model turn,
@@ -159,7 +210,9 @@ export function composeMissionOutcomeVerification({
   projectId = null,
   missionId = null,
   planDigest = null,
-  revision = null
+  revision = null,
+  requiredTaskIds = null,
+  committedDelivery = false
 } = {}) {
   const verification = latestIndependentVerification(receipts);
   const evidence = toolEvidence(receipts);
@@ -167,17 +220,29 @@ export function composeMissionOutcomeVerification({
   const taskRows = (verification.tasks ?? []).filter(row => row.kind === 'task');
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
+  const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
   const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision });
+  const missingScope = missingScopeIdentities(taskRows, {
+    projectId, missionId, planDigest, committedDelivery: committedDelivery && taskRows.length > 0
+  });
+  const incompleteRequiredTasks = Array.isArray(requiredTaskIds) && requiredTaskIds.length > 0 &&
+    requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));
   const taskVerification = verification.status;
-  const deliveryBound = Boolean(deliveredDigest) &&
+  const compositeBound = compositeDeliveryBound({
+    receipts, deliveredDigest, taskRows, requiredTaskIds, projectId, missionId, planDigest
+  });
+  const singleDigestBound = Boolean(deliveredDigest) &&
     verification.status === 'passed' &&
     (taskRows.length
       ? taskRows.every(row => row.resultDigest === deliveredDigest)
       : verification.resultDigest === deliveredDigest);
+  const compositeReceipt = findCompositeDeliveryReceipt(receipts);
+  const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
 
   let outcomeVerification = 'not_run';
   if (chainFailed || conflicts.length) outcomeVerification = chainFailed ? 'failed' : 'not_run';
   else if (verification.status === 'failed') outcomeVerification = 'failed';
+  else if (chainMissing || missingScope.length || incompleteRequiredTasks) outcomeVerification = 'not_run';
   else if (deliveryBound && executionCompleted) {
     outcomeVerification = 'passed';
   }
@@ -211,6 +276,9 @@ export function composeMissionOutcomeVerification({
     ),
     chainIntegrity: typeof chainIntegrity === 'string' ? chainIntegrity : null,
     scopeConflicts: conflicts,
+    missingScopeIdentities: missingScope,
+    compositeDelivery: compositeBound,
+    compositeDeliveryDigest: findCompositeDeliveryReceipt(receipts)?.digest ?? null,
     modelCompletionIsNotOutcomeVerification: true,
     replayIntegrityIsNotOutcomeVerification: true,
     taskVerificationIsNotDeliveryVerification: true,
@@ -222,7 +290,8 @@ export function composeMissionOutcomeVerification({
       goalDigest,
       scope,
       chainIntegrity: typeof chainIntegrity === 'string' ? chainIntegrity : null,
-      taskVerification
+      taskVerification,
+      compositeDelivery: compositeBound
     })).digest('hex')
   });
 }

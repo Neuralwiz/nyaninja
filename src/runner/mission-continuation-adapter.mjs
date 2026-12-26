@@ -9,6 +9,7 @@ import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import {
   createGitHubPublicInspectTool
 } from './github-agent-tools.mjs';
+import { resolveAuthorizedGitHubRead } from './owner-connections.mjs';
 import {
   createMissionRepositoryObserveTool,
   createMissionWorkspaceListTool,
@@ -18,6 +19,14 @@ import {
 import { createWorkspaceApplyEditsTool } from '../tools/workspace-apply-edits.mjs';
 import { authorizeStewardTool } from '../policy/steward-capability.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority, isStewardMissionId
+} from '../core/observation-admission-authority.mjs';
+import { createLazyExecutionAgent } from './lazy-execution-agent.mjs';
+import {
+  createLaboratoryMissionTools,
+  createLaboratoryMissionVerifierTools
+} from './mission-laboratory-bindings.mjs';
 
 const PROJECT_ID = /^[a-f0-9]{32}$/;
 
@@ -110,6 +119,21 @@ export async function executeCommittedMissionWithoutChat({
       lease.attemptId !== attemptId || lease.generation !== generation) {
     throw new Error('MISSION_CONTINUATION_RUN_FENCE_REJECTED');
   }
+  if (isStewardMissionId(missionId)) {
+    const authority = evaluateObservationAdmissionAuthority({
+      policy: currentStewardshipPolicyFromEnv(env),
+      budgetAvailable: typeof coordinator.observationBudgetAvailable === 'function'
+        ? await coordinator.observationBudgetAvailable({ projectId, missionId })
+        : true
+    });
+    if (!authority.authorized) {
+      return {
+        status: 'blocked',
+        reason: authority.reason,
+        missionId, projectId, planDigest: mission.planDigest
+      };
+    }
+  }
 
   const requirementControl = await readMissionRequirementControl({ coordinator, projectId, missionId });
   const dispatchGate = evaluateMissionExecutionGate(requirementControl);
@@ -124,7 +148,12 @@ export async function executeCommittedMissionWithoutChat({
   const fence = () => currentFence(lease, missionId);
   const registry = new ToolRegistry();
   registerWorkspaceTools(registry, coordinator, fence);
-  const inspect = createGitHubPublicInspectTool({ projectId });
+  const inspect = createGitHubPublicInspectTool({
+    projectId,
+    resolveProvider: async () => (await resolveAuthorizedGitHubRead({
+      coordinator, projectId, env, ownerDirectAccess: true
+    }))?.provider ?? null
+  });
   registry.register(inspect);
   const observe = createMissionRepositoryObserveTool({ inspect });
   if (observe) registry.register(observe);
@@ -132,6 +161,26 @@ export async function executeCommittedMissionWithoutChat({
   for (const tool of createProductionMissionVerifierTools({
     coordinator, registry, runnerCapabilityBindings: bindings.runnerCapabilityBindings ?? []
   })) registry.register(tool);
+  if (typeof coordinator.getProjectExecutionNamespaceId === 'function') {
+    const executionNamespaceId = await coordinator.getProjectExecutionNamespaceId({ projectId });
+    const executionAgent = createLazyExecutionAgent(env?.NYANINJA_EXECUTION, executionNamespaceId);
+    if (executionAgent) {
+      for (const tool of createLaboratoryMissionTools({
+        executionAgent,
+        projectCoordinator: coordinator,
+        getMissionFence: fence,
+        assertMissionFence: async () => {
+          if (typeof coordinator.assertMissionRunFence === 'function') {
+            await coordinator.assertMissionRunFence(fence());
+          }
+        }
+      })) registry.register(tool);
+      for (const tool of createLaboratoryMissionVerifierTools({
+        executionAgent,
+        projectCoordinator: coordinator
+      })) registry.register(tool);
+    }
+  }
 
   const runtime = await createProjectNyaNinjaRuntime({
     runId, coordinator, projectId, missionId, attemptId
@@ -155,6 +204,73 @@ export async function executeCommittedMissionWithoutChat({
   return bridge.executeCommitted({
     projectId, missionId, missionFence: fence(), maxRunMs
   });
+}
+
+const UNFINISHED_TASK_STATUSES = new Set(['planned', 'executing', 'running', 'ready', 'pending']);
+
+export async function decideCommittedMissionAlarmWake({
+  coordinator, projectId, missionId
+} = {}) {
+  const skip = reason => ({ armed: false, reason });
+  if (!coordinator || typeof coordinator.getMission !== 'function') {
+    return skip('MISSION_CONTINUATION_COORDINATOR_UNAVAILABLE');
+  }
+  const mission = await coordinator.getMission({ projectId, missionId });
+  if (!mission?.compiledPlan || mission.planDigest !== mission.compiledPlan.planDigest) {
+    return skip('MISSION_PLAN_NOT_COMMITTED');
+  }
+  if (!['planned', 'executing'].includes(mission.state)) {
+    return skip('MISSION_STATE_NOT_RECOVERABLE');
+  }
+  const states = typeof coordinator.getMissionTaskStates === 'function'
+    ? await coordinator.getMissionTaskStates({
+      projectId, missionId, planDigest: mission.planDigest
+    })
+    : {};
+  const tasks = Array.isArray(mission.compiledPlan.tasks) ? mission.compiledPlan.tasks : [];
+  if (tasks.some(task => states?.[task.id]?.status === 'unknown')) {
+    return skip('MISSION_TASK_OUTCOME_UNKNOWN');
+  }
+  const unfinished = tasks.some(task => {
+    const state = states?.[task.id];
+    if (!state) return true;
+    if (UNFINISHED_TASK_STATUSES.has(state.status)) return true;
+    return state.status !== 'completed' || state.verification?.status !== 'passed';
+  });
+  if (!unfinished) return skip('MISSION_TASKS_ALREADY_SETTLED');
+  if (typeof coordinator.getMissionModelCostBudget !== 'function') {
+    return skip('MISSION_CONTINUATION_BUDGET_EXHAUSTED');
+  }
+  const budget = await coordinator.getMissionModelCostBudget({ missionId });
+  const remainingMicroUsd = Number.isSafeInteger(budget?.remainingMicroUsd) ? budget.remainingMicroUsd : 0;
+  if (remainingMicroUsd <= 0) return skip('MISSION_CONTINUATION_BUDGET_EXHAUSTED');
+  return {
+    armed: true,
+    reason: 'COMMITTED_MISSION_ALARM_WAKE_ARMED',
+    planDigest: mission.planDigest,
+    remainingMicroUsd
+  };
+}
+
+export async function recordMissionAlarmWakeDecision(coordinator, {
+  projectId, missionId, runId = null, decision
+} = {}) {
+  if (typeof coordinator?.appendJournalEntry !== 'function' || !decision) return;
+  const key = 'mission-alarm-wake:' + missionId + ':' + (runId || 'none') + ':' + (decision.armed ? 'armed' : 'skipped');
+  try {
+    await coordinator.appendJournalEntry({
+      key,
+      value: {
+        schema: 'nyaninja/mission-alarm-wake/v1',
+        projectId, missionId, runId,
+        armed: decision.armed === true,
+        reason: decision.reason ?? null,
+        planDigest: decision.planDigest ?? null,
+        remainingMicroUsd: decision.remainingMicroUsd ?? null,
+        recordedAt: new Date().toISOString()
+      }
+    });
+  } catch {}
 }
 
 export async function settleContinuationLease(coordinator, { missionId, runId, attemptId, generation, status }) {

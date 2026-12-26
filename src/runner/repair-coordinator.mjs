@@ -35,9 +35,13 @@ import { createGitHubWritebackStore } from './github-writeback-store.mjs';
 import { createGitHubEventAdmissionStore } from './github-event-admission-store.mjs';
 import { rebuildRepositoryProjection } from '../core/repository-projection.mjs';
 import { analyzeRepositoryProjection, coalesceFindings } from '../core/repository-deterministic-analysis.mjs';
-import { decideObservationMissionAdmission } from '../core/mission-observation-admission.mjs';
-import { parseStewardshipPolicy } from '../policy/stewardship-policy.mjs';
+import { decideObservationMissionAdmission, findingAdmissionIdentity } from '../core/mission-observation-admission.mjs';
+import { correlateCausalProvenance, findingProvenance } from '../core/github-causal-provenance.mjs';
+import {
+  currentStewardshipPolicyFromEnv, evaluateObservationAdmissionAuthority, isStewardMissionId
+} from '../core/observation-admission-authority.mjs';
 import { commitAndExecuteObservationMission } from './observation-mission-commit.mjs';
+import { reconcileRepositoryProjectionFromGitHub } from './github-projection-reconciliation.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
@@ -48,10 +52,6 @@ import { resolveProductionMissionBindings } from './mission-production-bindings.
 
 const CONTINUATION_WAKE_KEY = 'nyaninja:mission-continuation-wake:v1';
 
-function safePolicy(encoded) {
-  try { return JSON.parse(encoded); }
-  catch { return {}; }
-}
 const CONTINUATION_WAKE_RETRY_REASONS = new Set([
   'RUNNER_SETTLEMENT_NOT_RECONCILED',
   'MISSION_TASKS_STILL_RUNNING',
@@ -305,10 +305,12 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async wakeAuthorizedMissionContinuations(missions = []) {
-    // The chat host alarm attempts one grant-bound wake after a completed or paused
-    // run. If Runner settlement is still pending then, that attempt is discarded.
-    // This alarm is only a later wakeup: the host rechecks authorization and the
-    // supervisor still owns the continue/wait/stop decision.
+    // The chat host alarm attempts one grant-bound or committed-mission wake after a
+    // completed, paused, or reset run. If Runner settlement is still pending then,
+    // that attempt is discarded. This alarm is only a later wakeup for owner-authorized
+    // grants: the host rechecks authorization and the supervisor still owns the
+    // continue/wait/stop decision. Ordinary committed-mission recovery stays on the
+    // host's single bounded alarm attempt and never retries unknown task outcomes.
     const stored = await this.ctx.storage.get(CONTINUATION_WAKE_KEY);
     const pending = new Map();
     for (const mission of [...(Array.isArray(stored) ? stored : []), ...(Array.isArray(missions) ? missions : [])]) {
@@ -332,6 +334,12 @@ export class RepairCoordinator extends DurableObject {
       if (!authorization || authorization.enabled !== true || authorization.revokedAt != null ||
           authorization.effectiveStatus !== 'enabled' || authorization.expiresAt <= now) {
         continue;
+      }
+      if (isStewardMissionId(mission.missionId)) {
+        const authority = await this.currentStewardMutationAuthority({
+          projectId: mission.projectId, missionId: mission.missionId
+        });
+        if (!authority.authorized) continue;
       }
       try {
         const host = this.env.CHAT_RUN_HOST.getByName(continuationWakeId(mission));
@@ -403,10 +411,29 @@ export class RepairCoordinator extends DurableObject {
     const observations = this.githubEventAdmissionStore.list({ projectId: activeProjectId, limit: 200 })
       .map(record => record.observation);
     if (!observations.length) return { processed: 0, findings: 0, admitted: 0 };
-    const projection = rebuildRepositoryProjection({
+    const deploymentRevision = typeof this.env?.CF_VERSION_METADATA?.tag === 'string' &&
+      /^[a-f0-9]{40}$/.test(this.env.CF_VERSION_METADATA.tag)
+      ? this.env.CF_VERSION_METADATA.tag : null;
+    let projection = rebuildRepositoryProjection({
       repository: observations[0].repository,
-      observations
+      observations,
+      deploymentRevision
     });
+    if (projection.needsReconciliation === true) {
+      const githubState = await reconcileRepositoryProjectionFromGitHub({
+        repository: observations[0].repository,
+        projection,
+        fetchImpl: fetch
+      });
+      if (githubState.available === true) {
+        projection = rebuildRepositoryProjection({
+          repository: observations[0].repository,
+          observations,
+          githubState,
+          deploymentRevision
+        });
+      }
+    }
     const prior = this.githubEventAdmissionStore.getProjection({ projectId: activeProjectId });
     this.githubEventAdmissionStore.saveProjection({ projectId: activeProjectId, projection });
     const analysis = analyzeRepositoryProjection(projection);
@@ -414,89 +441,168 @@ export class RepairCoordinator extends DurableObject {
     if (prior?.projectionDigest !== projection.projectionDigest) {
       this.githubEventAdmissionStore.noteFindings({ projectId: activeProjectId, count: findings.length });
     }
-    const policy = parseStewardshipPolicy({
-      stage: this.env?.GITHUB_STEWARDSHIP_STAGE,
-      ...(typeof this.env?.GITHUB_STEWARDSHIP_POLICY_JSON === 'string'
-        ? safePolicy(this.env.GITHUB_STEWARDSHIP_POLICY_JSON) : {})
-    });
+    const policy = currentStewardshipPolicyFromEnv(this.env);
+    const receipts = typeof this.githubWritebackStore?.list === 'function'
+      ? this.githubWritebackStore.list({ projectId: activeProjectId }) : [];
+    const provenanceById = correlateCausalProvenance({ observations, receipts });
     let admitted = 0;
+    let suspended = 0;
     const identities = this.githubEventAdmissionStore.listAdmissionIds({ projectId: activeProjectId });
+    const boundRepository = observations[0]?.repository ?? null;
     for (const finding of findings) {
       const relevant = [...observations].reverse().filter(item => item.repository === finding.repository);
-      const chosen = (
+      const observation = (
         (finding.kind === 'main_check_failed' || finding.kind === 'pull_request_check_failed')
           ? relevant.find(item =>
-            (item.event === 'check_run' || item.event === 'workflow_run') &&
+            (item.event === 'check_run' || item.event === 'check_suite' || item.event === 'workflow_run') &&
             item.afterSha === finding.revision)
           : null
       ) ?? (finding.pullNumber
         ? relevant.find(item => item.event === 'pull_request' && item.pullNumber === finding.pullNumber)
         : null
-      ) ?? relevant[0] ?? observations.at(-1);
-      const correlatedSelfGenerated = observations.some(item =>
-        item.repository === finding.repository && item.selfGenerated === true && (
-          (typeof finding.revision === 'string' && item.afterSha === finding.revision) ||
-          (finding.pullNumber != null && item.pullNumber === finding.pullNumber) ||
-          (typeof finding.branch === 'string' && finding.branch && item.branch === finding.branch)
-        ));
-      const observation = correlatedSelfGenerated && chosen
-        ? Object.freeze({ ...chosen, selfGenerated: true })
-        : chosen;
+      ) ?? relevant.find(item => item.afterSha === finding.revision) ?? relevant[0] ?? observations.at(-1);
+      const provenance = findingProvenance(finding, observations, provenanceById);
+      const admissionId = findingAdmissionIdentity({ projectId: activeProjectId, finding });
+      const budgetAvailable = await this.observationBudgetAvailable({
+        projectId: activeProjectId, missionId: 'steward-' + admissionId.slice(0, 24)
+      });
+      const authority = evaluateObservationAdmissionAuthority({
+        policy, finding, projection, repository: finding.repository,
+        boundRepository, budgetAvailable
+      });
       const decision = decideObservationMissionAdmission({
         projectId: activeProjectId,
         observation,
         finding,
         projection,
         policy,
-        admittedIdentities: identities
+        admittedIdentities: identities,
+        provenance,
+        budgetAvailable
       });
-      const missionId = decision.admissionId
-        ? 'steward-' + decision.admissionId.slice(0, 24)
-        : null;
-      if (decision.decision === 'duplicate' && missionId) {
-        const existing = await this.getMission({ projectId: activeProjectId, missionId });
-        if (existing && !existing.compiledPlan && typeof finding.revision === 'string') {
-          await commitAndExecuteObservationMission({
-            env: this.env, coordinator: this, projectId: activeProjectId, missionId,
-            goal: existing.goal ?? decision.mission?.goal ?? finding.problem,
-            repository: finding.repository, revision: finding.revision,
-            admissionId: decision.admissionId
+      const missionId = 'steward-' + admissionId.slice(0, 24);
+      const recover = async (claimedMissionId, { mutate }) => {
+        const existing = await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
+        if (!mutate) {
+          return { recovered: Boolean(existing), suspended: true, missionId: claimedMissionId };
+        }
+        const latest = evaluateObservationAdmissionAuthority({
+          policy: currentStewardshipPolicyFromEnv(this.env),
+          finding, projection, repository: finding.repository, boundRepository,
+          budgetAvailable: await this.observationBudgetAvailable({
+            projectId: activeProjectId, missionId: claimedMissionId
+          })
+        });
+        if (!latest.authorized) {
+          return { recovered: Boolean(existing), suspended: true, reason: latest.reason };
+        }
+        if (!existing) {
+          await this.missionStore.append({
+            projectId: activeProjectId,
+            missionId: claimedMissionId,
+            type: 'mission.accepted',
+            actor: { kind: 'system', id: 'repository-steward' },
+            correlationId: admissionId,
+            causationId: finding.findingId,
+            idempotencyKey: 'observation-admission:' + admissionId,
+            payload: {
+              goal: finding.problem,
+              admission: {
+                schema: 'nyaninja/observation-mission-admission/v1',
+                admissionId,
+                findingId: finding.findingId,
+                repository: finding.repository,
+                revision: finding.revision ?? null,
+                pullNumber: finding.pullNumber ?? null,
+                riskClass: 'R1',
+                verificationRequired: true,
+                mutationAuthorized: false
+              }
+            }
           });
         }
-        continue;
-      }
-      if (decision.decision !== 'admit') {
-        if (prior?.projectionDigest !== projection.projectionDigest &&
-            (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED' ||
-             decision.reason === 'GITHUB_SELF_EVENT_FILTERED')) {
+        const current = existing ?? await this.getMission({ projectId: activeProjectId, missionId: claimedMissionId });
+        if (current && !current.compiledPlan && typeof finding.revision === 'string') {
+          const beforeCommit = evaluateObservationAdmissionAuthority({
+            policy: currentStewardshipPolicyFromEnv(this.env),
+            finding, projection, repository: finding.repository, boundRepository,
+            budgetAvailable: await this.observationBudgetAvailable({
+              projectId: activeProjectId, missionId: claimedMissionId
+            })
+          });
+          if (!beforeCommit.authorized) {
+            return { recovered: true, suspended: true, reason: beforeCommit.reason };
+          }
+          await commitAndExecuteObservationMission({
+            env: this.env, coordinator: this, projectId: activeProjectId, missionId: claimedMissionId,
+            goal: current.goal ?? finding.problem,
+            repository: finding.repository, revision: finding.revision,
+            admissionId
+          });
+        }
+        this.githubEventAdmissionStore.recordAdmission({
+          projectId: activeProjectId, admissionId, missionId: claimedMissionId, findingId: finding.findingId
+        });
+        return { recovered: true, suspended: false };
+      };
+      if (decision.decision === 'duplicate' || identities.includes(admissionId)) {
+        const claimed = this.githubEventAdmissionStore.getAdmission({ projectId: activeProjectId, admissionId });
+        const recovered = await recover(claimed?.missionId ?? missionId, { mutate: authority.authorized === true });
+        if (recovered?.suspended) {
+          suspended += 1;
           this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
         }
         continue;
       }
-      await this.missionStore.append({
-        projectId: activeProjectId,
-        missionId,
-        type: 'mission.accepted',
-        actor: decision.mission.actor,
-        correlationId: decision.mission.correlationId,
-        causationId: decision.mission.causationId,
-        idempotencyKey: decision.mission.idempotencyKey,
-        payload: decision.mission.payload
-      });
-      if (typeof finding.revision === 'string') {
-        await commitAndExecuteObservationMission({
-          env: this.env, coordinator: this, projectId: activeProjectId, missionId,
-          goal: decision.mission.goal, repository: finding.repository,
-          revision: finding.revision, admissionId: decision.admissionId
-        });
+      if (decision.decision !== 'admit' || authority.authorized !== true) {
+        if (prior?.projectionDigest !== projection.projectionDigest &&
+            (decision.decision === 'supersede' || decision.reason === 'STEWARDSHIP_ADMISSION_DISABLED' ||
+             decision.reason === 'GITHUB_SELF_EVENT_FILTERED' ||
+             decision.reason === 'GITHUB_PROVENANCE_UNKNOWN' ||
+             decision.reason === 'GITHUB_RECONCILIATION_REQUIRED' ||
+             authority.authorized !== true)) {
+          this.githubEventAdmissionStore.notePrevented({ projectId: activeProjectId });
+        }
+        continue;
       }
-      this.githubEventAdmissionStore.recordAdmission({
-        projectId: activeProjectId, admissionId: decision.admissionId, missionId
+      const claim = this.githubEventAdmissionStore.claimAdmission({
+        projectId: activeProjectId, admissionId, missionId, findingId: finding.findingId
       });
-      identities.push(decision.admissionId);
-      admitted += 1;
+      if (claim.duplicate) {
+        const recovered = await recover(claim.record?.missionId ?? missionId, { mutate: authority.authorized === true });
+        if (recovered?.suspended) suspended += 1;
+        identities.push(admissionId);
+        continue;
+      }
+      const recovered = await recover(missionId, { mutate: true });
+      identities.push(admissionId);
+      if (recovered?.suspended) suspended += 1;
+      else admitted += 1;
     }
-    return { processed: observations.length, findings: findings.length, admitted, projectionDigest: projection.projectionDigest };
+    return {
+      processed: observations.length, findings: findings.length, admitted, suspended,
+      projectionDigest: projection.projectionDigest,
+      needsReconciliation: projection.needsReconciliation === true
+    };
+  }
+
+  async observationBudgetAvailable({ projectId, missionId } = {}) {
+    try {
+      const work = await this.getMissionComputeWorkBudget({ projectId, missionId });
+      if (!work || work.exceeded === true || !(work.remainingWorkUnits >= 1)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async currentStewardMutationAuthority({ projectId, missionId } = {}) {
+    const policy = currentStewardshipPolicyFromEnv(this.env);
+    return evaluateObservationAdmissionAuthority({
+      policy,
+      budgetAvailable: await this.observationBudgetAvailable({ projectId, missionId }),
+      mutation: true
+    });
   }
 
   async armFinanceWatchAlarm() {
@@ -504,7 +610,8 @@ export class RepairCoordinator extends DurableObject {
     const nextAt = nextFinanceAlarmAt({ watch: state.watch, lastReviewedAt: state.review?.reviewedAt ?? null });
     if (nextAt == null) return;
     const current = typeof this.ctx.storage.getAlarm === 'function' ? await this.ctx.storage.getAlarm() : null;
-    if (current == null || nextAt < current) await this.ctx.storage.setAlarm(nextAt);
+    const futureAlarmAt = Number.isSafeInteger(current) && current > Date.now() ? current : null;
+    if (futureAlarmAt == null || nextAt < futureAlarmAt) await this.ctx.storage.setAlarm(nextAt);
   }
 
   getFinanceState() { return this.financeStore.get(); }
@@ -794,7 +901,30 @@ export class RepairCoordinator extends DurableObject {
 
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
-  claimMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input)); }
+  migrateMissionTaskPlanDigest(input) { return this.missionTaskStore.migratePlanDigest(input); }
+  getProjectAccessPolicy({ projectId } = {}) {
+    const stored = this.storage.kv.get('nyaninja:project-access-policy:v1:' + projectId);
+    return stored ?? { schema: 'nyaninja/project-access-policy/v1', github: true, cloudflare: true };
+  }
+  putProjectAccessPolicy({ projectId, github = true, cloudflare = true } = {}) {
+    if (typeof projectId !== 'string' || !projectId.trim()) throw new Error('PROJECT_ACCESS_POLICY_INVALID');
+    const policy = {
+      schema: 'nyaninja/project-access-policy/v1',
+      github: github !== false,
+      cloudflare: cloudflare !== false
+    };
+    this.storage.kv.put('nyaninja:project-access-policy:v1:' + projectId, policy);
+    return policy;
+  }
+  async claimMissionTask(input) {
+    if (isStewardMissionId(input?.missionId)) {
+      const authority = await this.currentStewardMutationAuthority({
+        projectId: input.projectId, missionId: input.missionId
+      });
+      if (!authority.authorized) throw new Error(authority.reason || 'STEWARDSHIP_ADMISSION_DISABLED');
+    }
+    return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input));
+  }
   recheckMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.recheckTask(input)); }
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
@@ -819,6 +949,12 @@ export class RepairCoordinator extends DurableObject {
   async claimMissionContinuation(input = {}) {
     const { projectId, missionId, planDigest, previousRunId, previousAttemptId, previousGeneration, now = Date.now() } = input;
     const mission = await this.getMission({ projectId, missionId });
+    if (isStewardMissionId(missionId)) {
+      const authority = await this.currentStewardMutationAuthority({ projectId, missionId });
+      if (!authority.authorized) {
+        return { claimed: false, reason: authority.reason || 'STEWARDSHIP_ADMISSION_DISABLED' };
+      }
+    }
     if (!mission || mission.planDigest !== planDigest ||
         mission.compiledPlan?.planDigest !== planDigest) {
       return { claimed: false, reason: 'MISSION_CONTINUATION_PLAN_NOT_CURRENT' };

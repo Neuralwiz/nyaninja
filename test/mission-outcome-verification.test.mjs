@@ -62,6 +62,20 @@ test('a later failed reverification overrides an earlier pass', () => {
   assert.equal(result.recoveryNeeded, true);
 });
 
+test('distinct task result digests stay unverified without a composite delivery manifest', () => {
+  const result = composeMissionOutcomeVerification({
+    executionStatus: 'completed',
+    goal: 'Build a two-part product',
+    receipts: [
+      { kind: 'mission', name: 'mission.task_completed', status: 'completed', input: { taskId: 'api' }, output: { verification: 'passed', resultDigest: 'a'.repeat(64) } },
+      { kind: 'mission', name: 'mission.task_completed', status: 'completed', input: { taskId: 'ui' }, output: { verification: 'passed', resultDigest: 'b'.repeat(64) } }
+    ]
+  });
+  assert.equal(result.taskVerification, 'passed');
+  assert.equal(result.outcomeVerification, 'not_run');
+  assert.equal(result.taskVerificationIsNotDeliveryVerification, true);
+});
+
 test('substantial engineering without passed verification is completed_unverified', () => {
   assert.equal(composeMissionDeliveryStatus({
     executionStatus: 'completed', outcomeVerification: 'not_run', substantialEngineering: true

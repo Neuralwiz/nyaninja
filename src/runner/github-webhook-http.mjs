@@ -25,7 +25,13 @@ function parseBindings(encoded) {
         typeof row.repository !== 'string' || !REPOSITORY.test(row.repository)) {
       throw new Error('GITHUB_STEWARDSHIP_BINDINGS_INVALID');
     }
-    return { projectId: row.projectId, installationId: row.installationId, repository: row.repository };
+    return {
+      projectId: row.projectId,
+      installationId: row.installationId,
+      repository: row.repository,
+      appId: Number.isSafeInteger(row.appId) && row.appId > 0 ? row.appId : null,
+      appLogin: typeof row.appLogin === 'string' ? row.appLogin : null
+    };
   });
 }
 
@@ -88,9 +94,10 @@ export async function handleGitHubWebhookRequest(request, env) {
   try { payload = JSON.parse(new TextDecoder().decode(rawBody)); }
   catch { return response(400, { ok: false, error: 'GITHUB_EVENT_PAYLOAD_INVALID' }); }
 
+  const receivedAt = Date.now();
   let observation;
   try {
-    observation = observeGitHubWebhook({ event, deliveryId, payload, receivedAt: Date.now() });
+    observation = observeGitHubWebhook({ event, deliveryId, payload, receivedAt });
   } catch (error) {
     return response(400, { ok: false, error: String(error.message || 'GITHUB_EVENT_OBSERVATION_INVALID') });
   }
@@ -108,6 +115,17 @@ export async function handleGitHubWebhookRequest(request, env) {
   });
   if (!binding) {
     return response(202, { ok: true, accepted: false, reason: 'GITHUB_INSTALLATION_UNBOUND' });
+  }
+  try {
+    observation = observeGitHubWebhook({
+      event, deliveryId, payload, receivedAt,
+      trustedApp: {
+        appId: binding.appId,
+        logins: binding.appLogin ? [binding.appLogin] : []
+      }
+    });
+  } catch (error) {
+    return response(400, { ok: false, error: String(error.message || 'GITHUB_EVENT_OBSERVATION_INVALID') });
   }
 
   const project = coordinator(env, binding.projectId);

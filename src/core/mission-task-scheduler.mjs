@@ -21,8 +21,24 @@ const DEFINITIVE_OWNER_PERMIT_REJECTIONS = new Set([
 const DEFINITIVE_PRE_EXECUTION_FAILURES = new Set([
   'MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE',
   'MISSION_TASK_WORKSPACE_STORE_REQUIRED',
-  'MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED'
+  'MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED',
+  // Deterministic Laboratory/product-source rejections with no ambiguous mutation.
+  'PRODUCT_SOURCE_CHECKOUT_DIRTY',
+  'LABORATORY_COMMIT_REQUIRED',
+  'LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED',
+  'LABORATORY_MISSION_IDENTITY_MISMATCH',
+  'LABORATORY_COMMIT_UNCONFIRMED',
+  'LABORATORY_CHECKOUT_IDENTITY_MISMATCH',
+  'LABORATORY_CHECKOUT_MISSING'
 ]);
+const OBSERVED_ERROR_CODE = /^[A-Z0-9_:-]{1,120}$/;
+
+/** Keep unknown-task diagnostics fail-closed: codes pass through, other text becomes a digest. */
+export function sanitizeObservedTaskError(error) {
+  const raw = String(error?.message || error || 'TASK_FAILED');
+  if (OBSERVED_ERROR_CODE.test(raw) || /^NON_CODE_ERROR:[a-f0-9]{12}$/.test(raw)) return raw;
+  return 'NON_CODE_ERROR:' + digest(raw).slice(0, 12);
+}
 
 function boundedRecord(value, code) {
   if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
@@ -203,10 +219,20 @@ export async function runMissionTaskGraph({
         effectiveParallelism = Math.min(compiledPlan.maxParallelism, requested);
         budgetSource = isRecord(observed) && typeof observed.source === 'string'
           ? observed.source.slice(0, 64) : 'runtime-budget';
-      } catch {
+      } catch (error) {
         effectiveParallelism = 0;
         budgetSource = 'telemetry-unavailable';
-        await emit({ type: 'mission.concurrency_budget_unavailable', planMaxParallelism: compiledPlan.maxParallelism, effectiveParallelism });
+        const errorMessage = String(error?.message ?? error ?? 'MISSION_CONCURRENCY_TELEMETRY_UNAVAILABLE').slice(0, 240);
+        const errorCode = typeof error?.code === 'string' && error.code.trim()
+          ? error.code.trim().slice(0, 64)
+          : (typeof error?.message === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : null);
+        await emit({
+          type: 'mission.concurrency_budget_unavailable',
+          planMaxParallelism: compiledPlan.maxParallelism,
+          effectiveParallelism,
+          error: errorMessage,
+          ...(errorCode ? { code: errorCode } : {})
+        });
       }
     }
     await emit({
@@ -365,6 +391,7 @@ export async function runMissionTaskGraph({
           : error?.message === 'MISSION_TASK_ABORTED' ? 'TASK_CANCELLED_OUTCOME_UNKNOWN'
           : error?.message === 'MISSION_RUN_FENCE_REJECTED' ? 'MISSION_RUN_FENCE_REJECTED'
           : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
+        const observedError = sanitizeObservedTaskError(error);
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
@@ -372,13 +399,22 @@ export async function runMissionTaskGraph({
             state: cancelledBeforeExecution
               ? { status: 'cancelled', reason, observedAt: new Date(now()).toISOString() }
               : definitiveRejection
-                ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
-                : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
+                ? { status: 'failed', reason, observedError, observedAt: new Date(now()).toISOString() }
+                : { status: 'unknown', reason, observedError, observedAt: new Date(now()).toISOString() },
             now: now(), ...(missionFence ? { missionFence } : {})
           });
         } catch {}
-        await emit({ type: cancelledBeforeExecution ? 'mission.task_cancelled' : definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
-        return { taskId, claimed: true, status: cancelledBeforeExecution ? 'cancelled' : definitiveRejection ? 'blocked' : 'unknown', reason };
+        await emit({
+          type: cancelledBeforeExecution ? 'mission.task_cancelled' : definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown',
+          taskId, reason,
+          ...(!cancelledBeforeExecution ? { observedError } : {})
+        });
+        return {
+          taskId, claimed: true,
+          status: cancelledBeforeExecution ? 'cancelled' : definitiveRejection ? 'blocked' : 'unknown',
+          reason,
+          ...(!cancelledBeforeExecution ? { observedError } : {})
+        };
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);
@@ -573,6 +609,19 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       });
       return { expired, pendingScan: rows.length >= limit, nextLeaseExpiresAt };
     },
+    async migratePlanDigest({ projectId, missionId, fromPlanDigest, toPlanDigest } = {}) {
+      const fromPrefix = identityPrefix({ projectId, missionId, planDigest: fromPlanDigest });
+      const toPrefix = identityPrefix({ projectId, missionId, planDigest: toPlanDigest });
+      let copied = 0;
+      storage.transactionSync(() => {
+        for (const [, row] of storage.kv.list({ prefix: fromPrefix })) {
+          if (!row || typeof row.taskId !== 'string') continue;
+          storage.kv.put(toPrefix + safePart(row.taskId, 64), clone(row));
+          copied += 1;
+        }
+      });
+      return { copied };
+    },
     /** Owner erasure: every task row of one Mission, for every plan it ever committed. */
     async eraseMission({ projectId, missionId } = {}) {
       const missionPrefix = prefix + safePart(projectId) + ':' + safePart(missionId) + ':';
@@ -597,7 +646,10 @@ export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) 
       async recheckTask(input) { return coordinator.recheckMissionTask(input); }
     } : {}),
     async settleTask(input) { return coordinator.settleMissionTask(input); },
-    async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); }
+    async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); },
+    ...(typeof coordinator.migrateMissionTaskPlanDigest === 'function' ? {
+      async migratePlanDigest(input) { return coordinator.migrateMissionTaskPlanDigest(input); }
+    } : {})
   });
 }
 
@@ -647,6 +699,16 @@ export function createMemoryMissionTaskStore() {
     async recheckTask(input) {
       const key = keyOf(input);
       rows.set(key, applyRecheck(rows.get(key), input));
+    },
+    async migratePlanDigest({ projectId, missionId, fromPlanDigest, toPlanDigest } = {}) {
+      let copied = 0;
+      const fromPrefix = [projectId, missionId, fromPlanDigest].join(':') + ':';
+      for (const [key, row] of [...rows.entries()]) {
+        if (!key.startsWith(fromPrefix)) continue;
+        rows.set([projectId, missionId, toPlanDigest, row.taskId].join(':'), clone(row));
+        copied += 1;
+      }
+      return { copied };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));

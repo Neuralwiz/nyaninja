@@ -44,7 +44,9 @@ jobs:
       - name: Check source syntax
         run: node --experimental-vm-modules scripts/check-syntax.mjs
 
-      - name: Validate Cloudflare repair Worker bundle
+      - name: Verify pinned Laboratory container image identity
+        run: node scripts/container-image-pin.mjs verify
+      - name: Validate Laboratory Dockerfile
         run: |
           set -o pipefail
           original=$(mktemp)
@@ -52,7 +54,7 @@ jobs:
           trap 'cp "$original" container/Dockerfile; rm -f "$original"' EXIT
           for attempt in 1 2 3; do
             log=$(mktemp)
-            if npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle 2>&1 | tee "$log"; then
+            if docker build -f container/Dockerfile container 2>&1 | tee "$log"; then
               rm -f "$log"
               exit 0
             fi
@@ -61,14 +63,16 @@ jobs:
               exit 1
             fi
             rm -f "$log"
-            # Switch only the CI dry-run to the same official Node image version.
-            # Production keeps the original registry; no verification is skipped.
+            # Switch only the CI Dockerfile validation to the same official Node image version.
+            # Production keeps the pinned registry digest; no verification is skipped.
             if [ "$attempt" -eq 1 ]; then
               sed -i 's|^ARG NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:|ARG NODE_BASE_IMAGE=docker.io/library/node:|' container/Dockerfile
             fi
             sleep "$((attempt * 20))"
           done
           exit 1
+      - name: Validate Cloudflare repair Worker bundle
+        run: npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
       - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |

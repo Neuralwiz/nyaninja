@@ -47,6 +47,17 @@ export function analyzeRepositoryProjection(projection, { changedFilesByPull = {
   const defaultBranch = projection.defaultBranch ?? 'main';
   const mainSha = projection.mainRevision;
 
+  if (projection.needsReconciliation === true) {
+    return Object.freeze({
+      schema: 'nyaninja/repository-analysis/v1',
+      repository: projection.repository,
+      projectionDigest: projection.projectionDigest ?? null,
+      findings: Object.freeze([]),
+      findingCount: 0,
+      reconciliationRequired: true
+    });
+  }
+
   if (mainSha && projection.checks[mainSha] && classifyCheckFailure(projection.checks[mainSha]) === 'failed') {
     findings.push(finding('main_check_failed', {
       repository: projection.repository,

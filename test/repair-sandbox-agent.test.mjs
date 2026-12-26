@@ -15,7 +15,7 @@ const [agent, config, dockerfile, worker, workerApi, chatRuntime, workerEnvironm
 
 test("repair sandbox is a separate Cloudflare container with public egress disabled", () => {
   assert.match(config, /"name":\s*"NYANINJA_REPAIR_SANDBOX"[\s\S]*?"class_name":\s*"NyaNinjaRepairSandbox"/);
-  assert.match(config, /"class_name":\s*"NyaNinjaRepairSandbox"[\s\S]*?"dockerfile":\s*"\.\/container\/Dockerfile"/);
+  assert.match(config, /"class_name":\s*"NyaNinjaRepairSandbox"[\s\S]*?"image":\s*"registry\.cloudflare\.com\/[a-f0-9]{32}\/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:[a-f0-9]{64}"/);
   assert.match(config, /"tag":\s*"v3"[\s\S]*?"NyaNinjaRepairSandbox"/);
   assert.match(agent, /enableInternet:\s*false/);
   assert.doesNotMatch(agent, /enableInternet:\s*true/);

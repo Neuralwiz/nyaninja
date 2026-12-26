@@ -4,7 +4,7 @@ Status: designed future track. Not implemented, not connected, not tested as a p
 Inspected: 2026-12-24 (Europe/Stockholm)  
 Source of truth: GitHub `development` `c09895a1c9908885bfc1dd3d62e79c0bf3bb248f` (tree `b43ac6800b8cfe339ae17d8c3c1605c8c1883824`) and GitHub `main` `edb1dbc1c2f575776ed03007fee29f3f33d9ad47` (tree `09d2a450debfd51a4832f522841feb7a5cd11eb8`). The trees differ after later engineering-core integrations. Cited 3D, Godot, container and Mission-binding sources were re-read on `c09895a1`.
 
-This document is an architecture and reuse contract. It does not lift the engineering-core pause in [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md) or AGENTS.md rule 13. It does not claim a new runtime, deployment, or playable world.
+This document is an architecture and reuse contract. It does not authorize a second runtime, and it does not claim a new deployment or playable world. Any later construction work must reuse the shared Autonomous Engineering Core in [Engineering core focus](../strategy/engineering-core-focus-2026-12-21.md) and AGENTS.md rule 13.
 
 Missing, stale, contradictory, or unbound evidence stays `not_run`. Model prose is not a receipt.
 

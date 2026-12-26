@@ -63,7 +63,11 @@ function makeCoordinator({ record = makeSnapshot(), workspace = {
     calls,
     async listGitHubRepositorySnapshots(input) {
       calls.push(['list', input]);
-      return [{ snapshotId: record.snapshotId, repository: record.repository }];
+      return [{
+        snapshotId: record.snapshotId,
+        repository: record.repository,
+        resolvedCommitSha: record.resolvedCommitSha
+      }];
     },
     async getGitHubRepositorySnapshot(input) {
       calls.push(['get', input]);
@@ -104,6 +108,36 @@ test('trusted resolver selects only the configured repository snapshot and pins 
     snapshotId: 'f'.repeat(32), revision: 7, manifestSha256: '1'.repeat(64)
   });
   assert.deepEqual(coordinator.calls.map(item => item[0]), ['list', 'get', 'import-receipt', 'verify-import', 'workspace']);
+});
+
+test('resolver binds snapshot selection to the committed task revision', async () => {
+  const older = makeSnapshot({ commit: '1'.repeat(40) });
+  older.snapshotId = 'aaaaaaaa-1234-4234-8234-123456789abc';
+  const current = makeSnapshot({ commit: 'c'.repeat(40) });
+  const coordinator = makeCoordinator({ record: current });
+  coordinator.listGitHubRepositorySnapshots = async () => [
+    { snapshotId: older.snapshotId, repository: older.repository, resolvedCommitSha: older.resolvedCommitSha },
+    { snapshotId: current.snapshotId, repository: current.repository, resolvedCommitSha: current.resolvedCommitSha }
+  ];
+  coordinator.getGitHubRepositorySnapshot = async ({ snapshotId }) =>
+    snapshotId === current.snapshotId ? current : older;
+  const resolver = createMissionRunnerJobResolver({ coordinator, capabilityBindings });
+  const result = await resolver({
+    projectId,
+    task: {
+      id: 'repair-1', goal: 'Fix the failing parser test.',
+      capability: { id: 'code.repair', version: '1' },
+      context: { commitSha: 'c'.repeat(40) }
+    }
+  });
+  assert.equal(result.source.commitSha, 'c'.repeat(40));
+  await assert.rejects(() => resolver({
+    projectId,
+    task: {
+      id: 'repair-1', goal: 'Fix the failing parser test.',
+      capability: { id: 'code.repair', version: '1' }
+    }
+  }), /MISSION_RUNNER_REPOSITORY_SNAPSHOT_AMBIGUOUS/);
 });
 
 test('resolver rejects a repository snapshot whose manifest digest was altered', async () => {

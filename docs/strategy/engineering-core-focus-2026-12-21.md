@@ -1,16 +1,19 @@
 # Development focus: general autonomous engineering core
 
 Status: active product strategy  
-Effective: 2026-12-21 (Europe/Stockholm)  
-Baseline `main` at decision: `790dba972bf2c3852e1384b9625ee12493277962`
+Effective: 2026-12-21 (Europe/Stockholm); aligned 2026-12-25 (Europe/Stockholm)  
+Baseline `main` at original decision: `790dba972bf2c3852e1384b9625ee12493277962`  
+Alignment baseline: `main` `999a26b2dc64fccaaa7a4c4a2b8b10db0c0bddc0`
 
 ## Decision
 
-Pause active development of game generation, asset production, 3D, robotics and new specialist product surfaces. Preserve existing code, fixtures, Durable Object data and project workspaces. Concentrate all new development on finishing NyaNinja’s general autonomous engineering core so the same Operator can later develop the rest of NyaNinja.
+Keep one shared Autonomous Engineering Core. Creative construction, web production, repository stewardship and application intelligence are applications of that same Operator, Mission, policy, journal, evidence and verification path. They are not separate engines.
+
+Pause robotics and new specialist product surfaces unless a change is required to keep the shared runtime, CI or production Worker healthy. Preserve existing code, fixtures, Durable Object data and project workspaces.
 
 This is a reuse-and-connect program, not a greenfield intelligence rewrite. Do not add a second Operator, Mission engine, journal, project registry, memory database or speculative planner.
 
-The later product direction is recorded in [Autonomous development north star](autonomous-development-north-star-2026-12-24.md). That note does not lift this pause or replace this active queue.
+The later product direction is recorded in [Autonomous development north star](autonomous-development-north-star-2026-12-24.md). That note does not create a second queue or a second intelligence system.
 
 ## Active product outcome
 
@@ -27,19 +30,21 @@ An owner should be able to give NyaNinja a real engineering objective in chat an
 
 The shared chat surface must stay fast, minimal and professional. The owner should not need to understand leases, journals, Durable Objects or capability bindings to get work done.
 
+## Application surfaces of the same core
+
+Creative construction, Asset Studio, 3D / Blender delivery, web production and repository stewardship may proceed only as applications of the existing Operator, Mission scheduler, Laboratory, Asset DNA, Studio and verification path. Missing capabilities fail closed. Procedural primitives must not silently replace professional organic geometry.
+
 ## Paused surfaces
 
 Keep these modules, routes, Studio panels and tests in the repository. Do not extend them unless a change is required to keep the engineering core, CI gates or production Worker healthy:
 
-- game generation, gameplay proofs as product features, and game-only specialist flows;
-- Asset Studio / binary asset production expansion;
-- 3D / Godot product expansion;
 - robotics / robot lab product expansion;
-- new specialist domains (finance expansion, legal, habitat labs, and similar) beyond what already protects the shared runtime.
+- new specialist domains (finance expansion, legal, habitat labs, and similar) beyond what already protects the shared runtime;
+- game-only specialist engines that would compete with the shared Mission path.
 
-Browser Game Proof and related fixtures remain available as regression gates when a shared contract they cover changes. They are not the primary development target.
+Browser Game Proof and related fixtures remain available as regression gates when a shared contract they cover changes.
 
-[Genesis Forge](../architecture/genesis-forge.md) is a designed future track. It does not lift this pause.
+[Genesis Forge](../architecture/genesis-forge.md) is a designed future track. It does not authorize a second runtime.
 
 ## Canonical chain to finish
 
