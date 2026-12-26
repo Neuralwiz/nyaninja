@@ -232,7 +232,7 @@ export async function runAgent({
  const preflightFirstRead=explicitReadName?null:resolveDeterministicFirstRead({
   goal,tools:preflightTools,deterministicNamedFile
  });
- const skipReferencePreflight=!checkpoint&&!missionMemory&&(
+ const skipReferencePreflight=!checkpoint&&!missionMemory&&adaptiveToolOrderingCandidate!==true&&(
   (explicitReadName&&preflightTools.some(tool=>tool.name===explicitReadName&&registry.get(tool.name)?.risk==='read'))||
   (preflightFirstRead?.ready===true&&preflightTools.some(tool=>
    tool.name===preflightFirstRead.call?.name&&registry.get(tool.name)?.risk==='read'))
