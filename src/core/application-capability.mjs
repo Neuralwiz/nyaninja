@@ -101,7 +101,36 @@ export function blenderApplicationCapability() {
         properties: {
           operations: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'object' } },
           resumeBlend: { type: 'string', minLength: 1, maxLength: 240 },
-          resetScene: { type: 'boolean' }
+          resetScene: { type: 'boolean' },
+          expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}
+        },
+        required: ['operations'],
+        additionalProperties: false
+      }, { verification: 'scene_observation_and_artifact_hash' }),
+      op('render_views', 'script', 'write', {
+        type: 'object',
+        properties: {
+          views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
+          frame: { type: 'integer', minimum: 0, maximum: 240 }
+        },
+        additionalProperties: false
+      }, { verification: 'render_file_hash' }),
+      op('visual_observe', 'script', 'read', {
+        type: 'object',
+        properties: {
+          views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } }
+        },
+        additionalProperties: false
+      }, { verification: 'render_hash_and_pixel_measurement' }),
+      op('export_glb', 'script', 'write', {
+        type: 'object',
+        properties: { path: { type: 'string', minLength: 1, maxLength: 240 } },
+        additionalProperties: false
+      }, { verification: 'glb_hash_and_doctor' })
+    ]
+  });
+}
+ }
         },
         required: ['operations'],
         additionalProperties: false
