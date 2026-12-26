@@ -352,6 +352,11 @@ export function composeMissionIntelligence({
       resultDigest: text(lesson.resultDigest ?? lesson.metadata?.resultDigest, 64)
     }));
 
+  // This projection was previously recomputed again below, during every
+  // model-context build (and sometimes multiple builds under budget pressure).
+  const capabilityView = composeChatCapabilityView({
+    receipts: evidence, projectId, missionId, goal
+  });
   let nextAction = 'observe';
   if (unknownWrite) nextAction = 'reconcile';
   else if (engineeringNext === 'reconcile') nextAction = 'reconcile';
@@ -380,7 +385,7 @@ export function composeMissionIntelligence({
   else if (observations.knowledgeGaps.includes('check_missing_after_write')) nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('stale_observations_need_reread')) nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('linux_observation_stale') || observations.knowledgeGaps.includes('linux_job_lost')) nextAction = 'observe';
-  else if (composeChatCapabilityView({ receipts: evidence, goal }).environment.status === 'stale') nextAction = 'observe';
+  else if (capabilityView.environment.status === 'stale') nextAction = 'observe';
   else if (observations.knowledgeGaps.includes('product_structure_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('product_candidate_uninspected') ||
       observations.knowledgeGaps.includes('product_raster_missing') ||
@@ -404,9 +409,6 @@ export function composeMissionIntelligence({
     environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
   const product = constructionProductUnderstanding(evidence);
-  const capabilityView = composeChatCapabilityView({
-    receipts: evidence, projectId, missionId, goal
-  });
   const trajectory = analyzeMissionTrajectory({
     receipts: evidence, verificationStatus: verification.status, claimedComplete: false
   });
