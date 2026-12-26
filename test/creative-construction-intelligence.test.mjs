@@ -187,6 +187,20 @@ test('construction method prefers targeted repair and never selects a recipe', (
   assert.equal(preflight.status, 'needs_human');
   assert.equal(JSON.stringify(preflight).includes('sk-'), false);
   assert.equal(JSON.stringify(preflight).includes('fal-test'), false);
+  const unobserved = composeCreativeProductionPreflight({
+    xaiConfigured: null,
+    falConfigured: null,
+    voyagerConfigured: null,
+    gameAssetsDeclared: true,
+    blenderAvailable: true,
+    blenderVersion: '4.0.2',
+    criticConfigured: null
+  });
+  assert.equal(unobserved.checks.find(item => item.id === 'xai_api_key').status, 'unobserved');
+  assert.equal(unobserved.checks.find(item => item.id === 'neural_provider').status, 'unobserved');
+  assert.equal(unobserved.checks.find(item => item.id === 'independent_critic').status, 'unobserved');
+  assert.equal(unobserved.checks.find(item => item.id === 'game_assets').status, 'declared_unverified_live');
+  assert.equal(unobserved.secretValuesExposed, false);
   const forbidden = discoverNeuralGeometryProviders({
     observation: { toolchain: [] },
     localGeometryModels: [{ id: 'tencent/hunyuan3d-2.1', available: true, paid: true }]

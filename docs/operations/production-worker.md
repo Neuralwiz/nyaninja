@@ -49,7 +49,7 @@ The Wrangler config is authoritative for resource bindings. The currently deploy
 - Version metadata: `CF_VERSION_METADATA`.
 - Secrets (names only): `XAI_API_KEY`, `XAI_MANAGEMENT_KEY`, `XAI_TEAM_ID`, `RUNNER_RECEIPT_SIGNING_KEY`, `CONNECTION_VAULT_ENCRYPTION_KEY`.
 - Optional owner-level fallbacks, never returned to the model or Laboratory: `GITHUB_TOKEN` or `GITHUB_READ_TOKEN`, and `CF_API_TOKEN` / `CLOUDFLARE_API_TOKEN` with `CF_ACCOUNT_ID` / `CLOUDFLARE_ACCOUNT_ID`. Project vault secrets override these fallbacks. Owner GitHub OAuth is also stored as a reusable owner connection for new projects whose access policy allows GitHub.
-- Creative production also needs one hosted neural key on this same script: `FAL_KEY` or `VOYAGER_API_KEY`. Those names were absent from the live secret inventory on 2026-12-25.
+- Creative production also needs one hosted neural key on this same script: `FAL_KEY` or `VOYAGER_API_KEY`. Those names were absent from the live secret inventory on 2026-12-26.
 - GitHub App OAuth also requires `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on this same script. Those values are not interchangeable with secrets on the separate `ninja` or `ngen` Workers.
 - Read-only GitHub webhook ingestion requires `GITHUB_WEBHOOK_SECRET` and `GITHUB_STEWARDSHIP_BINDINGS_JSON`. Optional `GITHUB_STEWARDSHIP_STAGE` defaults to `observation`. Installation private keys, if later configured, stay off the HTTP allowlist and must never be forwarded to Laboratory or model code.
 

@@ -12,6 +12,12 @@ function present(name) {
   return typeof value === 'string' ? value.trim().length > 0 : Boolean(value);
 }
 
+function observedOrLocal(productionObserved, productionValue, localPresent) {
+  if (productionObserved) return productionValue === true;
+  if (localPresent) return true;
+  return null;
+}
+
 function blenderObservation() {
   const ran = spawnSync('blender', ['--version'], { encoding: 'utf8' });
   const line = String(ran.stdout ?? '').split('\n')[0] ?? '';
@@ -105,14 +111,14 @@ const blender = blenderObservation();
 const production = await productionWorkerObservation();
 const remainingUsd = process.env.CREATIVE_MISSION_BUDGET_USD ? Number(process.env.CREATIVE_MISSION_BUDGET_USD) : null;
 const report = composeCreativeProductionPreflight({
-  xaiConfigured: production.observed ? production.xai === true : present('XAI_API_KEY'),
-  falConfigured: production.observed ? production.fal === true : present('FAL_KEY'),
-  voyagerConfigured: production.observed ? production.voyager === true : present('VOYAGER_API_KEY'),
-  gameAssetsBound: production.observed ? production.gameAssets === true : present('GAME_ASSETS'),
+  xaiConfigured: observedOrLocal(production.observed, production.xai, present('XAI_API_KEY')),
+  falConfigured: observedOrLocal(production.observed, production.fal, present('FAL_KEY')),
+  voyagerConfigured: observedOrLocal(production.observed, production.voyager, present('VOYAGER_API_KEY')),
+  gameAssetsBound: production.observed ? production.gameAssets === true : false,
   gameAssetsDeclared: gameAssetsDeclared(),
   blenderAvailable: blender.available,
   blenderVersion: blender.version,
-  criticConfigured: production.observed ? production.xai === true : present('XAI_API_KEY'),
+  criticConfigured: observedOrLocal(production.observed, production.xai, present('XAI_API_KEY')),
   remainingUsd: Number.isFinite(remainingUsd) ? remainingUsd : null,
   maxMissionUsd: 2,
   ownerAuthorized: process.env.CREATIVE_PRODUCTION_AUTHORIZED === 'true',

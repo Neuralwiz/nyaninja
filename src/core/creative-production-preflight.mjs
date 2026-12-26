@@ -26,6 +26,12 @@ function presence(value) {
   return 'unobserved';
 }
 
+function neuralPresence(falConfigured, voyagerConfigured) {
+  if (falConfigured === true || voyagerConfigured === true) return 'available';
+  if (falConfigured === false && voyagerConfigured === false) return 'missing';
+  return 'unobserved';
+}
+
 export function composeCreativeProductionPreflight({
   xaiConfigured = false,
   falConfigured = false,
@@ -59,17 +65,16 @@ export function composeCreativeProductionPreflight({
     maxUsd: maxMissionUsd,
     qualityRequirements: qualityRequirementsFromText(requirements)
   });
-  const neuralConfigured = flag(falConfigured) || flag(voyagerConfigured);
   const gameAssetsStatus = flag(gameAssetsBound) ? 'available' : (flag(gameAssetsDeclared) ? 'declared_unverified_live' : 'missing');
   const pricingStatus = flag(falPricingVerified) && flag(trellisLicenseVerified) ? 'observed' : 'unverified';
   const checks = [
     check('xai_api_key', presence(xaiConfigured), 'Ordinary chat, concept images and the independent critic'),
-    check('neural_provider', neuralConfigured ? 'available' : 'missing', 'One compatible provider is sufficient: FAL_KEY or VOYAGER_API_KEY'),
+    check('neural_provider', neuralPresence(falConfigured, voyagerConfigured), 'One compatible provider is sufficient: FAL_KEY or VOYAGER_API_KEY'),
     check('provider_compatibility', 'observed', 'fal-ai/trellis-2 and trellis-turbo accept a concept image and return GLB. Hunyuan3D stays forbidden.'),
     check('pricing_and_licensing', pricingStatus, 'Fal TRELLIS.2 reservations USD ' + FAL_TRELLIS2_COSTS_USD[512] + '/' + FAL_TRELLIS2_COSTS_USD[1024] + '/' + FAL_TRELLIS2_COSTS_USD[1536] + '. TRELLIS.2 license ' + TRELLIS2_LICENSE.license + ' worldwide. Voyager TRELLIS Turbo is 1 credit; USD settlement stays conservative at ' + VOYAGER_TRELLIS_TURBO_RESERVATION_USD + ' until a job credit mapping is observed. Hunyuan3D stays forbidden in the EU, UK and South Korea.'),
     check('game_assets', gameAssetsStatus, 'GAME_ASSETS project asset store'),
     check('blender_runtime', flag(blenderAvailable) ? 'available' : 'missing', blenderVersion ? 'Blender ' + String(blenderVersion).slice(0, 32) : 'Headless Blender'),
-    check('independent_critic', flag(criticConfigured) ? 'available' : 'missing', 'Separate multimodal assessor, not the constructing Operator'),
+    check('independent_critic', presence(criticConfigured), 'Separate multimodal assessor, not the constructing Operator'),
     check('mission_budget', Number.isFinite(remainingUsd) && remainingUsd > 0 && remainingUsd <= maxMissionUsd + 1e-9 ? 'available' : (Number.isFinite(remainingUsd) ? 'insufficient_or_above_cap' : 'unobserved'), 'Initial Mission budget cap USD ' + maxMissionUsd),
     check('owner_authorization', flag(ownerAuthorized) ? 'available' : 'missing', 'Explicit owner authorization before any paid provider call'),
     check('deployed_revision', SHA.test(deployedSha ?? '') && SHA.test(candidateSha ?? '') && deployedSha === candidateSha ? 'matched' : 'mismatch_or_unobserved', 'Production health tag must equal the candidate SHA before ordinary-chat acceptance')
