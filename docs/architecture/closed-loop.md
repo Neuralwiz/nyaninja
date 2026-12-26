@@ -49,7 +49,7 @@ See [Closed-loop intelligence map](./closed-loop-intelligence-map.md) for the cu
 
 ## Source navigation and maturity
 
-Read `src/core/agent-loop.mjs` for execution and recovery, `src/core/closed-loop-decision.mjs` for non-authorizing decisions, `src/core/investigation-target.mjs` for observation freshness, `src/core/causal-hypothesis.mjs` for hypotheses, and `src/core/mission-tool-focus.mjs` for tool ranking. These are parts of the existing loop, not additional authorities. Pending PRs (including Surgical Repair) are not part of main until merged. Source inspection does not establish live deployment or unseen-task autonomy.
+Read `src/core/agent-loop.mjs` for execution and recovery, `src/core/closed-loop-decision.mjs` for non-authorizing decisions, `src/core/investigation-target.mjs` for observation freshness, `src/core/causal-hypothesis.mjs` for hypotheses, and `src/core/mission-tool-focus.mjs` for tool ranking. Engineering missions expose a focused working set from that ranking; `capability_acquire` remains the widen path. The loop windows older tool output in the outbound model request while the journal keeps the full receipts. These are parts of the existing loop, not additional authorities. Pending PRs (including Surgical Repair) are not part of main until merged. Source inspection does not establish live deployment or unseen-task autonomy.
 
 ## Acceptance rule
 

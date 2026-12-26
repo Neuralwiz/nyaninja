@@ -609,7 +609,10 @@ test('scheduler does not dispatch when live capacity telemetry is unavailable', 
   assert.equal(result.status, 'in_progress');
   assert.equal(result.reason, 'NO_EXECUTION_CAPACITY');
   assert.equal(executions, 0);
-  assert.ok(events.some(event => event.type === 'mission.concurrency_budget_unavailable'));
+  const unavailable = events.find(event => event.type === 'mission.concurrency_budget_unavailable');
+  assert.ok(unavailable);
+  assert.equal(unavailable.effectiveParallelism, 0);
+  assert.equal(unavailable.error, 'capacity service offline');
 });
 
 test('scheduler pauses dispatch when trusted telemetry reports zero execution slots', async () => {

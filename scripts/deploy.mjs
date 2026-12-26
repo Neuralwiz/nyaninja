@@ -60,8 +60,8 @@ if (direct) {
   try { await waitForGitHubCheck({ sha: head }); } catch (error) { fail('exact-head CI gate: ' + error.message); }
   git('fetch', '--quiet', 'origin', 'main');
   if (git('rev-parse', 'origin/main') !== head) fail('main advanced during verification');
-  say('deploying with wrangler using the configured container rollout');
-  const run = spawnSync('npx', ['--yes', 'wrangler@4', 'deploy', '--tag', head, '--message', `NyaNinja ${head} (scripts/deploy.mjs --direct)`], { stdio: 'inherit' });
+  say('deploying with wrangler using the pinned container image identities');
+  const run = spawnSync(process.execPath, ['scripts/wrangler-deploy.mjs', '--tag', head, '--message', `NyaNinja ${head} (scripts/deploy.mjs --direct)`], { stdio: 'inherit' });
   if (run.status !== 0) fail('wrangler deploy failed');
 } else {
   const changed = live && gitOk('cat-file', '-e', live + '^{commit}') ? git('diff', '--name-only', live, head).split('\n').filter(Boolean) : ['(unknown)'];

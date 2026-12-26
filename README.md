@@ -4,7 +4,7 @@ NyaNinja is an autonomous engineering system in development. Its purpose is to h
 
 The system is built around **one Operator, one Mission/task model, policy-governed capabilities and one evidence lineage**. Research, browser interaction, project editing, execution and verification are capabilities within NyaNinja—not separate agents with competing state, journals or schedulers.
 
-> **Current focus (2026-12-21):** finish the general autonomous engineering core—intent, project identity, planning, tools, terminal/GitHub/WebAgent execution, independent verification, recovery and durable memory—before expanding game, asset, 3D, robotics or new specialist surfaces. Existing code and project data stay preserved. See [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
+> **Current focus (aligned 2026-12-25):** finish one Autonomous Engineering Core—intent, project identity, planning, tools, terminal/GitHub/WebAgent execution, independent verification, recovery and durable memory. Creative construction, web production, repository stewardship and application intelligence use that same core. Robotics and new specialist surfaces stay paused unless required for shared runtime health. Existing code and project data stay preserved. See [Engineering core focus](docs/strategy/engineering-core-focus-2026-12-21.md).
 
 > **Implementation status matters:** this repository contains working foundations and connected vertical slices, alongside adapters, prototypes and planned integrations. A module existing or a test passing does not by itself mean the capability is enabled in production.
 

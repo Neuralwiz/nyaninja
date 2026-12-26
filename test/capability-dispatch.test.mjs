@@ -52,6 +52,19 @@ test('scoped registration keeps ToolRegistry authoritative and skips unused fami
   research.register(readTool('workspace_write_file', ['workspace.write']));
   assert.deepEqual(research.names(), ['search_web', 'web_read']);
   assert.equal(chatCapabilityAllowedForScope(readTool('project_build', ['project.build']), 'full'), true);
+
+  const writeTool = (name, capabilities) => ({
+    name, risk: 'write', description: name, capabilities, effects: capabilities,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    execute: async () => ({ ok: true })
+  });
+  const inspectWrites = bindScopedToolRegistry(new ToolRegistry(), 'source_inspect', {
+    repositoryKnown: true, workspaceRead: true
+  });
+  inspectWrites.register(writeTool('game_asset_generate', ['workspace.write']));
+  inspectWrites.register(writeTool('game_asset_edit', ['workspace.write']));
+  assert.equal(inspectWrites.get('game_asset_generate'), null, 'bounded inspect scope skips unused image write tools');
+  assert.equal(inspectWrites.get('game_asset_edit'), null);
 });
 
 test('lazy execution agent binds the stub only on first use and stays request-local', () => {
@@ -76,6 +89,44 @@ test('lazy execution agent binds the stub only on first use and stays request-lo
   assert.equal(first.__lazyExecution.bound, true);
   assert.equal(second.__lazyExecution.bound, false);
   assert.equal(createLazyExecutionAgent(namespace, 'bad'), null);
+});
+
+test('lazy execution agent invokes workerd RPC methods without touching stub.bind', async () => {
+  const calls = [];
+  const rpcMethod = (name, impl) => {
+    const method = async (...args) => {
+      calls.push([name, args]);
+      return impl(...args);
+    };
+    Object.defineProperty(method, 'bind', {
+      configurable: true,
+      get() {
+        throw new Error('The RPC receiver does not implement the method "bind"');
+      }
+    });
+    return method;
+  };
+  const stub = {
+    observeComputer: rpcMethod('observeComputer', async fence => ({ observed: true, fence })),
+    executeTerminal: rpcMethod('executeTerminal', async input => ({ success: true, command: input.command })),
+    getMissionConcurrencyTelemetry: rpcMethod('getMissionConcurrencyTelemetry', async context => ({
+      maxParallelism: 1, source: 'execution-agent', missionId: context?.missionId ?? null
+    }))
+  };
+  const lazy = createLazyExecutionAgent({
+    getByName() { return stub; }
+  }, 'exec-' + 'c'.repeat(64));
+
+  const observation = await lazy.observeComputer({ missionId: 'm1' });
+  const terminal = await lazy.executeTerminal({ command: 'uname -a' });
+  const telemetry = await lazy.getMissionConcurrencyTelemetry({ missionId: 'm1' });
+
+  assert.deepEqual(observation, { observed: true, fence: { missionId: 'm1' } });
+  assert.deepEqual(terminal, { success: true, command: 'uname -a' });
+  assert.equal(telemetry.maxParallelism, 1);
+  assert.deepEqual(calls.map(item => item[0]), [
+    'observeComputer', 'executeTerminal', 'getMissionConcurrencyTelemetry'
+  ]);
 });
 
 test('direct dispatch accepts only unambiguous authorized reads', () => {

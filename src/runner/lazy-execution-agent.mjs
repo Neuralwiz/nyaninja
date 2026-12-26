@@ -23,7 +23,11 @@ export function createLazyExecutionAgent(namespace, namespaceId) {
       }
       const agent = bind();
       const value = agent?.[property];
-      return typeof value === 'function' ? value.bind(agent) : value;
+      if (typeof value !== 'function') return value;
+      // workerd Durable Object RPC stubs expose `.bind` as a remote method, not
+      // Function.prototype.bind. Invoking it throws: The RPC receiver does not
+      // implement the method "bind".
+      return (...args) => Reflect.apply(value, agent, args);
     },
     has(_target, property) {
       return property in bind();

@@ -20,7 +20,10 @@ function fixtures() {
     event: 'check_run', deliveryId: 'delivery-check-1', receivedAt: 20,
     payload: {
       action: 'completed',
-      check_run: { id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure' },
+      check_run: {
+        id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure',
+        completed_at: '2026-12-25T10:00:00Z'
+      },
       repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
       installation: { id: 7 }, sender: { login: 'octocat' }
     }
@@ -65,7 +68,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   const { observation, projection, finding } = fixtures();
   const first = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   const later = observeGitHubWebhook({
     event: 'workflow_run', deliveryId: 'delivery-workflow-1', receivedAt: 30,
@@ -81,7 +85,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   });
   const second = decideObservationMissionAdmission({
     projectId, observation: later, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   assert.equal(first.decision, 'admit');
   assert.equal(second.decision, 'admit');
@@ -89,7 +94,8 @@ test('admission identity stays bound to the finding across later webhook deliver
   const duplicate = decideObservationMissionAdmission({
     projectId, observation: later, finding, projection,
     policy: { stage: 'engineering', admitMissions: true },
-    admittedIdentities: [first.admissionId]
+    admittedIdentities: [first.admissionId],
+    provenance: { status: 'external' }
   });
   assert.equal(duplicate.decision, 'duplicate');
 });
@@ -98,7 +104,8 @@ test('engineering admission creates an ordinary Mission proposal without executi
   const { observation, projection, finding } = fixtures();
   const decision = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
-    policy: { stage: 'engineering', admitMissions: true }
+    policy: { stage: 'engineering', admitMissions: true },
+    provenance: { status: 'external' }
   });
   assert.equal(decision.decision, 'admit');
   assert.equal(decision.grantsExecution, false);
@@ -107,7 +114,8 @@ test('engineering admission creates an ordinary Mission proposal without executi
   const duplicate = decideObservationMissionAdmission({
     projectId, observation, finding, projection,
     policy: { stage: 'engineering', admitMissions: true },
-    admittedIdentities: [decision.admissionId]
+    admittedIdentities: [decision.admissionId],
+    provenance: { status: 'external' }
   });
   assert.equal(duplicate.decision, 'duplicate');
 });
@@ -122,7 +130,10 @@ test('resolved findings supersede admission instead of mutating', () => {
         event: 'check_run', deliveryId: 'delivery-check-2', receivedAt: 30,
         payload: {
           action: 'completed',
-          check_run: { id: 10, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success' },
+          check_run: {
+            id: 9, head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'success',
+            completed_at: '2026-12-25T10:05:00Z'
+          },
           repository: { id: 1, full_name: 'Neuralwiz/nyaninja', default_branch: 'main' },
           installation: { id: 7 }, sender: { login: 'octocat' }
         }

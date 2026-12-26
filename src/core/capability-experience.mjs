@@ -1,11 +1,20 @@
 /**
  * Bind observed tool outcomes to capability, argument fingerprint, revision,
  * repository and environment. A failed argument or transient environment error
- * does not disprove the tool. This module writes no memory store.
+ * does not disprove the tool. Unrelated success does not erase relevant failure
+ * knowledge. This module writes no memory store.
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
+import { classifyExecutionFailure } from './preview-failure-scope.mjs';
+import {
+  receiptAppliesToCurrentContext,
+  receiptArgumentFingerprint,
+  receiptCommitSha,
+  receiptRepository,
+  receiptWorkspaceRevision
+} from './receipt-applicability.mjs';
 
 export const CAPABILITY_EXPERIENCE_SCHEMA = 'nyaninja/capability-experience/v1';
 
@@ -39,19 +48,31 @@ export function classifyCapabilityFailure(entry) {
   const outcome = classifyToolOutcome(entry);
   if (outcome === 'success') return null;
   const text = receiptText(entry);
+  if (entry?.status === 'timed_out' || ENVIRONMENT_FAILURE.test(text) || /timeout|timed_out/i.test(text)) return 'infrastructure';
+  const classified = classifyExecutionFailure(entry);
+  if (classified === 'authorization') return 'authorization';
+  if (entry?.output?.effectState === 'unknown' || /SIDE_EFFECT|EFFECT_UNKNOWN/i.test(text)) return 'unknown_side_effect';
   if (ARGUMENT_FAILURE.test(text) || entry?.output?.reason === 'TOOL_ARGUMENTS_INVALID') return 'argument';
-  if (TOOL_FAILURE.test(text)) return 'tool';
-  if (entry?.status === 'unknown' || entry?.status === 'timed_out' || ENVIRONMENT_FAILURE.test(text)) return 'environment';
+  if (TOOL_FAILURE.test(text)) return 'capability';
+  if (entry?.status === 'unknown') return 'infrastructure';
   if (outcome === 'blocked' && ARGUMENT_FAILURE.test(text)) return 'argument';
   if (outcome === 'failure' || outcome === 'partial' || outcome === 'blocked') return 'strategy';
-  return outcome === 'unknown' ? 'environment' : null;
+  return outcome === 'unknown' ? 'infrastructure' : null;
 }
 
-function receiptRevision(entry) {
-  if (Number.isSafeInteger(entry?.workspaceRevision)) return entry.workspaceRevision;
-  if (Number.isSafeInteger(entry?.output?.workspaceRevision)) return entry.output.workspaceRevision;
-  if (Number.isSafeInteger(entry?.input?.workspaceRevision)) return entry.input.workspaceRevision;
-  return null;
+function increment(map, key) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+function aggregateToolFailures(strategyFailures, capabilityFailures, authorizationFailures, unknownSideEffects) {
+  const toolFailures = new Map();
+  for (const source of [strategyFailures, capabilityFailures, authorizationFailures, unknownSideEffects]) {
+    for (const [key, count] of source) {
+      const tool = key.split(':')[0];
+      toolFailures.set(tool, (toolFailures.get(tool) ?? 0) + count);
+    }
+  }
+  return toolFailures;
 }
 
 export function projectCapabilityExperience({
@@ -60,53 +81,84 @@ export function projectCapabilityExperience({
   repository = null,
   sourceCommitSha = null
 } = {}) {
-  const toolFailures = new Map();
   const argumentFailures = new Map();
   const environmentFailures = new Map();
+  const strategyFailures = new Map();
+  const capabilityFailures = new Map();
+  const authorizationFailures = new Map();
+  const unknownSideEffects = new Map();
   const verifiedSuccess = new Set();
   const records = [];
   for (const row of Array.isArray(receipts) ? receipts : []) {
     if (row?.kind !== 'tool' || typeof row.name !== 'string') continue;
-    const observed = receiptRevision(row);
-    if (observed != null && workspaceRevision != null && observed !== workspaceRevision) continue;
-    const fingerprint = argumentFingerprint(row.input ?? null);
+    const observed = receiptWorkspaceRevision(row);
+    const applies = receiptAppliesToCurrentContext(row, {
+      workspaceRevision,
+      repository,
+      commitSha: sourceCommitSha
+    });
+    if (!applies) continue;
+    const fingerprint = receiptArgumentFingerprint(row) ?? argumentFingerprint(row.input ?? null);
     const failureClass = classifyCapabilityFailure(row);
     const outcome = classifyToolOutcome(row);
     const record = Object.freeze({
       tool: row.name,
       argumentFingerprint: fingerprint,
       workspaceRevision: observed,
-      repository: typeof repository === 'string' ? repository : null,
-      sourceCommitSha: typeof sourceCommitSha === 'string' ? sourceCommitSha : null,
+      repository: receiptRepository(row),
+      sourceCommitSha: receiptCommitSha(row),
       outcome,
       failureClass,
-      verifiedExperience: row.verifiedExperience === true
+      verifiedExperience: row.verifiedExperience === true,
+      identityComplete: observed != null || workspaceRevision == null
     });
     records.push(record);
+    const key = row.name + ':' + fingerprint;
     if (outcome === 'success') {
-      toolFailures.delete(row.name);
-      argumentFailures.delete(row.name + ':' + fingerprint);
+      argumentFailures.delete(key);
+      strategyFailures.delete(key);
+      capabilityFailures.delete(key);
       if (row.verifiedExperience === true) verifiedSuccess.add(row.name);
       continue;
     }
     if (failureClass === 'argument') {
-      argumentFailures.set(row.name + ':' + fingerprint, (argumentFailures.get(row.name + ':' + fingerprint) ?? 0) + 1);
+      increment(argumentFailures, key);
       continue;
     }
-    if (failureClass === 'environment') {
-      environmentFailures.set(row.name, (environmentFailures.get(row.name) ?? 0) + 1);
+    if (failureClass === 'infrastructure') {
+      increment(environmentFailures, row.name);
       continue;
     }
-    if (failureClass === 'tool' || failureClass === 'strategy') {
-      toolFailures.set(row.name, (toolFailures.get(row.name) ?? 0) + 1);
+    if (failureClass === 'authorization') {
+      increment(authorizationFailures, key);
+      continue;
+    }
+    if (failureClass === 'unknown_side_effect') {
+      increment(unknownSideEffects, key);
+      continue;
+    }
+    if (failureClass === 'capability') {
+      increment(capabilityFailures, key);
+      verifiedSuccess.delete(row.name);
+      continue;
+    }
+    if (failureClass === 'strategy') {
+      increment(strategyFailures, key);
       verifiedSuccess.delete(row.name);
     }
   }
+  const toolFailures = aggregateToolFailures(
+    strategyFailures, capabilityFailures, authorizationFailures, unknownSideEffects
+  );
   return Object.freeze({
     schema: CAPABILITY_EXPERIENCE_SCHEMA,
     toolFailures,
     argumentFailures,
     environmentFailures,
+    strategyFailures,
+    capabilityFailures,
+    authorizationFailures,
+    unknownSideEffects,
     verifiedSuccess,
     records: Object.freeze(records.slice(-48))
   });

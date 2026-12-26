@@ -1,4 +1,6 @@
 import { handleGitHubProjectRoutes } from './github-project-routes.mjs';
+import { persistOwnerGitHubConnection } from './owner-connections.mjs';
+import { readProjectAccessPolicy } from './project-access-policy.mjs';
 import { handleGitHubWebhookRequest } from './github-webhook-http.mjs';
 import { executeCommittedMissionWithoutChat, settleContinuationLease } from './mission-continuation-adapter.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
@@ -90,6 +92,41 @@ import {
 const LIVE_MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 function liveRunHost(env, projectId, missionId) {
   return typeof env.CHAT_RUN_HOST?.getByName === 'function' ? env.CHAT_RUN_HOST.getByName(projectId + ':' + missionId) : null;
+}
+async function readLiveRunSnapshot(env, projectId, missionId) {
+  const host = LIVE_MISSION_ID.test(missionId) ? liveRunHost(env, projectId, missionId) : null;
+  if (!host) return null;
+  try {
+    const response = await host.fetch('https://live-run/state');
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body || typeof body !== 'object') return null;
+    return {
+      live: body.live === true,
+      status: typeof body.status === 'string' ? body.status.slice(0, 64) : null,
+      recorded: body.recorded === true
+    };
+  } catch {
+    return null;
+  }
+}
+function reconcileLastAgentRun(lastAgentRun, snapshot) {
+  if (!lastAgentRun || typeof lastAgentRun !== 'object') return null;
+  const receiptCount = Number.isSafeInteger(lastAgentRun.receiptCount) && lastAgentRun.receiptCount >= 0
+    ? lastAgentRun.receiptCount : 0;
+  let status = typeof lastAgentRun.status === 'string' ? lastAgentRun.status.slice(0, 64) : 'unknown';
+  if (status === 'running' && snapshot && snapshot.live !== true) {
+    status = ['failed', 'completed', 'stopped', 'timed_out', 'cancelled', 'paused'].includes(snapshot.status)
+      ? snapshot.status
+      : 'paused';
+  }
+  return { status, receiptCount };
+}
+function livePauseReason(snapshot) {
+  if (!snapshot || snapshot.live === true) return null;
+  if (snapshot.status === 'failed' || snapshot.status === 'rejected') return 'LIVE_RUN_FAILED';
+  if (snapshot.status === 'paused' || snapshot.status === 'running') return 'LIVE_RUN_PAUSED';
+  if (snapshot.status) return 'LIVE_RUN_ENDED';
+  return snapshot.recorded === true ? 'LIVE_RUN_PAUSED' : 'LIVE_RUN_NOT_FOUND';
 }
 async function routeChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
@@ -386,7 +423,7 @@ async function handleGitHubOAuthCallback(request, env) {
       throw new Error('GITHUB_PROFILE_RESPONSE_INVALID');
     }
     const project = coordinator(env, state.projectId);
-    await project.putProjectConnectionCredential({
+    const credentialRecord = {
       projectId: state.projectId, provider: 'github', accountId: String(profile.id),
       credentials: {
         accessToken: token.accessToken,
@@ -395,7 +432,13 @@ async function handleGitHubOAuthCallback(request, env) {
         ...(token.expiresAt !== undefined ? { expiresAt: token.expiresAt } : {})
       },
       scopes: token.scopes, subject: profile.login
-    });
+    };
+    await project.putProjectConnectionCredential(credentialRecord);
+    try {
+      await persistOwnerGitHubConnection(env, credentialRecord);
+    } catch {
+      // Project connection remains authoritative even if owner-level persistence is unavailable.
+    }
     return githubRedirect(url.origin, state.projectId, 'connected');
   } catch (error) {
     const reason = String(error?.message ?? '').startsWith('GITHUB_')
@@ -471,6 +514,41 @@ export async function handleRepairControlRequest(request, env) {
         projection,
         metrics
       });
+    }
+    if (parts[3] === 'access-policy' && parts.length === 4 && ['GET', 'PUT'].includes(request.method)) {
+      if (request.headers.get('x-nyaninja-agent-grant')) {
+        return response(403, { ok: false, error: 'DELEGATED_AGENT_GRANT_ACCESS_POLICY_FORBIDDEN' });
+      }
+      const origin = request.headers.get('origin');
+      if (request.method === 'PUT' && origin && origin !== url.origin) {
+        return response(403, { ok: false, error: 'PROJECT_ACCESS_POLICY_ORIGIN_REJECTED' });
+      }
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const project = access.project;
+      if (typeof project.getProjectAccessPolicy !== 'function' || typeof project.putProjectAccessPolicy !== 'function') {
+        return response(503, { ok: false, error: 'PROJECT_ACCESS_POLICY_UNAVAILABLE' });
+      }
+      if (request.method === 'GET') {
+        const policy = await readProjectAccessPolicy(project, projectId);
+        return response(200, { ok: true, policy });
+      }
+      let body;
+      try { body = await readJson(request); }
+      catch (error) { return response(400, { ok: false, error: error.message || 'INVALID_JSON' }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body) ||
+          Object.keys(body).some(key => !['github', 'cloudflare'].includes(key)) ||
+          (body.github !== undefined && typeof body.github !== 'boolean') ||
+          (body.cloudflare !== undefined && typeof body.cloudflare !== 'boolean')) {
+        return response(400, { ok: false, error: 'PROJECT_ACCESS_POLICY_INVALID' });
+      }
+      const current = await readProjectAccessPolicy(project, projectId);
+      const policy = await project.putProjectAccessPolicy({
+        projectId,
+        github: body.github ?? current.github,
+        cloudflare: body.cloudflare ?? current.cloudflare
+      });
+      return response(200, { ok: true, policy });
     }
     if (parts[3] === 'secrets') {
       if (request.headers.get('x-nyaninja-agent-grant')) {
@@ -876,12 +954,17 @@ export async function handleRepairControlRequest(request, env) {
         const result = await access.project.listRecentMissions({ projectId, limit });
         const missions = Array.isArray(result) ? result : result?.missions;
         if (!Array.isArray(missions)) throw new Error('MISSION_LIST_RESULT_INVALID');
-        const safeMissions = missions
+        const listed = missions
           .filter(mission => mission?.projectId === projectId &&
             typeof mission.missionId === 'string' &&
             /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(mission.missionId))
-          .slice(0, limit)
-          .map(mission => ({
+          .slice(0, limit);
+        const safeMissions = [];
+        for (const mission of listed) {
+          const snapshot = mission.lastAgentRun?.status === 'running'
+            ? await readLiveRunSnapshot(env, projectId, mission.missionId)
+            : null;
+          safeMissions.push({
             projectId,
             missionId: mission.missionId,
             goal: typeof mission.goal === 'string' ? mission.goal.slice(0, 2000) : '',
@@ -891,12 +974,11 @@ export async function handleRepairControlRequest(request, env) {
             messageCount: Number.isSafeInteger(mission.messageCount) && mission.messageCount >= 0 ? mission.messageCount : 0,
             responseCount: Number.isSafeInteger(mission.responseCount) && mission.responseCount >= 0 ? mission.responseCount : 0,
             agentRunCount: Number.isSafeInteger(mission.agentRunCount) && mission.agentRunCount >= 0 ? mission.agentRunCount : 0,
-            lastAgentRun: mission.lastAgentRun && typeof mission.lastAgentRun === 'object' ? {
-              status: typeof mission.lastAgentRun.status === 'string' ? mission.lastAgentRun.status.slice(0, 64) : 'unknown',
-              receiptCount: Number.isSafeInteger(mission.lastAgentRun.receiptCount) && mission.lastAgentRun.receiptCount >= 0
-                ? mission.lastAgentRun.receiptCount : 0
-            } : null
-          }));
+            lastAgentRun: mission.lastAgentRun && typeof mission.lastAgentRun === 'object'
+              ? reconcileLastAgentRun(mission.lastAgentRun, snapshot)
+              : null
+          });
+        }
         return response(200, {
           ok: true,
           missions: safeMissions,
@@ -1593,8 +1675,15 @@ export async function handleRepairControlRequest(request, env) {
       }
       const latestUser = [...messages].reverse().find(item => item.role === 'user' && item.handoff !== true) ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
+      const liveSnapshot = recovery.status === 'resume' ? await readLiveRunSnapshot(env, projectId, missionId) : null;
+      const pauseReason = livePauseReason(liveSnapshot);
       const pendingRun = recovery.status === 'resume'
-        ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true, ...(latestUser.imageAttached === true ? { imageAvailable: latestUser.attachmentAvailable === true } : {}) }
+        ? {
+            status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true,
+            ...(latestUser.imageAttached === true ? { imageAvailable: latestUser.attachmentAvailable === true } : {}),
+            ...(liveSnapshot ? { live: liveSnapshot.live === true, liveStatus: liveSnapshot.status } : {}),
+            ...(pauseReason ? { reason: pauseReason } : {})
+          }
         : recovery.status === 'blocked' ? { status: 'blocked', reason: recovery.reason } : null;
       const activityFilter = selectChatHistoryActivityFilter(events, { pendingRun, messages });
       const activity = activityFilter

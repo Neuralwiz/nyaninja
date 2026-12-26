@@ -53,6 +53,8 @@ test('incremental evidence preservation matches clean recomputation', () => {
   assert.deepEqual(delta.preserved, ['obs-other']);
   assert.ok(delta.invalidated.includes('obs-runtime'));
   assert.equal(proveIncrementalAgainstClean(delta).status, 'matched');
+  assert.equal(delta.clean.records.find(record => record.id === 'obs-runtime').present, false);
+  assert.equal(delta.clean.records.find(record => record.id === 'obs-runtime').verificationStatus, 'not_run');
   const graph = buildMissionDependencyGraph(files);
   assert.match(graph.digest, /^[a-f0-9]{64}$/);
 });
@@ -60,8 +62,8 @@ test('incremental evidence preservation matches clean recomputation', () => {
 test('infrastructure failure is not negative strategy knowledge', () => {
   const knowledge = projectNegativeKnowledge({
     receipts: [
-      { id: 'r1', kind: 'tool', name: 'terminal_exec', status: 'timed_out', input: { command: 'npm test' }, output: { status: 'timed_out' } },
-      { id: 'r2', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION' } }
+      { id: 'r1', kind: 'tool', name: 'terminal_exec', status: 'timed_out', input: { command: 'npm test' }, output: { status: 'timed_out', workspaceRevision: 3 } },
+      { id: 'r2', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION', workspaceRevision: 3 } }
     ],
     workspaceRevision: 3
   });
@@ -72,6 +74,15 @@ test('infrastructure failure is not negative strategy knowledge', () => {
   }), true);
   assert.equal(strategyBlockedByNegativeKnowledge(knowledge, {
     tool: 'workspace_write_file', workspaceRevision: 4, input: { path: 'a.mjs' }
+  }), false);
+  const missingIdentity = projectNegativeKnowledge({
+    receipts: [
+      { id: 'r-legacy', kind: 'tool', name: 'workspace_write_file', status: 'failed', input: { path: 'a.mjs' }, output: { status: 'failed', reason: 'ASSERTION' } }
+    ],
+    workspaceRevision: 3
+  });
+  assert.equal(strategyBlockedByNegativeKnowledge(missingIdentity, {
+    tool: 'workspace_write_file', workspaceRevision: 3, input: { path: 'a.mjs' }
   }), false);
   const receiptBound = projectNegativeKnowledge({
     receipts: [

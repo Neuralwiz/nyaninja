@@ -8,7 +8,8 @@ import { composeObservationBatch, composeTypedObservations, formatObservationBat
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
 import { projectNegativeKnowledge, formatNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { analyzeMissionTrajectory, formatMissionTrajectory } from './mission-trajectory.mjs';
-import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch } from './cognitive-delta.mjs';
+import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitiveDeltaToWorkingSet, applyCognitiveDeltaToObservationBatch, applyCognitiveDeltaToHypotheses } from './cognitive-delta.mjs';
+import { projectCapabilityExperience } from './capability-experience.mjs';
 import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest } from './construction-finish-guard.mjs';
 import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
 
@@ -164,7 +165,7 @@ export function decideClosedLoopAction({
     nextAction = 'correct_arguments';
     retryAllowed = diagnosis?.safeToRetry === true;
   } else if (selected) nextAction = 'try_alternative';
-  else if (category === 'transient_failure' && diagnosis?.safeToRetry === true) {
+  else if ((category === 'transient_failure' || category === 'blocked_before_side_effect') && diagnosis?.safeToRetry === true) {
     nextAction = 'bounded_retry';
     retryAllowed = true;
   }
@@ -312,7 +313,10 @@ export function composeMissionIntelligence({
   const observations = applyCognitiveDeltaToWorkingSet(composeObservationWorkingSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   }), cognitiveDelta);
-  const hypotheses = composeCausalHypothesisSet({
+  const hypotheses = applyCognitiveDeltaToHypotheses(composeCausalHypothesisSet({
+    receipts: evidence, workspaceRevision, repository, sourceCommitSha
+  }), cognitiveDelta);
+  const capabilityExperience = projectCapabilityExperience({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   });
   const toolRows = evidence.filter(row => row?.kind === 'tool' && typeof row.name === 'string');
@@ -416,12 +420,22 @@ export function composeMissionIntelligence({
       ['reuse_observations', 'advance_plan', 'review'].includes(nextAction)) {
     nextAction = 'observe';
   }
+  if (!unknownWrite && nextAction !== 'reconcile' &&
+      ([...capabilityExperience.unknownSideEffects.values()].some(count => count > 0) ||
+        [...capabilityExperience.authorizationFailures.values()].some(count => count > 0)) &&
+      ['observe', 'advance_plan', 'reuse_observations', 'review'].includes(nextAction)) {
+    nextAction = 'reconcile';
+  }
 
   const body = {
     schema: MISSION_INTELLIGENCE_SCHEMA,
     observe: {
       lastTool: text(lastTool?.name, 64),
       lastToolStatus: text(lastTool?.status, 32),
+      lastToolFailureCode: text(
+        lastTool?.output?.failureCode ?? lastTool?.output?.publicError ?? lastTool?.output?.error ?? lastTool?.output?.reason,
+        120
+      ),
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       stalledSteps: stalled,
       engineeringNext,
@@ -445,6 +459,7 @@ export function composeMissionIntelligence({
     observationEfficiency,
     hypotheses,
     negativeKnowledge,
+    capabilityExperience,
     cognitiveDelta,
     product,
     capabilityView: Object.freeze({
@@ -535,7 +550,8 @@ export function formatMissionIntelligence(snapshot) {
                 ? 'An experiment was selected and has not been executed. Measure that selected experiment before treating the selection as evidence.'
               : 'Re-observe the current project state before claiming completion.',
     'Open plan: ' + open + '.',
-    'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ').',
+    'Last tool: ' + (snapshot.observe.lastTool ?? 'none') + ' (' + (snapshot.observe.lastToolStatus ?? 'none') + ')' +
+      (snapshot.observe.lastToolFailureCode ? ' failureCode ' + snapshot.observe.lastToolFailureCode : '') + '.',
     snapshot.observe.cheapestDiagnostic
       ? 'Cheapest diagnostic: ' + snapshot.observe.cheapestDiagnostic + '. Known blockers: ' + (snapshot.observe.knownBlockerCount ?? 0) + '.'
       : null,

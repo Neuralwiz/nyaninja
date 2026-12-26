@@ -22,7 +22,7 @@ Keep `development` as the shared integration branch and `main` as the production
 | Mission, Runner, journal, policy, approvals, persistence or evidence | Full CI plus focused adversarial, replay, lease and migration tests |
 | Browser, Studio, gameplay, assets or visual/runtime evidence | Full Browser Game Proof, including the relevant desktop/mobile paths |
 | Worker routing / HTTP environment boundary | Full CI and focused Worker API contract tests; run the full Browser Proof when the browser-facing contract or browser executor changes |
-| Wrangler config, DO bindings/migrations, deployment or secrets | Full CI, dry-run bundle inspection, deployment gate, then live `/health` and representative production smoke |
+| Wrangler config, DO bindings/migrations, deployment or secrets | Full CI, container image pin verification, Dockerfile validation, dry-run bundle inspection, deployment gate, then live `/health` and representative production smoke |
 
 The comprehensive Browser Game Proof is deliberately not a generic test for every Worker API refactor. The artifact/browser contract module (`src/runner/artifact-browser-contract.mjs`) is explicitly included in its path filters because it constructs the Browser Run probe and playable-artifact events. It is path-triggered for browser/game/Studio/runtime surfaces and remains manually runnable with `workflow_dispatch`. Worker API unit/contract tests remain in the required CI suite. If a Worker API change alters a browser-exposed contract, include the relevant browser proof explicitly before declaring it release-ready.
 

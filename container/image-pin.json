@@ -1,0 +1,8 @@
+{
+  "schema": "nyaninja/container-image-pin/v1",
+  "sourceDigest": "b5fe8c24e6a1ceaf3db67f986fed8902851aca9b6376d14993b4cab5691c26a6",
+  "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:a706ce046726e8b73795071769eb097b6c61997fd1df6f1b9ef71908b45152af",
+  "repository": "nyaninja-repair-control-nyaninjaexecutionagent-base",
+  "observedProductionTag": "0aa3d7306054c15260f52dec67d04bf195f98565",
+  "observedAt": "2026-12-26T09:03:23.250332Z"
+}
