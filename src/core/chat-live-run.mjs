@@ -151,7 +151,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
 
   async function drain(reader, runEpoch) {
     const decoder = new TextDecoder();
-    let buffer = '', terminal = null;
+    let buffer = '', terminal = null, terminalStatus = null;
     const handle = raw => {
       const frame = parseSseFrame(raw);
       if (!frame || pump?.epoch !== runEpoch) return;
@@ -162,7 +162,10 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
         return;
       }
       publish(event, data);
-      if (TERMINAL_EVENTS.has(event)) terminal = event;
+      if (TERMINAL_EVENTS.has(event)) {
+        terminal = event;
+        terminalStatus = typeof data?.status === 'string' ? data.status : null;
+      }
     };
     try {
       while (true) {
@@ -184,7 +187,11 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
     if (stopped || terminal === 'done' || terminal === 'error') {
-      const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
+      const status = stopped
+        ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped')
+        : terminal === 'done'
+          ? (terminalStatus === 'failed' ? 'failed' : terminalStatus === 'cancelled' ? 'stopped' : 'completed')
+          : 'failed';
       finished = { status, at: now() };
       const continuationWake = Boolean(continueAuthorized) && status === 'completed';
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at, continuationWake, continuationWakeAttempts: 0 });

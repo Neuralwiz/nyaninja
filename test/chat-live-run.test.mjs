@@ -599,3 +599,56 @@ test('an unauthorized alarm still never relaunches a cut run; an authorized wake
   await host.alarm();
   assert.equal(wakes.length, 1, 'a continuation wake is attempted once');
 });
+
+test('a failed done event stays failed and does not arm continuation wake', async () => {
+  const run = fakeRun();
+  const wakes = [];
+  const storage = memoryStorage();
+  const host = createChatLiveRunHost({
+    storage,
+    runChat: async () => run.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    continueAuthorized: async input => { wakes.push(input); },
+    now: () => 1_000,
+    randomId: (() => { let i = 0; return () => 'epoch-' + (++i); })()
+  });
+  const live = reader(await start(host));
+  run.emit('done', { status: 'failed', reason: 'XAI_CREDITS_EXHAUSTED', answer: 'stopped' });
+  run.end();
+  await settle(12);
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.status, 'failed');
+  assert.equal(record.continuationWake, false);
+  assert.equal(live.frames.at(-1).event, 'live_end');
+  assert.equal(live.frames.at(-1).data.status, 'failed');
+  await host.alarm();
+  assert.equal(wakes.length, 0, 'failed runs stay idle');
+  const viewed = await host.subscribe({ after: 0, epoch: 'epoch-1' });
+  assert.equal(viewed.status, 200, 'failed run events remain replayable during retention');
+});
+
+test('a cancelled done event is recorded as stopped and does not arm continuation wake', async () => {
+  const run = fakeRun();
+  const wakes = [];
+  const storage = memoryStorage();
+  const host = createChatLiveRunHost({
+    storage,
+    runChat: async () => run.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    continueAuthorized: async input => { wakes.push(input); },
+    now: () => 1_000,
+    randomId: (() => { let i = 0; return () => 'epoch-' + (++i); })()
+  });
+  await (await start(host)).body.cancel();
+  run.emit('done', { status: 'cancelled', answer: 'stopped' });
+  run.end();
+  await settle(12);
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.status, 'stopped');
+  assert.equal(record.continuationWake, false);
+  await host.alarm();
+  assert.equal(wakes.length, 0);
+});
+
