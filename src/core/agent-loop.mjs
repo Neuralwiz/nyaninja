@@ -220,16 +220,32 @@ export async function runAgent({
   baseMessages=baseMessages.filter(keepMessage);
  }
  const referencePreflightStartedAt=now();
+ // A deterministic, read-only first operation needs no optional discovery
+ // references before the existing authorized tool dispatcher can start.
+ // Do not skip retrieval for committed Missions or resumed checkpoints.
+ const preflightTools=registry.listForModel({capabilities:toolCapabilities})
+  .filter(tool=>tool?.availability!==false&&
+   (!Array.isArray(toolNameAllowlist)||isSourceInspectToolAllowed(tool.name,toolNameAllowlist)));
+ const explicitReadName=typeof initialInspection==='string'?initialInspection
+  :initialInspection&&typeof initialInspection.name==='string'?initialInspection.name:null;
+ const preflightFirstRead=explicitReadName?null:resolveDeterministicFirstRead({
+  goal,tools:preflightTools,deterministicNamedFile
+ });
+ const skipReferencePreflight=!checkpoint&&!missionMemory&&(
+  (explicitReadName&&preflightTools.some(tool=>tool.name===explicitReadName&&registry.get(tool.name)?.risk==='read'))||
+  (preflightFirstRead?.ready===true&&preflightTools.some(tool=>
+   tool.name===preflightFirstRead.call?.name&&registry.get(tool.name)?.risk==='read'))
+ );
  const references=[];
  // Independent reference lookups may run concurrently, but their results are
  // consumed in the original deterministic order below. Optional Pattern Engine
  // latency should not add to Cognitive Skill Engine preflight latency.
- const patternLookup=typeof patternEngine?.retrieve==='function'
+ const patternLookup=!skipReferencePreflight&&typeof patternEngine?.retrieve==='function'
   ?Promise.resolve().then(()=>patternEngine.retrieve({query:goal,limit:5,includeCandidates:false}))
    .then(patterns=>({patterns}),error=>({error}))
   :null;
  let retrievedSkills=[];
- if(cognitiveSkillEngine?.retrieveSkills){
+ if(!skipReferencePreflight&&cognitiveSkillEngine?.retrieveSkills){
   try {
    await cognitiveSkillEngine.hydrate?.();
    const skills=await cognitiveSkillEngine.retrieveSkills({query:goal,limit:3});
@@ -274,6 +290,7 @@ export async function runAgent({
   preflightMs:Math.max(0,now()-referencePreflightStartedAt),
   startupMs:Math.max(0,now()-started),
   patternLookupAttempted:patternLookup!==null,
+  referencePreflightSkipped:skipReferencePreflight===true,
   retrievedSkillCount:retrievedSkills.length
  }); } catch { /* telemetry is advisory */ }
  messages.unshift(...references);
