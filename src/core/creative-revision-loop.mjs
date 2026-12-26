@@ -13,6 +13,19 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
   if (!isRecord(defect) || typeof defect.kind !== 'string') {
     return Object.freeze({ status: 'not_run', reason: 'DEFECT_MISSING' });
   }
+  const trial = defect.plantTrial;
+  if (defect.kind === 'foot_sliding' && trial?.status === 'measured' && trial.applied === false &&
+      trial.sceneDigest === defect.sceneDigest && trial.bone === defect.bone && trial.armature === defect.object) {
+    return Object.freeze({
+      schema: 'nyaninja/creative-repair-hypothesis/v1',
+      id: digest(trial).slice(0, 16), defect: defect.kind, object: defect.object,
+      hypothesis: 'Holding this endpoint relative to the support should reduce planted drift.',
+      trial, intervention: null, preserveUnaffected: true,
+      status: trial.reviewable === true ? 'measured_only' : 'rejected',
+      falsifiers: ['Contact loss', 'Increased sliding', 'Discontinuity at plant boundaries',
+        'Unexpected motion of other joints', 'Unchanged or larger drift']
+    });
+  }
   const operation = Array.isArray(repair?.operations) ? repair.operations[0] : null;
   return Object.freeze({
     schema: 'nyaninja/creative-repair-hypothesis/v1',
@@ -30,6 +43,19 @@ export function formulateCreativeRepairHypothesis({ defect = null, repair = null
     ]),
     status: 'open'
   });
+}
+
+function boundVerdict(observation, critic) {
+  const validHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!critic || !['passed', 'failed'].includes(critic.visualQuality) ||
+      critic.independentVisualAssessment !== critic.visualQuality ||
+      !validHash(observation.sceneDigest) || observation.sceneDigest !== critic.sceneDigest ||
+      !Array.isArray(observation.views) || !observation.views.length ||
+      !observation.views.every(view => view?.status === 'measured' && typeof view.view === 'string') ||
+      !Array.isArray(critic.renderSha256) || critic.renderSha256.length !== observation.views.length ||
+      (observation.workspaceRevision != null && observation.workspaceRevision !== critic.workspaceRevision)) return false;
+  const hashes = observation.views.map(view => view?.sha256);
+  return hashes.every(validHash) && JSON.stringify(hashes.sort()) === JSON.stringify([...critic.renderSha256].sort());
 }
 
 export function judgeCreativeRevision({
@@ -69,12 +95,19 @@ export function judgeCreativeRevision({
   const beforeDefects = Array.isArray(before.defects) ? before.defects.length : null;
   const afterDefects = Array.isArray(after.defects) ? after.defects.length : null;
   const measuredImproved = Number.isInteger(beforeDefects) && Number.isInteger(afterDefects) && afterDefects < beforeDefects;
-  const independentReady = independentBefore?.independentVisualAssessment === 'passed' ||
-    independentBefore?.independentVisualAssessment === 'failed' ||
-    independentAfter?.independentVisualAssessment === 'passed' ||
-    independentAfter?.independentVisualAssessment === 'failed';
-  if (independentReady) {
-    const improved = independentAfter?.visualQuality === 'passed' && independentBefore?.visualQuality !== 'passed';
+  const viewNames = observation => JSON.stringify(observation.views.map(view => view.view).sort());
+  const hasVerdict = critic => ['passed', 'failed'].includes(critic?.independentVisualAssessment);
+  if (hasVerdict(independentBefore) || hasVerdict(independentAfter)) {
+    if (!boundVerdict(before, independentBefore) || !boundVerdict(after, independentAfter) ||
+        viewNames(before) !== viewNames(after) || beforeDefects == null || afterDefects == null) {
+      return Object.freeze({
+        schema: 'nyaninja/creative-revision-judgment/v1',
+        decision: 'not_run', accepted: false, visualQuality: 'not_run',
+        reason: 'COMPARABLE_INDEPENDENT_EVIDENCE_REQUIRED'
+      });
+    }
+    const improved = independentAfter.visualQuality === 'passed' && independentBefore.visualQuality === 'failed' &&
+      afterDefects <= beforeDefects;
     return Object.freeze({
       schema: 'nyaninja/creative-revision-judgment/v1',
       decision: improved ? 'accept' : 'reject',

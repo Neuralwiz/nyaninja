@@ -12,7 +12,7 @@ import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workspace = path.join(repoRoot, 'artifacts/zero-credit-blender');
-const artifactDir = '/opt/cursor/artifacts/zero-credit-blender';
+const artifactDir = process.env.NYANINJA_BLENDER_ARTIFACT_DIR || '/opt/cursor/artifacts/zero-credit-blender';
 const started = Date.now();
 
 await rm(workspace, { recursive: true, force: true });
@@ -93,7 +93,18 @@ if (doctor.status !== 'passed') throw new Error('GLB_DOCTOR_FAILED:' + doctor.er
 const blendBytes = await localBlender.readBytes('assets/application/scene.blend');
 if (!blendBytes?.length) throw new Error('BLEND_MISSING');
 
-const reimported = await tools.application_invoke.execute({
+// Round-trip in a separate workspace so Blender cannot overwrite the master.
+const roundTrip = path.join(workspace, 'round-trip');
+await mkdir(path.join(roundTrip, 'assets/application'), { recursive: true });
+await writeFile(path.join(roundTrip, 'assets/application/export.glb'), glbBytes);
+const importer = createApplicationBridgeTools({
+  localBlender: createLocalBlenderRunner({
+    workspace: roundTrip,
+    scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+  }),
+  projectId: 'zero-credit-round-trip'
+}).find(tool => tool.name === 'application_invoke');
+const reimported = await importer.execute({
   applicationId: 'blender',
   resetScene: true,
   operations: [
@@ -105,6 +116,11 @@ if (reimported.status !== 'ok') throw new Error('REIMPORT_FAILED:' + JSON.string
 const importedMesh = reimported.observation.objects.find(item => item.type === 'MESH');
 const importedArmature = reimported.observation.objects.find(item => item.type === 'ARMATURE');
 if (!importedMesh || importedMesh.vertices < 8) throw new Error('REIMPORT_MESH_MISSING');
+
+if (importedArmature?.bones?.length !== 3) throw new Error('REIMPORT_RIG_MISMATCH');
+if (!doctor.clips.includes('Idle') || !reimported.observation.actions.some(action => /^Idle(?:_|$)/.test(action.name))) {
+  throw new Error('REIMPORT_IDLE_MISSING');
+}
 
 const manifest = JSON.parse(await readFile(path.join(workspace, exported.packaged.manifestPath), 'utf8'));
 const assembled = [];
@@ -119,22 +135,28 @@ if (deliveredSha !== exported.glb.sha256 || deliveredSha !== manifest.glbSha256)
 const deliveredDoctor = inspectChatAssetGlb(delivered, { profile: 'generic' });
 if (deliveredDoctor.status !== 'passed') throw new Error('STUDIO_DOCTOR_FAILED');
 
-for (const render of rendered.renders) {
-  await cp(path.join(workspace, render.path), path.join(artifactDir, path.basename(render.path)));
+async function deliver(source, expectedSha) {
+  const target = path.join(artifactDir, path.basename(source));
+  await cp(path.join(workspace, source), target);
+  const actual = createHash('sha256').update(await readFile(target)).digest('hex');
+  if (actual !== expectedSha) throw new Error('ARTIFACT_HASH_MISMATCH:' + source);
 }
-await cp(path.join(workspace, 'assets/application/scene.blend'), path.join(artifactDir, 'scene.blend'));
-await cp(path.join(workspace, 'assets/application/export.glb'), path.join(artifactDir, 'export.glb'));
+
+const blendSha256 = createHash('sha256').update(blendBytes).digest('hex');
+for (const render of rendered.renders) await deliver(render.path, render.sha256);
+await deliver('assets/application/scene.blend', blendSha256);
+await deliver('assets/application/export.glb', deliveredSha);
 
 const receipt = {
   schema: 'nyaninja/zero-credit-blender-acceptance/v1',
   status: 'passed',
   blenderVersion: exported.environment?.toolchainVersion ?? constructed.environment?.toolchainVersion ?? null,
-  blendSha256: createHash('sha256').update(blendBytes).digest('hex'),
+  blendSha256,
   glbSha256: exported.glb.sha256,
   deliveredSha256: deliveredSha,
   doctor,
   deliveredDoctor,
-  renders: rendered.renders.map(item => ({ view: item.view, sha256: item.sha256, path: item.path })),
+  renders: rendered.renders.map(item => ({ view: item.view, sha256: item.sha256, path: path.basename(item.path) })),
   reimport: {
     mesh: importedMesh.name,
     vertices: importedMesh.vertices,

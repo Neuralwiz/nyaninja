@@ -49,8 +49,11 @@ export function groundVisualDefects({
   const grounded = [];
   for (const defect of Array.isArray(defects) ? defects.slice(0, 16) : []) {
     if (!isRecord(defect) || typeof defect.kind !== 'string') continue;
-    const mesh = namedMesh(meshes, defect);
-    const bone = typeof defect.bone === 'string' && bones.some(item => item.name === defect.bone)
+    const isMotion = REPAIRABLE[defect.kind] === 'animation';
+    const rig = isMotion ? armatures.find(item => item.name === defect.armature) : null;
+    const mesh = isMotion ? null : namedMesh(meshes, defect);
+    const candidates = isMotion ? (Array.isArray(rig?.bones) ? rig.bones : []) : bones;
+    const bone = typeof defect.bone === 'string' && candidates.some(item => item.name === defect.bone)
       ? defect.bone
       : null;
     grounded.push(Object.freeze({
@@ -59,7 +62,10 @@ export function groundVisualDefects({
       sceneDigest: sceneDigest ?? observation?.sceneDigest ?? null,
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       view: defect.view ?? null,
-      object: mesh?.name ?? null,
+      object: rig?.name ?? mesh?.name ?? null,
+      ...(isMotion && bone && defect.plantTrial?.sceneDigest === sceneDigest &&
+        defect.plantTrial?.workspaceRevision === workspaceRevision && defect.plantTrial?.armature === rig.name &&
+        defect.plantTrial?.bone === bone ? { plantTrial: defect.plantTrial } : {}),
       meshRegion: mesh?.name ?? null,
       material: typeof defect.material === 'string' ? defect.material : (mesh?.materials?.[0] ?? null),
       materialSlots: Object.freeze(Array.isArray(mesh?.materials) ? mesh.materials.slice(0, 8) : []),
@@ -67,7 +73,7 @@ export function groundVisualDefects({
       vertexGroups: Object.freeze(Array.isArray(mesh?.vertexGroups) ? mesh.vertexGroups.slice(0, 16) : []),
       weightSummary: Object.freeze(Array.isArray(mesh?.weightSummary) ? mesh.weightSummary.slice(0, 16) : []),
       bone,
-      animationChannels: Object.freeze(actions.flatMap(item => Array.isArray(item.channels) ? item.channels : []).slice(0, 16)),
+      animationChannels: Object.freeze(actions.filter(item => !isMotion || item.name === defect.plantTrial?.action).flatMap(item => Array.isArray(item.channels) ? item.channels : []).slice(0, 16)),
       lights: Object.freeze(lights.slice(0, 8)),
       camera: renders.find(item => item.view === defect.view)?.camera ?? observation?.activeCamera ?? null,
       preservedObjects: meshes.filter(item => item.name !== mesh?.name).map(item => item.name).slice(0, 16)
@@ -125,22 +131,7 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       operations.push({ op: 'correct_weights', args: { mesh: defect.object } });
       continue;
     }
-    if ((defect.kind === 'foot_sliding' || defect.kind === 'frozen_motion') && defect.bone) {
-      const armature = observation?.objects?.find(item => item.type === 'ARMATURE')?.name;
-      if (!armature) continue;
-      operations.push({
-        op: 'add_action',
-        args: {
-          armature,
-          name: 'RepairMotion',
-          keyframes: [
-            { bone: defect.bone, frame: 1, location: [0, 0, 0] },
-            { bone: defect.bone, frame: 12, location: [0, 0, 0.02] },
-            { bone: defect.bone, frame: 24, location: [0, 0, 0] }
-          ]
-        }
-      });
-    }
+    // Motion trials are evidence only. Never replace the active clip with a generic action.
   }
   return Object.freeze({
     schema: 'nyaninja/creative-repair-brief/v1',
