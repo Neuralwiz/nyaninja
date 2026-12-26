@@ -13,6 +13,9 @@
 // the project coordinator alarm may ask the same host to try again after settlement.
 // Recovery reuses journaled tool results, so a completed or unknown effect is not
 // executed again. An expired lease alone never authorizes resume.
+// After a host reset, a finished record is reported as ended or failed rather than
+// LIVE_RUN_NOT_FOUND, so Studio can show why the turn stopped. Snapshot reads never
+// start, pause or resume a paid run.
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
@@ -359,6 +362,17 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
         return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen pausades när servern startades om. Den startas inte om automatiskt.' });
       }
       if (record?.status === 'paused') return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen är pausad. Den startas inte om automatiskt.' });
+      if (record && ['completed', 'failed', 'stopped', 'timed_out', 'abandoned', 'rejected'].includes(record.status)) {
+        const failed = record.status === 'failed' || record.status === 'rejected';
+        return json(404, {
+          ok: false,
+          error: failed ? 'LIVE_RUN_FAILED' : 'LIVE_RUN_ENDED',
+          status: record.status,
+          message: failed
+            ? 'Körningen misslyckades innan den blev klar. Den startas inte om automatiskt.'
+            : 'Körningen är avslutad. Hämta resultatet från uppdragshistoriken.'
+        });
+      }
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
     async stop() {
@@ -407,6 +421,18 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, c
           observedAt: now(),
           nonce: randomId()
         }
+      };
+    },
+    /** Read-only host snapshot. Looking never starts, pauses or resumes model work. */
+    async snapshot() {
+      const record = await storage.get(LIVE_RUN_RECORD_KEY);
+      const live = Boolean(pump);
+      return {
+        live,
+        starting: Boolean(starting),
+        status: live ? 'running' : (finished?.status ?? record?.status ?? null),
+        epoch: epoch ?? record?.epoch ?? null,
+        recorded: Boolean(record)
       };
     },
     async alarm() {

@@ -1,5 +1,6 @@
 import { redactWithSecrets, scrubSecretPayload, scrubSecretValues } from '../core/secret-redaction.mjs';
 import { SECRET_NAME_PATTERN, normalizeAllowedHosts } from './project-secret-vault.mjs';
+import { projectAllowsResource, readProjectAccessPolicy } from './project-access-policy.mjs';
 
 export const OPS_SECRET_READ_CAPABILITIES = Object.freeze(['ops.secrets.read']);
 export const OPS_HTTP_CAPABILITIES = Object.freeze(['ops.http.read']);
@@ -207,7 +208,10 @@ export function createOpsAgentTools({
   projectId,
   fetchImpl = globalThis.fetch,
   resolveHost = null,
-  allowCloudflareWrite = true
+  allowCloudflareWrite = true,
+  ownerDirectAccess = false,
+  env = null,
+  projectAccessPolicy = null
 } = {}) {
   const cfCapabilities = allowCloudflareWrite
     ? [...OPS_CLOUDFLARE_READ_CAPABILITIES, ...OPS_CLOUDFLARE_WRITE_CAPABILITIES]
@@ -426,15 +430,38 @@ export function createOpsAgentTools({
         if (!allowCloudflareWrite && CLOUDFLARE_WRITE_ACTIONS.has(input.action)) {
           throw new Error('CLOUDFLARE_OPS_WRITE_FORBIDDEN');
         }
-        await ensureSecretVaultAvailable(coordinator);
-        const tokenSecretName = input.apiTokenSecretName ?? 'CF_API_TOKEN';
-        const token = await loadRequiredSecret(coordinator, projectId, tokenSecretName);
-        const secretValues = [token];
-        let accountId = input.accountId ?? null;
-        if (!accountId) {
-          const accountSecretName = input.accountIdSecretName ?? 'CF_ACCOUNT_ID';
-          accountId = await loadRequiredSecret(coordinator, projectId, accountSecretName);
+        const livePolicy = await readProjectAccessPolicy(coordinator, projectId);
+        if (!projectAllowsResource(livePolicy, 'cloudflare') ||
+            (projectAccessPolicy && projectAccessPolicy.cloudflare === false)) {
+          throw new Error('PROJECT_ACCESS_POLICY_DENIED');
         }
+        const tokenSecretName = input.apiTokenSecretName ?? 'CF_API_TOKEN';
+        const accountSecretName = input.accountIdSecretName ?? 'CF_ACCOUNT_ID';
+        let token = null;
+        let accountId = input.accountId ?? null;
+        try {
+          await ensureSecretVaultAvailable(coordinator);
+          token = await loadRequiredSecret(coordinator, projectId, tokenSecretName);
+          if (!accountId) accountId = await loadRequiredSecret(coordinator, projectId, accountSecretName);
+        } catch (error) {
+          const missing = String(error?.message ?? '').startsWith('PROJECT_SECRET_NOT_FOUND') ||
+            String(error?.message ?? '') === 'PROJECT_SECRET_VAULT_KEY_UNAVAILABLE' ||
+            String(error?.message ?? '') === 'PROJECT_SECRET_VAULT_UNAVAILABLE';
+          if (!missing) throw error;
+        }
+        if ((!token || !accountId) && ownerDirectAccess === true) {
+          const envToken = typeof env?.CF_API_TOKEN === 'string' && env.CF_API_TOKEN
+            ? env.CF_API_TOKEN
+            : (typeof env?.CLOUDFLARE_API_TOKEN === 'string' ? env.CLOUDFLARE_API_TOKEN : null);
+          const envAccount = typeof env?.CF_ACCOUNT_ID === 'string' && env.CF_ACCOUNT_ID
+            ? env.CF_ACCOUNT_ID
+            : (typeof env?.CLOUDFLARE_ACCOUNT_ID === 'string' ? env.CLOUDFLARE_ACCOUNT_ID : null);
+          token = token || envToken;
+          accountId = accountId || envAccount;
+        }
+        if (!token) throw new Error('PROJECT_SECRET_NOT_FOUND:' + tokenSecretName);
+        if (!accountId) throw new Error('PROJECT_SECRET_NOT_FOUND:' + accountSecretName);
+        const secretValues = [token];
         if (!CF_ID.test(accountId)) throw new Error('CLOUDFLARE_ACCOUNT_ID_INVALID');
 
         switch (input.action) {

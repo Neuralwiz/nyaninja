@@ -1,3 +1,5 @@
+import { isPreSideEffectFailure } from './causal-outcome.mjs';
+
 const CODE = /^[A-Z0-9_:-]{1,120}$/;
 
 const GITHUB_AUTH = new Set([
@@ -55,11 +57,12 @@ function safeCode(value) {
  * Turn stable executor errors into an actionable recovery decision.
  * This is diagnostic only: it never grants permissions or retries an action.
  */
-export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null, outcomeStatus = null, toolRisk = null } = {}) {
+export function classifyExecutionBlocker({ code, toolName = null, availabilityReason = null, message = null, outcomeStatus = null, toolRisk = null, sideEffect = null } = {}) {
   const reason = safeCode(code ?? availabilityReason);
   if (outcomeStatus === 'unknown' && toolRisk !== 'read') {
     return Object.freeze({ category: 'outcome_unknown', provider: null,
-      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false });
+      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false,
+      causalState: 'outcome_unknown' });
   }
   const messageText = typeof message === 'string' ? message.slice(0, 500).toLowerCase() : '';
   const shellBlockedMessage = toolName === 'terminal_exec' && /(?:shell|terminal|command execution)\s+(?:is\s+)?(?:blocked|unavailable|disabled)|(?:blocked|unavailable|disabled)\s+(?:shell|terminal|command execution)/i.test(messageText);
@@ -136,9 +139,22 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
     });
   }
   // A transport failure after a non-read invocation does not prove rollback.
+  // Failures that happen before any side effect stay retryable and do not lock writes.
   if (TRANSIENT.has(reason) && outcomeStatus !== null && outcomeStatus !== 'blocked' && toolRisk !== 'read') {
+    if (isPreSideEffectFailure({ code: reason, sideEffect, outcomeStatus })) {
+      return Object.freeze({
+        category: 'blocked_before_side_effect',
+        provider: reason.startsWith('GITHUB_') ? 'github' : null,
+        action: 'bounded_retry_or_alternative',
+        reason,
+        safeToRetry: true,
+        stopCurrentPath: false,
+        causalState: 'blocked_before_side_effect'
+      });
+    }
     return Object.freeze({ category: 'outcome_unknown', provider: null,
-      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false });
+      action: 'reconcile_operation', reason, safeToRetry: false, stopCurrentPath: false,
+      causalState: 'outcome_unknown' });
   }
   if (TRANSIENT.has(reason)) {
     return Object.freeze({
@@ -185,6 +201,10 @@ export function buildExecutionRecoveryInstruction({
       ? 'Reconcile the exact prior operation using read-only evidence before any retry or equivalent mutation. An unknown outcome is not a failed operation.'
       : category === 'invalid_arguments'
       ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
+      : category === 'blocked_before_side_effect'
+        ? (diagnosis?.reason === 'GITHUB_RATE_LIMITED'
+          ? 'GitHub rate-limited this call before any write. Exact error: GITHUB_RATE_LIMITED. Prefer an authorized GitHub identity for the same read. Do not treat this as an unknown write and do not lock later mutations.'
+          : 'The tool failed before any side effect. Exact error: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED') + '. A bounded retry or a materially different safe path is allowed.')
       : category === 'transient_failure'
         ? (diagnosis?.reason === 'GITHUB_RATE_LIMITED'
           ? 'GitHub rate limits are not bypassed. Do not immediately repeat the same unauthenticated call. If an authorized project installation identity is connected, use that identity for the same public read. A missing private connection is not a public-read recovery path. If no authorized identity exists, stop and report the rate-limit blocker.'

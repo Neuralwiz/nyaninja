@@ -1,5 +1,6 @@
 const fail = code => { throw new Error(code); };
 const isCount = value => Number.isSafeInteger(value) && value >= 0 && value <= 64;
+const absentOptional = value => value === undefined || value === null;
 const MAX_TELEMETRY_AGE_MS = 15_000;
 
 /** Hard execution caps shared by Mission scheduling and the Linux terminal adapter. */
@@ -37,8 +38,8 @@ export function deriveMissionConcurrencyBudget({
   if ((telemetry.runnerSlots !== undefined && !isCount(telemetry.runnerSlots)) ||
       (telemetry.modelSlots !== undefined && !isCount(telemetry.modelSlots)) ||
       (telemetry.apiSlots !== undefined && !isCount(telemetry.apiSlots)) ||
-      (telemetry.cpuPressure !== undefined && (!Number.isFinite(telemetry.cpuPressure) || telemetry.cpuPressure < 0 || telemetry.cpuPressure > 1)) ||
-      (telemetry.memoryPressure !== undefined && (!Number.isFinite(telemetry.memoryPressure) || telemetry.memoryPressure < 0 || telemetry.memoryPressure > 1)) ||
+      (!absentOptional(telemetry.cpuPressure) && (!Number.isFinite(telemetry.cpuPressure) || telemetry.cpuPressure < 0 || telemetry.cpuPressure > 1)) ||
+      (!absentOptional(telemetry.memoryPressure) && (!Number.isFinite(telemetry.memoryPressure) || telemetry.memoryPressure < 0 || telemetry.memoryPressure > 1)) ||
       (telemetry.diskFreeBytes !== undefined && (!Number.isSafeInteger(telemetry.diskFreeBytes) || telemetry.diskFreeBytes < 0)) ||
       (telemetry.diskPerTaskBytes !== undefined && (!Number.isSafeInteger(telemetry.diskPerTaskBytes) || telemetry.diskPerTaskBytes < 1))) {
     fail('MISSION_CONCURRENCY_TELEMETRY_INVALID');

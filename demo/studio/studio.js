@@ -2258,7 +2258,10 @@ function chatHttpFailureCopy(code){
   PROJECT_ACCESS_STORE_UNAVAILABLE:"Projektets ägarverifiering är tillfälligt otillgänglig.",
   XAI_API_KEY_NOT_CONFIGURED:"AI-anslutningen är inte konfigurerad just nu.",
   MISSION_RUN_ALREADY_ACTIVE:"NyaNinja arbetar redan i det här uppdraget. Du följer samma körning.",
-  LIVE_RUN_PAUSED:"Körningen pausades. Öppna uppdraget igen och fortsätt själv om du vill."
+  LIVE_RUN_PAUSED:"Körningen pausades. Öppna uppdraget igen och fortsätt själv om du vill.",
+  LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar. Ingenting startas om automatiskt.",
+  LIVE_RUN_ENDED:"Körningen är avslutad. Hämta resultatet från uppdragshistoriken.",
+  LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt."
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
@@ -2297,9 +2300,9 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID(),...(ownerContinuation?{ownerContinuation}:{})}),signal});
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
-  const code=detail.error||"CHAT_REQUEST_FAILED";
-  const failure=new Error(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":(detail.message||chatHttpFailureCopy(code)));
-  failure.code=attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":code;throw failure;
+  const code=detail.error||(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":"CHAT_REQUEST_FAILED");
+  const failure=new Error(detail.message||chatHttpFailureCopy(code)||code);
+  failure.code=code;failure.status=detail.status||null;throw failure;
  }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  return consumeChatResponse(response,{missionId,attach,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact});
@@ -2424,7 +2427,7 @@ async function followLiveRun({assistant,body,signal,onDone,windowMs=45*60_000}){
    return true;
   }catch(error){
    if(signal?.aborted||error?.name==="AbortError")throw error;
-   if(error?.code==="LIVE_RUN_NOT_FOUND")return false;
+   if(["LIVE_RUN_NOT_FOUND","LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(error?.code))return false;
    if(error?.fromServer||!isRecoverableStreamFailure(error))throw error;
   }
   attempt++;
@@ -3029,16 +3032,21 @@ const RESUME_FAILURE_TEXT={
  MISSION_RECOVERY_REQUIRED:"Ett tidigare meddelande i uppdraget avbröts och måste fortsätta först.",
  LIVE_RUN_START_FAILED:"Servern kunde inte starta körningen just nu.",
  LIVE_RUN_TIMED_OUT:"Körningen stoppades automatiskt när den nådde den serverstyrda tidsgränsen. Inget fortsätter i bakgrunden. Granska sparade steg och välj Fortsätt uppdraget om du vill fortsätta.",
+ LIVE_RUN_PAUSED:"Körningen pausades. Den startas inte om automatiskt.",
+ LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar. Den startas inte om automatiskt.",
+ LIVE_RUN_ENDED:"Körningen är avslutad. Hämta resultatet från historiken eller fortsätt uttryckligen.",
+ LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt.",
+ AGENT_RUN_FAILED:"Körningen avbröts av ett serverfel innan något modellsteg hann slutföras.",
  CHAT_BUSY:"Servern har för många körningar igång just nu. Försök igen om en liten stund.",
  CHAT_RATE_LIMITED:"För många försök på kort tid. Vänta en minut och försök igen.",
  XAI_CREDITS_EXHAUSTED:"xAI-krediterna är slut eller utgiftsgränsen är nådd."
 };
 function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
- const code=failure?.code&&/^[A-Z0-9_]{3,80}$/.test(failure.code)?failure.code:null;
+ const code=(failure?.code||pendingRun?.reason)&&/^[A-Z0-9_]{3,80}$/.test(failure?.code||pendingRun?.reason)?(failure?.code||pendingRun.reason):null;
  const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
- finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
- setPlainBody(body,failure
+ finishTurn(assistant,{state:"warning",text:failure||code?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
+ setPlainBody(body,failure||code
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
   :needsImage
    ?"Den här äldre körningen har en bild som inte finns kvar i den privata bilageförvaringen. Ingenting körs om automatiskt. Starta en ny chatt i samma projekt och bifoga bilden igen; den här historiken lämnas kvar."
@@ -3846,17 +3854,42 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
    if(state.pendingRun?.status==="blocked"){
     fail("error","Kunde inte återuppta säkert","Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");return;
    }
+   if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message){
+    let liveState=null;
+    try{
+     const liveResponse=await fetch(liveRunPath(activeMissionId)+"?after=0&epoch=",{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal});
+     const liveType=liveResponse.headers.get("content-type")||"";
+     if(liveResponse.ok&&/^text\/event-stream/i.test(liveType)){liveState={live:true};liveResponse.body?.cancel?.();}
+     else{
+      let detail={};try{detail=await liveResponse.json()}catch{}
+      liveState={live:false,error:detail.error||"LIVE_RUN_NOT_FOUND",status:detail.status||null,message:detail.message||null};
+     }
+    }catch(liveError){if(signal.aborted)throw liveError;}
+    if(liveState?.live===true){
+     liveCursor={missionId:activeMissionId,epoch:"",seq:0};
+     try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
+     catch(followError){if(signal.aborted||followError?.name==="AbortError")throw followError;}
+    }else if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(liveState?.error||state.pendingRun.reason)){
+     const failure=new Error(liveState?.message||state.pendingRun.reason||liveState?.error||"LIVE_RUN_PAUSED");
+     failure.code=liveState?.error||state.pendingRun.reason||"LIVE_RUN_PAUSED";
+     showPausedRun(assistant,state.pendingRun,failure);
+     return;
+    }
+   }
    live("Anslutningen bröts · NyaNinja arbetar vidare");
    if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message&&Date.now()-lastRestream>=RESTREAM_GAP_MS&&restreams<4){
     try{await restream();return;}
     catch(error){
      if(signal.aborted)throw error;
+     if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED","LIVE_RUN_NOT_FOUND","LIVE_RUN_RESULT_NOT_REPLAYABLE"].includes(error?.code)){
+      showPausedRun(assistant,state.pendingRun,error);return;
+     }
      if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;
      live("Anslutningen bröts · NyaNinja arbetar vidare");
     }
    }
   }
-  fail("warning","Svaret är inte klart ännu","Anslutningen bröts och svaret har inte sparats än. Det visas här automatiskt när du öppnar sessionen igen. Ingenting har startats två gånger.");
+  showPausedRun(assistant,{status:"resume",message,runId:null,reason:"LIVE_RUN_NOT_FOUND"},Object.assign(new Error("LIVE_RUN_NOT_FOUND"),{code:"LIVE_RUN_NOT_FOUND"}));
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){fail("warning","Avbrutet","Du slutade vänta på svaret. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");return;}
   fail("error","Svaret gick inte att hämta","Anslutningen bröts och svaret kunde inte hämtas. Sparade projektfiler finns kvar, men inget markeras som klart. ("+String(error?.message||error).slice(0,160)+")");
@@ -3928,7 +3961,7 @@ $("#commandForm").addEventListener("submit",async e=>{
     error=followError;
    }
   }
-  if(error?.code==="MISSION_RUN_ALREADY_ACTIVE"||error?.code==="LIVE_RUN_PAUSED"){
+  if(error?.code==="MISSION_RUN_ALREADY_ACTIVE"||error?.code==="LIVE_RUN_PAUSED"||error?.code==="LIVE_RUN_FAILED"||error?.code==="LIVE_RUN_ENDED"){
    await restoreChatSession();
    toast(chatHttpFailureCopy(error.code));
   }else if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){

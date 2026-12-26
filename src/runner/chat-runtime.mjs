@@ -2,6 +2,8 @@ import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectB
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
+import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
+import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat } from './chat-laboratory-dispatch.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
 import { verifyLivePreviewRuntime } from './preview-live-verification.mjs';
@@ -1533,24 +1535,21 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   });
 
   const githubSourceReadBudget = createSourceReadBudget();
+  const resolveGitHubRead = async () => {
+    const resolved = await resolveAuthorizedGitHubRead({
+      coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+    });
+    return resolved?.provider ?? null;
+  };
   if (projectCoordinator && projectOwned) {
-    registry.register(createGitHubSourceDiagnoseTool({ coordinator: projectCoordinator, projectId }));
+    registry.register(createGitHubSourceDiagnoseTool({
+      coordinator: projectCoordinator, projectId, resolveProvider: resolveGitHubRead,
+      env, ownerDirectAccess
+    }));
     registry.register(createGitHubPublicInspectTool({
       projectId,
       readBudget: githubSourceReadBudget,
-      resolveProvider: async () => {
-        if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-            typeof projectCoordinator.listProjectConnections !== 'function') {
-          return null;
-        }
-        if (!(await projectCoordinator.projectConnectionVaultAvailable())) return null;
-        const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-          .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-        if (stored.length !== 1) return null;
-        const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-        if (!loaded?.credentials?.accessToken) return null;
-        return createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-      }
+      resolveProvider: resolveGitHubRead
     }));
   }
 
@@ -1569,25 +1568,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const publicProvider = createGitHubPublicRepositoryProvider();
         let probe;
         try {
-          probe = await publicProvider.probePublicRepository({ repository, ref });
+          const authorized = await resolveAuthorizedGitHubRead({
+            coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+          });
+          probe = await probeGitHubCommit({
+            repository, ref, authorized, publicProvider
+          });
         } catch (error) {
-          if (String(error?.message ?? '') !== 'GITHUB_RATE_LIMITED') throw error;
-          if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
-              typeof projectCoordinator.listProjectConnections !== 'function' ||
-              !(await projectCoordinator.projectConnectionVaultAvailable())) throw error;
-          const stored = (await projectCoordinator.listProjectConnections({ projectId }))
-            .filter(item => item?.provider === 'github' && /^\d{1,20}$/.test(item.accountId ?? ''));
-          if (stored.length !== 1) throw error;
-          const loaded = await loadGitHubConnection(projectCoordinator, projectId, stored[0].accountId, env);
-          if (!loaded?.credentials?.accessToken) throw error;
-          const authorized = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
-          const confirmed = await authorized.confirmPublicRepository({ repository });
-          const snapshot = await authorized.createSnapshot({ repository: confirmed.repository, ref });
-          probe = {
-            repository: confirmed.repository,
-            commitSha: snapshot?.manifest?.resolvedCommitSha ?? snapshot?.source?.resolvedCommitSha
-          };
-          if (!/^[a-f0-9]{40,64}$/i.test(probe.commitSha ?? '')) throw error;
+          if (String(error?.message ?? '') === 'GITHUB_RATE_LIMITED') {
+            error.sideEffect = 'none';
+          }
+          throw error;
         }
         const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
         if (missionId) await assertCurrentMissionRunFence();
@@ -1671,7 +1662,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
       readPatch,
-      readBudget: githubSourceReadBudget
+      readBudget: githubSourceReadBudget,
+      env,
+      ownerDirectAccess
     })) registry.register(tool);
   }
 
@@ -1681,7 +1674,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     for (const tool of createOpsAgentTools({
       coordinator: projectCoordinator,
       projectId,
-      allowCloudflareWrite: opsCloudflareWritePermitted
+      allowCloudflareWrite: opsCloudflareWritePermitted,
+      ownerDirectAccess,
+      env
     })) registry.register(tool);
   }
 
@@ -1772,6 +1767,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { status: 'not_run', reason: 'LABORATORY_PATCH_UNAVAILABLE' };
       }
       const publicProvider = createGitHubPublicRepositoryProvider();
+      const authorized = await resolveAuthorizedGitHubRead({
+        coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+      });
+      if (authorized?.provider?.confirmPublicRepository) {
+        await authorized.provider.confirmPublicRepository({ repository: PRODUCT_REPOSITORY });
+      }
       const archive = await publicProvider.fetchPublicArchive({ repository: PRODUCT_REPOSITORY, commitSha });
       const patch = await executionAgent.readProductSourcePatch(currentMissionRunFence());
       if (patch?.status !== 'ok' || patch.commitSha !== commitSha || patch.patchSha256 !== inspected.patchSha256) {
@@ -4771,20 +4772,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
         });
         const generateAssetTool = registry.get('game_asset_generate');
-        const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties).filter(([key]) => key !== 'binding'));
-        registry.register({
+        const editAssetTool = registry.get('game_asset_edit');
+        // Bounded scopes skip unused write tools. Never assume a skipped registration is present.
+        if (generateAssetTool?.inputSchema && typeof generateAssetTool.execute === 'function' &&
+            editAssetTool?.inputSchema && typeof editAssetTool.execute === 'function') {
+          const productAssetProperties = Object.fromEntries(Object.entries(generateAssetTool.inputSchema.properties ?? {}).filter(([key]) => key !== 'binding'));
+          registry.register({
           ...generateAssetTool,
           name: 'project_visual_asset_generate',
           description: 'Generate an original raster visual for a website or web app using the shared project asset pipeline. This tool is locked to product scope and accepts ui, icon or background kinds; it cannot create game-object bindings. The generated asset is stored in the same project-owned R2 store and automatically hydrated into project_build, where source references, packaged presence and browser loading are audited. Uses the existing durable project visual-asset budget and no per-image owner prompt is required.',
           inputSchema: {
             ...generateAssetTool.inputSchema,
             properties: { ...productAssetProperties, kind: { type: 'string', enum: ['ui','icon','background'] }, scope: { type: 'string', enum: ['product'] } },
-            required: [...generateAssetTool.inputSchema.required, 'scope']
+            required: [...(generateAssetTool.inputSchema.required ?? []), 'scope']
           },
           execute: (args, context) => generateAssetTool.execute({ ...args, scope: 'product', binding: undefined }, context)
-        });
-        const editAssetTool = registry.get('game_asset_edit');
-        registry.register(createGameAssetSetTool({
+          });
+          registry.register(createGameAssetSetTool({
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
@@ -4816,8 +4820,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             return { sha256: saved.sha256 };
           },
           emit
-        }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+          }));
+          registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested, availabilityReason: slotRequested ? null : 'SLOT_GAME_MODE_NOT_REQUESTED' });
+        }
       }
       registry.register({
         name: 'game_asset_upload',
@@ -5129,7 +5134,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (executionAgent && projectCoordinator) {
       const probeCommit = async ({ repository, commitSha }) => {
         const publicProvider = createGitHubPublicRepositoryProvider();
-        const probe = await publicProvider.probePublicRepository({ repository, ref: commitSha });
+        const authorized = await resolveAuthorizedGitHubRead({
+          coordinator: projectCoordinator, projectId, env, ownerDirectAccess
+        });
+        const probe = await probeGitHubCommit({
+          repository, commitSha, authorized, publicProvider
+        });
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
       const evaluateCandidate = evaluateRevisionLaboratoryCandidate;
@@ -5167,7 +5177,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         prepareWriteback,
         getMissionFence: currentMissionRunFence,
         assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
-      })) registry.register(tool);
+      })) registry.register(wrapLaboratoryToolForChat(tool, () => laboratoryChatDispatch));
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
         projectCoordinator,
@@ -5176,6 +5186,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }
   }
 
+  let laboratoryChatDispatch = null;
   let missionExecutionReady = false;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
@@ -5657,6 +5668,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
+      if (missionExecutionReady && runtime && projectCoordinator && missionId) {
+        laboratoryChatDispatch = createChatLaboratoryDispatch({
+          coordinator: projectCoordinator,
+          runtime,
+          registry,
+          bindings: executionBindings,
+          authorizeTask: missionTaskAdapters.authorizeTask,
+          verifyTask: verifier,
+          consumeApproval: missionTaskAdapters.consumeApproval,
+          projectId,
+          missionId,
+          runId,
+          ownerId: projectId,
+          getMissionFence: currentMissionRunFence,
+          assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
+        });
+      }
       const commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
@@ -6779,6 +6807,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
   } catch (error) {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
+    // A thrown start/setup failure must not leave lastAgentRun stuck at running
+    // after the live host has already marked the attempt failed or gone idle.
+    if (projectCoordinator && missionId && missionRunStarted) {
+      const failedStatus = signal?.aborted ? 'cancelled' : 'failed';
+      try {
+        await appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId, type: 'mission.agent_run_completed',
+          payload: {
+            runId, attemptId, status: failedStatus, receiptCount: 0,
+            receiptDigest: chatReceiptDigest([]),
+            runCostUsd: 0,
+            reason: String(error?.message ?? 'AGENT_RUN_FAILED').slice(0, 80)
+          }
+        });
+      } catch {}
+      try {
+        await projectCoordinator.settleMissionRun({
+          missionId, runId, attemptId, generation: missionLeaseGeneration,
+          status: failedStatus, now: Date.now()
+        });
+      } catch {}
+    }
     throw error;
   }
 }

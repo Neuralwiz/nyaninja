@@ -9,6 +9,7 @@ import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import {
   createGitHubPublicInspectTool
 } from './github-agent-tools.mjs';
+import { resolveAuthorizedGitHubRead } from './owner-connections.mjs';
 import {
   createMissionRepositoryObserveTool,
   createMissionWorkspaceListTool,
@@ -142,7 +143,12 @@ export async function executeCommittedMissionWithoutChat({
   const fence = () => currentFence(lease, missionId);
   const registry = new ToolRegistry();
   registerWorkspaceTools(registry, coordinator, fence);
-  const inspect = createGitHubPublicInspectTool({ projectId });
+  const inspect = createGitHubPublicInspectTool({
+    projectId,
+    resolveProvider: async () => (await resolveAuthorizedGitHubRead({
+      coordinator, projectId, env, ownerDirectAccess: true
+    }))?.provider ?? null
+  });
   registry.register(inspect);
   const observe = createMissionRepositoryObserveTool({ inspect });
   if (observe) registry.register(observe);

@@ -248,6 +248,11 @@ test('a resume that cannot continue says what happened and offers Continue again
   assert.match(studio, /function showPausedRun\(assistant,pendingRun,failure=null\)/);
   assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,260}showPausedRun\(assistant,[^;]*,error\)/);
   assert.match(studio, /MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås/);
+  assert.match(studio, /failure\?\.code\|\|pendingRun\?\.reason/);
+  assert.match(studio, /LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar/);
+  assert.match(studio, /LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern/);
+  assert.match(studio, /detail\.error\|\|\(attach&&\(response\.status===404\|\|response\.status===410\)\?"LIVE_RUN_NOT_FOUND"/);
+  assert.match(studio, /showPausedRun\(assistant,state\.pendingRun,failure\)/);
 });
 
 test('explicit new game and project prompts switch to a clean project before the first write', () => {
