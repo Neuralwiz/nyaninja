@@ -47,6 +47,8 @@ This slice builds humanoid, skeleton, wraith and tentacle-horror recipes. A fina
 
 Run `npm run blender:zero-credit` with Blender available. Set `NYANINJA_BLENDER_ARTIFACT_DIR` to choose a dedicated output directory. The fixture reimports the GLB in a separate workspace, checks its rig and Idle action, and verifies the delivered master, GLB and renders against their original hashes. The receipt covers local packaging only. Ordinary chat, visual quality and autonomous construction remain untested.
 
+Blender inspection renders restore the authored camera and presentation before `save_blend`. Exported GLB bytes are persisted as hash-checked text chunks beside the `.blend` persist path so a missing binary can be restored only for the same export path. Stored project GLBs receive Asset DNA from the GLB digest and a construction-source record; this does not invent a procedural creature graph. Independent Khronos validation stays `not_run` when no validator is bound. Studio delivery still uses `chat_asset_import_engine_manifest` and the existing project asset store.
+
 Production readiness requires technical validity and independently assessed visual quality in addition to requirement and animation checks. Independent improvement requires comparable measured views, matching scene and image evidence for both versions, a change from failed to passed, and no increase in measured defect count.
 
 ### Blender revision evidence

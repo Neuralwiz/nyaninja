@@ -97,7 +97,7 @@ test('graph read tool resolves current revision and preserves explicit historica
  const bucket={get:async key=>({arrayBuffer:async()=>Uint8Array.from(blobs.get(key)).buffer})};
  const tool=createChatAssetTools({projectId,projectCoordinator:coordinator,bucket,getMissionRunFence:()=> 'test-fence'}).find(t=>t.name==='chat_asset_compile_graph');
  const first=await tool.execute({graph:graph()});assert.equal(first.status,'candidate_stored');assert.equal(first.graphSha256,files.get(first.graphPath).sha256);
- const second=await tool.execute({graph:graph()});assert.equal(second.assetId,first.assetId);assert.equal(writes,1);
+ const second=await tool.execute({graph:graph()});assert.equal(second.assetId,first.assetId);assert.equal(writes,3);assert.equal(first.independentVerification,'not_run');assert.equal(first.assetDna.schema,'nyaninja.asset-dna/v1');
  const missing=await tool.execute({graph:graph(),baselineId:'candidate-missing-baseline'});
  assert.equal(missing.status,'not_run');
  assert.equal(missing.reason,'CHAT_ASSET_BASELINE_NOT_FOUND');

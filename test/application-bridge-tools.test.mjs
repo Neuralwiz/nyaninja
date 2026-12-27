@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
+import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
+import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const blenderAvailable = await createLocalBlenderRunner({
+  workspace: tmpdir(),
+  scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+}).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
+
+function toolsFor(workspace) {
+  const localBlender = createLocalBlenderRunner({
+    workspace,
+    scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+  });
+  return {
+    localBlender,
+    tools: Object.fromEntries(createApplicationBridgeTools({
+      localBlender,
+      projectId: 'bridge-tools',
+      getMissionRunFence: () => ({ projectId: 'bridge-tools', missionId: 'mission-bridge', runId: 'run-bridge', attemptId: 'attempt-1' })
+    }).map(tool => [tool.name, tool]))
+  };
+}
+
+test('render then save keeps the authored camera and restores a missing GLB from persist chunks', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-bridge-'));
+  try {
+    const { localBlender, tools } = toolsFor(workspace);
+    const constructed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Core', location: [0, 0, 0.6], scale: [0.7, 0.7, 0.7] } },
+        { op: 'add_material', args: { name: 'Shell', object: 'Core', color: [0.4, 0.2, 0.15], roughness: 0.5 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 0.6] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ]
+    });
+    assert.equal(constructed.status, 'ok');
+    const camera = constructed.observation.objects.find(item => item.name === 'Camera');
+    const rendered = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: constructed.applicationState.sceneDigest,
+      operations: [{ op: 'render_views', args: { views: ['front'], width: 128, height: 128, samples: 2 } }]
+    });
+    assert.equal(rendered.status, 'ok');
+    const resumedCamera = rendered.observation.objects.find(item => item.name === 'Camera');
+    assert.deepEqual(resumedCamera.location, camera.location);
+    assert.deepEqual(resumedCamera.rotationEuler, camera.rotationEuler);
+    assert.equal(rendered.mission.missionId, 'mission-bridge');
+
+    const exported = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      operations: [{ op: 'export_glb', args: { path: 'assets/application/export.glb' } }]
+    });
+    assert.equal(exported.status, 'ok');
+    assert.equal(exported.doctor.status, 'passed');
+    await rm(path.join(workspace, 'assets/application/export.glb'), { force: true });
+    const reimported = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'reset_scene', args: {} },
+        { op: 'import_mesh', args: { path: 'assets/application/export.glb' } }
+      ]
+    });
+    assert.equal(reimported.status, 'ok');
+    assert.equal(reimported.observation.objects.some(item => item.type === 'MESH'), true);
+
+    const stale = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: 'd'.repeat(64),
+      operations: [{ op: 'inspect', args: {} }]
+    });
+    assert.equal(stale.status, 'failed');
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('stale visual observation is refused and a faceted mesh can be repaired', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-repair-'));
+  try {
+    const { tools } = toolsFor(workspace);
+    const constructed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Shell', location: [0, 0, 0.7] } },
+        { op: 'add_material', args: { name: 'Clay', object: 'Shell', color: [0.5, 0.3, 0.2], roughness: 0.6 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3, -3, 1.8], lookAt: [0, 0, 0.6] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ]
+    });
+    const baseline = await tools.application_visual_observe.execute({
+      views: ['front', 'three-quarter'],
+      expectedSceneDigest: constructed.applicationState.sceneDigest
+    });
+    assert.equal(baseline.visual.defects.some(item => item.kind === 'faceted_surface' && item.object === 'Shell'), true);
+    assert.equal(baseline.independentVisualAssessment, 'not_run');
+    assert.equal(baseline.grounded.defects[0].sceneDigest, constructed.applicationState.sceneDigest);
+    assert.equal(typeof baseline.grounded.defects.find(item => item.kind === 'faceted_surface')?.renderSha256, 'string');
+
+    const failed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      operations: [{ op: 'transform', args: { name: 'Shell', location: [0.05, 0, 0.7] } }]
+    });
+    const stillFaceted = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(stillFaceted.observation.objects.find(item => item.name === 'Shell').shadeSmooth, false);
+
+    const repaired = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      operations: baseline.repair.operations
+    });
+    assert.equal(repaired.status, 'ok');
+    const after = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(after.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
+    assert.equal(after.visual.defects.some(item => item.kind === 'faceted_surface'), false);
+
+    const stale = await tools.application_visual_observe.execute({
+      views: ['front'],
+      expectedSceneDigest: constructed.applicationState.sceneDigest
+    });
+    assert.notEqual(stale.status, 'ok');
+    void failed;
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('invalid exported bytes fail the structural doctor', () => {
+  const report = inspectChatAssetGlb(Buffer.from('not-a-glb'), { profile: 'generic' });
+  assert.equal(report.status, 'failed');
+});

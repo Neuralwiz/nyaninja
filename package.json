@@ -16,6 +16,7 @@
     "repair:acceptance": "node scripts/run-closed-repair-loop.mjs",
     "mission:acceptance": "node scripts/run-adaptive-mission-acceptance.mjs",
     "blender:zero-credit": "node scripts/run-zero-credit-blender-acceptance.mjs",
+    "blender:creature-production": "node scripts/run-blender-creature-production.mjs",
     "reliability:laboratory": "node scripts/run-reliability-laboratory.mjs",
     "mission:working-set": "node scripts/run-observation-working-set-mission.mjs",
     "mission:hypothesis": "node scripts/run-causal-hypothesis-mission.mjs",
