@@ -896,7 +896,7 @@ function iconButton(className,label,icon,onClick){
  button.append(chatIcon(ICONS[icon]));button.addEventListener("click",onClick);return button;
 }
 function createTurn(item,{live=true}={}){
- const turn={item,groups:[],open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
+ const turn={item,groups:[],open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,progressAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
  const planCard=document.createElement("section");planCard.className="mission-plan-card";planCard.hidden=true;planCard.setAttribute("aria-label","Uppgiftsplan");
  const planHead=document.createElement("div");planHead.className="mission-plan-head";
  const planEyebrow=document.createElement("span");planEyebrow.className="mission-plan-eyebrow";planEyebrow.textContent="Uppgifter";
@@ -1040,7 +1040,9 @@ function freezeNarration(turn){
  newTurnGroup(turn);
 }
 function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
+// Heartbeats prove the connection is alive, not that useful work has advanced.
 function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
+function noteTurnProgress(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();turn.progressAt=turn.signalAt;renderTurnMeta(turn);}}
 function setTurnClockPaused(turn,paused,now=Date.now()){
  if(!turn)return;
  if(paused){if(!Number.isFinite(turn.pauseStartedAt))turn.pauseStartedAt=now;}
@@ -1054,14 +1056,17 @@ function activeTurnElapsedMs(turn,now=Date.now()){
 }
 function renderTurnMeta(turn){
  const parts=[],now=Date.now(),elapsed=activeTurnElapsedMs(turn,now);
- const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt):0;
- const stale=silent>35_000;turn.work.dataset.signal=stale?"stale":"ok";
- if(stale)parts.push("ingen signal på "+Math.round(silent/1000)+" s");
+ const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt||now):0;
+ const idle=turn.state==="working"?now-(turn.progressAt||turn.startedAt||now):0;
+ const stale=silent>35_000,quiet=!stale&&idle>25_000;
+ turn.work.dataset.signal=stale?"stale":quiet?"quiet":"ok";
+ if(stale)parts.push("Ingen anslutningssignal på "+Math.round(silent/1000)+" s");
+ else if(quiet)parts.push("Inget nytt arbetssteg på "+Math.round(idle/1000)+" s");
  if(turn.state==="working")parts.push(formatDuration(elapsed));
  else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(activeTurnElapsedMs(turn,turn.endedAt)));
  turn.meta.textContent=parts.join(" · ");
  turn.meta.title=formatClock(elapsed);
- if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
+ if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen anslutningssignal":quiet?"Väntar på nytt steg · "+formatClock(elapsed):"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
 }
 const INSPECT_TOOLS=/^(workspace_(list_files|read_file|search|analyze)|game_inspect_project)$/;
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
@@ -1190,6 +1195,7 @@ function turnEvent(item,payload,{replay=false}={}){
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
  if((/^(gameplay|game_)/.test(toolName)&&!/^game_asset(?:_|$)/.test(toolName))||/gameplay/.test(phase))turn.game=true;
  if(TURN_QUIET_PHASES.has(phase))return;
+ if(!replay)turn.progressAt=Date.now();
  switch(phase){
   case "thinking":case "model_started":case "model_progress":
    if(turn.open.length)return;
@@ -1960,11 +1966,11 @@ function turnStreamHandlers(assistant,body,onDone){
  const streamProjectId=projectId,streamAccessKey=projectAccessKey;
  const ownsStream=()=>projectId===streamProjectId&&projectAccessKey===streamAccessKey&&assistant.isConnected;
  return {
-  onDelta:text=>{if(ownsStream())appendDraft(body,text);},
+  onDelta:text=>{if(ownsStream()){appendDraft(body,text);if(text)noteTurnProgress(assistant);}},
   onStatus:(label,state={})=>{if(!ownsStream())return;turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>{if(ownsStream())noteTurnSignal(assistant);},
   onArtifact:payload=>{if(!ownsStream())return;const digest=payload?.artifactDigest;if(!/^[a-f0-9]{64}$/.test(digest||""))return;const url=projectArtifactUrl(payload?.artifactUrl,digest);if(!url)return;assistant._gameArtifactUrl=url;let link=assistant.querySelector(".turn-live-preview");if(!link){link=document.createElement("button");link.type="button";link.className="turn-live-preview";assistant.append(link);}const previous=link.dataset.digest;if(previous!==digest){link.dataset.digest=digest;link.dataset.revision=String(Number(link.dataset.revision||0)+1);}link.textContent="Öppna byggd version "+link.dataset.revision;link.title="Byggd mellanversion · slutlig verifiering kan återstå";link.onclick=()=>{if(ownsStream())showProjectPreview(null,url);};if(!studioDismissed)showProjectPreview(null,url);},
-  onPlan:payload=>{if(ownsStream())renderMissionPlan(assistant,payload);},
+  onPlan:payload=>{if(ownsStream()){renderMissionPlan(assistant,payload);noteTurnProgress(assistant);}},
   onApprovalRequired:payload=>{if(!ownsStream())return;renderOwnerApproval(assistant,payload);followChat();},
   onOwnerDecisionRequired:payload=>{if(!ownsStream())return;renderOwnerDecision(assistant,payload);followChat();},
   onReset:(payload)=>{if(!ownsStream())return;setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},

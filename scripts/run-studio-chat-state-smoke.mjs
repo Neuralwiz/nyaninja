@@ -431,6 +431,34 @@ check('live line names the page being read', mid.label === 'Läser sv.wikipedia.
 check('one live step group while working, elapsed time beside it', mid.statusLines === 1 && /^\d+ s$/.test(mid.meta), mid.meta);
 check('working tool history stays visually collapsed until explicitly opened', mid.detailsOpen === false);
 check('header pill says one short thing', /^Arbetar · \d+:\d\d$/.test(mid.header.trim()), mid.header);
+
+const heartbeatTruth = await page.evaluate(() => {
+ const item=document.querySelector('.chat-message.assistant'),turn=item._turn;
+ const initial={signalAt:turn.signalAt,progressAt:turn.progressAt};
+ const now=Date.now();
+ turn.progressAt=now-31_000;turn.signalAt=now;
+ renderTurnMeta(turn);
+ const quiet={signal:turn.work.dataset.signal,meta:turn.meta.textContent,header:document.querySelector('#headerOperatorState').textContent};
+ noteTurnSignal(item);
+ const afterHeartbeat={signal:turn.work.dataset.signal,meta:turn.meta.textContent,header:document.querySelector('#headerOperatorState').textContent};
+ noteTurnProgress(item);
+ const afterProgress={signal:turn.work.dataset.signal,meta:turn.meta.textContent,header:document.querySelector('#headerOperatorState').textContent};
+ turn.signalAt=Date.now()-41_000;
+ renderTurnMeta(turn);
+ const disconnected={signal:turn.work.dataset.signal,meta:turn.meta.textContent,header:document.querySelector('#headerOperatorState').textContent};
+ turn.signalAt=initial.signalAt;turn.progressAt=initial.progressAt;renderTurnMeta(turn);
+ return {quiet,afterHeartbeat,afterProgress,disconnected};
+});
+check('live transport heartbeats do not pretend a new work step occurred',
+ heartbeatTruth.quiet.signal==='quiet' && heartbeatTruth.afterHeartbeat.signal==='quiet' &&
+ /Inget nytt arbetssteg på 31 s/.test(heartbeatTruth.afterHeartbeat.meta) &&
+ /^Väntar på nytt steg/.test(heartbeatTruth.afterHeartbeat.header), JSON.stringify(heartbeatTruth));
+check('real activity clears the waiting state, not just another heartbeat',
+ heartbeatTruth.afterProgress.signal==='ok' && /^Arbetar ·/.test(heartbeatTruth.afterProgress.header), JSON.stringify(heartbeatTruth));
+check('missing connection signal stays a separate transport warning',
+ heartbeatTruth.disconnected.signal==='stale' && /Ingen anslutningssignal/.test(heartbeatTruth.disconnected.header) &&
+ /Ingen anslutningssignal på 41 s/.test(heartbeatTruth.disconnected.meta), JSON.stringify(heartbeatTruth));
+
 check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
 check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
 check('interim text is shown as a draft', mid.draft);
