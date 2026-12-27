@@ -269,12 +269,19 @@ export function createChatAssetTools({
           const writeSidecar = async (sidecarPath, content) => {
             const existing = files.find(file => file.path === sidecarPath || file.path === '/workspace/' + sidecarPath);
             const contentSha = createHash('sha256').update(content).digest('hex');
-            if (existing?.sha256 === contentSha) return;
+            let expectedSha256 = typeof existing?.sha256 === 'string' ? existing.sha256 : null;
+            if (existing && !expectedSha256 && typeof projectCoordinator.readWorkspaceFile === 'function') {
+              try {
+                const current = await projectCoordinator.readWorkspaceFile({ path: sidecarPath, offset: 0, maxChars: 1 });
+                expectedSha256 = typeof current?.sha256 === 'string' ? current.sha256 : null;
+              } catch { expectedSha256 = null; }
+            }
+            if (expectedSha256 === contentSha) return;
             try {
               await projectCoordinator.writeWorkspaceFile({
                 path: sidecarPath, content,
-                mode: existing ? 'replace' : 'create',
-                expectedSha256: existing?.sha256 ?? null,
+                mode: existing || expectedSha256 ? 'replace' : 'create',
+                expectedSha256,
                 ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {})
               });
             } catch (error) {
@@ -288,6 +295,13 @@ export function createChatAssetTools({
             schema: 'nyaninja/stored-glb-dna-pointer/v1',
             assetId, versionId: bound.revision.versionId, glbSha256: sha256
           }));
+          if (typeof projectCoordinator.readWorkspaceFile === 'function') {
+            const pointerText = await readWorkspaceText(projectCoordinator, assetPointerPath);
+            const pointer = pointerText ? JSON.parse(pointerText) : null;
+            if (pointer?.versionId !== bound.revision.versionId || pointer?.glbSha256 !== sha256) {
+              fail('CHAT_ASSET_DNA_POINTER_STALE');
+            }
+          }
         }
         const chatAsset = { assetId, path, sha256, name: candidateName, version: stored.version ?? 1,
           parentId: baselineId ?? null, graphSha256: sourceEvidence?.graphSha256 ?? bound.revision.graphSha256,

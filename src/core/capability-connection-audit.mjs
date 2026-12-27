@@ -63,19 +63,36 @@ function highestLevel(flags) {
   return 'descriptive_only';
 }
 
-function classifyConnection(connection, files) {
+function endpointName(value) {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (isRecord(value) && typeof value.capability === 'string' && value.capability.trim()) return value.capability.trim();
+  return null;
+}
+
+function receiptBound(receipt, endpoint, sourceRevision) {
+  if (!isRecord(receipt) || receipt.status !== 'ok' || typeof receipt.name !== 'string' || !endpoint) return false;
+  if (receipt.name !== endpoint) return false;
+  if (sourceRevision && receipt.sourceRevision !== sourceRevision) return false;
+  return true;
+}
+
+function classifyConnection(connection, files, sourceRevision = null) {
+  const from = endpointName(connection.from);
+  const to = endpointName(connection.to);
   const evidence = typeof connection.evidence === 'string' ? connection.evidence : '';
   const observed = evidencePresent(evidence, files);
   const imported = evidencePresent(connection.importEvidence, files);
   const registered = evidencePresent(connection.registrationEvidence, files);
   const reachable = evidencePresent(connection.entrypointEvidence, files);
-  const executed = connection.executionReceipt?.status === 'ok' &&
-    typeof connection.executionReceipt?.name === 'string';
+  const sourceBound = observed.present && imported.present && registered.present && reachable.present;
+  const executed = sourceBound && receiptBound(connection.executionReceipt, from, sourceRevision);
+  const consumedOutput = typeof connection.executionReceipt?.outputDigest === 'string' &&
+    connection.executionReceipt.outputDigest === connection.consumerReceipt?.inputDigest;
   const consumed = executed && connection.consumedByNext === true &&
-    typeof connection.consumerReceipt?.name === 'string' &&
-    connection.consumerReceipt?.status === 'ok';
+    receiptBound(connection.consumerReceipt, to, sourceRevision) && consumedOutput;
   const independentlyVerified = consumed && connection.independentVerification === 'passed' &&
-    connection.independentVerifierId &&
+    typeof connection.independentVerifierId === 'string' && connection.independentVerifierId &&
+    typeof connection.constructorId === 'string' && connection.constructorId &&
     connection.independentVerifierId !== connection.constructorId;
   const flags = {
     sourcePresent: observed.present,
@@ -88,6 +105,8 @@ function classifyConnection(connection, files) {
   };
   const connectionLevel = highestLevel(flags);
   return {
+    from,
+    to,
     evidence,
     sourcePresent: observed.present,
     sourcePath: observed.path,
@@ -98,7 +117,7 @@ function classifyConnection(connection, files) {
     consumed,
     independentlyVerified,
     connectionLevel,
-    productionConnected: connectionLevel === 'independently_verified',
+    productionConnected: independentlyVerified === true,
     status: observed.present ? connectionLevel : 'descriptive_only'
   };
 }
@@ -127,13 +146,9 @@ export function auditCapabilityConnections({
   const files = normalizeFiles(sourceFiles);
   const rows = connections.map((connection, index) => {
     if (!isRecord(connection)) fail('CAPABILITY_AUDIT_CONNECTION_INVALID');
-    const from = connection.from?.capability ?? connection.from ?? null;
-    const to = connection.to?.capability ?? connection.to ?? null;
-    const classified = classifyConnection(connection, files);
+    const classified = classifyConnection(connection, files, sourceRevision);
     return Object.freeze({
       index,
-      from,
-      to,
       ...classified
     });
   });

@@ -153,8 +153,8 @@ test('source presence is not treated as a production connection', () => {
       importEvidence: 'import { selectCreativeConstructionMethod }',
       registrationEvidence: "name: 'application_discover'",
       entrypointEvidence: 'createApplicationBridgeTools',
-      executionReceipt: { name: 'application_discover', status: 'ok' },
-      consumerReceipt: { name: 'application_invoke', status: 'ok' },
+      executionReceipt: { name: 'application_discover', status: 'ok', outputDigest: 'out-1' },
+      consumerReceipt: { name: 'application_invoke', status: 'ok', inputDigest: 'out-1' },
       consumedByNext: true,
       independentVerification: 'passed',
       independentVerifierId: 'independent-verifier',
@@ -169,6 +169,21 @@ test('source presence is not treated as a production connection', () => {
     }]
   });
   assert.equal(verified.connections[0].productionConnected, true);
+  const unbound = auditCapabilityConnections({
+    connections: [{
+      from: 'missing-from',
+      to: 'missing-to',
+      evidence: 'absent-needle',
+      executionReceipt: { name: 'unrelated', status: 'ok' },
+      consumerReceipt: { name: 'also-unrelated', status: 'ok' },
+      consumedByNext: true,
+      independentVerification: 'passed',
+      independentVerifierId: 'independent-verifier'
+    }],
+    sourceFiles: [{ path: 'src/core/runtime.mjs', content: 'no matching evidence' }]
+  });
+  assert.equal(unbound.connections[0].productionConnected, false);
+  assert.equal(unbound.connections[0].independentlyVerified, false);
 });
 
 test('stale animation observations are invalidated after a revision', () => {

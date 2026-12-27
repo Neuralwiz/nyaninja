@@ -185,6 +185,24 @@ test('construction method prefers targeted repair and never selects a recipe', (
   assert.equal(preflight.secretValuesExposed, false);
   assert.equal(preflight.selectedProvider, null);
   assert.equal(preflight.status, 'needs_human');
+  const nativeReady = composeCreativeProductionPreflight({
+    xaiConfigured: true,
+    falConfigured: false,
+    voyagerConfigured: false,
+    gameAssetsBound: true,
+    blenderAvailable: true,
+    blenderVersion: '4.0.2',
+    criticConfigured: true,
+    remainingUsd: 2,
+    maxMissionUsd: 2,
+    ownerAuthorized: true,
+    paidBudgetAuthorized: true,
+    candidateSha: 'a'.repeat(40),
+    deployedSha: 'a'.repeat(40)
+  });
+  assert.equal(nativeReady.checks.find(item => item.id === 'neural_provider').status, 'not_required');
+  assert.equal(nativeReady.checks.find(item => item.id === 'blender_runtime').status, 'available');
+  assert.equal(nativeReady.status, 'ready');
   assert.equal(JSON.stringify(preflight).includes('sk-'), false);
   assert.equal(JSON.stringify(preflight).includes('fal-test'), false);
   const unobserved = composeCreativeProductionPreflight({
@@ -197,7 +215,7 @@ test('construction method prefers targeted repair and never selects a recipe', (
     criticConfigured: null
   });
   assert.equal(unobserved.checks.find(item => item.id === 'xai_api_key').status, 'unobserved');
-  assert.equal(unobserved.checks.find(item => item.id === 'neural_provider').status, 'unobserved');
+  assert.equal(unobserved.checks.find(item => item.id === 'neural_provider').status, 'not_required');
   assert.equal(unobserved.checks.find(item => item.id === 'independent_critic').status, 'unobserved');
   assert.equal(unobserved.checks.find(item => item.id === 'game_assets').status, 'declared_unverified_live');
   assert.equal(unobserved.secretValuesExposed, false);
