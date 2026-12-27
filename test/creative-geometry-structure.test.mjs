@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveCreativeRequirements } from '../src/core/creative-identity.mjs';
 import {
+  creativeStructureDigest,
   deriveCreativeGeometryStructure,
   evaluateCreativeStructureSatisfaction,
   planCreativeConstructionComposition
@@ -100,12 +101,12 @@ test('a valid observation of the wrong structure fails requirement satisfaction'
     observation: {
       sceneDigest: 'c'.repeat(64),
       objects: [
-        { name: 'Hull', type: 'MESH', location: [-0.25, 0, 0.35], materials: ['RustHull'] },
-        { name: 'StiltA', type: 'MESH', location: [-0.55, -0.18, 0.18], materials: ['StiltMetal'] },
-        { name: 'StiltB', type: 'MESH', location: [-0.1, 0.22, 0.16], materials: ['StiltMetal'] },
-        { name: 'StiltC', type: 'MESH', location: [0.18, -0.12, 0.15], materials: ['StiltMetal'] },
-        { name: 'Sail', type: 'MESH', location: [0.42, 0.08, 0.95], materials: ['WetHide'] },
-        { name: 'Rig', type: 'ARMATURE', bones: [{ name: 'hull' }, { name: 'spar', parent: 'hull' }] }
+        { name: 'Hull', type: 'MESH', location: [-0.25, 0, 0.35], worldLocation: [-0.25, 0, 0.35], materials: ['RustHull'] },
+        { name: 'StiltA', type: 'MESH', location: [-0.55, -0.18, 0.18], worldLocation: [-0.55, -0.18, 0.18], materials: ['StiltMetal'] },
+        { name: 'StiltB', type: 'MESH', location: [-0.1, 0.22, 0.16], worldLocation: [-0.1, 0.22, 0.16], materials: ['StiltMetal'] },
+        { name: 'StiltC', type: 'MESH', location: [0.18, -0.12, 0.15], worldLocation: [0.18, -0.12, 0.15], materials: ['StiltMetal'] },
+        { name: 'Sail', type: 'MESH', location: [0.42, 0.08, 0.95], worldLocation: [0.42, 0.08, 0.95], materials: ['WetHide'] },
+        { name: 'Rig', type: 'ARMATURE', bones: [{ name: 'hull' }, { name: 'spar', parent: 'hull', worldTail: [0.42, 0.08, 1.15] }] }
       ],
       actions: [{ name: 'Scan' }]
     }
@@ -127,14 +128,62 @@ test('finish guard refuses a stored candidate until observed structure matches t
     kind: 'tool',
     name: 'application_observe',
     status: 'ok',
-    output: { requirementSatisfaction: { status: 'failed', missing: ['stilt:1/3'], failedRelations: [] } }
+    output: { requirementSatisfaction: { status: 'failed', missing: ['stilt:1/3'], failedRelations: [], structureDigest: creativeStructureDigest(goal), glbSha256: 'a'.repeat(64) } }
   };
   assert.equal(constructionFinishGuard([failed, stored], { goal, available: true }).reason, 'MODEL_REQUIREMENT_UNSATISFIED');
   const passed = {
     kind: 'tool',
     name: 'application_observe',
     status: 'ok',
-    output: { requirementSatisfaction: { status: 'passed', missing: [], failedRelations: [] } }
+    output: { requirementSatisfaction: { status: 'passed', missing: [], failedRelations: [], structureDigest: creativeStructureDigest(goal), glbSha256: 'a'.repeat(64) } }
   };
   assert.equal(constructionFinishGuard([passed, stored], { goal, available: true }), null);
+  const weaker = {
+    kind: 'tool',
+    name: 'application_visual_observe',
+    status: 'ok',
+    output: { requirementSatisfaction: { status: 'not_required', structureDigest: creativeStructureDigest('a simple cube'), glbSha256: 'a'.repeat(64) } }
+  };
+  assert.equal(constructionFinishGuard([weaker, stored], { goal, available: true }).reason, 'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE');
+  const otherAsset = {
+    kind: 'tool',
+    name: 'application_observe',
+    status: 'ok',
+    output: { requirementSatisfaction: { status: 'passed', structureDigest: creativeStructureDigest(goal), glbSha256: 'b'.repeat(64) } }
+  };
+  assert.equal(constructionFinishGuard([otherAsset, stored], { goal, available: true }).reason, 'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE');
+});
+
+test('part counts stay bound to their own nouns and motion requests need a clip', () => {
+  const mixed = deriveCreativeGeometryStructure('Create a 3D creature with four wings and two legs');
+  assert.equal(mixed.parts.find(part => part.role === 'wing')?.count, 4);
+  assert.equal(mixed.parts.find(part => part.role === 'stilt')?.count, 2);
+  const swaying = deriveCreativeGeometryStructure('Create a 3D model with a hull and a sail, with a slow swaying motion.');
+  assert.equal(swaying.needs.animation, true);
+  const staticScene = evaluateCreativeStructureSatisfaction({
+    requirements: 'Create a 3D model with a hull and a sail, with a slow swaying motion.',
+    observation: {
+      objects: [
+        { name: 'Hull', type: 'MESH', worldLocation: [0, 0, 0.2], materials: ['Hull'] },
+        { name: 'Sail', type: 'MESH', worldLocation: [0.2, 0, 0.8], materials: ['Sail'] }
+      ],
+      actions: []
+    }
+  });
+  assert.equal(staticScene.status, 'failed');
+  assert.equal(staticScene.missing.includes('animation'), true);
+});
+
+test('spatial relations use world coordinates rather than parent-local placement', () => {
+  const inverted = evaluateCreativeStructureSatisfaction({
+    requirements: 'a hull above the shell',
+    observation: {
+      objects: [
+        { name: 'Hull', type: 'MESH', location: [0, 0, 2], worldLocation: [0, 0, -8], materials: ['Hull'] },
+        { name: 'Shell', type: 'MESH', location: [0, 0, 0], worldLocation: [0, 0, 0], materials: ['Shell'] }
+      ]
+    }
+  });
+  assert.equal(inverted.status, 'failed');
+  assert.equal(inverted.failedRelations.includes('hull_above_shell'), true);
 });

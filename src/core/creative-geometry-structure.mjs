@@ -3,6 +3,7 @@
  * observation-bound satisfaction. This is not a creature recipe and not a
  * second planner. A valid GLB does not imply the brief was satisfied.
  */
+import { createHash } from 'node:crypto';
 import { deriveCreativeRequirements } from './creative-identity.mjs';
 import { planAlgorithmComposition } from './algorithm-composition.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
@@ -28,7 +29,7 @@ const PARTS = Object.freeze([
 function countBefore(text, noun) {
   const source = String(text ?? '');
   const match = source.match(new RegExp(
-    '\\b(\\d+|two|three|four|five|six|seven|eight|nine|ten)\\s+(?:[\\p{L}\\p{N}-]+\\s+){0,3}' + noun + '\\b',
+    '\\b(\\d+|two|three|four|five|six|seven|eight|nine|ten)\\s+(?:(?!\\d|two|three|four|five|six|seven|eight|nine|ten|wings?|legs?|stilts?|limbs?|hulls?|sails?|shells?)[\\p{L}\\p{N}-]+\\s+){0,3}' + noun + '\\b',
     'iu'
   ));
   if (!match) return 1;
@@ -75,9 +76,7 @@ export function deriveCreativeGeometryStructure(requirements = '') {
   const parts = [];
   for (const part of PARTS) {
     if (!part.pattern.test(text)) continue;
-    const count = part.role === 'stilt' && derived.requested.limbCount
-      ? derived.requested.limbCount
-      : countBefore(text, part.noun);
+    const count = countBefore(text, part.noun);
     parts.push(Object.freeze({
       role: part.role,
       count: Math.max(1, count),
@@ -102,7 +101,8 @@ export function deriveCreativeGeometryStructure(requirements = '') {
     needs: Object.freeze({
       materials: derived.requested.materials.length > 0 || parts.some(part => part.material),
       rig: derived.requested.limbCount != null || derived.requested.articulation.length > 0,
-      animation: derived.requested.motion.length > 0
+      animation: derived.requested.motion.length > 0 ||
+        /\b(?:motion|move|moving|walk|stride|sway(?:ing)?|scan(?:ning)?)\b/i.test(text)
     }),
     limbCount: derived.requested.limbCount
   });
@@ -208,20 +208,36 @@ function matchedObjects(objects, part) {
     ? object.bones.filter(bone => String(bone?.name ?? '').toLowerCase().includes('spar')).map(bone => ({
       name: bone.name,
       type: 'BONE',
-      location: Array.isArray(bone.tail) ? bone.tail : bone.head
+      worldLocation: Array.isArray(bone.worldTail) ? bone.worldTail : bone.worldHead,
+      location: Array.isArray(bone.worldTail) ? bone.worldTail : bone.worldHead
     }))
     : []);
 }
 
 function locationOf(object) {
-  return Array.isArray(object?.location) && object.location.length >= 3 ? object.location : null;
+  if (Array.isArray(object?.worldLocation) && object.worldLocation.length >= 3) return object.worldLocation;
+  return null;
+}
+
+export function creativeRequirementsDigest(requirements = '') {
+  return createHash('sha256').update(String(requirements ?? '')).digest('hex');
+}
+
+export function creativeStructureDigest(requirements = '') {
+  const structure = deriveCreativeGeometryStructure(requirements);
+  return createHash('sha256').update(JSON.stringify({
+    parts: structure.parts.map(part => [part.role, part.count, part.material]),
+    relations: structure.relations,
+    needs: structure.needs
+  })).digest('hex');
 }
 
 export function evaluateCreativeStructureSatisfaction({
   requirements = '',
   structure = null,
   observation = null,
-  doctorStatus = null
+  doctorStatus = null,
+  glbSha256 = null
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   if (!geometry.required) {
@@ -232,7 +248,11 @@ export function evaluateCreativeStructureSatisfaction({
       doctorStatus: doctorStatus ?? 'not_run',
       visualQuality: 'not_run',
       missing: Object.freeze([]),
-      failedRelations: Object.freeze([])
+      failedRelations: Object.freeze([]),
+      requirementsDigest: creativeRequirementsDigest(requirements),
+      structureDigest: creativeStructureDigest(requirements),
+      glbSha256: typeof glbSha256 === 'string' ? glbSha256 : null,
+      sceneDigest: typeof observation?.sceneDigest === 'string' ? observation.sceneDigest : null
     });
   }
   const objects = Array.isArray(observation?.objects) ? observation.objects : null;
@@ -244,7 +264,11 @@ export function evaluateCreativeStructureSatisfaction({
       doctorStatus: doctorStatus ?? 'not_run',
       visualQuality: 'not_run',
       missing: Object.freeze(geometry.parts.map(part => part.role)),
-      failedRelations: Object.freeze([])
+      failedRelations: Object.freeze([]),
+      requirementsDigest: creativeRequirementsDigest(requirements),
+      structureDigest: creativeStructureDigest(requirements),
+      glbSha256: typeof glbSha256 === 'string' ? glbSha256 : null,
+      sceneDigest: null
     });
   }
   const missing = [];
@@ -298,7 +322,10 @@ export function evaluateCreativeStructureSatisfaction({
     matchedParts: Object.freeze(Object.fromEntries(
       Object.entries(matched).map(([role, rows]) => [role, rows.map(row => row.name)])
     )),
-    sceneDigest: typeof observation.sceneDigest === 'string' ? observation.sceneDigest : null
+    sceneDigest: typeof observation.sceneDigest === 'string' ? observation.sceneDigest : null,
+    requirementsDigest: creativeRequirementsDigest(requirements),
+    structureDigest: creativeStructureDigest(requirements),
+    glbSha256: typeof glbSha256 === 'string' ? glbSha256 : null
   });
 }
 

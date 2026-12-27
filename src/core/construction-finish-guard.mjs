@@ -1,5 +1,5 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
-import { structureRequiresObservation } from './creative-geometry-structure.mjs';
+import { creativeStructureDigest, structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
@@ -140,7 +140,17 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
       const mutatedAfter = evidenceIndex >= 0 && rows.slice(evidenceIndex + 1).some(row =>
         row?.kind === 'tool' && row.status === 'ok' && row.name === 'application_invoke');
       const satisfaction = evidenceIndex >= 0 ? rows[evidenceIndex].output.requirementSatisfaction : null;
-      if (!satisfaction || satisfaction.status === 'not_run' || mutatedAfter) {
+      const boundToBrief = satisfaction?.structureDigest === creativeStructureDigest(goal);
+      const boundToCandidate = satisfaction?.glbSha256
+        ? satisfaction.glbSha256 === state.candidate.sha256
+        : rows.slice(evidenceIndex + 1).some(row =>
+          row?.kind === 'tool' && row.status === 'ok' &&
+          row.output?.status === 'candidate_stored' &&
+          row.output?.chatAsset?.sha256 === state.candidate.sha256 &&
+          typeof satisfaction?.sceneDigest === 'string' &&
+          row.output?.sceneDigest === satisfaction.sceneDigest);
+      if (!satisfaction || satisfaction.status === 'not_run' || satisfaction.status === 'not_required' ||
+          mutatedAfter || !boundToBrief || !boundToCandidate) {
         return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'The brief names parts or spatial relations. Observe the current scene and compare those structures with the description. A stored or valid GLB is not requirement satisfaction.'};
       }
       if (satisfaction.status === 'failed') {

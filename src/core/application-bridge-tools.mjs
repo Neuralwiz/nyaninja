@@ -408,7 +408,8 @@ export function createApplicationBridgeTools({
           visualQuality: 'not_run',
           requirementSatisfaction: evaluateCreativeStructureSatisfaction({
             requirements: missionRequirements,
-            observation
+            observation,
+            glbSha256
           })
         };
       }
@@ -601,7 +602,7 @@ export function createApplicationBridgeTools({
             plantWindow.frameEnd <= plantWindow.frameStart || plantWindow.frameEnd - plantWindow.frameStart >= 24)) {
           throw new Error('BLENDER_PLANT_WINDOW_INVALID');
         }
-        const boundRequirements = String(requirements || missionRequirements || '');
+        const boundRequirements = String(missionRequirements || requirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
           'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
           'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
