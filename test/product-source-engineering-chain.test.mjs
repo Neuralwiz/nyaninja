@@ -8,6 +8,7 @@ import { createChatLaboratoryDispatch } from '../src/runner/chat-laboratory-disp
 import { LABORATORY_MISSION_TOOL_BINDINGS } from '../src/runner/mission-laboratory-bindings.mjs';
 import { engineeringFeedback, finishEngineeringStep } from '../src/runner/engineering-proof-integration.mjs';
 import { projectMutation } from '../src/runner/project-outcome.mjs';
+import { needsClosingEngineeringRetest } from '../src/runner/engineering-proof-integration.mjs';
 
 const answerPolicy = { validate: async () => ({ ok: true }), strip: async text => text };
 const allow = async () => ({ allowed: true });
@@ -150,4 +151,29 @@ test('ordinary chat refuses a finished Laboratory result that is not independent
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'LABORATORY_VERIFICATION_PENDING');
   assert.equal(result.resultDigest, undefined);
+});
+
+test('find -delete in the checkout is a mutation and closing retest targets the outstanding check', () => {
+  assert.equal(projectMutation({
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'find src -name obsolete.mjs -delete', cwd: '/opt/nyaninja-source' },
+    output: { session: { cwd: '/opt/nyaninja-source' }, exitCode: 0 }
+  }), true);
+  const rows = [
+    sourceCheck(1, 'd'.repeat(64)),
+    { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+      output: { status: 'saved', sha256: PATCH, path: 'self-repair/source.patch' } },
+    { kind: 'tool', name: 'terminal_exec', status: 'ok',
+      input: { command: 'npm run lint', cwd: '/opt/nyaninja-source' },
+      output: {
+        workspaceRevision: 3, exitCode: 0, success: true,
+        session: { cwd: '/opt/nyaninja-source' },
+        workspaceSync: { revision: 3, complete: true, exportComplete: true, rejected: [], saved: [], deleted: [] },
+        checkInputsDigest: 'c'.repeat(64), patchSha256: PATCH, commitSha: COMMIT
+      } }
+  ];
+  assert.deepEqual(needsClosingEngineeringRetest(rows), {
+    name: 'terminal_exec',
+    arguments: { command: 'node --test test/sum.test.mjs', cwd: '/opt/nyaninja-source' }
+  });
 });

@@ -9,6 +9,7 @@ import { readFile } from 'node:fs/promises';
 import {
   PRODUCT_SOURCE_ROOT,
   PRODUCT_SOURCE_READY_SCRIPT,
+  PRODUCT_SOURCE_IDENTITY_SCRIPT,
   assertVerifiedProductSourceCheckout,
   isProductSourceTerminalCwd,
   productSourceCheckoutModelResult,
@@ -147,6 +148,8 @@ test('verified product-source inspect is required before treating the checkout c
   assert.throws(() => assertVerifiedProductSourceCheckout(null), /mission_commit_plan/);
   assert.match(PRODUCT_SOURCE_READY_SCRIPT, /rev-parse/);
   assert.doesNotMatch(PRODUCT_SOURCE_READY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest|ls-files/);
+  assert.match(PRODUCT_SOURCE_IDENTITY_SCRIPT, /diff.*--binary/);
+  assert.doesNotMatch(PRODUCT_SOURCE_IDENTITY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest|ls-files|read_bytes/);
 });
 
 test('terminal_exec can run inside a mapped product-source checkout and still rejects /etc', { skip: !usable }, async () => {

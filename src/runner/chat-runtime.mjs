@@ -2550,15 +2550,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const checkArgs = { command: input.command, cwd: typeof input.cwd === 'string' ? input.cwd : effectiveCwd };
         let checkIdentity = {};
         if (workspaceCheck(checkArgs)) {
-          if (isProductSourceCheckCwd(checkArgs.cwd) && typeof executionAgent.inspectProductSource === 'function') {
+          if (isProductSourceCheckCwd(checkArgs.cwd) &&
+              (typeof executionAgent.inspectProductSourceIdentity === 'function' ||
+               typeof executionAgent.inspectProductSource === 'function')) {
             try {
-              const inspected = await executionAgent.inspectProductSource(currentMissionRunFence());
+              const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
+                ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
+                : await executionAgent.inspectProductSource(currentMissionRunFence());
               if (inspected?.status === 'ok' && /^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '') &&
                   /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '')) {
                 checkIdentity = {
                   commitSha: inspected.commitSha,
                   patchSha256: inspected.patchSha256,
-                  checkInputsDigest: inspected.acceptanceTestDigest ?? inspected.patchSha256
+                  checkInputsDigest: inspected.identitySha256 ?? inspected.acceptanceTestDigest ?? inspected.patchSha256
                 };
               }
             } catch { checkIdentity = {}; }
@@ -6502,13 +6506,22 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           catch { cwd = null; }
         }
         if (isProductSourceTerminalCwd(cwd) || isProductSourceCheckCwd(cwd)) {
-          if (typeof executionAgent?.inspectProductSource !== 'function') throw new Error('PRODUCT_SOURCE_IDENTITY_UNKNOWN');
-          const inspected = await executionAgent.inspectProductSource(currentMissionRunFence());
-          if (inspected?.status !== 'ok' || !/^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') ||
-              !/^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '')) {
-            throw new Error('PRODUCT_SOURCE_IDENTITY_UNKNOWN');
-          }
-          return createHash('sha256').update('product-source:' + inspected.commitSha + ':' + inspected.patchSha256).digest('hex');
+          try {
+            const inspect = typeof executionAgent?.inspectProductSourceIdentity === 'function'
+              ? executionAgent.inspectProductSourceIdentity.bind(executionAgent)
+              : typeof executionAgent?.inspectProductSource === 'function'
+                ? executionAgent.inspectProductSource.bind(executionAgent)
+                : null;
+            const inspected = inspect ? await inspect(currentMissionRunFence()) : null;
+            if (inspected?.status === 'ok' && /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') &&
+                /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? inspected.patchSha256 ?? '')) {
+              return createHash('sha256').update('product-source:' + inspected.commitSha + ':' +
+                (inspected.identitySha256 ?? inspected.patchSha256)).digest('hex');
+            }
+          } catch { /* Recovery commands must still run when checkout inventory is incomplete. */ }
+          // Disable replay without denying the command. A later identical call must re-execute.
+          return createHash('sha256').update('product-source-unbound:' + runId + ':' + Date.now() + ':' +
+            JSON.stringify(args ?? {})).digest('hex');
         }
         if (workspaceCheck({ ...args, cwd: cwd ?? args?.cwd })) {
           const previous = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.name === tool &&
@@ -6731,8 +6744,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const decision = await authorizeChatTool({ tool: terminalTool, arguments: engineeringRetest.arguments });
         if (!decision.allowed || signal?.aborted) throw new Error('CLOSING_RETEST_NOT_AUTHORIZED');
         const output = await terminalTool.execute(engineeringRetest.arguments);
+        const completed = Number.isSafeInteger(output?.exitCode);
         const saved = await runtime.journal.append({
-          kind: 'tool', name: 'terminal_exec', status: output?.success === true ? 'ok' : 'failed',
+          kind: 'tool', name: 'terminal_exec', status: completed ? 'ok' : 'failed',
           input: engineeringRetest.arguments,
           output: { ...(typeof terminalTool.toReceiptOutput === 'function' ? terminalTool.toReceiptOutput({ output }) : output), closingRetest: true },
           contractDigest: terminalTool.contractDigest

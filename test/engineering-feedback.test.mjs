@@ -82,6 +82,29 @@ test('a saved product-source patch is a mutation and cannot complete without ind
   }], 2);
   assert.equal(verified.next, 'review_diff');
   assert.equal(verified.independentVerification, 'passed');
+  const unbound = engineeringFeedback([patch, sourceCheck(0), {
+    kind:'mission', name:'mission.task_completed', status:'ok',
+    output:{ verification:'passed', resultDigest:'f'.repeat(64) }
+  }], 2);
+  assert.equal(unbound.next, 'independent_verify');
+  assert.equal(unbound.independentVerification, 'not_run');
+});
+
+test('a narrower checkout check cannot clear a failed root check', () => {
+  const failed = {
+    kind:'tool', name:'terminal_exec', status:'ok',
+    input:{ command:'node --test', cwd:'/opt/nyaninja-source' },
+    output:{
+      workspaceRevision:2, exitCode:1, success:false, session:{ cwd:'/opt/nyaninja-source' },
+      workspaceSync:{ revision:2, complete:true, exportComplete:true, rejected:[], saved:[], deleted:[] },
+      checkInputsDigest:'a'.repeat(64), patchSha256:'d'.repeat(64)
+    }
+  };
+  const nestedPass = {
+    ...failed, input:{ command:'node --test', cwd:'/opt/nyaninja-source/test' },
+    output:{ ...failed.output, exitCode:0, success:true, session:{ cwd:'/opt/nyaninja-source/test' } }
+  };
+  assert.equal(engineeringFeedback([failed, nestedPass], 2).next, 'diagnose');
 });
 
 test('a failed product-source check is retested on the checkout after a saved patch', async () => {

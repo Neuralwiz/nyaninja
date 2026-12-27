@@ -15,12 +15,15 @@ const WRITE_TOOLS = new Set([
 ]);
 
 const BUILD_TARGET_PATH = /(?:^|\/)(?:package\.json|index\.html|project\.godot)$/;
-const READ_ONLY_CHECKOUT = /^(?:rg|grep|cat|head|tail|wc|stat|file|ls|find|pwd)\b/;
-const TERMINAL_UNSAFE = /[;&|<>`$\\]/;
+const READ_ONLY_CHECKOUT = /^(?:rg|grep|cat|head|tail|wc|stat|file|ls|find|pwd)(?:\s+[A-Za-z0-9_./:=+-]+)*$/;
+const TERMINAL_UNSAFE = /[;&|<>`$\\\n\r]/;
+const FIND_MUTATION = /(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)\b/;
 
 function isReadOnlyCheckoutInspection(input) {
   const command = typeof input?.command === 'string' ? input.command.trim() : '';
-  return Boolean(command) && !TERMINAL_UNSAFE.test(command) && READ_ONLY_CHECKOUT.test(command);
+  if (!command || TERMINAL_UNSAFE.test(command) || !READ_ONLY_CHECKOUT.test(command)) return false;
+  if (command.startsWith('find') && FIND_MUTATION.test(command)) return false;
+  return true;
 }
 
 export function mutationPaths(receipt) {

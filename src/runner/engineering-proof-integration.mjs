@@ -28,32 +28,45 @@ function savedPatchIdentity(rows) {
   return saved ? { patchSha256: saved.output.sha256, commitSha: saved.output.commitSha ?? null } : null;
 }
 
+function boundPatchSha256(row) {
+  const candidates = [
+    row?.output?.patchSha256, row?.input?.patchSha256,
+    row?.output?.verification?.patchSha256, row?.output?.evaluation?.patchSha256
+  ];
+  return candidates.find(value => SHA256.test(value ?? '')) ?? null;
+}
+
+function patchBound(bound, patchSha256) {
+  if (!patchSha256) return SHA256.test(bound ?? '');
+  return bound === patchSha256;
+}
+
 export function independentLaboratoryVerification(rows, patchSha256 = null) {
   const list = Array.isArray(rows) ? rows : [];
   for (let index = list.length - 1; index >= 0; index--) {
     const row = list[index];
-    if (row?.kind === 'verification' && ['passed', 'failed'].includes(row.status)) {
-      return { status: row.status, patchSha256: row.output?.patchSha256 ?? row.input?.patchSha256 ?? null };
+    const bound = boundPatchSha256(row);
+    if (row?.kind === 'verification' && ['passed', 'failed'].includes(row.status) && patchBound(bound, patchSha256)) {
+      return { status: row.status, patchSha256: bound };
     }
     if (row?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)) {
       const status = row.output?.verification === 'passed' || row.status === 'passed' ? 'passed'
         : row.output?.verification === 'failed' || row.status === 'failed' ? 'failed' : 'not_run';
-      if (status !== 'not_run') return { status, patchSha256: row.output?.patchSha256 ?? null };
+      if (status !== 'not_run' && patchBound(bound, patchSha256)) return { status, patchSha256: bound };
     }
     if (row?.kind === 'tool' && row.name === 'laboratory_verify' && row.status === 'ok') {
       const verification = row.output?.verification;
-      const bound = verification?.patchSha256 ?? row.output?.evaluation?.patchSha256 ?? null;
       if (verification?.independent === true && ['accepted', 'passed'].includes(verification.status) &&
-          (!patchSha256 || bound === patchSha256)) {
+          patchBound(bound, patchSha256)) {
         return { status: 'passed', patchSha256: bound };
       }
-      if (verification?.status === 'failed') return { status: 'failed', patchSha256: bound };
+      if (verification?.status === 'failed' && patchBound(bound, patchSha256)) {
+        return { status: 'failed', patchSha256: bound };
+      }
     }
     if (row?.kind === 'tool' && row.name === 'mission_laboratory_verify' &&
-        row.output?.verification === 'passed' && SHA256.test(row.output?.patchSha256 ?? '')) {
-      if (!patchSha256 || row.output.patchSha256 === patchSha256) {
-        return { status: 'passed', patchSha256: row.output.patchSha256 };
-      }
+        row.output?.verification === 'passed' && patchBound(bound, patchSha256)) {
+      return { status: 'passed', patchSha256: bound };
     }
   }
   return { status: 'not_run', patchSha256: patchSha256 ?? null };
@@ -83,9 +96,14 @@ function checkResult(row) {
     sync?.complete === true && sync.exportComplete === true && sync.rejected?.length === 0 &&
     sync.saved?.length === 0 && sync.deleted?.length === 0 && sync.revision === out.workspaceRevision &&
     cwdOk && identityOk;
-  return { check, revision: out.workspaceRevision, inputs: out.checkInputsDigest, receipt: row.id,
+  return { check, cwd: sessionCwd(row) ?? row.input?.cwd ?? null, revision: out.workspaceRevision,
+    inputs: out.checkInputsDigest, receipt: row.id,
     patchSha256: SHA256.test(out.patchSha256 ?? '') ? out.patchSha256 : null, productSource: sourceCheck,
     status: !observed ? 'inconclusive' : out.exitCode !== 0 ? 'failed' : out.success === true ? 'passed' : 'inconclusive' };
+}
+
+function checkKey(result) {
+  return (result?.check ?? '') + '\0' + (result?.cwd ?? '');
 }
 
 function productSourceWork(rows) {
@@ -109,14 +127,14 @@ export function engineeringFeedback(rows, revision) {
     }
     const result = checkResult(row);
     if (!result) continue;
-    const prior = checks.get(result.check);
+    const prior = checks.get(checkKey(result));
     if (result.inputs && prior?.inputs && prior.inputs !== result.inputs) result.status = 'inputs_changed';
     if (result.check === 'project_build' && row.input?.includeTests === false) result.status = 'inconclusive';
     const stale = result.productSource
       ? Boolean(result.patchSha256 && savedPatchIdentity(rows)?.patchSha256 &&
         result.patchSha256 !== savedPatchIdentity(rows).patchSha256)
       : !Number.isSafeInteger(revision) || revision !== result.revision;
-    checks.set(result.check, { ...result, inputs: prior?.inputs ?? result.inputs,
+    checks.set(checkKey(result), { ...result, inputs: prior?.inputs ?? result.inputs,
       baseline: prior?.baseline ?? prior?.status, stale });
   }
   if (!changed && !checks.size) return null;
@@ -129,7 +147,8 @@ export function engineeringFeedback(rows, revision) {
   let next = uncertain ? 'reconcile' : failed ? 'diagnose' : pending?.status === 'inputs_changed'
     ? 'review_check_inputs' : pending || !current.length ? 'verify' : 'review_diff';
   if (sourceWork && next === 'review_diff' && independent.status !== 'passed') next = 'independent_verify';
-  return { revision, changed, next, check: pending?.check ?? current.at(-1)?.check ?? null,
+  const outstanding = pending ?? current.at(-1) ?? null;
+  return { revision, changed, next, check: outstanding?.check ?? null, cwd: outstanding?.cwd ?? null,
     patchSha256: patch?.patchSha256 ?? null, independentVerification: independent.status,
     checks: current.map(({ inputs, ...check }) => check), authority: 'command_evidence_only' };
 }
@@ -162,7 +181,8 @@ export async function finishEngineeringStep(rows, revision, getSnapshot) {
   if (!guard || feedback.next !== 'verify' || !feedback.changed || !Number.isSafeInteger(revision)) return guard;
   if (!feedback.check) return guard;
   const prior = rows.findLast(row => row.kind === 'tool' && row.name === 'terminal_exec' &&
-    row.status !== 'duplicate' && workspaceCheck(row.input) === feedback.check);
+    row.status !== 'duplicate' && workspaceCheck(row.input) === feedback.check &&
+    (!feedback.cwd || sessionCwd(row) === feedback.cwd || row.input?.cwd === feedback.cwd));
   const sourceRetest = productSourceCheck(prior ?? {});
   if (!prior || checkResult(prior)?.status !== 'failed' || !allowedRetestCwd(prior.input?.cwd) ||
       (!sourceRetest && prior.output.workspaceRevision >= revision) ||
@@ -185,11 +205,12 @@ export function needsClosingEngineeringRetest(receipts) {
   if (!feedback || !feedback.changed) return null;
   if (feedback.next === 'diagnose' || feedback.next === 'verify') {
     const prior = [...rows].reverse().find(row => row?.kind === 'tool' && row.name === 'terminal_exec' &&
-      row.status !== 'duplicate' && workspaceCheck(row.input));
-    if (!prior || !allowedRetestCwd(prior.input?.cwd)) return null;
+      row.status !== 'duplicate' && workspaceCheck(row.input) === feedback.check &&
+      (!feedback.cwd || sessionCwd(row) === feedback.cwd || row.input?.cwd === feedback.cwd));
+    if (!prior || !allowedRetestCwd(prior.input?.cwd ?? feedback.cwd)) return null;
     const cwd = isProductSourceCheckCwd(prior.input?.cwd) || productSourceCheck(prior)
-      ? (prior.input?.cwd ?? PRODUCT_SOURCE_ROOT) : '/workspace';
-    return { name: 'terminal_exec', arguments: { command: workspaceCheck(prior.input), cwd } };
+      ? (prior.input?.cwd ?? feedback.cwd ?? PRODUCT_SOURCE_ROOT) : '/workspace';
+    return { name: 'terminal_exec', arguments: { command: feedback.check, cwd } };
   }
   return null;
 }

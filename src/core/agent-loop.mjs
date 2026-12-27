@@ -114,19 +114,28 @@ function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
 }
 function currentVerificationStatus(receipts){
  const rows=Array.isArray(receipts)?receipts:[];
+ const saved=[...rows].reverse().find(row=>row?.kind==='tool'&&row.name==='product_source_save_patch'&&row.status==='ok'&&row.output?.status==='saved');
+ const patchSha256=typeof saved?.output?.sha256==='string'&&/^[a-f0-9]{64}$/.test(saved.output.sha256)?saved.output.sha256:null;
+ const bound=row=>{
+  const value=row?.output?.patchSha256??row?.input?.patchSha256??row?.output?.verification?.patchSha256??row?.output?.evaluation?.patchSha256;
+  return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)?value:null;
+ };
+ const matches=row=>!patchSha256||bound(row)===patchSha256;
  for(let index=rows.length-1;index>=0;index--){
   const row=rows[index];
   if(row?.kind==='verification'||(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name))){
+   if(!matches(row))continue;
    if(row.status==='passed'||row.output?.status==='passed'||row.output?.verification==='passed')return 'passed';
    if(row.status==='failed'||row.output?.status==='failed'||row.output?.verification==='failed')return 'failed';
    return 'not_run';
   }
   if(row?.kind==='tool'&&row.name==='laboratory_verify'&&row.status==='ok'&&row.output?.verification?.independent===true){
+   if(!matches(row))continue;
    if(['accepted','passed'].includes(row.output.verification.status))return 'passed';
    if(row.output.verification.status==='failed')return 'failed';
    return 'not_run';
   }
-  if(row?.kind==='tool'&&row.name==='mission_laboratory_verify'&&row.output?.verification==='passed')return 'passed';
+  if(row?.kind==='tool'&&row.name==='mission_laboratory_verify'&&row.output?.verification==='passed'&&matches(row))return 'passed';
  }
  return 'not_run';
 }
