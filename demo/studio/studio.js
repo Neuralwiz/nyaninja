@@ -1190,6 +1190,11 @@ function turnEvent(item,payload,{replay=false,journal=false}={}){
  }
  const raw=String(payload.phase||payload.kind||"");
  const phase=TURN_HISTORY_PHASES[raw]||raw.toLowerCase().replace(/\./g,"_");
+ if(api){
+  turn.renderedActivityFingerprints=turn.renderedActivityFingerprints||new Map();
+  if(journal&&api.consumeRenderedFingerprint(payload,turn.renderedActivityFingerprints))return;
+  if(!journal)api.rememberRenderedFingerprint(payload,turn.renderedActivityFingerprints);
+ }
  const details=payload.details&&typeof payload.details==="object"?payload.details:{};
  const toolName=String(payload.toolName||details.toolName||"").split(",")[0].trim();
  const pick=key=>typeof payload[key]==="string"&&payload[key]?payload[key]:typeof details[key]==="string"&&details[key]?details[key]:null;
@@ -2521,7 +2526,7 @@ async function pollJournalProgress(assistant,{signal=null,liveSignalLost=true}={
  const turn=assistant?._turn;
  if(!api||!turn||turn.state!=="working"||!activeMissionId)return null;
  if(!journalFallback||journalFallback.missionId!==activeMissionId){
-  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,timer:null};
+  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,latest:null,timer:null};
  }
  if(journalFallback.busy)return journalFallback.classified;
  journalFallback.busy=true;
@@ -2531,13 +2536,13 @@ async function pollJournalProgress(assistant,{signal=null,liveSignalLost=true}={
   const payload=await response.json();
   if(payload?.ok!==true||payload.mission?.missionId&&payload.mission.missionId!==activeMissionId)return journalFallback.classified;
   const fresh=applyJournalActivity(assistant,payload.activity);
-  const last=fresh.at(-1)||api.latestActivity(payload.activity);
-  if(last)journalFallback.cursor=api.nextActivityCursor(last,journalFallback.cursor);
+  const last=fresh.at(-1)||api.latestActivity(payload.activity)||journalFallback.latest;
+  if(last){journalFallback.latest=last;journalFallback.cursor=api.nextActivityCursor(last,journalFallback.cursor);}
   if(payload.activityCursor?.hasMore){
    journalFallback.cursor={afterSeq:payload.activityCursor.nextAfterSeq,afterIndex:payload.activityCursor.nextAfterIndex,afterId:payload.activityCursor.nextAfterId};
   }
   const classified=api.classifyJournalProgress({
-   activity:fresh.length?fresh:(Array.isArray(payload.activity)?payload.activity:[]),
+   activity:fresh.length?fresh:(journalFallback.latest?[journalFallback.latest]:(Array.isArray(payload.activity)?payload.activity:[])),
    pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,now:Date.now()
   });
   renderJournalProgress(assistant,payload,classified);
@@ -2553,7 +2558,7 @@ function maybePollJournalProgress(turn){
  const silent=Date.now()-(turn.signalAt||turn.startedAt||Date.now());
  if(silent<api.SILENCE_MS)return;
  if(!journalFallback){
-  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,timer:null};
+  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,latest:null,timer:null};
  }
  if(journalFallback.polling)return;
  journalFallback.polling=true;
@@ -3993,7 +3998,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
    if(state.pendingRun?.status==="blocked"){
     fail("error","Kunde inte återuppta säkert","Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");return;
    }
-   if(classified?.state==="paused"){
+   if(classified?.state==="paused"&&state.pendingRun?.live!==true&&state.pendingRun?.liveStatus==="paused"){
     showPausedRun(assistant,state.pendingRun||{status:"resume",message,runId:null,reason:classified.reason||"LIVE_RUN_PAUSED"},Object.assign(new Error(classified.reason||"LIVE_RUN_PAUSED"),{code:classified.reason||"LIVE_RUN_PAUSED"}));
     return;
    }

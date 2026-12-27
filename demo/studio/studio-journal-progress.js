@@ -20,6 +20,37 @@
     return null;
   }
 
+  function normalizeActivityKind(item) {
+    const raw = String(item?.kind || item?.phase || item?.activityType || "").toLowerCase().replace(/\./g, "_");
+    if (raw === "agent_tool_started" || raw === "tool") return "tool";
+    if (raw === "agent_tool_completed" || raw === "agent_tool_reused" || raw === "tool_complete") return "tool_complete";
+    if (raw === "agent_tool_failed" || raw === "agent_tool_blocked" || raw === "tool_issue") return "tool_issue";
+    if (raw === "agent_model_started" || raw === "model_started") return "model_started";
+    if (raw === "agent_model_progress" || raw === "model_progress") return "model_progress";
+    return raw;
+  }
+
+  function activityFingerprint(item) {
+    const kind = normalizeActivityKind(item);
+    const tool = String(item?.details?.toolName || item?.toolName || "").split(",")[0].trim();
+    return kind || tool ? kind + "|" + tool : null;
+  }
+
+  function consumeRenderedFingerprint(item, rendered) {
+    const key = activityFingerprint(item);
+    if (!key || !rendered || typeof rendered.get !== "function" || typeof rendered.set !== "function") return false;
+    const count = rendered.get(key) || 0;
+    if (count < 1) return false;
+    rendered.set(key, count - 1);
+    return true;
+  }
+
+  function rememberRenderedFingerprint(item, rendered) {
+    const key = activityFingerprint(item);
+    if (!key || !rendered || typeof rendered.get !== "function" || typeof rendered.set !== "function") return;
+    rendered.set(key, (rendered.get(key) || 0) + 1);
+  }
+
   function dedupActivity(items, seen) {
     const known = seen && typeof seen.has === "function" && typeof seen.add === "function" ? seen : new Set();
     const fresh = [];
@@ -58,8 +89,14 @@
     const lastAssistant = [...(Array.isArray(messages) ? messages : [])].reverse()
       .find(item => item?.role === "assistant") ?? null;
     const latest = latestActivity(activity);
-    const reason = pendingRun?.reason || lastAssistant?.reason || latest?.details?.reason || null;
-    const status = lastAssistant?.status || pendingRun?.liveStatus || mission?.state || null;
+    const currentRunActive = pendingRun?.status === "resume" && pendingRun?.live !== false &&
+      pendingRun?.liveStatus !== "paused" && pendingRun?.liveStatus !== "failed" &&
+      !PAUSE_REASONS.has(pendingRun?.reason);
+    const assistantBelongsToCurrentRun = !currentRunActive;
+    const reason = pendingRun?.reason || (assistantBelongsToCurrentRun ? lastAssistant?.reason : null) ||
+      latest?.details?.reason || null;
+    const status = (assistantBelongsToCurrentRun ? lastAssistant?.status : null) ||
+      pendingRun?.liveStatus || mission?.state || null;
     const kindName = String(latest?.kind || latest?.phase || "");
     const toolName = typeof latest?.details?.toolName === "string" ? latest.details.toolName
       : typeof latest?.toolName === "string" ? latest.toolName : null;
@@ -104,6 +141,7 @@
 
   root.NyaNinjaJournalProgress = {
     SILENCE_MS, POLL_MS, PAGE_LIMIT, activityKey, dedupActivity, nextActivityCursor,
-    latestActivity, eventAgeMs, classifyJournalProgress, chatActivityPath
+    latestActivity, eventAgeMs, classifyJournalProgress, chatActivityPath,
+    activityFingerprint, consumeRenderedFingerprint, rememberRenderedFingerprint
   };
 })(typeof window !== "undefined" ? window : globalThis);

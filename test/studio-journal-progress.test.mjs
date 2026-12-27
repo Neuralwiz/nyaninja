@@ -110,6 +110,30 @@ test('journal progress classification separates work, wait, pause and terminal s
     now
   });
   assert.equal(failed.state, 'failed');
+
+  const stalePause = progress.classifyJournalProgress({
+    activity: [{ kind: 'agent.tool_started', occurredAt: '2026-12-27T13:09:55.000Z', details: { toolName: 'workspace_write_file' } }],
+    pendingRun: { status: 'resume', live: true, liveStatus: 'running' },
+    messages: [{ role: 'assistant', status: 'blocked', reason: 'MODEL_TIMEOUT' }],
+    now
+  });
+  assert.equal(stalePause.state, 'tool_running');
+  assert.equal(stalePause.toolName, 'workspace_write_file');
+});
+
+test('journal fingerprints reconcile live SSE steps without dropping a later identical tool', () => {
+  const rendered = new Map();
+  progress.rememberRenderedFingerprint({ phase: 'tool', toolName: 'workspace_write_file' }, rendered);
+  progress.rememberRenderedFingerprint({ phase: 'tool_complete', toolName: 'workspace_write_file' }, rendered);
+  assert.equal(progress.consumeRenderedFingerprint({
+    kind: 'agent.tool_started', details: { toolName: 'workspace_write_file' }
+  }, rendered), true);
+  assert.equal(progress.consumeRenderedFingerprint({
+    kind: 'agent.tool_completed', details: { toolName: 'workspace_write_file' }
+  }, rendered), true);
+  assert.equal(progress.consumeRenderedFingerprint({
+    kind: 'agent.tool_started', details: { toolName: 'workspace_write_file' }
+  }, rendered), false);
 });
 
 test('chat activity pagination loads more than 256 entries with no gap or duplicate', () => {
