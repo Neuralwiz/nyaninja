@@ -7,6 +7,7 @@ import { canonicalJson } from './journal.mjs';
 
 const GITHUB_SOURCE_TOOLS = new Set(['github_inspect_public_source', 'github_inspect_source']);
 const WORKSPACE_SOURCE_TOOLS = new Set(['workspace_read_file', 'mission_workspace_read']);
+const LABORATORY_INSPECT_TOOLS = new Set(['mission_laboratory_inspect']);
 const SEARCH_TOOLS = new Set(['workspace_search']);
 const WORKSPACE_MUTATION_TOOLS = new Set([
   'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
@@ -32,7 +33,17 @@ function normalizeGithubArgs(args = {}) {
     prefix: clip(args.prefix, 512) ?? '',
     query: clip(args.query, 80),
     startLine: Number.isSafeInteger(args.startLine) && args.startLine > 0 ? args.startLine : 1,
-    lineCount: Number.isSafeInteger(args.lineCount) && args.lineCount > 0 ? args.lineCount : 200
+    lineCount: Number.isSafeInteger(args.lineCount) && args.lineCount > 0 ? args.lineCount : 200,
+    accountId: clip(args.accountId, 20)
+  };
+}
+
+function normalizeLaboratoryInspectArgs(args = {}) {
+  return {
+    path: clip(args.path, 240),
+    commitSha: COMMIT.test(args.commitSha ?? '') ? String(args.commitSha).toLowerCase() : null,
+    offset: Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0,
+    maxChars: Number.isSafeInteger(args.maxChars) && args.maxChars > 0 ? args.maxChars : 12000
   };
 }
 
@@ -67,7 +78,8 @@ export function isReadOnlyProductSourceTerminal(args = {}) {
 
 export function isReusableSourceRead(tool, args = {}) {
   if (!tool || typeof tool.name !== 'string') return false;
-  if (GITHUB_SOURCE_TOOLS.has(tool.name) || WORKSPACE_SOURCE_TOOLS.has(tool.name) || SEARCH_TOOLS.has(tool.name)) {
+  if (GITHUB_SOURCE_TOOLS.has(tool.name) || WORKSPACE_SOURCE_TOOLS.has(tool.name) ||
+      SEARCH_TOOLS.has(tool.name) || LABORATORY_INSPECT_TOOLS.has(tool.name)) {
     return tool.risk === 'read';
   }
   if (tool.name === 'terminal_exec') return isReadOnlyProductSourceTerminal(args);
@@ -77,6 +89,7 @@ export function isReusableSourceRead(tool, args = {}) {
 function normalizedArgs(toolName, args) {
   if (GITHUB_SOURCE_TOOLS.has(toolName)) return normalizeGithubArgs(args);
   if (WORKSPACE_SOURCE_TOOLS.has(toolName)) return normalizeWorkspaceArgs(args);
+  if (LABORATORY_INSPECT_TOOLS.has(toolName)) return normalizeLaboratoryInspectArgs(args);
   if (SEARCH_TOOLS.has(toolName)) return normalizeSearchArgs(args);
   return normalizeTerminalArgs(args);
 }
@@ -96,7 +109,9 @@ function successfulObservation(entry) {
     return typeof entry.output.content === 'string' || Array.isArray(entry.output.matches) ||
       Array.isArray(entry.output.paths) || entry.output.sourceRead === true;
   }
-  if (WORKSPACE_SOURCE_TOOLS.has(entry.name)) return typeof entry.output.content === 'string';
+  if (WORKSPACE_SOURCE_TOOLS.has(entry.name) || LABORATORY_INSPECT_TOOLS.has(entry.name)) {
+    return typeof entry.output.content === 'string';
+  }
   if (SEARCH_TOOLS.has(entry.name)) return Array.isArray(entry.output.matches);
   if (entry.name === 'terminal_exec') {
     return isReadOnlyProductSourceTerminal(entry.input ?? {}) &&
@@ -167,7 +182,21 @@ function workspaceObservationStale(receipts, fromIndex, path, currentRevision, c
       (entry?.name === 'terminal_exec' && entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true) ||
       (entry?.name === 'terminal_exec' && ['ok', 'unknown', 'failed'].includes(entry.status) &&
         !isReadOnlyProductSourceTerminal(entry.input ?? {})) ||
-      (entry?.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)))) {
+      (entry?.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)) ||
+      (entry?.name === 'product_source_checkout' && entry.output?.preflight === 'BLOCKED'))) {
+    return true;
+  }
+  const priorCommit = prior?.output?.commitSha ?? null;
+  const laterCheckout = later.find(entry => entry?.name === 'product_source_checkout' && entry.status === 'ok');
+  if (laterCheckout && typeof laterCheckout.output?.commitSha === 'string' &&
+      typeof priorCommit === 'string' && laterCheckout.output.commitSha !== priorCommit) {
+    return true;
+  }
+  const priorIdentity = prior?.output?.identitySha256 ?? prior?.output?.patchSha256 ?? null;
+  const laterIdentity = [...later].reverse().find(entry =>
+    typeof (entry?.output?.identitySha256 ?? entry?.output?.patchSha256) === 'string');
+  if (typeof priorIdentity === 'string' && laterIdentity &&
+      (laterIdentity.output.identitySha256 ?? laterIdentity.output.patchSha256) !== priorIdentity) {
     return true;
   }
   if (later.some(entry => WORKSPACE_MUTATION_TOOLS.has(entry?.name) && ['ok', 'unknown'].includes(entry.status) &&
@@ -219,10 +248,14 @@ export function findReusableSourceRead({
     const entry = rows[index];
     if (!successfulObservation(entry) || entry.name !== tool.name) continue;
     if (canonicalJson(normalizedArgs(entry.name, entry.input ?? {})) !== wanted) continue;
-    if (GITHUB_SOURCE_TOOLS.has(tool.name)) {
+    if (GITHUB_SOURCE_TOOLS.has(tool.name) || LABORATORY_INSPECT_TOOLS.has(tool.name)) {
       if (githubCommitChanged(rows, index, entry.output?.commitSha ?? sourceCommitSha, sourceCommitSha)) continue;
       const path = clip(args.path ?? entry.input?.path ?? entry.output?.path, 512);
       if (laterContentDigestChanged(rows, index, path, contentDigest(entry))) continue;
+      const laterMutation = rows.slice(index + 1).some(later =>
+        later?.kind === 'tool' && ['ok', 'unknown'].includes(later.status) &&
+        ['product_source_save_patch', 'mission_laboratory_construct', 'product_source_checkout', 'mission_laboratory_checkout'].includes(later.name));
+      if (laterMutation) continue;
     } else {
       const path = WORKSPACE_SOURCE_TOOLS.has(tool.name)
         ? clip(args.path ?? entry.input?.path ?? entry.output?.path, 240)
@@ -277,7 +310,9 @@ export function observationOutputStoredInFull(prior) {
   if (GITHUB_SOURCE_TOOLS.has(prior.name)) {
     return typeof output.content === 'string' || Array.isArray(output.matches) || Array.isArray(output.paths);
   }
-  if (WORKSPACE_SOURCE_TOOLS.has(prior.name)) return typeof output.content === 'string';
+  if (WORKSPACE_SOURCE_TOOLS.has(prior.name) || LABORATORY_INSPECT_TOOLS.has(prior.name)) {
+    return typeof output.content === 'string';
+  }
   if (SEARCH_TOOLS.has(prior.name)) return Array.isArray(output.matches);
   if (prior.name === 'terminal_exec') return typeof output.stdout === 'string' || typeof output.stderr === 'string';
   return false;
@@ -288,7 +323,9 @@ export function observationOutputStoredInFull(prior) {
  * and still contains the stored observation payload.
  */
 export function priorObservationVisibleInFull(messages, prior) {
-  if (!observationOutputStoredInFull(prior)) return false;
+  // Journal storage may clip a long observation. If the current model context
+  // still holds that receipt's payload, reuse it instead of fetching again.
+  if (!successfulObservation(prior)) return false;
   const id = typeof prior?.id === 'string' ? prior.id : '';
   if (!/^r[1-9][0-9]{0,5}$/.test(id)) return false;
   const payload = typeof prior.output?.content === 'string' ? prior.output.content

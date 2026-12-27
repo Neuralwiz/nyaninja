@@ -1,4 +1,4 @@
-import { workspaceCheck } from './engineering-check.mjs';
+import { isProductSourceCheckCwd, workspaceCheck } from './engineering-check.mjs';
 import {
   browserComputerObservation,
   browserObservationStaleReason,
@@ -181,6 +181,48 @@ function sourceWasRead(entry) {
   return output.sourceRead === true;
 }
 
+const CHECKOUT_CONTENT_READ = /^(?:cat|head|tail)\s+\S/;
+const CHECKOUT_READ_UNSAFE = /[\n\r;&|<>`$\\]/;
+const CHECKOUT_COMMIT = /^[a-f0-9]{40}$/i;
+
+function checkoutContentPaths(command) {
+  if (typeof command !== 'string') return null;
+  const trimmed = command.trim();
+  if (!trimmed || CHECKOUT_READ_UNSAFE.test(trimmed) || !CHECKOUT_CONTENT_READ.test(trimmed)) return null;
+  const paths = [];
+  for (const token of trimmed.split(/\s+/).slice(1)) {
+    if (/^-[A-Za-z]+$/.test(token) || /^--[A-Za-z0-9-]+(?:=\S+)?$/.test(token) ||
+        /^\d+$/.test(token) || /^-\d+$/.test(token) || /^\+\d+$/.test(token)) continue;
+    if (token.startsWith('-')) return null;
+    if (!/^[A-Za-z0-9_./-]+$/.test(token) || token.includes('..') || token.includes('\\')) return null;
+    if (token.startsWith('/') && token !== '/opt/nyaninja-source' && !token.startsWith('/opt/nyaninja-source/') &&
+        !/^\/opt\/nyaninja-missions\/[A-Za-z0-9._-]+\/source(?:\/|$)/.test(token)) return null;
+    if (token === '/opt/nyaninja-source' || token.endsWith('/')) return null;
+    paths.push(token);
+  }
+  return paths.length ? paths : null;
+}
+
+function verifiedCheckoutCommit(rows, beforeIndex) {
+  const prior = rows.slice(0, beforeIndex < 0 ? rows.length : beforeIndex);
+  const checkout = [...prior].reverse().find(entry =>
+    entry?.kind === 'tool' && entry.name === 'product_source_checkout' && entry.status === 'ok' &&
+    CHECKOUT_COMMIT.test(entry.output?.commitSha ?? ''));
+  return checkout?.output?.commitSha ?? null;
+}
+
+function checkoutSourceWasRead(entry, rows) {
+  if (entry?.kind !== 'tool' || entry.name !== 'terminal_exec' || entry.status !== 'ok') return false;
+  const output = isRecord(entry.output) ? entry.output : {};
+  if (output.success === false || output.timedOut === true) return false;
+  if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return false;
+  if (typeof output.stdout !== 'string' || !output.stdout.trim()) return false;
+  const cwd = entry.input?.cwd ?? output.session?.cwd;
+  if (!isProductSourceCheckCwd(cwd)) return false;
+  if (!checkoutContentPaths(entry.input?.command)) return false;
+  return Boolean(verifiedCheckoutCommit(rows, rows.indexOf(entry)));
+}
+
 /**
  * Derive the current source-knowledge state from journal receipts.
  * A failed or incomplete source call is not a successful read.
@@ -188,7 +230,8 @@ function sourceWasRead(entry) {
 export function composeSourceKnowledgeState(receipts = []) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const attempts = rows.filter(entry => entry?.kind === 'tool' && SOURCE_TOOLS.has(entry.name));
-  const reads = attempts.filter(sourceWasRead);
+  const checkoutReads = rows.filter(entry => checkoutSourceWasRead(entry, rows));
+  const reads = [...attempts.filter(sourceWasRead), ...checkoutReads];
   const failed = attempts.filter(entry => ['failed', 'blocked', 'unknown'].includes(entry.status) ||
     entry.output?.sourceRead === false || entry.output?.status === 'incomplete');
   const fingerprints = new Map();
@@ -212,22 +255,24 @@ export function composeSourceKnowledgeState(receipts = []) {
       hashes.set(hashKey, hash);
     }
   }
-  const lastAttempt = attempts.at(-1) ?? null;
+  const lastAttempt = checkoutReads.at(-1) ?? attempts.at(-1) ?? null;
   const lastFailure = failed.at(-1) ?? null;
   const alternativeTried = attempts.some(entry =>
     entry.status === 'ok' && (entry.input?.query || entry.output?.alternativeStrategy === 'query' || entry.output?.rewritten === true));
   const rateLimited = failed.some(entry => receiptFailureCode(entry) === 'GITHUB_RATE_LIMITED');
   const sourceRead = reads.length > 0 && !contradicted;
-  const applies = attempts.length > 0;
+  const applies = attempts.length > 0 || checkoutReads.length > 0;
   let knowledgeState = 'not_attempted';
   if (contradicted) knowledgeState = 'contradicted';
   else if (sourceRead) knowledgeState = 'source_read';
   else if (applies) knowledgeState = 'source_not_read';
-  const commitSha = [...reads].reverse().map(entry => entry.output?.commitSha).find(value => typeof value === 'string') ?? null;
+  const commitSha = [...reads].reverse().map(entry => entry.output?.commitSha).find(value => typeof value === 'string')
+    ?? (checkoutReads.length ? verifiedCheckoutCommit(rows, rows.length) : null);
   return Object.freeze({
     schema: 'nyaninja/source-knowledge-state/v1',
     applies,
     sourceRead,
+    checkoutSourceRead: checkoutReads.length > 0 && !contradicted,
     contradicted,
     knowledgeState,
     incomplete: applies && (!sourceRead || contradicted),
@@ -279,7 +324,7 @@ export function sourceInvestigationFinishGuard(receipts = []) {
       message: 'Conflicting content hashes were observed for the same revision and path. Fail closed, re-read the exact commit, and do not treat either observation as established.'
     };
   }
-  if (state.sourceRead && batch && observationBatchRemainsIncomplete(batch)) {
+  if (state.sourceRead && batch && observationBatchRemainsIncomplete(batch) && state.checkoutSourceRead !== true) {
     return {
       reason: 'SOURCE_INCOMPLETE',
       message: 'The observation batch is incomplete. Missing files and unread source stay incomplete. Do not invent a root cause or patch.'
@@ -288,6 +333,7 @@ export function sourceInvestigationFinishGuard(receipts = []) {
   if (state.sourceRead) return null;
   const rows = Array.isArray(receipts) ? receipts : [];
   const diagnose = [...rows].reverse().find(entry => entry?.kind === 'tool' && entry.name === 'github_diagnose_source');
+  const checkoutCommit = verifiedCheckoutCommit(rows, rows.length);
   if (!state.applies) {
     if (!diagnose) return null;
     const publicError = typeof diagnose.output?.publicError === 'string' ? diagnose.output.publicError : null;
@@ -295,7 +341,7 @@ export function sourceInvestigationFinishGuard(receipts = []) {
     if (publicError === 'GITHUB_RATE_LIMITED' && connection === 'connected') {
       return {
         reason: 'SOURCE_NOT_READ',
-        message: 'Unauthenticated GitHub diagnosis was rate-limited, but a project installation identity is connected. Read the same public source with that authorized identity through github_inspect_source or product_source_checkout. Do not retry the unauthenticated call and do not treat diagnosis as a source read.'
+        message: 'Unauthenticated GitHub diagnosis was rate-limited, but a project installation identity is connected. Read the same public source with that authorized identity through github_inspect_source, or product_source_checkout followed by a content read such as cat of the failing file. Do not retry the unauthenticated call and do not treat diagnosis or checkout as a source read.'
       };
     }
     if (publicError === 'GITHUB_RATE_LIMITED') {
@@ -306,7 +352,9 @@ export function sourceInvestigationFinishGuard(receipts = []) {
     }
     return {
       reason: 'SOURCE_NOT_READ',
-      message: 'Repository diagnosis is not a source read. Inspect the requested file or query with github_inspect_public_source or github_inspect_source, then answer only from that receipt. If the read cannot run, report the result as incomplete.'
+      message: checkoutCommit
+        ? 'Repository diagnosis and product_source_checkout are not source reads. Read the failing file from the verified checkout with terminal_exec, for example cat of that path in /opt/nyaninja-source, or inspect it with github_inspect_public_source or github_inspect_source. Answer only from that receipt. If the read cannot run, report the result as incomplete.'
+        : 'Repository diagnosis is not a source read. Inspect the requested file or query with github_inspect_public_source or github_inspect_source, then answer only from that receipt. If the read cannot run, report the result as incomplete.'
     };
   }
   if (state.alternativeAvailable && !state.alternativeTried) {
@@ -548,7 +596,11 @@ function linuxObservation(entry) {
 
 function terminalFailed(entry) {
   const output = isRecord(entry?.output) ? entry.output : {};
-  return entry?.status === 'failed' || output.ok === false ||
+  const text = [output.stdout, output.stderr].filter(value => typeof value === 'string').join('\n');
+  const tapFailed = typeof entry?.input?.command === 'string' &&
+    /(?:^|[\n;&|])\s*(?:node --test\b|npm test\b|npm run test\b)/.test(entry.input.command) &&
+    (/(?:^|\n)not ok \d+/.test(text) || /(?:^|\n)# fail [1-9]\d*/.test(text));
+  return entry?.status === 'failed' || output.ok === false || tapFailed ||
     (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0);
 }
 

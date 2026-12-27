@@ -179,6 +179,8 @@ test('workspace sha256 binds as the artifact digest when no explicit artifactDig
   const fileDigest = sha('workspace-file');
   assert.equal(boundTaskArtifactDigest({ path: 'src/a.mjs', sha256: fileDigest }), fileDigest);
   assert.equal(boundTaskArtifactDigest({ artifactDigest: sha('explicit'), sha256: fileDigest }), sha('explicit'));
+  assert.equal(boundTaskArtifactDigest({ patchSha256: sha('laboratory-patch') }), sha('laboratory-patch'));
+  assert.equal(boundTaskArtifactDigest({ sha256: fileDigest, patchSha256: sha('laboratory-patch') }), fileDigest);
   const compiledPlan = plan();
   const journal = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
   const workspaceStates = {

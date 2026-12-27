@@ -5,7 +5,9 @@
  */
 import { canonicalJson } from '../core/journal.mjs';
 import { sanitizeObservedTaskError } from '../core/mission-task-scheduler.mjs';
+import { validateToolArguments } from '../core/tool-registry.mjs';
 import { LABORATORY_MISSION_TOOL_BINDINGS } from './mission-laboratory-bindings.mjs';
+import { authorizeLaboratoryCheckoutWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const LABORATORY_TOOLS = new Map(LABORATORY_MISSION_TOOL_BINDINGS.map(binding => [binding.toolName, binding]));
@@ -19,15 +21,120 @@ export function hasCommittedLaboratoryIdentity(context = {}) {
     typeof context?.claimId === 'string' && TASK_ID.test(context.claimId);
 }
 
-export function wrapLaboratoryToolForChat(tool, getDispatch) {
+const SHA1 = /^[a-f0-9]{40}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const TEST_FILE = /(?:^|[\s"'=])((?:test|tests)\/[A-Za-z0-9._/-]+\.test\.mjs)/g;
+
+function argumentNamesFromValidation(schema, args, validation) {
+  const names = [];
+  const path = typeof validation?.path === 'string' ? validation.path : '';
+  const leaf = path.startsWith('$.') ? path.slice(2).split(/[.\[]/)[0] : null;
+  if (leaf) names.push(leaf);
+  if (Array.isArray(schema?.required)) {
+    for (const key of schema.required) {
+      if (typeof key === 'string' && (args == null || !Object.hasOwn(args, key))) names.push(key);
+    }
+  }
+  return [...new Set(names)].slice(0, 16);
+}
+
+export function parsePatchWritePaths(content) {
+  if (typeof content !== 'string' || !content.trim()) return [];
+  const paths = [];
+  for (const match of content.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
+    const path = String(match[2] || match[1] || '').trim();
+    if (path && !paths.includes(path)) paths.push(path);
+    if (paths.length >= 16) break;
+  }
+  return paths;
+}
+
+export function acceptanceTestsFromReceipts(receipts = [], goal = '') {
+  const tests = [];
+  const add = value => {
+    if (typeof value !== 'string') return;
+    const path = value.trim();
+    if (path && !tests.includes(path) && path.length <= 240) tests.push(path);
+  };
+  for (const row of Array.isArray(receipts) ? receipts : []) {
+    const command = typeof row?.input?.command === 'string' ? row.input.command : '';
+    if (row?.name === 'terminal_exec' && command) {
+      for (const match of command.matchAll(TEST_FILE)) add(match[1]);
+    }
+  }
+  const goalText = String(goal ?? '');
+  for (const match of goalText.matchAll(TEST_FILE)) add(match[1]);
+  return tests.slice(0, 8);
+}
+
+export function laboratoryIdentityFromReceipts(receipts = [], goal = '') {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const saved = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'product_source_save_patch' && row.status === 'ok' &&
+    row.output?.status === 'saved');
+  const checkout = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && ['product_source_checkout', 'mission_laboratory_checkout'].includes(row.name) &&
+    row.status === 'ok' && SHA1.test(row.output?.commitSha ?? ''));
+  const patchRead = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && ['workspace_read_file', 'mission_workspace_read'].includes(row.name) &&
+    row.status === 'ok' && typeof row.output?.content === 'string' &&
+    typeof (row.output?.path ?? row.input?.path) === 'string' &&
+    String(row.output?.path ?? row.input?.path).endsWith('.patch'));
+  const commitSha = SHA1.test(saved?.output?.commitSha ?? '') ? saved.output.commitSha
+    : SHA1.test(checkout?.output?.commitSha ?? '') ? checkout.output.commitSha : null;
+  const patchSha256 = SHA256.test(saved?.output?.sha256 ?? '') ? saved.output.sha256 : null;
+  const allowedWritePaths = parsePatchWritePaths(patchRead?.output?.content ?? '');
+  const acceptanceTests = acceptanceTestsFromReceipts(rows, goal);
+  return {
+    commitSha,
+    patchSha256,
+    patchPath: typeof saved?.output?.path === 'string' ? saved.output.path : null,
+    allowedWritePaths,
+    acceptanceTests,
+    candidateId: patchSha256 ? ('patch-' + patchSha256.slice(0, 16)) : null,
+    verificationScope: 'focused'
+  };
+}
+
+export function bindLaboratoryToolArguments(toolName, args = {}, identity = null) {
+  const next = isRecord(args) ? { ...args } : {};
+  if (!identity || typeof identity !== 'object') return next;
+  if (!SHA1.test(next.commitSha ?? '') && SHA1.test(identity.commitSha ?? '')) next.commitSha = identity.commitSha;
+  if (toolName === 'mission_laboratory_verify') {
+    if ((!Array.isArray(next.allowedWritePaths) || next.allowedWritePaths.length < 1) &&
+        Array.isArray(identity.allowedWritePaths) && identity.allowedWritePaths.length) {
+      next.allowedWritePaths = [...identity.allowedWritePaths];
+    }
+    if ((typeof next.candidateId !== 'string' || !next.candidateId.trim()) &&
+        typeof identity.candidateId === 'string' && identity.candidateId.trim()) {
+      next.candidateId = identity.candidateId;
+    }
+    if ((!Array.isArray(next.acceptanceTests) || next.acceptanceTests.length < 1) &&
+        Array.isArray(identity.acceptanceTests) && identity.acceptanceTests.length) {
+      next.acceptanceTests = [...identity.acceptanceTests];
+    }
+    if (typeof next.verificationScope !== 'string' && typeof identity.verificationScope === 'string') {
+      next.verificationScope = identity.verificationScope;
+    }
+  }
+  return next;
+}
+
+export function wrapLaboratoryToolForChat(tool, getDispatch, getIdentity = null) {
   const original = tool.execute.bind(tool);
   return Object.freeze({
     ...tool,
+    normalizeArguments: (args = {}) => bindLaboratoryToolArguments(
+      tool.name, args, typeof getIdentity === 'function' ? getIdentity() : null
+    ),
     execute: async (args = {}, context = {}) => {
-      if (hasCommittedLaboratoryIdentity(context)) return original(args, context);
+      const bound = bindLaboratoryToolArguments(
+        tool.name, args, typeof getIdentity === 'function' ? getIdentity() : null
+      );
+      if (hasCommittedLaboratoryIdentity(context)) return original(bound, context);
       const dispatch = typeof getDispatch === 'function' ? getDispatch() : null;
       if (typeof dispatch !== 'function') throw new Error('LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED');
-      return dispatch({ toolName: tool.name, args, context });
+      return dispatch({ toolName: tool.name, args: bound, context });
     }
   });
 }
@@ -87,10 +194,23 @@ function requirementIdsForNewLaboratoryPlan(mission) {
   return objectives.map(objective => objective?.id).filter(id => typeof id === 'string' && id.trim());
 }
 
-function makeLaboratoryTask({ compiled, toolName, args, tool, requirementIds = [] }) {
+function lastVerifiedDependency(compiled, taskStates = {}) {
+  const tasks = Array.isArray(compiled?.tasks) ? compiled.tasks : [];
+  if (!taskStates || !Object.keys(taskStates).length) return tasks.at(-1)?.id ?? null;
+  for (let index = tasks.length - 1; index >= 0; index--) {
+    const task = tasks[index];
+    const state = taskStates?.[task.id];
+    if (!state || state.status === 'pending') continue;
+    if (state.status === 'running') return task.id;
+    if (state.status === 'completed' && state.verification?.status === 'passed') return task.id;
+  }
+  return null;
+}
+
+function makeLaboratoryTask({ compiled, toolName, args, tool, requirementIds = [], dependsOn = null }) {
   const binding = laboratoryBinding(toolName);
   if (!binding) throw new Error('LABORATORY_TOOL_BINDING_UNAVAILABLE');
-  const previous = compiled?.tasks?.at(-1)?.id ?? null;
+  const previous = dependsOn ?? compiled?.tasks?.at(-1)?.id ?? null;
   return {
     id: nextTaskId(compiled, toolName),
     goal: 'Execute ' + toolName + ' through the committed Mission scheduler.',
@@ -152,7 +272,9 @@ export function createChatLaboratoryDispatch({
   runId,
   ownerId,
   getMissionFence,
-  assertMissionFence = null
+  assertMissionFence = null,
+  getLaboratoryIdentity = null,
+  settleVerifiedDelivery = null
 } = {}) {
   if (!coordinator || !runtime || !registry || !Array.isArray(bindings) ||
       typeof authorizeTask !== 'function' || typeof verifyTask !== 'function' ||
@@ -169,11 +291,67 @@ export function createChatLaboratoryDispatch({
     let mission = await coordinator.getMission({ projectId, missionId });
     if (!mission) throw new Error('COMMANDER_MISSION_NOT_FOUND');
 
+    const identity = typeof getLaboratoryIdentity === 'function' ? getLaboratoryIdentity() : null;
+    args = bindLaboratoryToolArguments(toolName, args, identity);
+    const validation = validateToolArguments(tool.inputSchema, args ?? {});
+    if (!validation.ok) {
+      const argumentNames = argumentNamesFromValidation(tool.inputSchema, args, validation);
+      return {
+        status: 'blocked',
+        reason: 'MISSION_TOOL_ARGUMENTS_INVALID',
+        toolName,
+        argumentNames,
+        validationCode: validation.code ?? null,
+        validationPath: validation.path ?? null,
+        taskId: null,
+        claimId: null,
+        taskState: 'uncommitted',
+        recoveryHint: 'Correct the named Laboratory arguments. Known checkout or saved-patch identity is bound automatically when present. This call was not committed to the Mission plan.'
+      };
+    }
+    if (toolName === 'mission_laboratory_construct' || toolName === 'mission_laboratory_verify') {
+      const allowedWritePaths = Array.isArray(args?.allowedWritePaths) ? args.allowedWritePaths : [];
+      const candidatePaths = toolName === 'mission_laboratory_construct'
+        ? (Array.isArray(args?.edits) ? args.edits.map(edit => edit?.path) : [])
+        : allowedWritePaths;
+      for (const path of candidatePaths) {
+        const decision = authorizeLaboratoryCheckoutWrite(path, {
+          schema: WRITE_POLICY_SCHEMA,
+          allowedWritePaths: allowedWritePaths.length ? allowedWritePaths : [path]
+        });
+        if (!decision.allowed) {
+          return {
+            status: 'blocked',
+            reason: decision.reason ?? 'PROTECTED_PATH',
+            path: decision.path ?? path,
+            toolName,
+            taskId: null,
+            claimId: null,
+            taskState: 'uncommitted',
+            recoveryHint: 'This Laboratory write was rejected before any checkout mutation and was not committed to the Mission plan. Choose an ordinary source or test path. Deploy config, secrets, CI, policy and runtime-core files stay protected.'
+          };
+        }
+      }
+    }
+
     let task = matchingTask(mission.compiledPlan, toolName, args);
+    if (task) {
+      const stored = validateToolArguments(tool.inputSchema, task.context?.toolArguments ?? {});
+      if (!stored.ok) task = null;
+    }
     if (!task) {
       const requirementIds = requirementIdsForNewLaboratoryPlan(mission);
+      let taskStates = {};
+      if (mission.compiledPlan && typeof coordinator.getMissionTaskStates === 'function') {
+        try {
+          taskStates = await coordinator.getMissionTaskStates({
+            projectId, missionId, planDigest: mission.planDigest
+          }) ?? {};
+        } catch { taskStates = {}; }
+      }
       const nextTask = makeLaboratoryTask({
-        compiled: mission.compiledPlan, toolName, args, tool, requirementIds
+        compiled: mission.compiledPlan, toolName, args, tool, requirementIds,
+        dependsOn: lastVerifiedDependency(mission.compiledPlan, taskStates)
       });
       if (!mission.compiledPlan) {
         if (mission.state !== 'understanding') throw new Error('LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED');
@@ -238,9 +416,13 @@ export function createChatLaboratoryDispatch({
         : null,
       verification: item?.verification?.status ?? null
     }));
-    const failed = diagnostics.find(item =>
-      ['unknown', 'failed', 'blocked', 'cancelled', 'verification_failed'].includes(item.status)
-    ) ?? null;
+    const requested = diagnostics.find(item => item.taskId === task.id) ?? null;
+    const failed = requested && ['unknown', 'failed', 'blocked', 'cancelled', 'verification_failed'].includes(requested.status)
+      ? requested
+      : diagnostics.find(item =>
+        item.taskId !== task.id &&
+        ['unknown', 'failed', 'blocked', 'cancelled', 'verification_failed'].includes(item.status)
+      ) ?? null;
     const state = taskStates[task.id];
     // A settled execution is not a verified repair. Never hand its output back
     // to ordinary chat as success until the independent verifier binds the
@@ -259,18 +441,27 @@ export function createChatLaboratoryDispatch({
         ?? (typeof state?.reason === 'string' ? state.reason
           : typeof result?.reason === 'string' ? result.reason
           : 'LABORATORY_EXECUTION_FAILED');
+      const blockedBeforeEffect = ['blocked', 'failed'].includes(failed?.status ?? state?.status) &&
+        /^(PROTECTED_PATH|OUTSIDE_ALLOWED_WRITE_PATHS|WRITE_SCOPE_EMPTY|LABORATORY_WRITE_SCOPE_DENIED|LABORATORY_CONSTRUCT_INPUT_INVALID|MISSION_TOOL_ARGUMENTS_INVALID|TOOL_ARGUMENTS_INVALID|LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED)$/.test(reason);
       return {
         status: failed?.status === 'unknown' || state?.status === 'unknown' ? 'unknown'
-          : verificationReason === 'LABORATORY_VERIFICATION_PENDING' ? 'blocked' : 'failed',
+          : blockedBeforeEffect || failed?.status === 'blocked' || state?.status === 'blocked' ||
+            verificationReason === 'LABORATORY_VERIFICATION_PENDING' ? 'blocked' : 'failed',
         reason: /^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : 'LABORATORY_EXECUTION_FAILED',
         toolName,
         taskId: failed?.taskId ?? task.id,
         requestedTaskId: task.id,
+        claimId: typeof state?.claimId === 'string' ? state.claimId : null,
+        taskState: typeof state?.status === 'string' ? state.status : (failed?.status ?? 'pending'),
+        argumentNames: Array.isArray(result?.argumentNames) ? result.argumentNames : [],
         observedError: failed?.observedError
           ?? (typeof state?.observedError === 'string' ? sanitizeObservedTaskError(state.observedError) : null)
           ?? (/^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : sanitizeObservedTaskError(reason)),
         tasks: diagnostics
       };
+    }
+    if (result?.status === 'completed' && typeof settleVerifiedDelivery === 'function') {
+      await settleVerifiedDelivery({ projectId, missionId, taskStates, compiledPlan: mission.compiledPlan });
     }
     return {
       ...state.result,

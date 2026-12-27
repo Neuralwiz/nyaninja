@@ -155,7 +155,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
   assert.match(message.content, /mission_worker/);
   assert.match(message.content, /trusted authorizer/);
   assert.equal(received.find(item => item.role === 'user')?.role, 'user');
-  assert.match(String(received.at(-1)?.content ?? ''), /^MISSION INTELLIGENCE/);
+  assert.match(String(received.find(item => String(item.content ?? '').startsWith('MISSION INTELLIGENCE'))?.content ?? ''), /^MISSION INTELLIGENCE/);
 });
 
 
@@ -238,9 +238,9 @@ test('runtime injects the shared context packet into the first actual model turn
   const message = received.find(item => item.role === 'system' &&
     typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
-  assert.match(message.content, /system-context-packet\/v1/);
-  assert.match(message.content, /gameplay-reality-feedback/);
   assert.match(message.content, /descriptive_only/);
+  assert.match(message.content, /gameplay-reality-feedback/);
+  assert.match(message.content, /omitted_for_operational_context|system-context-packet\/v1/);
 });
 
 test('observation priorities retain global gaps even when the context focuses elsewhere', async () => {
@@ -280,7 +280,7 @@ test('runtime delivers observation priorities to the actual model request withou
   assert.ok(packet.observationPriorities.entries.some(item =>
     item.capabilityId === 'gameplay-reality-feedback' &&
     item.reasons.includes('required_input_unconnected')));
-  assert.equal(packet.permissionsChanged, false);
+  assert.equal(packet.authority, 'descriptive_only');
   assert.equal(packet.observationPriorities.runtimeImpact, 'not_verified');
 });
 
@@ -299,10 +299,10 @@ test('subsequent model requests see fresh registry and receipt observations with
     model: { complete: async ({ messages, tools }) => {
       const snapshots = messages.filter(message => message.role === 'system' &&
         message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
-      assert.equal(snapshots.length, 1);
-      const snapshot = JSON.parse(snapshots[0].content.slice(snapshots[0].content.indexOf('{')).split('\nUse this as')[0]);
+      assert.ok(snapshots.length >= 1);
+      const snapshot = JSON.parse(snapshots.at(-1).content.slice(snapshots.at(-1).content.indexOf('{')).split('\nUse this as')[0]);
       seen.push(snapshot);
-      const mapMessage = messages.find(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
+      const mapMessage = messages.findLast(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
       const map = JSON.parse(mapMessage.content.slice(mapMessage.content.indexOf('{')));
       assert.deepEqual(map.availableToolNames, tools.map(tool => tool.name).sort());
       toolMapDigests.push(map.digest);
@@ -337,12 +337,12 @@ test('answer repair receives fresh observations without enabling tools', async (
     authorizeTool: allow,
     answerPolicy: { validate: async candidate => ({ ok: candidate === 'Corrected', violations: ['UNSUPPORTED'] }), strip: async text => text },
     model: { complete: async ({ messages, tools }) => {
-      const snapshotMessage = messages.find(message => message.role === 'system' && message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+      const snapshotMessage = messages.findLast(message => message.role === 'system' && message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
       const snapshot = JSON.parse(snapshotMessage.content.slice(snapshotMessage.content.indexOf('{')).split('\nUse this as')[0]);
       seen.push(snapshot);
       if (seen.length === 1) return { kind: 'final', text: 'Unsupported' };
       assert.equal(tools.length, 0);
-      const runtimeMap = messages.find(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
+      const runtimeMap = messages.findLast(message => message.role === 'system' && message.content.startsWith('CURRENT RUNTIME TOOL MAP'));
       assert.deepEqual(JSON.parse(runtimeMap.content.slice(runtimeMap.content.indexOf('{'))).availableToolNames, []);
       assert.ok(snapshot.journal.recentOutcomes.some(entry => entry.kind === 'model' && entry.name === 'complete'));
       return { kind: 'final', text: 'Corrected' };

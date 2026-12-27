@@ -106,7 +106,7 @@ test('laboratory checkout and construct invalidate linux observations while insp
     }
   };
   assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'mission_laboratory_inspect' }), false);
-  assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'product_source_checkout' }), false);
+  assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'product_source_checkout' }), true);
   assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'mission_laboratory_checkout' }), true);
   const afterInspect = composeComputerKnowledge({
     receipts: [observe, { id: 'i1', kind: 'tool', name: 'mission_laboratory_inspect', status: 'ok', output: { path: 'src/core/example.mjs' } }]

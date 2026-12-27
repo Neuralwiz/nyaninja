@@ -67,15 +67,52 @@ later source write. It uses the same projection at
 the finish guard and at settlement. A successful tool transport with a failing
 exit cannot supply a successful plan reference. An unchanged failed check leads
 to diagnosis. A source change calls for retesting. An ambiguous write requires
-reconciliation. The terminal adapter scopes replay for exact common test
-commands to workspace revision and retains the original replay rules for other
-shell commands. Only complete, non-mutating exports in the project root count
-as command evidence. Changes to recognized test and configuration files make
-a comparison inconclusive. This does not certify test coverage, isolation of
-every possible test dependency, artifact delivery or independent verification.
+reconciliation. Product-source checkout is Mission-bound. A new Mission that finds a dirty leftover tree parks that tree and starts a clean checkout; it does not spend model turns re-reading the old diff. Resume continues the same Mission checkout. Observations are invalid after the checkout commit or identity changes.
+The terminal adapter scopes replay for exact common test
+commands to workspace revision, and scopes product-source checkout commands to
+the checkout commit, identity digest and Studio workspace revision. That identity
+is the tracked diff, porcelain status and untracked file contents. It does not
+inventory every test file. If untracked contents cannot be measured, identity
+stays unread and replay is disabled.
+Saving the patch advances the Studio revision, so the same checkout check cannot
+replay a pre-save result as fresh evidence. If the identity cannot
+be read, replay is disabled and the recovery command still runs. A saved
+`product_source_save_patch` is a source mutation. Targeted `node --test` files
+and checks in `/opt/nyaninja-source` count as command evidence only when the
+session cwd, sync receipt and patch digest are bound. Check history is keyed by
+command and execution directory, so a narrower passing run cannot clear a failed
+root check. Product-source `checkInputsDigest` may carry checkout identity for
+replay; a changed patch is bound by `patchSha256` and is not treated as a changed
+evaluator. After `product_source_save_patch`, the same check must run again on
+the saved digest. Generic Mission or verification receipts certify a saved patch only
+when they bind that patch digest. A targeted check that prints TAP `not ok` or `# fail` is a failed check even when
+the recorded exit code is 0. `product_source_save_patch` persists the current
+checkout diff and does not replace the source candidate that produced that diff.
+A failed candidate is rolled back only when an independently measured baseline
+identity matches the restored identity for the workspace being repaired. A
+product-source checkout identity does not replace a `/workspace` file baseline.
+Product-source receipts record checkout commit, patch digest and identity digest
+after the command. Restoration evidence uses live file or checkout observations.
+A historical `workspace_read_file_version` receipt is not a current-file
+measurement. A missing baseline, an empty `git status`, a rewritten untracked
+file, or a rollback that exits 0 while a changed file remains stays
+`rollback_unverified`.
+Passing constructor tests still leave
+independent verification `not_run` until a digest-bound Laboratory verifier
+passes. A verified patch still cannot settle as `completed` after
+`github_diagnose_source` unless a later GitHub inspect or checkout content read
+recorded the source. Checkout and diagnosis stay unread source. Substantial
+Studio repair also stays incomplete until the owner requirement is registered,
+mapped to a committed Laboratory verify task, and journal-bound to that task's
+`patchSha256`. The failed-candidate brief reads that same Laboratory receipt. Only complete, non-mutating exports count as command evidence. Changes
+to recognized test and configuration files make a comparison inconclusive. This
+does not certify test coverage, isolation of every possible test dependency,
+artifact delivery or independent verification.
 
-On a premature final answer, a previously failed foreground check in
-`/workspace` can run again through normal dispatch after a confirmed edit.
+On a premature final answer, the outstanding failed or stale foreground check in
+`/workspace` or `/opt/nyaninja-source` can run again through normal dispatch after
+a confirmed edit. A completed retest keeps the normal terminal receipt: the
+invocation is `ok` and the command result stays in `exitCode`.
 The guard checks revision and recognized evaluator inputs before scheduling
 it. The existing limit on finish continuations, authorization, strategy
 suppression, cost and idempotency still apply. Unknown effects require

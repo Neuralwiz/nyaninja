@@ -3,8 +3,6 @@
  * Lives in the runner so Core stays independent of product adapters.
  * Registered on the existing chat tool registry. No second agent loop.
  */
-import { createFalTrellis2Adapter } from '../adapters/creative/fal-trellis2-adapter.mjs';
-import { createVoyagerTrellisTurboAdapter } from '../adapters/creative/voyager-trellis-turbo-adapter.mjs';
 import { createNeuralGeometryRegistry } from '../adapters/creative/neural-geometry-adapter.mjs';
 import { createCpuLaboratoryAdapter } from '../adapters/creative/cpu-laboratory-adapter.mjs';
 import { createGodotHeadlessAdapter } from '../adapters/creative/godot-headless-adapter.mjs';
@@ -37,10 +35,12 @@ export function createCreativeComputeTools({
     fail('CREATIVE_COMPUTE_ADAPTERS_REQUIRED');
   }
 
-  const neuralRegistry = createNeuralGeometryRegistry([
-    createVoyagerTrellisTurboAdapter({ apiKey: voyagerKey, fetchImpl }),
-    createFalTrellis2Adapter({ apiKey: falKey, fetchImpl })
-  ]);
+  // Fal and Voyager adapters remain in the repository as historical evidence.
+  // Active Operator selection does not register them.
+  void falKey;
+  void voyagerKey;
+  void fetchImpl;
+  const neuralRegistry = createNeuralGeometryRegistry([]);
 
   const laboratory = createCpuLaboratoryAdapter({
     observeComputer: executionAgent && typeof executionAgent.observeComputer === 'function'

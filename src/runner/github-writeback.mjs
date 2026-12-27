@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
-import { authorizeWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
+import { authorizeLaboratoryCheckoutWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 
 const PROJECT_ID = /^[a-f0-9]{32}$/;
 const SHA1 = /^[a-f0-9]{40}$/;
@@ -50,7 +50,7 @@ function assertWritablePath(path) {
   if (typeof path !== 'string' || path.split('/').some(part => part.startsWith('.'))) {
     fail('GITHUB_WRITEBACK_PATH_DENIED');
   }
-  const decision = authorizeWrite(path, { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: [path] });
+  const decision = authorizeLaboratoryCheckoutWrite(path, { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: [path] });
   if (!decision.allowed) fail('GITHUB_WRITEBACK_PATH_DENIED');
   return decision.path;
 }

@@ -262,16 +262,16 @@ test('neural mode without a provider is rejected and budget is reserved before F
     settleSpend: async () => { settled += 1; },
     remainingUsd: 5
   });
-  assert.equal(reserved, 0.25);
-  assert.equal(settled, 1);
-  assert.equal(receipt.status, 'produced');
-  assert.equal(receipt.path, 'neural_progressive');
-  assert.ok(fetches >= 3);
+  assert.equal(reserved, 0);
+  assert.equal(settled, 0);
+  assert.equal(receipt.status, 'rejected');
+  assert.equal(receipt.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
+  assert.equal(fetches, 0);
   const neuralDoctor = inspectCreativeComputeGlb(glb, { profile: 'neural_static' });
   assert.equal(neuralDoctor.status, 'passed');
 });
 
-test('one compatible Voyager provider is sufficient for a neural boss brief', async () => {
+test('Voyager is not authorized for active neural production', async () => {
   const store = memoryStore();
   const glb = factoryGlb();
   const conceptSha = createHash('sha256').update(PNG).digest('hex');
@@ -323,9 +323,9 @@ test('one compatible Voyager provider is sufficient for a neural boss brief', as
     settleSpend: async () => {},
     remainingUsd: 2
   });
-  assert.equal(reserved, 0.05);
-  assert.equal(receipt.status, 'produced');
-  assert.equal(receipt.provider.modelId, 'trellis-turbo');
+  assert.equal(reserved, 0);
+  assert.equal(receipt.status, 'rejected');
+  assert.equal(receipt.reason, 'NEURAL_PROVIDER_UNAVAILABLE');
   assert.equal(store.assets.some(asset => asset.role?.includes(':factory:')), false);
 });
 

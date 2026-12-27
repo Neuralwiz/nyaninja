@@ -1,4 +1,5 @@
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
+import { workspaceCheck } from '../core/engineering-check.mjs';
 import { compactLedger } from '../core/game-claim-ledger.mjs';
 import { isExplorationOnlyEvidence } from '../adapters/game/artifact-exploration.mjs';
 
@@ -14,6 +15,16 @@ const WRITE_TOOLS = new Set([
 ]);
 
 const BUILD_TARGET_PATH = /(?:^|\/)(?:package\.json|index\.html|project\.godot)$/;
+const READ_ONLY_CHECKOUT = /^(?:rg|grep|cat|head|tail|wc|stat|file|ls|find|pwd)(?:\s+[A-Za-z0-9_./:=+-]+)*$/;
+const TERMINAL_UNSAFE = /[;&|<>`$\\\n\r]/;
+const FIND_MUTATION = /(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)\b/;
+
+function isReadOnlyCheckoutInspection(input) {
+  const command = typeof input?.command === 'string' ? input.command.trim() : '';
+  if (!command || TERMINAL_UNSAFE.test(command) || !READ_ONLY_CHECKOUT.test(command)) return false;
+  if (command.startsWith('find') && FIND_MUTATION.test(command)) return false;
+  return true;
+}
 
 export function mutationPaths(receipt) {
   const output = receipt?.output ?? {};
@@ -38,9 +49,11 @@ export function projectMutation(receipt) {
   if (receipt?.kind !== 'tool') return false;
   // A timed-out write may have reached durable storage. Do not certify the old build.
   if (receipt.status === 'unknown') return WRITE_TOOLS.has(receipt.name) ||
-    ['workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements'].includes(receipt.name);
+    ['workspace_apply_edits', 'workspace_edit_file', 'terminal_exec', 'game_register_requirements',
+      'product_source_save_patch'].includes(receipt.name);
   if (receipt.status !== 'ok') return false;
   if (receipt.name === 'game_register_requirements') return receipt.output?.status === 'registered';
+  if (receipt.name === 'product_source_save_patch') return receipt.output?.status === 'saved';
   const output = receipt.output ?? {};
   if (receipt.name === 'game_asset_generate_set') {
     return output.status === 'created' || Number(output.created) > 0 || ['created', 'restyled'].includes(output.artBible?.action);
@@ -54,7 +67,11 @@ export function projectMutation(receipt) {
   if (['workspace_apply_edits', 'workspace_edit_file'].includes(receipt.name)) return output.status === 'applied';
   if (receipt.name === 'terminal_exec') {
     const sync = receipt.output?.workspaceSync;
-    return Boolean(sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0)));
+    if (sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0))) return true;
+    if (workspaceCheck(receipt.input)) return false;
+    const cwd = receipt.output?.session?.cwd ?? receipt.input?.cwd ?? receipt.output?.cwd;
+    return typeof cwd === 'string' && (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/')) &&
+      !isReadOnlyCheckoutInspection(receipt.input);
   }
   return false;
 }

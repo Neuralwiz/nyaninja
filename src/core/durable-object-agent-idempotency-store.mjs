@@ -109,7 +109,7 @@ export function createDurableObjectAgentIdempotencyStore({
         if (!pendingHold && !holdAgain && !recoveryAlreadyApplied && !evidenceBackedCompletion &&
             !evidenceBackedAbsence && !recoveredRetry && !readTimeoutRetry &&
             (current.value.status !== 'started' ||
-             !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
+             !['completed', 'unknown', 'failed', 'cancelled', 'blocked'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
         }
         if (recoveryAlreadyApplied) return;

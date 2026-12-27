@@ -574,16 +574,19 @@ let activeMissionId=(()=>{try{
  * and owner-triggered preview inspections that can happen before the composer is used. */
 function ensureActiveMissionId(){
  if(activeMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(activeMissionId))return activeMissionId;
- // The landing page keeps history closed, but a later paid turn must resume the
- // confirmed Mission for this project instead of minting a second identity.
- try{
-  const confirmed=localStorage.getItem(missionConfirmationKey);
-  if(confirmed&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(confirmed)&&!missionBoundToOtherProject(confirmed)){
-   activeMissionId=confirmed;setMissionLocation(activeMissionId);announceMissionReplayContext();
-   try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
-   return activeMissionId;
-  }
- }catch{}
+ // A send from the start screen with no open Mission is a new chat. Resume the
+ // confirmed Mission only while that conversation is already open, or after an
+ // explicit "Fortsätt uppdraget" / saved-chat open that sets activeMissionId.
+ if(!startScreenActive()){
+  try{
+   const confirmed=localStorage.getItem(missionConfirmationKey);
+   if(confirmed&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(confirmed)&&!missionBoundToOtherProject(confirmed)){
+    activeMissionId=confirmed;setMissionLocation(activeMissionId);announceMissionReplayContext();
+    try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+    return activeMissionId;
+   }
+  }catch{}
+ }
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
@@ -2543,7 +2546,7 @@ async function pollJournalProgress(assistant,{signal=null,liveSignalLost=true}={
   }
   const classified=api.classifyJournalProgress({
    activity:fresh.length?fresh:(journalFallback.latest?[journalFallback.latest]:(Array.isArray(payload.activity)?payload.activity:[])),
-   pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,now:Date.now()
+   pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,pollingLive:true,serverReachable:true,now:Date.now()
   });
   renderJournalProgress(assistant,payload,classified);
   return {classified,payload};
@@ -3966,7 +3969,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const turn=assistant._turn;
  const live=text=>setTurnLive(turn,text);
  const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});setPlainBody(body,explanation);};
- live("Liveanslutningen bröts · servern arbetar vidare");
+ live("Live via journal · servern arbetar");
  // Recovery is read-only journal and live GETs. It never starts a new model call.
  void clientMessageId;void image;void history;void webSearch;
  try{
@@ -3983,10 +3986,10 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     fail("warning","Meddelandet nådde inte servern","Ingen körning startades. Skicka meddelandet igen om du vill att NyaNinja gör arbetet.");
     return;
    }
-   if(state?.ok!==true||!Array.isArray(state.messages)){live("Liveanslutningen bröts · når inte servern än");continue;}
+   if(state?.ok!==true||!Array.isArray(state.messages)){live("Anslutningen bröts · når inte servern");continue;}
    applyJournalActivity(assistant,state.activity);
    const classified=journalProgress()?.classifyJournalProgress({
-    activity:state.activity,pendingRun:state.pendingRun,mission:state.mission,messages:state.messages,liveSignalLost:true
+    activity:state.activity,pendingRun:state.pendingRun,mission:state.mission,messages:state.messages,liveSignalLost:true,pollingLive:true,serverReachable:true
    });
    if(classified)renderJournalProgress(assistant,state,classified);
    const {answer}=findTurnAnswer(state.messages,message);
@@ -4025,7 +4028,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
      showPausedRun(assistant,state.pendingRun,error);return;
     }
    }
-   live(classified?.connectionLabel||"Liveanslutningen bröts · servern arbetar vidare");
+   live([classified?.connectionLabel,classified?.label].filter(Boolean).join(" · ")||classified?.label||"Live via journal · servern arbetar");
   }
   showPausedRun(assistant,{status:"resume",message,runId:null,reason:"LIVE_RUN_NOT_FOUND"},Object.assign(new Error("LIVE_RUN_NOT_FOUND"),{code:"LIVE_RUN_NOT_FOUND"}));
  }catch(error){

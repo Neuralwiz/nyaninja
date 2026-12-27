@@ -169,7 +169,9 @@ export async function runCreativeComputeJob({
     maxUsd,
     qualityRequirements: qualityRequirementsFromText(brief)
   });
-  const adapter = selectedProvider ? neuralRegistry?.get?.(selectedProvider.id) ?? null : null;
+  const adapter = selectedProvider && selectedProvider.authorized === true
+    ? neuralRegistry?.get?.(selectedProvider.id) ?? null
+    : null;
   let concept = null;
   try {
     concept = await readConcept({

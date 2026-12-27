@@ -9,6 +9,19 @@ const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
 const fail = code => { throw new Error(code); };
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
+function argumentNamesFromValidation(schema, args, validation) {
+  const names = [];
+  const path = typeof validation?.path === 'string' ? validation.path : '';
+  const leaf = path.startsWith('$.') ? path.slice(2).split(/[.\[]/)[0] : null;
+  if (leaf) names.push(leaf);
+  if (Array.isArray(schema?.required)) {
+    for (const key of schema.required) {
+      if (typeof key === 'string' && (args == null || !Object.hasOwn(args, key))) names.push(key);
+    }
+  }
+  return [...new Set(names)].slice(0, 16);
+}
+
 function pointerSegments(pointer) {
   if (typeof pointer !== 'string' || !pointer.startsWith('/') || /~(?![01])/.test(pointer)) {
     fail('MISSION_TASK_INPUT_POINTER_INVALID');
@@ -320,7 +333,16 @@ export function createMissionTaskDispatcher({
     }
     if (!workerProposesWorkspaceEdits) {
       const validation = validateToolArguments(tool.inputSchema, args);
-      if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
+      if (!validation.ok) {
+        const argumentNames = argumentNamesFromValidation(tool.inputSchema, args, validation);
+        return {
+          allowed: false,
+          reason: 'MISSION_TOOL_ARGUMENTS_INVALID',
+          argumentNames,
+          validationCode: typeof validation.code === 'string' ? validation.code : null,
+          validationPath: typeof validation.path === 'string' ? validation.path : null
+        };
+      }
     }
     const decision = await authorizeTask({ ...input, task: taskWithResolvedArguments });
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };

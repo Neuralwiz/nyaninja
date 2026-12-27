@@ -19,6 +19,28 @@ function clipId(value, max = 128) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 }
 
+function savedPatchDigest(entries) {
+  const rows = Array.isArray(entries) ? entries : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const entry = rows[index];
+    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
+        entry.status === 'ok' && entry.output?.status === 'saved' &&
+        RESULT_DIGEST.test(entry.output?.sha256 ?? '')) {
+      return entry.output.sha256;
+    }
+  }
+  return null;
+}
+
+function boundPatchDigest(entry) {
+  const candidates = [
+    entry?.output?.patchSha256, entry?.input?.patchSha256,
+    entry?.output?.verification?.patchSha256, entry?.output?.evaluation?.patchSha256,
+    entry?.output?.patchDigest, entry?.output?.sha256
+  ];
+  return candidates.find(value => RESULT_DIGEST.test(value ?? '')) ?? null;
+}
+
 function independentVerification(entry) {
   if (entry?.kind === 'verification') {
     const statuses = [entry.status, entry.output?.status].filter(value => value != null);
@@ -71,23 +93,63 @@ function collectIndependentVerifications(entries) {
   return [...latest.values()];
 }
 
-export function latestIndependentVerification(entries) {
-  const rows = collectIndependentVerifications(entries);
+function taskVerificationStatus(entries) {
+  const rows = collectIndependentVerifications(entries).filter(row => row.kind === 'task');
   if (rows.some(row => row.status === 'failed')) {
-    return { status: 'failed', resultDigest: null, receiptId: rows.find(row => row.status === 'failed')?.receiptId ?? null, tasks: rows };
+    return { status: 'failed', tasks: rows };
   }
   const passed = rows.filter(row => row.status === 'passed' && RESULT_DIGEST.test(row.resultDigest ?? ''));
   if (rows.length && passed.length === rows.length) {
+    return { status: 'passed', tasks: rows };
+  }
+  return { status: 'not_run', tasks: rows };
+}
+
+export function latestIndependentVerification(entries) {
+  const collected = collectIndependentVerifications(entries);
+  const patchSha256 = savedPatchDigest(entries);
+  if (patchSha256) {
+    const rows = Array.isArray(entries) ? entries : [];
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const entry = rows[index];
+      const bound = boundPatchDigest(entry);
+      if (bound !== patchSha256) continue;
+      if (entry?.kind === 'verification') {
+        const statuses = [entry.status, entry.output?.status].filter(value => value != null);
+        if (statuses.includes('failed')) {
+          return { status: 'failed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+        }
+        if (statuses.length && statuses.every(value => value === 'passed')) {
+          return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+        }
+      }
+      if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
+          entry.output?.verification?.independent === true &&
+          ['accepted', 'passed'].includes(entry.output.verification.status)) {
+        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+      }
+      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
+          entry.status === 'ok' && entry.output?.verification === 'passed') {
+        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+      }
+    }
+    return { status: 'not_run', resultDigest: null, receiptId: null, tasks: collected, reason: 'PATCH_VERIFIER_RECEIPT_MISSING' };
+  }
+  if (collected.some(row => row.status === 'failed')) {
+    return { status: 'failed', resultDigest: null, receiptId: collected.find(row => row.status === 'failed')?.receiptId ?? null, tasks: collected };
+  }
+  const passed = collected.filter(row => row.status === 'passed' && RESULT_DIGEST.test(row.resultDigest ?? ''));
+  if (collected.length && passed.length === collected.length) {
     const digests = [...new Set(passed.map(row => row.resultDigest))];
     return {
       status: 'passed',
       resultDigest: digests.length === 1 ? digests[0] : null,
       resultDigests: digests,
-      receiptId: rows.at(-1).receiptId,
-      tasks: rows
+      receiptId: collected.at(-1).receiptId,
+      tasks: collected
     };
   }
-  return { status: 'not_run', resultDigest: null, receiptId: null, tasks: rows };
+  return { status: 'not_run', resultDigest: null, receiptId: null, tasks: collected };
 }
 
 function toolEvidence(entries) {
@@ -215,9 +277,11 @@ export function composeMissionOutcomeVerification({
   committedDelivery = false
 } = {}) {
   const verification = latestIndependentVerification(receipts);
+  const taskSummary = taskVerificationStatus(receipts);
+  const savedPatch = savedPatchDigest(receipts);
   const evidence = toolEvidence(receipts);
   const deliveredDigest = findDeliveredResultDigest(receipts, resultDigest);
-  const taskRows = (verification.tasks ?? []).filter(row => row.kind === 'task');
+  const taskRows = (taskSummary.tasks ?? verification.tasks ?? []).filter(row => row.kind === 'task');
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
@@ -227,21 +291,24 @@ export function composeMissionOutcomeVerification({
   });
   const incompleteRequiredTasks = Array.isArray(requiredTaskIds) && requiredTaskIds.length > 0 &&
     requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));
-  const taskVerification = verification.status;
+  const taskVerification = taskSummary.status;
   const compositeBound = compositeDeliveryBound({
     receipts, deliveredDigest, taskRows, requiredTaskIds, projectId, missionId, planDigest
   });
-  const singleDigestBound = Boolean(deliveredDigest) &&
-    verification.status === 'passed' &&
-    (taskRows.length
-      ? taskRows.every(row => row.resultDigest === deliveredDigest)
-      : verification.resultDigest === deliveredDigest);
+  const singleDigestBound = Boolean(deliveredDigest) && (
+    (verification.status === 'passed' &&
+      (taskRows.length
+        ? taskRows.every(row => row.resultDigest === deliveredDigest)
+        : verification.resultDigest === deliveredDigest)) ||
+    (!savedPatch && taskVerification === 'passed' && taskRows.length > 0 &&
+      taskRows.every(row => row.resultDigest === deliveredDigest))
+  );
   const compositeReceipt = findCompositeDeliveryReceipt(receipts);
   const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
 
   let outcomeVerification = 'not_run';
   if (chainFailed || conflicts.length) outcomeVerification = chainFailed ? 'failed' : 'not_run';
-  else if (verification.status === 'failed') outcomeVerification = 'failed';
+  else if (verification.status === 'failed' || taskVerification === 'failed') outcomeVerification = 'failed';
   else if (chainMissing || missingScope.length || incompleteRequiredTasks) outcomeVerification = 'not_run';
   else if (deliveryBound && executionCompleted) {
     outcomeVerification = 'passed';

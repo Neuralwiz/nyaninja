@@ -22,7 +22,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  fast:
+    name: fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Cache npm download artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+      - name: Install project dependencies
+        run: npm install --prefer-offline --no-audit --no-fund
+      - name: Run patch-level diff, syntax and targeted tests
+        run: |
+          BASE=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            BASE="${{ github.event.before }}"
+          fi
+          node scripts/run-fast-check.mjs --base "$BASE" --head "${{ github.sha }}"
+
   verify:
+    name: verify
+    needs: fast
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,12 +73,30 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
+      - name: Classify verification from the changed files
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "container=true" >> "$GITHUB_OUTPUT"
+            echo "wrangler=true" >> "$GITHUB_OUTPUT"
+            echo "repair=true" >> "$GITHUB_OUTPUT"
+            echo "mission=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          node scripts/classify-verification.mjs --base "$BASE" --head "${{ github.sha }}" --github-output
       - name: Check source syntax
         run: node --experimental-vm-modules scripts/check-syntax.mjs
 
       - name: Verify pinned Laboratory container image identity
         run: node scripts/container-image-pin.mjs verify
       - name: Validate Laboratory Dockerfile
+        if: steps.scope.outputs.container == 'true'
         run: |
           set -o pipefail
           original=$(mktemp)
@@ -72,6 +122,7 @@ jobs:
           done
           exit 1
       - name: Validate Cloudflare repair Worker bundle
+        if: steps.scope.outputs.wrangler == 'true'
         run: npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
       - name: Ensure Bubblewrap is available for production repair-loop integration
@@ -88,11 +139,13 @@ jobs:
         run: npm test
 
       - name: Execute exp-001 to chg-001 through production Bubblewrap
+        if: steps.scope.outputs.repair == 'true'
         env:
           NYANINJA_MODEL_MODE: fixture
         run: npm run repair:exp001-to-chg001
 
       - name: Upload exp-001, chg-001 and bridge receipts
+        if: steps.scope.outputs.repair == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nyaninja-exp001-chg001-proof
@@ -103,11 +156,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Run closed repair acceptance and create Change Capsule
+        if: steps.scope.outputs.repair == 'true'
         run: npm run repair:acceptance
       - name: Run bounded adaptive mission acceptance
+        if: steps.scope.outputs.mission == 'true'
         run: npm run mission:acceptance
       - name: Upload Change Capsule
-        if: always()
+        if: always() && steps.scope.outputs.repair == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: nyaninja-change-capsule

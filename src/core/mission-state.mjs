@@ -595,7 +595,8 @@ export function reduceMission(current, event) {
         'evidenceSchema', 'evidenceId', 'runId', 'sourceCommitSha', 'payloadDigest',
         'receiptDigest', 'artifactDigest', 'missionRunFence', 'verifierId', 'evaluatorId',
         'evaluatorSha256', 'evidenceDigest', 'attestationRequired', 'verifierProfileDigest',
-        'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest'
+        'implementationSha256', 'environmentSha256', 'challengeDigest', 'attestationDigest',
+        'argumentNames', 'validationCode', 'validationPath', 'taskState'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -619,6 +620,23 @@ export function reduceMission(current, event) {
       if (payload.observedError != null &&
           (typeof payload.observedError !== 'string' || !payload.observedError.trim() || payload.observedError.length > 120)) {
         fail('MISSION_TASK_ACTIVITY_OBSERVED_ERROR_INVALID');
+      }
+      if (payload.argumentNames != null &&
+          (!Array.isArray(payload.argumentNames) || payload.argumentNames.length > 16 ||
+            payload.argumentNames.some(name => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name)))) {
+        fail('MISSION_TASK_ACTIVITY_ARGUMENT_NAMES_INVALID');
+      }
+      if (payload.validationCode != null &&
+          (typeof payload.validationCode !== 'string' || !payload.validationCode.trim() || payload.validationCode.length > 64)) {
+        fail('MISSION_TASK_ACTIVITY_VALIDATION_CODE_INVALID');
+      }
+      if (payload.validationPath != null &&
+          (typeof payload.validationPath !== 'string' || !payload.validationPath.trim() || payload.validationPath.length > 120)) {
+        fail('MISSION_TASK_ACTIVITY_VALIDATION_PATH_INVALID');
+      }
+      if (payload.taskState != null &&
+          (typeof payload.taskState !== 'string' || !payload.taskState.trim() || payload.taskState.length > 48)) {
+        fail('MISSION_TASK_ACTIVITY_TASK_STATE_INVALID');
       }
       if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
       if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');

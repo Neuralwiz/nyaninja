@@ -1,4 +1,5 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
+import { creativeStructureDigest, structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 // Scope to explicit model deliverables, not arbitrary simulations or code tasks.
@@ -125,6 +126,39 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'A candidate is stored. Inspect its exact asset ID with chat_asset_inspect before concluding; prior revision evidence does not apply. Report any remaining visual or physical verification gaps.'};
     if (requiresVisualReview(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
+    if (structureRequiresObservation(goal)) {
+      let evidenceIndex = -1;
+      for (let index = rows.length - 1; index >= 0; index--) {
+        const row = rows[index];
+        if (row?.kind === 'tool' && row.status === 'ok' &&
+            ['application_observe', 'application_visual_observe'].includes(row.name) &&
+            row.output?.requirementSatisfaction) {
+          evidenceIndex = index;
+          break;
+        }
+      }
+      const mutatedAfter = evidenceIndex >= 0 && rows.slice(evidenceIndex + 1).some(row =>
+        row?.kind === 'tool' && row.status === 'ok' && row.name === 'application_invoke');
+      const satisfaction = evidenceIndex >= 0 ? rows[evidenceIndex].output.requirementSatisfaction : null;
+      const boundToBrief = satisfaction?.structureDigest === creativeStructureDigest(goal);
+      const boundToCandidate = satisfaction?.glbSha256
+        ? satisfaction.glbSha256 === state.candidate.sha256
+        : rows.slice(evidenceIndex + 1).some(row =>
+          row?.kind === 'tool' && row.status === 'ok' &&
+          row.output?.status === 'candidate_stored' &&
+          row.output?.chatAsset?.sha256 === state.candidate.sha256 &&
+          typeof satisfaction?.sceneDigest === 'string' &&
+          row.output?.sceneDigest === satisfaction.sceneDigest);
+      if (!satisfaction || satisfaction.status === 'not_run' || satisfaction.status === 'not_required' ||
+          mutatedAfter || !boundToBrief || !boundToCandidate) {
+        return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'The brief names parts or spatial relations. Observe the current scene and compare those structures with the description. A stored or valid GLB is not requirement satisfaction.'};
+      }
+      if (satisfaction.status === 'failed') {
+        return {reason:'MODEL_REQUIREMENT_UNSATISFIED',message:'The observed geometry does not yet match the requested parts or relations (' +
+          [...(satisfaction.missing ?? []), ...(satisfaction.failedRelations ?? [])].slice(0, 6).join(', ') +
+          '). Repair the existing asset. Do not treat a valid GLB as the finished brief.'};
+      }
+    }
     if (requiresVisualReview(goal) && !suppliedVisualInputs(state)) {
       if (previewFailureStillApplies(rows, { candidateSha256: state.candidate.sha256, implementationId, environmentDigest })) {
         const failure = lastPreviewFailure(rows, state.candidate.sha256);

@@ -14,6 +14,7 @@ on:
       - 'src/adapters/video/**'
       - 'src/reality/video-*.mjs'
       - 'test/ffmpeg-bubblewrap-adapter.test.mjs'
+      - 'test/two-stage-video-analysis.test.mjs'
       - '.github/workflows/video-adapter-ci.yml'
 
 permissions:

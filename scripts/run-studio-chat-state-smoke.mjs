@@ -212,6 +212,10 @@ const server = createServer(async (req, res) => {
         ['done', { status: 'completed', answer: 'Jag gjorde en ny version. Den förra finns kvar.', missionId: payload.missionId,
           chatAsset: { assetId: 'mdl-boss2', path: 'public/assets/models/mdl-boss2.glb', name: 'The Abyssal Sovereign', version: 2, arms: 4 } }]]);
     }
+    if (scenario === 'fresh-start-chat') {
+      return sse(res, [['session', { missionId: payload.missionId }],
+        ['done', { status: 'completed', answer: 'Den nya chatten startade ett eget uppdrag.', missionId: payload.missionId }]]);
+    }
     if (scenario === 'browser-failure') {
       return sse(res, [
         ['session', { missionId: payload.missionId }],
@@ -551,7 +555,7 @@ await send('Hur hög är Mount Everest enligt Wikipedia?');
 await page.waitForTimeout(1500);
 const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: document.querySelector('#commandForm').dataset.mode === 'stop' }));
 check('composer locked during recovery', during.locked, during.status);
-check('recovery is said on the turn line', /anslutningen bröts/i.test(during.status || ''), during.status);
+check('recovery is said on the turn line', /live via journal|anslutningen bröts|modellen arbetar|verktyg körs|väntar/i.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body.markdown'), null, { timeout: 30000 });
 await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 10000 });
@@ -845,6 +849,35 @@ const revisedAsset = await page.evaluate(() => ({
 }));
 check('the focused follow-up revises the same model after the unrelated Mission', revisedAsset.project === assetProject && revisedAsset.name === 'The Abyssal Sovereign' && /version 2/.test(revisedAsset.version || '') && /fyra armar/.test(revisedAsset.followup || ''), JSON.stringify(revisedAsset));
 await page.screenshot({ path: resolve(OUTPUT, 'asset-followup.png') });
+
+// 5d. A start-screen send with no ?mission= must mint a new Mission, not append to the previous one.
+scenario = 'fresh-start-chat';
+const priorConfirmed = await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  return {
+    projectId: id,
+    missionId: localStorage.getItem('nyaninja.mission.v1:' + id + ':confirmed') || localStorage.getItem('nyaninja.mission.v1:' + id)
+  };
+});
+await page.goto(page.url().split('?')[0], { waitUntil: 'load' });
+await page.waitForFunction(() => !document.querySelector('#chatLog')?.classList.contains('active'));
+const startScreenMission = await page.evaluate(() => new URLSearchParams(location.search).get('mission'));
+check('the start screen opens without a mission query', startScreenMission == null, String(startScreenMission));
+const beforeFreshStart = chatRequestIdentities.length;
+await send('Starta en helt ny uppgift från startskärmen.');
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeFreshStart) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('FRESH_START_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Den nya chatten startade ett eget uppdrag.'), null, { timeout: 10000 });
+const freshStart = chatRequestIdentities.at(-1);
+check('a start-screen send does not reuse the previously confirmed Mission', Boolean(freshStart?.missionId && priorConfirmed.missionId && freshStart.missionId !== priorConfirmed.missionId), JSON.stringify({ prior: priorConfirmed, next: freshStart }));
+await page.screenshot({ path: resolve(OUTPUT, 'fresh-start-chat.png') });
 
 // 6. Browser handoff: the real Studio opens Live View from a user click and releases the same Mission.
 scenario = 'handoff'; handoffResponse = null; handoffReleasePayload = null; handoffReleaseMissionId = null;

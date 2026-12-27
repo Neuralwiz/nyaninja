@@ -698,7 +698,11 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.verification ? { verificationStatus: event.verification } : {}),
             ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
             ...(typeof event.observedError === 'string' && event.observedError.trim()
-              ? { observedError: event.observedError.trim().slice(0, 120) } : {})
+              ? { observedError: event.observedError.trim().slice(0, 120) } : {}),
+            ...(Array.isArray(event.argumentNames) ? { argumentNames: event.argumentNames.filter(name => typeof name === 'string').slice(0, 16) } : {}),
+            ...(typeof event.validationCode === 'string' ? { validationCode: event.validationCode.slice(0, 64) } : {}),
+            ...(typeof event.validationPath === 'string' ? { validationPath: event.validationPath.slice(0, 120) } : {}),
+            ...(typeof event.taskState === 'string' ? { taskState: event.taskState.slice(0, 48) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
           const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
@@ -927,6 +931,91 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
         ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
         ...(deliveryDigest ? { deliveryDigest } : {}) };
+    },
+
+    async settleVerifiedDelivery({ projectId, missionId, taskStates = null, compiledPlan = null } = {}) {
+      const mission = await coordinator.getMission({ projectId, missionId });
+      const plan = compiledPlan ?? mission?.compiledPlan;
+      if (!mission || !verifyCompiledMissionPlan(plan, { projectId, missionId })) {
+        return { ok: false, reason: 'COMMANDER_COMMITTED_PLAN_INVALID' };
+      }
+      const states = taskStates ?? (typeof coordinator.getMissionTaskStates === 'function'
+        ? await coordinator.getMissionTaskStates({ projectId, missionId, planDigest: plan.planDigest })
+        : null);
+      if (!isRecord(states) || !plan.tasks.every(task =>
+        states[task.id]?.status === 'completed' && states[task.id]?.verification?.status === 'passed')) {
+        return { ok: false, reason: 'COMPOSITE_DELIVERY_REQUIRED_TASK_INCOMPLETE' };
+      }
+      if (mission.requirementContract != null) {
+        const contract = mission.requirementContract;
+        const ledger = createEvidenceLedger({ journal: runtime.journal });
+        for (const task of plan.tasks) {
+          const requirementIds = task.requirementIds ?? [];
+          if (!requirementIds.length) continue;
+          const state = states[task.id];
+          const artifactDigest = boundTaskArtifactDigest(state?.result);
+          const evaluatorDigest = state?.verification?.evaluatorDigest;
+          if (!/^[a-f0-9]{64}$/.test(artifactDigest ?? '') || !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '')) {
+            return { ok: false, reason: 'MISSION_REQUIREMENT_TASK_EVIDENCE_INCOMPLETE' };
+          }
+          for (const requirementId of requirementIds) {
+            const evidenceId = 'ev_' + createHash('sha256').update(canonicalJson({
+              projectId, missionId, planDigest: plan.planDigest, taskId: task.id,
+              requirementId, sourceDigest: contract.sourceDigest, resultDigest: state.resultDigest,
+              artifactDigest, evaluatorDigest
+            })).digest('hex').slice(0, 48);
+            const exists = runtime.journal.entries.some(candidate =>
+              candidate?.kind === 'evidence' && candidate.input?.evidence?.evidenceId === evidenceId);
+            if (!exists) {
+              await ledger.append({
+                evidenceId, runId: runtime.runId, projectId, missionId,
+                kind: 'test', status: 'passed',
+                subjectType: 'requirement', subjectId: requirementId,
+                sourceDigest: contract.sourceDigest, artifactDigest, evaluatorDigest,
+                references: [
+                  { kind: 'mission_plan', id: plan.planDigest, digest: plan.planDigest },
+                  { kind: 'mission_task', id: task.id, digest: state.resultDigest }
+                ]
+              });
+            }
+          }
+        }
+      }
+      const composed = composeCompositeDeliveryManifest({
+        compiledPlan: plan, taskStates: states, requirementContract: mission.requirementContract ?? null
+      });
+      if (!composed.ok) return { ok: false, reason: composed.reason };
+      const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+        compiledPlan: plan, taskStates: states,
+        requirementContract: mission.requirementContract ?? null,
+        journalEntries: runtime.journal.entries,
+        projectId, missionId, planDigest: plan.planDigest
+      });
+      if (evaluated.status !== 'passed') return { ok: false, reason: evaluated.reason };
+      const already = runtime.journal.entries.some(entry =>
+        entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME &&
+        entry.output?.resultDigest === composed.manifest.digest);
+      if (!already) {
+        await runtime.journal.append({
+          kind: 'verification',
+          name: COMPOSITE_DELIVERY_VERIFICATION_NAME,
+          status: 'passed',
+          input: {
+            planDigest: plan.planDigest,
+            requirementDigest: composed.manifest.requirementDigest,
+            requiredTaskIds: composed.manifest.requiredTaskIds
+          },
+          output: {
+            status: 'passed',
+            resultDigest: composed.manifest.digest,
+            deliveryDigest: composed.manifest.digest,
+            finalArtifactDigest: composed.manifest.finalArtifactDigest,
+            evaluator: evaluated.evaluator,
+            manifest: composed.manifest
+          }
+        });
+      }
+      return { ok: true, deliveryDigest: composed.manifest.digest };
     }
   });
 }

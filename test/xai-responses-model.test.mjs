@@ -56,6 +56,7 @@ test('xAI Responses adapter streams text and converts function calls to runAgent
   assert.equal(captured.url, 'https://api.x.ai/v1/responses');
   assert.equal(captured.body.model, 'grok-4.7');
   assert.equal(captured.body.prompt_cache_key, 'nyaninja:mission-run-42');
+  assert.equal(captured.init.headers['x-grok-conv-id'], 'nyaninja:mission-run-42');
   assert.equal(captured.body.stream, true);
   assert.equal(captured.body.tools[0].name, 'search_web');
   assert.deepEqual({ kind: result.kind, calls: result.calls }, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
