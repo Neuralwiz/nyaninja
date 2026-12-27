@@ -296,8 +296,18 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
-        return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
+        await emit({
+          type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked',
+          taskId, reason,
+          taskState: awaitingApproval ? 'awaiting_approval' : 'blocked',
+          ...(Array.isArray(authorization?.argumentNames) ? { argumentNames: authorization.argumentNames.slice(0, 16) } : {}),
+          ...(typeof authorization?.validationCode === 'string' ? { validationCode: authorization.validationCode.slice(0, 64) } : {}),
+          ...(typeof authorization?.validationPath === 'string' ? { validationPath: authorization.validationPath.slice(0, 120) } : {})
+        });
+        return {
+          taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason,
+          ...(Array.isArray(authorization?.argumentNames) ? { argumentNames: authorization.argumentNames.slice(0, 16) } : {})
+        };
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,

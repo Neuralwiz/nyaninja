@@ -2543,7 +2543,7 @@ async function pollJournalProgress(assistant,{signal=null,liveSignalLost=true}={
   }
   const classified=api.classifyJournalProgress({
    activity:fresh.length?fresh:(journalFallback.latest?[journalFallback.latest]:(Array.isArray(payload.activity)?payload.activity:[])),
-   pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,now:Date.now()
+   pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,pollingLive:true,serverReachable:true,now:Date.now()
   });
   renderJournalProgress(assistant,payload,classified);
   return {classified,payload};
@@ -3966,7 +3966,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const turn=assistant._turn;
  const live=text=>setTurnLive(turn,text);
  const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});setPlainBody(body,explanation);};
- live("Liveanslutningen bröts · servern arbetar vidare");
+ live("Live via journal · servern arbetar");
  // Recovery is read-only journal and live GETs. It never starts a new model call.
  void clientMessageId;void image;void history;void webSearch;
  try{
@@ -3983,10 +3983,10 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     fail("warning","Meddelandet nådde inte servern","Ingen körning startades. Skicka meddelandet igen om du vill att NyaNinja gör arbetet.");
     return;
    }
-   if(state?.ok!==true||!Array.isArray(state.messages)){live("Liveanslutningen bröts · når inte servern än");continue;}
+   if(state?.ok!==true||!Array.isArray(state.messages)){live("Anslutningen bröts · når inte servern");continue;}
    applyJournalActivity(assistant,state.activity);
    const classified=journalProgress()?.classifyJournalProgress({
-    activity:state.activity,pendingRun:state.pendingRun,mission:state.mission,messages:state.messages,liveSignalLost:true
+    activity:state.activity,pendingRun:state.pendingRun,mission:state.mission,messages:state.messages,liveSignalLost:true,pollingLive:true,serverReachable:true
    });
    if(classified)renderJournalProgress(assistant,state,classified);
    const {answer}=findTurnAnswer(state.messages,message);
@@ -4025,7 +4025,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
      showPausedRun(assistant,state.pendingRun,error);return;
     }
    }
-   live(classified?.connectionLabel||"Liveanslutningen bröts · servern arbetar vidare");
+   live([classified?.connectionLabel,classified?.label].filter(Boolean).join(" · ")||classified?.label||"Live via journal · servern arbetar");
   }
   showPausedRun(assistant,{status:"resume",message,runId:null,reason:"LIVE_RUN_NOT_FOUND"},Object.assign(new Error("LIVE_RUN_NOT_FOUND"),{code:"LIVE_RUN_NOT_FOUND"}));
  }catch(error){

@@ -551,7 +551,7 @@ await send('Hur hög är Mount Everest enligt Wikipedia?');
 await page.waitForTimeout(1500);
 const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: document.querySelector('#commandForm').dataset.mode === 'stop' }));
 check('composer locked during recovery', during.locked, during.status);
-check('recovery is said on the turn line', /anslutningen bröts/i.test(during.status || ''), during.status);
+check('recovery is said on the turn line', /live via journal|anslutningen bröts|modellen arbetar|verktyg körs|väntar/i.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body.markdown'), null, { timeout: 30000 });
 await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 10000 });

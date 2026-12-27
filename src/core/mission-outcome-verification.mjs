@@ -19,6 +19,28 @@ function clipId(value, max = 128) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 }
 
+function savedPatchDigest(entries) {
+  const rows = Array.isArray(entries) ? entries : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const entry = rows[index];
+    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
+        entry.status === 'ok' && entry.output?.status === 'saved' &&
+        RESULT_DIGEST.test(entry.output?.sha256 ?? '')) {
+      return entry.output.sha256;
+    }
+  }
+  return null;
+}
+
+function boundPatchDigest(entry) {
+  const candidates = [
+    entry?.output?.patchSha256, entry?.input?.patchSha256,
+    entry?.output?.verification?.patchSha256, entry?.output?.evaluation?.patchSha256,
+    entry?.output?.patchDigest, entry?.output?.sha256
+  ];
+  return candidates.find(value => RESULT_DIGEST.test(value ?? '')) ?? null;
+}
+
 function independentVerification(entry) {
   if (entry?.kind === 'verification') {
     const statuses = [entry.status, entry.output?.status].filter(value => value != null);
@@ -72,6 +94,38 @@ function collectIndependentVerifications(entries) {
 }
 
 export function latestIndependentVerification(entries) {
+  const patchSha256 = savedPatchDigest(entries);
+  if (patchSha256) {
+    const rows = Array.isArray(entries) ? entries : [];
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const entry = rows[index];
+      const bound = boundPatchDigest(entry);
+      if (bound !== patchSha256) continue;
+      if (entry?.kind === 'verification') {
+        const statuses = [entry.status, entry.output?.status].filter(value => value != null);
+        if (statuses.includes('failed')) {
+          return { status: 'failed', resultDigest: bound, receiptId: entry.id ?? null, tasks: [] };
+        }
+        if (statuses.length && statuses.every(value => value === 'passed')) {
+          return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: [] };
+        }
+      }
+      if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
+          entry.output?.verification?.independent === true &&
+          ['accepted', 'passed'].includes(entry.output.verification.status)) {
+        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: [] };
+      }
+      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
+          entry.output?.verification === 'passed') {
+        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: [] };
+      }
+      if (entry?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(entry.name) &&
+          entry.output?.verification === 'passed') {
+        return { status: 'passed', resultDigest: digestOrNull(entry.output?.resultDigest) ?? bound, receiptId: entry.id ?? null, tasks: [] };
+      }
+    }
+    return { status: 'not_run', resultDigest: null, receiptId: null, tasks: [], reason: 'PATCH_VERIFIER_RECEIPT_MISSING' };
+  }
   const rows = collectIndependentVerifications(entries);
   if (rows.some(row => row.status === 'failed')) {
     return { status: 'failed', resultDigest: null, receiptId: rows.find(row => row.status === 'failed')?.receiptId ?? null, tasks: rows };
