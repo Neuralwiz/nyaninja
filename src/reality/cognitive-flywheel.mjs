@@ -466,6 +466,10 @@ function skillRecord(entry) {
     entry.output?.skill && HASH.test(entry.input?.skillSha256 ?? entry.output?.skill?.skillSha256 ?? '');
 }
 
+function skillSha256(entry) {
+  return entry?.input?.skillSha256 ?? entry?.output?.skillSha256 ?? entry?.output?.skill?.skillSha256 ?? null;
+}
+
 function proofCitesRef(entry, ref) {
   return entry.id === ref || entry.hash === ref ||
     entry.input?.skillSha256 === ref ||
@@ -500,12 +504,22 @@ export function createIndependentPatternVerifier({ journal } = {}) {
     if (cited.some(matches => matches.length < 1)) {
       return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
     }
-    const bound = skills.some(entry =>
+    const scoped = skills.filter(entry =>
       skillPatternIds(entry.output?.skill).includes(pattern.patternId) &&
       proofBindsScope(entry, scope) &&
       evidenceRefs.some(ref => proofCitesRef(entry, ref)));
-    if (!bound) {
+    if (!scoped.length) {
       return { verified: false, independent: true, status: 'failed', scope, reason: 'PATTERN_SCOPE_UNBOUND' };
+    }
+    const bound = scoped.some(entry => {
+      const sha = skillSha256(entry);
+      return HASH.test(sha ?? '') && proofs.some(proof =>
+        proof.name === 'cognition.skill_verified' &&
+        skillSha256(proof) === sha &&
+        evidenceRefs.some(ref => proofCitesRef(proof, ref)));
+    });
+    if (!bound) {
+      return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
     }
     return {
       verified: true, independent: true, status: 'passed', scope,
