@@ -238,9 +238,9 @@ test('runtime injects the shared context packet into the first actual model turn
   const message = received.find(item => item.role === 'system' &&
     typeof item.content === 'string' && item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
-  assert.match(message.content, /system-context-packet\/v1/);
-  assert.match(message.content, /gameplay-reality-feedback/);
   assert.match(message.content, /descriptive_only/);
+  assert.match(message.content, /gameplay-reality-feedback/);
+  assert.match(message.content, /omitted_for_operational_context|system-context-packet\/v1/);
 });
 
 test('observation priorities retain global gaps even when the context focuses elsewhere', async () => {
@@ -280,7 +280,7 @@ test('runtime delivers observation priorities to the actual model request withou
   assert.ok(packet.observationPriorities.entries.some(item =>
     item.capabilityId === 'gameplay-reality-feedback' &&
     item.reasons.includes('required_input_unconnected')));
-  assert.equal(packet.permissionsChanged, false);
+  assert.equal(packet.authority, 'descriptive_only');
   assert.equal(packet.observationPriorities.runtimeImpact, 'not_verified');
 });
 

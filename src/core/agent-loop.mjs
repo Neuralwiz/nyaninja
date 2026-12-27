@@ -239,7 +239,7 @@ function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,o
   // a smaller stable window is required.
   if(message?.role==='tool'&&typeof message.toolCallId==='string'&&stableForms){
    const prior=stableForms.get(message.toolCallId);
-   if(prior&&typeof prior.content==='string'&&(limit>=prior.limit||windowTools!==true)){
+   if(prior&&typeof prior.content==='string'&&limit>=prior.limit){
     return prior.content===message.content?message:{...message,content:prior.content};
    }
    const compacted=compactNamedFileEvidence(compactToolMessage(message,limit),limit);
@@ -766,37 +766,16 @@ export async function runAgent({
     forceFinal='LAST_STEP';
     messages.push({role:'system',content:'FINAL STEP: tools are no longer available. Answer now: what was achieved (with evidence), what is still open, and the next concrete step.'});
    }
-   const size=contextChars(messages)+contextChars([
-    {role:'system',content:formatSystemSelfModel(systemSelfModel)},
-    ...(runtimeToolMapMessage?[runtimeToolMapMessage]:[])
-   ]);
-   // Persisted request tails make ordinary repairs cross the context bound.
-   // Rebase before that, and keep a compact tool-call transcript so the next
-   // request still names the work already done. Volatile tails are dropped and
-   // appended fresh after the rebuilt history.
-   const contextBound=Math.min(policy.maxContextChars,100000);
-   if(size>contextBound&&lastStepStart>baseMessages.length) {
-    const volatileTail=message=>message?.role==='system'&&typeof message.content==='string'&&
-     /^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP|CURRENT MISSION READINESS|CURRENT PROJECT EVIDENCE|OWNER VOICE:)/.test(message.content);
-    const carried=[];
-    for(let index=baseMessages.length;index<messages.length;index++){
-     const message=messages[index];
-     if(volatileTail(message))continue;
-     const latest=index>=lastStepStart;
-     carried.push(message?.role==='tool'?compactToolMessage(message,latest?Math.min(policy.rebasedToolChars,2000):400):message);
-    }
-    // Keep the transcript bounded. Older tool calls stay named so a resumed
-    // step can see what already ran, while the latest batch keeps its output.
-    const boundedCarry=carried.length>36?carried.slice(-36):carried;
-    while(boundedCarry.length&&boundedCarry[0]?.role==='tool')boundedCarry.shift();
+   const size=contextChars(messages);
+   if(size>policy.maxContextChars&&lastStepStart>baseMessages.length) {
+    const recent=messages.slice(lastStepStart).map(message=>compactToolMessage(message,policy.rebasedToolChars));
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
     const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
-    if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))boundedCarry.unshift(guard);
+    if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
     const brief=missionBrief(mission,currentReceipts(),{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
-    const latestStart=Math.max(0,boundedCarry.length-messages.slice(lastStepStart).filter(message=>!volatileTail(message)).length);
     messages.length=0;
-    messages.push(...baseMessages,{role:'system',content:brief},...boundedCarry);
-    lastStepStart=Math.max(baseMessages.length+1, baseMessages.length+1+latestStart);
+    messages.push(...baseMessages,{role:'system',content:brief},...recent);
+    lastStepStart=baseMessages.length+1;
     const after=contextChars(messages);
     await record({kind:'context',name:'rebase',status:'ok',input:{step},output:{reason:'CONTEXT_LIMIT',beforeChars:size,afterChars:after,planSteps:mission.plan.length,findings:mission.findings.length}});
     emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
@@ -868,8 +847,6 @@ export async function runAgent({
     // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
     // first and never stored, keeps what the owner reads in the owner's language and voice.
     const goalText=String(goal??'');
-    const architectureRequired=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
-     /\b(?:system\w*|arkitektur\w*|architecture|kodbas\w*|codebase|repository|nyaninja|capabilit\w*|kapabilitet\w*)\b/i.test(goalText);
     // Context fitting can call buildCall up to three times before a single
     // dispatch. Reuse project feedback only while the project revision and
     // non-advisory evidence are unchanged; strategy receipts written by ranking
@@ -946,12 +923,17 @@ export async function runAgent({
      // Keep an already-sent tool result byte-stable. Only budget pressure may
      // shrink it, and that smaller form then stays stable.
      const outboundMessages=compactOutboundHistory(messages,{
-      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit,windowTools:pressure===true||compactLevel>0,stableForms:stableToolForms
+      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit,windowTools:true,stableForms:stableToolForms
      });
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
-     const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
-     const omitUnavailableTools=policy.omitUnavailableTools===true || pressure;
+     // Ordinary calls do not need the architecture graph or the unavailable-tool
+     // dump. The request already carries the authorized tool schemas. Keep the
+     // full descriptive packet only when the owner asked about system structure.
+     const architectureAsked=Array.isArray(systemContextFocusCapabilityIds)&&systemContextFocusCapabilityIds.length>0 ||
+      /\b(?:architecture|arkitektur\w*|structural gaps|system context|självmodell|self-model)\b/i.test(goalText);
+     const compactSelfModel=architectureAsked!==true;
+     const omitUnavailableTools=architectureAsked!==true && catalog.length>16;
      // Historical self-model snapshots stay byte-identical. The current snapshot
      // is appended at the end of this request.
      const projectedMessages=outboundMessages;
@@ -1154,12 +1136,6 @@ export async function runAgent({
    if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)budget.addCost(telemetry.costUsd);
    await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null,inputBytes:Number.isSafeInteger(built?.footprint)?built.footprint:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
    emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd:runCostUsd()});
-   // Keep the bytes that were actually sent. The next turn appends after this
-   // request instead of replacing its volatile tail, so the provider prefix stays intact.
-   if(Array.isArray(built?.callMessages)){
-    messages.length=0;
-    messages.push(...built.callMessages);
-   }
   }
   if(response?.kind==='final'&&typeof response.text==='string') {
    const lastTool=[...allReceipts].reverse().find(receipt=>receipt?.kind==='tool');
@@ -2134,7 +2110,8 @@ export async function runAgent({
      await record({kind:'strategy',name:'observation.batch',status:intelligence.observationBatch.status==='complete'?'ok':'incomplete',
       input:{step,batchId:intelligence.observationBatch.batchId,batchDigest:intelligence.observationBatch.batchDigest},
       output:intelligence.observationBatch});
-     messages.push({role:'system',content:formatMissionIntelligence(intelligence)});
+     // The current intelligence snapshot is appended to the next request only.
+     // Storing each snapshot in durable history repeated the same volatile tail.
     }
    }
    await observeSettled();
