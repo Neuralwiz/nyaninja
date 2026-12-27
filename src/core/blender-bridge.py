@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import sys
+from array import array
 from pathlib import Path
 
 import bpy
@@ -151,6 +152,37 @@ def bounds_payload():
     }
 
 
+def object_world_bounds(obj):
+    points = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+    if not points:
+        return None
+    minimum = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    maximum = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    size = maximum - minimum
+    center = (minimum + maximum) * 0.5
+    return {
+        "min": [round(minimum.x, 6), round(minimum.y, 6), round(minimum.z, 6)],
+        "max": [round(maximum.x, 6), round(maximum.y, 6), round(maximum.z, 6)],
+        "center": [round(center.x, 6), round(center.y, 6), round(center.z, 6)],
+        "size": [round(size.x, 6), round(size.y, 6), round(size.z, 6)],
+    }
+
+
+def mesh_identity(obj):
+    mesh = obj.data
+    hashed = hashlib.sha256()
+    hashed.update(str(len(mesh.vertices)).encode("utf-8") + b"\n")
+    hashed.update(str(len(mesh.polygons)).encode("utf-8") + b"\n")
+    hashed.update(json.dumps([round(v, 6) for v in obj.scale], separators=(",", ":")).encode("utf-8") + b"\n")
+    data = array('f', [0.0]) * (len(mesh.vertices) * 3)
+    if data:
+        mesh.vertices.foreach_get("co", data)
+        if sys.byteorder != "little":
+            data.byteswap()
+        hashed.update(data.tobytes())
+    return hashed.hexdigest()
+
+
 def scene_domains():
     """Fingerprint source data separately from the bounded model-facing summary."""
     hashes = {key: hashlib.sha256() for key in
@@ -286,10 +318,14 @@ def scene_observation():
             "parent": obj.parent.name if obj.parent else None,
             "hide": bool(obj.hide_get()),
         }
+        world_bounds = object_world_bounds(obj) if obj.type in {"MESH", "CURVE", "META", "ARMATURE"} else None
+        if world_bounds:
+            item["worldBounds"] = world_bounds
         if obj.type == "MESH" and obj.data:
             mesh = obj.data
             item["vertices"] = len(mesh.vertices)
             item["polygons"] = len(mesh.polygons)
+            item["meshIdentity"] = mesh_identity(obj)
             item["materials"] = [slot.material.name for slot in obj.material_slots if slot.material]
             item["uvLayers"] = [layer.name for layer in mesh.uv_layers]
             item["vertexGroups"] = [group.name for group in obj.vertex_groups]

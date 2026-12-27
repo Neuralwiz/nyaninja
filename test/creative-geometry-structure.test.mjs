@@ -10,8 +10,44 @@ import {
 import { selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
 import { constructionFinishGuard } from '../src/core/construction-finish-guard.mjs';
 import { createAlgorithmContract } from '../src/core/algorithm-contract.mjs';
+import { proposeTargetedRepairs, groundVisualDefects } from '../src/core/creative-visual-repair.mjs';
 
 const UNSEEN = 'Build an original asymmetric tide-crawler: a low mechanical hull offset to the left, three uneven articulated stilts, a translucent organic sail on the right, rusted metal on the hull, wet hide on the sail, the sail must stay above the hull, and a slow scanning motion of the sail spar.';
+
+const measured = (name, location, extras = {}) => ({
+  name,
+  type: 'MESH',
+  location,
+  worldLocation: location,
+  vertices: extras.vertices ?? 24,
+  meshIdentity: extras.meshIdentity ?? (name.toLowerCase().replace(/[^a-z0-9]/g, '') + '0'.repeat(64)).slice(0, 64),
+  materials: extras.materials ?? ['Surface'],
+  vertexGroups: extras.vertexGroups ?? ['hull', 'stiltA', 'stiltB', 'stiltC', 'spar'],
+  weightSummary: extras.weightSummary ?? [{ group: extras.group ?? 'hull', sampledVertices: 8, meanWeight: 1 }],
+  worldBounds: extras.worldBounds ?? {
+    min: [location[0] - 0.12, location[1] - 0.12, location[2] - 0.12],
+    max: [location[0] + 0.12, location[1] + 0.12, location[2] + 0.12],
+    center: location,
+    size: [0.24, 0.24, 0.24]
+  }
+});
+
+const tideRig = {
+  name: 'Rig',
+  type: 'ARMATURE',
+  bones: [
+    { name: 'hull', worldHead: [-0.25, 0, 0.2], worldTail: [-0.25, 0, 0.5] },
+    { name: 'stiltA', parent: 'hull', worldHead: [-0.4, -0.1, 0.28], worldTail: [-0.55, -0.18, 0.02] },
+    { name: 'stiltB', parent: 'hull', worldHead: [-0.1, 0.12, 0.26], worldTail: [-0.1, 0.22, 0.02] },
+    { name: 'stiltC', parent: 'hull', worldHead: [0.08, -0.06, 0.24], worldTail: [0.18, -0.12, 0.02] },
+    { name: 'spar', parent: 'hull', worldHead: [0.1, 0.05, 0.55], worldTail: [0.42, 0.08, 1.15] }
+  ]
+};
+
+const tideMotion = [
+  { frame: 1, bones: [{ name: 'spar', head: [0.1, 0.05, 0.55], tail: [0.42, 0.08, 1.15] }] },
+  { frame: 16, bones: [{ name: 'spar', head: [0.12, 0.08, 0.55], tail: [0.48, 0.16, 1.12] }] }
+];
 
 test('requirement tokens do not treat original or right as rig evidence', () => {
   const crate = deriveCreativeRequirements('a simple original crate on the right');
@@ -101,18 +137,20 @@ test('a valid observation of the wrong structure fails requirement satisfaction'
     observation: {
       sceneDigest: 'c'.repeat(64),
       objects: [
-        { name: 'Hull', type: 'MESH', location: [-0.25, 0, 0.35], worldLocation: [-0.25, 0, 0.35], materials: ['RustHull'] },
-        { name: 'StiltA', type: 'MESH', location: [-0.55, -0.18, 0.18], worldLocation: [-0.55, -0.18, 0.18], materials: ['StiltMetal'] },
-        { name: 'StiltB', type: 'MESH', location: [-0.1, 0.22, 0.16], worldLocation: [-0.1, 0.22, 0.16], materials: ['StiltMetal'] },
-        { name: 'StiltC', type: 'MESH', location: [0.18, -0.12, 0.15], worldLocation: [0.18, -0.12, 0.15], materials: ['StiltMetal'] },
-        { name: 'Sail', type: 'MESH', location: [0.42, 0.08, 0.95], worldLocation: [0.42, 0.08, 0.95], materials: ['WetHide'] },
-        { name: 'Rig', type: 'ARMATURE', bones: [{ name: 'hull' }, { name: 'spar', parent: 'hull', worldTail: [0.42, 0.08, 1.15] }] }
+        measured('Hull', [-0.25, 0, 0.35], { materials: ['RustHull'], worldBounds: { min: [-0.95, -0.38, 0.19], max: [0.45, 0.38, 0.51], center: [-0.25, 0, 0.35], size: [1.4, 0.76, 0.32] } }),
+        measured('StiltA', [-0.4, -0.12, 0.22], { materials: ['StiltMetal'] }),
+        measured('StiltB', [-0.1, 0.16, 0.2], { materials: ['StiltMetal'] }),
+        measured('StiltC', [0.12, -0.08, 0.2], { materials: ['StiltMetal'] }),
+        measured('Sail', [0.28, 0.06, 0.62], { materials: ['WetHide'] }),
+        tideRig
       ],
       actions: [{ name: 'Scan' }]
-    }
+    },
+    motionSamples: tideMotion
   });
   assert.equal(matched.status, 'passed');
   assert.equal(matched.visualQuality, 'not_run');
+  assert.equal(matched.measurements.identities.hull[0].meshIdentity.length, 64);
 });
 
 test('finish guard refuses a stored candidate until observed structure matches the brief', () => {
@@ -164,8 +202,8 @@ test('part counts stay bound to their own nouns and motion requests need a clip'
     requirements: 'Create a 3D model with a hull and a sail, with a slow swaying motion.',
     observation: {
       objects: [
-        { name: 'Hull', type: 'MESH', worldLocation: [0, 0, 0.2], materials: ['Hull'] },
-        { name: 'Sail', type: 'MESH', worldLocation: [0.2, 0, 0.8], materials: ['Sail'] }
+        measured('Hull', [0, 0, 0.2], { materials: ['Hull'], vertexGroups: [] }),
+        measured('Sail', [0.12, 0, 0.38], { materials: ['Sail'], vertexGroups: [] })
       ],
       actions: []
     }
@@ -179,11 +217,72 @@ test('spatial relations use world coordinates rather than parent-local placement
     requirements: 'a hull above the shell',
     observation: {
       objects: [
-        { name: 'Hull', type: 'MESH', location: [0, 0, 2], worldLocation: [0, 0, -8], materials: ['Hull'] },
-        { name: 'Shell', type: 'MESH', location: [0, 0, 0], worldLocation: [0, 0, 0], materials: ['Shell'] }
+        measured('Hull', [0, 0, -8], { materials: ['Hull'], vertexGroups: [] }),
+        measured('Shell', [0, 0, 0], { materials: ['Shell'], vertexGroups: [] })
       ]
     }
   });
   assert.equal(inverted.status, 'failed');
   assert.equal(inverted.failedRelations.includes('hull_above_shell'), true);
+});
+
+test('named parts without measured geometry stay not_run rather than passed', () => {
+  const namedOnly = evaluateCreativeStructureSatisfaction({
+    requirements: UNSEEN,
+    observation: {
+      objects: [
+        { name: 'Hull', type: 'MESH', worldLocation: [-0.25, 0, 0.35], materials: ['RustHull'], vertexGroups: ['hull'] },
+        { name: 'StiltA', type: 'MESH', worldLocation: [-0.4, -0.12, 0.22], materials: ['StiltMetal'], vertexGroups: ['stiltA'] },
+        { name: 'StiltB', type: 'MESH', worldLocation: [-0.1, 0.16, 0.2], materials: ['StiltMetal'], vertexGroups: ['stiltB'] },
+        { name: 'StiltC', type: 'MESH', worldLocation: [0.12, -0.08, 0.2], materials: ['StiltMetal'], vertexGroups: ['stiltC'] },
+        { name: 'Sail', type: 'MESH', worldLocation: [0.28, 0.06, 0.62], materials: ['WetHide'], vertexGroups: ['spar'] },
+        tideRig
+      ],
+      actions: [{ name: 'Scan' }]
+    },
+    motionSamples: tideMotion
+  });
+  assert.equal(namedOnly.status, 'not_run');
+  assert.equal(namedOnly.reason, 'GEOMETRY_UNMEASURED');
+});
+
+test('a disconnected appendage fails geometric connection even when names match', () => {
+  const disconnected = evaluateCreativeStructureSatisfaction({
+    requirements: UNSEEN,
+    observation: {
+      objects: [
+        measured('Hull', [-0.25, 0, 0.35], { materials: ['RustHull'], worldBounds: { min: [-0.95, -0.38, 0.19], max: [0.45, 0.38, 0.51], center: [-0.25, 0, 0.35], size: [1.4, 0.76, 0.32] } }),
+        measured('StiltA', [-0.4, -0.12, 0.22], { materials: ['StiltMetal'] }),
+        measured('StiltB', [-0.1, 0.16, 0.2], { materials: ['StiltMetal'] }),
+        measured('StiltC', [0.12, -0.08, 0.2], { materials: ['StiltMetal'] }),
+        measured('Sail', [2.8, 0.06, 0.62], { materials: ['WetHide'] }),
+        tideRig
+      ],
+      actions: [{ name: 'Scan' }]
+    },
+    motionSamples: tideMotion
+  });
+  assert.equal(disconnected.status, 'failed');
+  assert.equal(disconnected.failedConnections.some(item => item.startsWith('Sail_connected_to_Hull')), true);
+  assert.equal(disconnected.repairDefects[0].object, 'Sail');
+});
+
+test('targeted repair can address the same defect kind on two objects', () => {
+  const observation = {
+    objects: [
+      measured('FeelerA', [-0.6, 0, 0.3]),
+      measured('Claw', [2.4, 0, 0.3]),
+      measured('Carapace', [0, 0, 0.3], { worldBounds: { min: [-0.4, -0.3, 0.1], max: [0.4, 0.3, 0.5], center: [0, 0, 0.3], size: [0.8, 0.6, 0.4] } })
+    ]
+  };
+  const grounded = groundVisualDefects({
+    defects: [
+      { kind: 'unnatural_connection', object: 'FeelerA', parent: 'Carapace' },
+      { kind: 'unnatural_connection', object: 'Claw', parent: 'Carapace' }
+    ],
+    observation
+  });
+  const repair = proposeTargetedRepairs({ grounded, observation });
+  assert.equal(repair.operations.filter(item => item.op === 'transform').length, 2);
+  assert.deepEqual(repair.operations.map(item => item.args.name).sort(), ['Claw', 'FeelerA']);
 });

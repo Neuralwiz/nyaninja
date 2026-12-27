@@ -63,6 +63,7 @@ export function groundVisualDefects({
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       view: defect.view ?? null,
       object: rig?.name ?? mesh?.name ?? null,
+      parent: typeof defect.parent === 'string' ? defect.parent : null,
       ...(isMotion && bone && defect.plantTrial?.sceneDigest === sceneDigest &&
         defect.plantTrial?.workspaceRevision === workspaceRevision && defect.plantTrial?.armature === rig.name &&
         defect.plantTrial?.bone === bone ? { plantTrial: defect.plantTrial } : {}),
@@ -93,10 +94,28 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
   const operations = [];
   const used = new Set();
   for (const defect of defects) {
-    if (used.has(defect.kind)) continue;
-    used.add(defect.kind);
+    const sceneWide = defect.kind === 'underexposed_presentation' || defect.kind === 'cropped_presentation' ||
+      defect.kind === 'empty_silhouette';
+    const key = sceneWide ? defect.kind : defect.kind + ':' + (defect.object ?? '');
+    if (used.has(key)) continue;
+    used.add(key);
     if (defect.kind === 'underexposed_presentation') {
       operations.push({ op: 'add_light', args: { name: 'RepairFill', kind: 'AREA', location: [-2.4, 2.2, 2.6], energy: 220 } });
+      continue;
+    }
+    if (defect.kind === 'unnatural_connection' && defect.object) {
+      const mesh = observation?.objects?.find(item => item.name === defect.object && item.type === 'MESH');
+      const parent = observation?.objects?.find(item => item.name === defect.parent);
+      const meshCenter = Array.isArray(mesh?.worldBounds?.center) ? mesh.worldBounds.center
+        : Array.isArray(mesh?.worldLocation) ? mesh.worldLocation : null;
+      const parentCenter = Array.isArray(parent?.worldBounds?.center) ? parent.worldBounds.center
+        : Array.isArray(parent?.worldLocation) ? parent.worldLocation : null;
+      if (mesh && meshCenter && parentCenter) {
+        const local = Array.isArray(mesh.location) ? mesh.location : meshCenter;
+        const next = local.map((value, axis) =>
+          Number((value + (parentCenter[axis] - meshCenter[axis]) * 0.82).toFixed(4)));
+        operations.push({ op: 'transform', args: { name: mesh.name, location: next } });
+      }
       continue;
     }
     if (defect.kind === 'cropped_presentation' || defect.kind === 'weak_silhouette' || defect.kind === 'empty_silhouette') {

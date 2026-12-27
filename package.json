@@ -18,6 +18,7 @@
     "blender:zero-credit": "node scripts/run-zero-credit-blender-acceptance.mjs",
     "blender:creature-production": "node scripts/run-blender-creature-production.mjs",
     "blender:adaptive-construction": "node scripts/run-adaptive-construction-experiment.mjs",
+    "blender:construction-integrity": "node scripts/run-construction-integrity-experiment.mjs",
     "reliability:laboratory": "node scripts/run-reliability-laboratory.mjs",
     "mission:working-set": "node scripts/run-observation-working-set-mission.mjs",
     "mission:hypothesis": "node scripts/run-causal-hypothesis-mission.mjs",

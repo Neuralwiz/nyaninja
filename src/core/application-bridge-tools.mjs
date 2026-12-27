@@ -27,7 +27,7 @@ import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
-import { evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
+import { deriveCreativeGeometryStructure, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
@@ -365,14 +365,19 @@ export function createApplicationBridgeTools({
             visualQuality: 'not_run'
           };
         }
+        const structure = deriveCreativeGeometryStructure(missionRequirements);
         const request = {
           schema: 'nyaninja/blender-bridge-request/v1',
           resumeBlend: resumeBlend || BLEND_PATH,
-          operations: [{ op: 'inspect', args: {} }]
+          operations: [
+            ...(structure.needs.animation ? [{ op: 'sample_motion', args: {} }] : []),
+            { op: 'inspect', args: {} }
+          ]
         };
         const ran = await runBlender(request);
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
+        const motionSamples = ran.result.receipts?.find(item => item.op === 'sample_motion')?.output?.samples ?? [];
         let blendSha256 = null;
         let glbSha256 = null;
         if (typeof localBlender?.readBytes === 'function') {
@@ -409,7 +414,8 @@ export function createApplicationBridgeTools({
           requirementSatisfaction: evaluateCreativeStructureSatisfaction({
             requirements: missionRequirements,
             observation,
-            glbSha256
+            glbSha256,
+            motionSamples
           })
         };
       }
@@ -648,8 +654,13 @@ export function createApplicationBridgeTools({
         const plantTrial = trial ? { ...trial, sceneDigest: observation.sceneDigest, workspaceRevision } : null;
         const drift = trial?.status === 'measured' && trial.before?.maxDrift > 0
           ? [{ kind: 'foot_sliding', bone: trial.bone, armature: trial.armature, plantTrial }] : [];
+        const requirementSatisfaction = evaluateCreativeStructureSatisfaction({
+          requirements: boundRequirements,
+          observation,
+          motionSamples: sampled?.samples ?? []
+        });
         const grounded = groundVisualDefects({
-          defects: [...drift, ...visual.defects],
+          defects: [...drift, ...visual.defects, ...(requirementSatisfaction.repairDefects ?? [])],
           observation,
           sceneDigest: observation.sceneDigest,
           renders,
@@ -682,10 +693,6 @@ export function createApplicationBridgeTools({
             signal: context?.signal ?? null
           }) ?? assessed;
         }
-        const requirementSatisfaction = evaluateCreativeStructureSatisfaction({
-          requirements: boundRequirements,
-          observation
-        });
         const critic = assessCreativeVisualsIndependently({
           renders,
           sceneDigest: observation.sceneDigest,
