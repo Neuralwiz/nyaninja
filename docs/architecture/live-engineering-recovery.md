@@ -71,7 +71,9 @@ reconciliation. Product-source checkout is Mission-bound. A new Mission that fin
 The terminal adapter scopes replay for exact common test
 commands to workspace revision, and scopes product-source checkout commands to
 the checkout commit, identity digest and Studio workspace revision. That identity
-is the tracked diff plus porcelain status; it does not inventory every test file.
+is the tracked diff, porcelain status and untracked file contents. It does not
+inventory every test file. If untracked contents cannot be measured, identity
+stays unread and replay is disabled.
 Saving the patch advances the Studio revision, so the same checkout check cannot
 replay a pre-save result as fresh evidence. If the identity cannot
 be read, replay is disabled and the recovery command still runs. A saved
@@ -86,6 +88,15 @@ the saved digest. Generic Mission or verification receipts certify a saved patch
 when they bind that patch digest. A targeted check that prints TAP `not ok` or `# fail` is a failed check even when
 the recorded exit code is 0. `product_source_save_patch` persists the current
 checkout diff and does not replace the source candidate that produced that diff.
+A failed candidate is rolled back only when an independently measured baseline
+identity matches the restored identity for the workspace being repaired. A
+product-source checkout identity does not replace a `/workspace` file baseline.
+Product-source receipts record checkout commit, patch digest and identity digest
+after the command. Restoration evidence uses live file or checkout observations.
+A historical `workspace_read_file_version` receipt is not a current-file
+measurement. A missing baseline, an empty `git status`, a rewritten untracked
+file, or a rollback that exits 0 while a changed file remains stays
+`rollback_unverified`.
 Passing constructor tests still leave
 independent verification `not_run` until a digest-bound Laboratory verifier
 passes. A verified patch still cannot settle as `completed` after

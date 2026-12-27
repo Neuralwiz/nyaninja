@@ -1703,6 +1703,34 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }));
   }
 
+  const readProductSourceIdentityFields = async () => {
+    if (!executionAgent) return null;
+    try {
+      const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
+        ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
+        : typeof executionAgent.inspectProductSource === 'function'
+          ? await executionAgent.inspectProductSource(currentMissionRunFence())
+          : null;
+      if (inspected?.status !== 'ok' || !/^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') ||
+          !/^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '')) {
+        return null;
+      }
+      const identitySha256 = /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? '')
+        ? inspected.identitySha256
+        : (/^[a-f0-9]{64}$/.test(inspected.acceptanceTestDigest ?? '')
+          ? inspected.acceptanceTestDigest
+          : inspected.patchSha256);
+      return {
+        commitSha: inspected.commitSha,
+        patchSha256: inspected.patchSha256,
+        identitySha256,
+        checkInputsDigest: identitySha256
+      };
+    } catch {
+      return null;
+    }
+  };
+
   if (executionAgent && projectCoordinator && projectOwned) {
     registry.register({
       name: 'product_source_checkout',
@@ -1759,23 +1787,27 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           throw error;
         }
         if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
-        return productSourceCheckoutModelResult({
-          repository: probe.repository,
-          commitSha: parsed.commitSha,
-          shallow: parsed.shallow,
-          dirtyFiles: parsed.dirtyFiles,
-          reused: parsed.reused === true,
-          root: parsed.root,
-          preflight: parsed.preflight,
-          identitySha256: parsed.identitySha256,
-          patchSha256: parsed.patchSha256,
-          missionId,
-          projectId,
-          preservedRoot: parsed.preservedRoot,
-          requestedCommitSha: probe.commitSha,
-          currentCommitSha: parsed.currentCommitSha ?? parsed.commitSha,
-          savedPatchPath: parsed.savedPatchPath ?? workspace.files.find(file => file.path === ('self-repair/nyaninja-' + parsed.commitSha.slice(0, 12) + '.patch'))?.path ?? null
-        });
+        const identity = await readProductSourceIdentityFields();
+        return {
+          ...productSourceCheckoutModelResult({
+            repository: probe.repository,
+            commitSha: parsed.commitSha,
+            shallow: parsed.shallow,
+            dirtyFiles: parsed.dirtyFiles,
+            reused: parsed.reused === true,
+            root: parsed.root,
+            preflight: parsed.preflight,
+            identitySha256: parsed.identitySha256,
+            patchSha256: parsed.patchSha256,
+            missionId,
+            projectId,
+            preservedRoot: parsed.preservedRoot,
+            requestedCommitSha: probe.commitSha,
+            currentCommitSha: parsed.currentCommitSha ?? parsed.commitSha,
+            savedPatchPath: parsed.savedPatchPath ?? workspace.files.find(file => file.path === ('self-repair/nyaninja-' + parsed.commitSha.slice(0, 12) + '.patch'))?.path ?? null
+          }),
+          ...(identity?.commitSha === parsed.commitSha ? identity : {})
+        };
       }
     });
     registry.register({
@@ -2595,26 +2627,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const { workspaceFiles, workspaceRejectedPaths, capturedFiles, captureError, ...publicResult } = result;
         const checkArgs = { command: input.command, cwd: typeof input.cwd === 'string' ? input.cwd : effectiveCwd };
         let checkIdentity = {};
-        if (workspaceCheck(checkArgs)) {
-          if (isProductSourceCheckCwd(checkArgs.cwd) &&
-              (typeof executionAgent.inspectProductSourceIdentity === 'function' ||
-               typeof executionAgent.inspectProductSource === 'function')) {
-            try {
-              const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
-                ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
-                : await executionAgent.inspectProductSource(currentMissionRunFence());
-              if (inspected?.status === 'ok' && /^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '') &&
-                  /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '')) {
-                checkIdentity = {
-                  commitSha: inspected.commitSha,
-                  patchSha256: inspected.patchSha256,
-                  checkInputsDigest: inspected.identitySha256 ?? inspected.acceptanceTestDigest ?? inspected.patchSha256
-                };
-              }
-            } catch { checkIdentity = {}; }
-          } else {
-            checkIdentity = { checkInputsDigest: checkInputsDigest(snapshot.files) };
+        if (isProductSourceTerminalCwd(effectiveCwd) || isProductSourceCheckCwd(checkArgs.cwd)) {
+          const identity = await readProductSourceIdentityFields();
+          if (identity) {
+            checkIdentity = {
+              commitSha: identity.commitSha,
+              patchSha256: identity.patchSha256,
+              identitySha256: identity.identitySha256
+            };
+            if (workspaceCheck(checkArgs)) checkIdentity.checkInputsDigest = identity.checkInputsDigest;
           }
+        } else if (workspaceCheck(checkArgs)) {
+          checkIdentity = { checkInputsDigest: checkInputsDigest(snapshot.files) };
         }
         const finalResult = { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision, ...checkIdentity };
         return injectedSecretValues.length > 0 ? scrubSecretPayload(finalResult, injectedSecretValues) : finalResult;

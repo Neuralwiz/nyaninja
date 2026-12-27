@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
+  PRODUCT_SOURCE_IDENTITY_SCRIPT,
   PRODUCT_SOURCE_ROOT,
   normalizeProductSourceTarget,
   parseProductSourceCheckoutOutput,
@@ -57,4 +62,26 @@ test('checkout and patch receipts require an exact commit and bounded patch path
   assert.equal(saved.status, 'dirty');
   assert.equal(saved.bytes, 128);
   assert.throws(() => parseProductSourcePatchOutput('status=dirty\ncommit=nope'), /PRODUCT_SOURCE_PATCH_UNVERIFIED/);
+});
+
+test('checkout identity changes when an untracked file is rewritten', () => {
+  const root = mkdtempSync(join(tmpdir(), 'nyaninja-identity-'));
+  try {
+    mkdirSync(join(root, 'src'));
+    writeFileSync(join(root, 'src/expiry.mjs'), 'baseline\n');
+    spawnSync('git', ['init'], { cwd: root });
+    spawnSync('git', ['add', '.'], { cwd: root });
+    spawnSync('git', ['-c', 'user.email=fixture@test', '-c', 'user.name=fixture', 'commit', '-m', 'baseline'], { cwd: root });
+    writeFileSync(join(root, 'src/new.mjs'), 'one\n');
+    const script = PRODUCT_SOURCE_IDENTITY_SCRIPT.replaceAll('/opt/nyaninja-source', root);
+    const first = JSON.parse(spawnSync('python3', ['-c', script], { encoding: 'utf8' }).stdout);
+    writeFileSync(join(root, 'src/new.mjs'), 'two\n');
+    const second = JSON.parse(spawnSync('python3', ['-c', script], { encoding: 'utf8' }).stdout);
+    assert.equal(first.status, 'ok');
+    assert.equal(second.status, 'ok');
+    assert.equal(first.patchSha256, second.patchSha256);
+    assert.notEqual(first.identitySha256, second.identitySha256);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
