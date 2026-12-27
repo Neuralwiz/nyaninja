@@ -49,16 +49,25 @@ function boneObjects(observation) {
     })));
 }
 
+function emptyGeometry(object) {
+  if (object?.type === 'BONE') return false;
+  if (Number.isFinite(object?.vertices) && object.vertices < 1) return true;
+  const size = Array.isArray(object?.bounds?.size) ? object.bounds.size : null;
+  return Boolean(size) && size.every(value => Number.isFinite(value) && Math.abs(value) < 0.001);
+}
+
 function bindPart(part, objects, bones = []) {
   const meshMatches = objects.filter(object => matchesPart(object, part.name));
   const matches = meshMatches.length ? meshMatches : bones.filter(bone => matchesPart(bone, part.name));
+  const solid = matches.filter(item => !emptyGeometry(item));
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   return Object.freeze({
     part: part.name,
     required,
-    observed: matches.length,
-    objects: Object.freeze(matches.map(item => item.name)),
-    satisfied: matches.length >= required
+    observed: solid.length,
+    objects: Object.freeze(solid.map(item => item.name)),
+    empty: Object.freeze(matches.filter(emptyGeometry).map(item => item.name)),
+    satisfied: solid.length >= required
   });
 }
 
@@ -97,9 +106,16 @@ export function verifyStructuralRequirements({
   const bones = boneObjects(observation);
   const bindings = structural.parts.map(part => bindPart(part, objects, bones));
   const byPart = new Map(bindings.map(item => [item.part, item]));
-  const missing = bindings.filter(item => item.observed === 0).map(item => item.part);
+  const missing = bindings.filter(item => item.observed === 0 && item.empty.length === 0).map(item => item.part);
   const unsatisfied = [];
   for (const binding of bindings) {
+    if (binding.empty.length) {
+      unsatisfied.push(Object.freeze({
+        kind: 'empty_geometry',
+        part: binding.part,
+        objects: binding.empty
+      }));
+    }
     if (binding.observed > 0 && !binding.satisfied) {
       unsatisfied.push(Object.freeze({
         kind: 'count',
@@ -283,7 +299,8 @@ export function proposeStructuralCorrections({
     const part = structural.parts.find(item => item.name === binding.part);
     if (!part) continue;
     const required = binding.required;
-    for (let index = binding.observed; index < required; index += 1) {
+    const start = binding.empty.length ? binding.observed + binding.empty.length : binding.observed;
+    for (let index = start; index < required; index += 1) {
       const op = algorithmFor(part.name);
       const name = displayName(part.name, index, required);
       const location = defaultLocation(part, structural, index, required);

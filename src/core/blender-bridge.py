@@ -1308,11 +1308,14 @@ def op_displace(args):
 def convert_active_to_mesh(name):
     obj = bpy.context.active_object
     select_only(obj)
+    bpy.context.view_layer.update()
     bpy.ops.object.convert(target="MESH")
     mesh = bpy.context.active_object
     mesh.name = name
     if mesh.data:
         mesh.data.name = name
+    if mesh.type != "MESH" or not mesh.data or len(mesh.data.vertices) < 1:
+        fail("BLENDER_MESH_EMPTY")
     return mesh
 
 
@@ -1340,8 +1343,14 @@ def op_add_metaball(args):
     obj = bpy.context.active_object
     obj.name = name
     radius = float(args.get("radius", 0.6))
+    radius = max(0.05, min(4.0, radius))
     if obj.data.elements:
-        obj.data.elements[0].radius = max(0.05, min(4.0, radius))
+        obj.data.elements[0].radius = radius
+    # Default metaball resolution is coarser than a small requested radius and
+    # converts to an empty mesh. Keep voxel size below the element radius.
+    resolution = max(0.01, min(0.2, radius * 0.25))
+    obj.data.resolution = resolution
+    obj.data.render_resolution = resolution
     mesh = convert_active_to_mesh(name)
     ensure_object_budget()
     return {"name": mesh.name, "type": mesh.type}

@@ -222,6 +222,27 @@ test('armature bones satisfy named structures and world location drives spatial 
   assert.equal(worldAxis.status, 'passed');
 });
 
+test('named empty meshes do not satisfy requested structures', () => {
+  const emptyBell = verifyStructuralRequirements({
+    requirements: JELLY,
+    observation: {
+      objects: [
+        { name: 'Bell', type: 'MESH', location: [0, 0, 0.95], vertices: 0, bounds: { size: [0, 0, 0] }, parent: 'Rig' },
+        { name: 'RibbonA', type: 'MESH', location: [0.2, 0, 0.42], vertices: 72, parent: 'Rig' },
+        { name: 'RibbonB', type: 'MESH', location: [-0.2, 0, 0.42], vertices: 72, parent: 'Rig' },
+        { name: 'RibbonC', type: 'MESH', location: [0, 0.2, 0.42], vertices: 72, parent: 'Rig' },
+        { name: 'RibbonD', type: 'MESH', location: [0, -0.2, 0.42], vertices: 72, parent: 'Rig' },
+        { name: 'Core', type: 'MESH', location: [0, 0, 0.95], vertices: 48, parent: 'Rig' },
+        { name: 'Rig', type: 'ARMATURE' }
+      ],
+      actions: [{ name: 'Pulse', channels: [{ dataPath: 'pose.bones["bell"].rotation_euler' }] }]
+    }
+  });
+  assert.equal(emptyBell.status, 'failed');
+  assert.equal(emptyBell.unsatisfied.some(item => item.kind === 'empty_geometry' && item.part === 'bell'), true);
+  assert.equal(emptyBell.bindings.find(item => item.part === 'bell')?.satisfied, false);
+});
+
 test('Blender scenes are verified against two unseen structural briefs', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-geometry-'));
   try {
@@ -323,6 +344,8 @@ test('Blender scenes are verified against two unseen structural briefs', { skip:
         ]
       });
       assert.equal(jelly.status, 'ok');
+      assert.equal(jelly.observation.objects.find(item => item.name === 'Bell')?.vertices > 0, true);
+      assert.equal(jelly.observation.objects.find(item => item.name === 'Core')?.vertices > 0, true);
       assert.equal(jelly.structuralVerification.status, 'passed');
       assert.equal(jelly.structuralVerification.bindings.find(item => item.part === 'ribbon')?.observed, 4);
       const visual = await jellyTools.application_visual_observe.execute({
