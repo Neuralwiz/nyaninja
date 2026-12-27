@@ -579,9 +579,16 @@ test('workspace refresh ignores a late response from another project or an older
   assert.match(refresh, /if\(Number\.isSafeInteger\(payload\?\.revision\)&&payload\.revision<workspaceRevision\)return;/);
 });
 
-test('a later paid turn resumes the confirmed Mission instead of minting a second identity', () => {
+test('a later paid turn resumes the confirmed Mission only while that conversation is open', () => {
   const ensure = source.slice(source.indexOf('function ensureActiveMissionId()'), source.indexOf('function announceMissionReplayContext()'));
   assert.match(ensure, /localStorage\.getItem\(missionConfirmationKey\)/);
   assert.match(ensure, /!missionBoundToOtherProject\(confirmed\)/);
+  assert.match(ensure, /if\(!startScreenActive\(\)\)\{/);
   assert.match(source, /if\(!submitNewProjectPrompt\(message,resumedFreshProjectDraft\)\)return;\s*ensureActiveMissionId\(\);/);
+});
+
+test('a start-screen send does not silently resume the previously confirmed Mission', () => {
+  const ensure = source.slice(source.indexOf('function ensureActiveMissionId()'), source.indexOf('function announceMissionReplayContext()'));
+  assert.match(ensure, /startScreenActive/);
+  assert.doesNotMatch(ensure, /a later paid turn must resume the/);
 });

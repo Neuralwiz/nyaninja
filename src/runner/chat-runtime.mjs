@@ -6060,6 +6060,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
+      const commanderBridge = createCommanderMissionBridge({
+        coordinator: projectCoordinator,
+        runtime,
+        registry,
+        bindings: executionBindings,
+        authorizeTask: missionTaskAdapters.authorizeTask,
+        verifyTask: verifier,
+        consumeApproval: missionTaskAdapters.consumeApproval,
+        adaptiveExperimentBindings: missionExecutionCatalog
+      });
       if (missionExecutionReady && runtime && projectCoordinator && missionId) {
         laboratoryChatDispatch = createChatLaboratoryDispatch({
           coordinator: projectCoordinator,
@@ -6075,19 +6085,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           ownerId: projectId,
           getMissionFence: currentMissionRunFence,
           assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); },
-          getLaboratoryIdentity: () => laboratoryIdentity
+          getLaboratoryIdentity: () => laboratoryIdentity,
+          settleVerifiedDelivery: input => commanderBridge.settleVerifiedDelivery(input)
         });
       }
-      const commanderBridge = createCommanderMissionBridge({
-        coordinator: projectCoordinator,
-        runtime,
-        registry,
-        bindings: executionBindings,
-        authorizeTask: missionTaskAdapters.authorizeTask,
-        verifyTask: verifier,
-        consumeApproval: missionTaskAdapters.consumeApproval,
-        adaptiveExperimentBindings: missionExecutionCatalog
-      });
       if (missionExecutionReady) registry.register({
         name: 'mission_propose_adaptive_experiment',
         description: 'Propose a bounded, falsifiable experiment for the current committed Mission. Use only capabilityId values from the current Mission execution catalog. Include concrete observations, falsifiers and a small explicit budget. The server binds the proposal to the trusted Mission generation, committed plan and current Product Genome, validates each step against the exact registered executor input schema, and journals a digest-bound proposal. This tool only proposes and records intent: it does not execute any step, create permits, or claim a result.',

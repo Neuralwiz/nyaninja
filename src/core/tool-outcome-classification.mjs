@@ -13,7 +13,10 @@ const SEMANTIC_BLOCKED = new Set([
 const SEMANTIC_UNKNOWN = new Set([
   'unknown', 'not_run', 'timed_out', 'cancelled', 'output_redacted'
 ]);
-const SEMANTIC_SUCCESS = new Set(['ok', 'passed', 'completed', 'succeeded', 'commands_passed']);
+const SEMANTIC_SUCCESS = new Set([
+  'ok', 'passed', 'completed', 'succeeded', 'commands_passed',
+  'applied', 'saved', 'inspected', 'checked_out', 'dirty', 'clean', 'registered'
+]);
 
 const SOURCE_TOOLS = new Set(['github_inspect_source', 'github_inspect_public_source']);
 const TEST_INVOKE = /(?:^|[\n;&|])\s*(?:node --test\b|npm test\b|npm run test\b|(?:python3? -m )?pytest\b|cargo test\b|go test\b)/;
