@@ -38,8 +38,11 @@ export function exposeToolSchemas(tools = [], {
   const catalog = Array.isArray(tools) ? tools : [];
   const discovered = new Set(Array.isArray(discoveredToolNames) ? discoveredToolNames : []);
   const fullCount = uncertainty === 'high' ? catalog.length : Math.min(catalog.length, PRIMARY_LIMIT);
-  return catalog.map((tool, index) => {
-    const full = index < fullCount ||
+  // Choose full schemas by a stable name order so ranking changes do not rewrite
+  // the outbound tool contracts and break the provider prompt-cache prefix.
+  const primary = new Set(catalog.map(tool => tool?.name).filter(name => typeof name === 'string').sort().slice(0, fullCount));
+  return catalog.map(tool => {
+    const full = uncertainty === 'high' || primary.has(tool?.name) ||
       tool?.name === 'capability_acquire' ||
       tool?.name === 'update_plan' ||
       discovered.has(tool?.name);

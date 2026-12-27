@@ -228,6 +228,10 @@ function githubAndModelFetch({ commitSha, treeSha, decide }) {
     }
     if (href.includes('api.x.ai')) {
       const body = JSON.parse(init.body);
+      if (process.env.NYANINJA_COST_CAPTURE) {
+        const { appendFileSync } = await import('node:fs');
+        appendFileSync(process.env.NYANINJA_COST_CAPTURE, JSON.stringify({ input: body.input ?? [], tools: body.tools ?? [] }) + '\n');
+      }
       const next = await decide(body.input ?? []);
       return new Response('data: ' + JSON.stringify({
         type: 'response.completed',

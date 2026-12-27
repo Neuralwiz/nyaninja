@@ -302,7 +302,9 @@ export function observationOutputStoredInFull(prior) {
  * and still contains the stored observation payload.
  */
 export function priorObservationVisibleInFull(messages, prior) {
-  if (!observationOutputStoredInFull(prior)) return false;
+  // Journal storage may clip a long observation. If the current model context
+  // still holds that receipt's payload, reuse it instead of fetching again.
+  if (!successfulObservation(prior)) return false;
   const id = typeof prior?.id === 'string' ? prior.id : '';
   if (!/^r[1-9][0-9]{0,5}$/.test(id)) return false;
   const payload = typeof prior.output?.content === 'string' ? prior.output.content
