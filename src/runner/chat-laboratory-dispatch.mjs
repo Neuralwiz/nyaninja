@@ -242,13 +242,26 @@ export function createChatLaboratoryDispatch({
       ['unknown', 'failed', 'blocked', 'cancelled', 'verification_failed'].includes(item.status)
     ) ?? null;
     const state = taskStates[task.id];
-    if (failed || !state || state.status !== 'completed' || !isRecord(state.result)) {
+    // A settled execution is not a verified repair. Never hand its output back
+    // to ordinary chat as success until the independent verifier binds the
+    // result digest. The scheduler may still be awaiting a verifier retry.
+    const verification = state?.verification;
+    const verified = state?.status === 'completed' && verification?.status === 'passed' &&
+      typeof state.resultDigest === 'string' && verification.resultDigest === state.resultDigest;
+    const verificationReason = state?.status === 'completed' && !verified
+      ? verification?.status === 'failed' ? 'LABORATORY_VERIFICATION_FAILED'
+        : verification?.status === 'passed' ? 'LABORATORY_VERIFICATION_BINDING_INVALID'
+        : 'LABORATORY_VERIFICATION_PENDING'
+      : null;
+    if (failed || !state || state.status !== 'completed' || !isRecord(state.result) || !verified) {
       const reason = typeof failed?.reason === 'string' ? failed.reason
-        : typeof state?.reason === 'string' ? state.reason
-        : typeof result?.reason === 'string' ? result.reason
-        : 'LABORATORY_EXECUTION_FAILED';
+        : verificationReason
+        ?? (typeof state?.reason === 'string' ? state.reason
+          : typeof result?.reason === 'string' ? result.reason
+          : 'LABORATORY_EXECUTION_FAILED');
       return {
-        status: failed?.status === 'unknown' || state?.status === 'unknown' ? 'unknown' : 'failed',
+        status: failed?.status === 'unknown' || state?.status === 'unknown' ? 'unknown'
+          : verificationReason === 'LABORATORY_VERIFICATION_PENDING' ? 'blocked' : 'failed',
         reason: /^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : 'LABORATORY_EXECUTION_FAILED',
         toolName,
         taskId: failed?.taskId ?? task.id,
