@@ -601,7 +601,7 @@ test('Studio chat resumes the same Mission after verified rollback and a budget 
   assert.equal(projectFailedCandidateEvidence(first.rows)?.rollbackStatus, 'verified');
   const pausedRunId = first.done.runId;
   const wrongWrites = computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length;
-  const checkoutCalls = computer.commands.filter(command => /git clone|ROOT=\/opt\/nyaninja-source/.test(command)).length;
+  const checkoutCalls = first.rows.filter(row => row.name === 'product_source_checkout' && row.status !== 'duplicate').length;
   assert.equal(checkoutCalls, 1);
 
   const resumedCoordinator = new RepairCoordinator({ storage }, {
@@ -676,7 +676,7 @@ test('Studio chat resumes the same Mission after verified rollback and a budget 
   }));
 });
 
-test('Studio chat preserves a dirty checkout and refuses to replace it on resume', async t => {
+test('Studio chat resumes the same dirty checkout without replacing it', async t => {
   if (process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0) {
     return t.skip('Requires Linux and Python');
   }
@@ -724,13 +724,13 @@ test('Studio chat preserves a dirty checkout and refuses to replace it on resume
       if (!checkoutAttempted) {
         return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-again-' + modelCalls);
       }
-      return answer('Dirty checkout must be rechecked before any new mutation.');
+      return answer('The same Mission checkout stays dirty and is not replaced.');
     }
   });
   const dirty = [...second.rows].reverse().find(row => row.name === 'product_source_checkout' && row.status !== 'duplicate');
   assert.ok(dirty, JSON.stringify(second.rows.filter(row => row.name === 'product_source_checkout').map(row => ({ status: row.status, output: row.output }))));
-  assert.notEqual(dirty.status, 'ok');
-  assert.match(JSON.stringify(dirty.output ?? {}) + String(second.done?.answer ?? ''), /DIRTY|dirty_checkout|PRODUCT_SOURCE_CHECKOUT_DIRTY/);
+  assert.equal(dirty.status, 'ok', JSON.stringify(dirty.output ?? {}));
+  assert.equal(dirty.output?.reused === true || dirty.output?.preflight === 'RESUMABLE', true, JSON.stringify(dirty.output ?? {}));
   assert.equal(computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length, wrongWrites);
   assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), WRONG);
   assert.notEqual(second.done.status, 'completed');
