@@ -30,7 +30,7 @@ import { composeComputationCompatibility, composeExecutionIdentity, inspectConta
 import { candidateWorldRoot, createIsolatedCandidateWorld, verifyIsolatedCandidateWorld } from "../core/isolated-candidate-world.mjs";
 import { inspectCandidateTree as inspectCandidateTreeDigest } from "../core/acquired-capability.mjs";
 import {
-  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_PATCH_READ_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_READY_SCRIPT, PRODUCT_SOURCE_ROOT
+  PRODUCT_SOURCE_APPLY_SCRIPT, PRODUCT_SOURCE_IDENTITY_SCRIPT, PRODUCT_SOURCE_INSPECT_SCRIPT, PRODUCT_SOURCE_LEASE_SCRIPT, PRODUCT_SOURCE_PATCH_READ_SCRIPT, PRODUCT_SOURCE_READ_SCRIPT, PRODUCT_SOURCE_READY_SCRIPT, PRODUCT_SOURCE_ROOT
 } from "./product-source-workspace.mjs";
 import { browserResumeUrlFromPayload, createBrowserResumeUrlStore, createBrowserTakeoverStore } from "./browser-resume-url-store.mjs";
 import { filterBrowserLiveViewTargets } from "./browser-handoff-target.mjs";
@@ -2372,13 +2372,50 @@ export class NyaNinjaExecutionAgent extends Agent {
     });
   }
 
+  async resolveProductSourceRoot(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      if (guard) await guard.assertCurrent();
+      if (receipt?.status === 'bound' && typeof receipt.root === 'string') {
+        return { ...receipt, bound: true, independent: true };
+      }
+      return { status: receipt?.status ?? 'unbound', root: PRODUCT_SOURCE_ROOT, bound: false, independent: true };
+    } finally {
+      guard?.close();
+    }
+  }
+
+  async inspectProductSourceIdentity(missionFence = null) {
+    const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
+    try {
+      const container = await this.ensureContainer();
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_IDENTITY_SCRIPT, { root }));
+      if (guard) await guard.assertCurrent();
+      return { ...receipt, independent: true, root, bound: lease?.status === 'bound', missionId: missionFence?.missionId ?? null };
+    } finally {
+      guard?.close();
+    }
+  }
+
   async inspectProductSource(missionFence = null) {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_INSPECT_SCRIPT, {}));
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_INSPECT_SCRIPT, { root }));
       if (guard) await guard.assertCurrent();
-      return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
+      return { ...receipt, independent: true, root, bound: lease?.status === 'bound', missionId: missionFence?.missionId ?? null };
     } finally {
       guard?.close();
     }
@@ -2388,9 +2425,16 @@ export class NyaNinjaExecutionAgent extends Agent {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_READY_SCRIPT, {}));
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      if (missionFence?.missionId && lease?.status !== 'bound') {
+        return { status: 'missing', root: PRODUCT_SOURCE_ROOT, bound: false, independent: true };
+      }
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_READY_SCRIPT, { root }));
       if (guard) await guard.assertCurrent();
-      return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
+      return { ...receipt, independent: true, root, bound: lease?.status === 'bound' || !missionFence?.missionId, missionId: missionFence?.missionId ?? null };
     } finally {
       guard?.close();
     }
@@ -2417,7 +2461,11 @@ export class NyaNinjaExecutionAgent extends Agent {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_READ_SCRIPT, { path, offset, maxChars }));
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_READ_SCRIPT, { path, offset, maxChars, root }));
       if (guard) await guard.assertCurrent();
       return receipt;
     } finally {
@@ -2429,7 +2477,11 @@ export class NyaNinjaExecutionAgent extends Agent {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_APPLY_SCRIPT, { commitSha, edits }));
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_APPLY_SCRIPT, { commitSha, edits, root }));
       if (guard) await guard.assertCurrent();
       return receipt;
     } finally {
@@ -2441,9 +2493,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     const guard = missionFence ? await this.createMissionFenceGuard(missionFence) : null;
     try {
       const container = await this.ensureContainer();
-      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_PATCH_READ_SCRIPT, {}));
+      const lease = JSON.parse(await runPython(container, PRODUCT_SOURCE_LEASE_SCRIPT, {
+        missionId: missionFence?.missionId ?? null
+      }));
+      const root = lease?.status === 'bound' ? lease.root : PRODUCT_SOURCE_ROOT;
+      const receipt = JSON.parse(await runPython(container, PRODUCT_SOURCE_PATCH_READ_SCRIPT, { root }));
       if (guard) await guard.assertCurrent();
-      return { ...receipt, independent: true, root: PRODUCT_SOURCE_ROOT };
+      return { ...receipt, independent: true, root, bound: lease?.status === 'bound' };
     } finally {
       guard?.close();
     }

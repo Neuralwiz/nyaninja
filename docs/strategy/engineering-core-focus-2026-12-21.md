@@ -106,6 +106,7 @@ Missing evidence remains `not_run`. Model prose is never success.
 ## Production path
 
 - Branch of record: `main`
+- Integration: one short-lived work branch and one pull request against `main`
 - Required deploy gate: exact-head `verify` plus applicable latest main workflows, enforced by `scripts/await-github-ci.mjs`
 - Deployer: Cloudflare Workers Builds for Worker `nyaninja-repair-control`
 - Live check: `GET /health` tag must equal the deployed commit

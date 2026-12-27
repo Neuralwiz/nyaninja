@@ -30,8 +30,8 @@ for (const file of files) {
   }
 }
 if (failures.length) {
-  for (const failure of failures) process.stderr.write('[syntax] ' + failure.file + ': ' + failure.message + '\\n');
+  for (const failure of failures) process.stderr.write('[syntax] ' + failure.file + ': ' + failure.message + '\n');
   process.exitCode = 1;
 } else {
-  process.stdout.write('[syntax] parsed ' + files.length + ' ESM modules in one Node process\\n');
+  process.stdout.write('[syntax] parsed ' + files.length + ' ESM modules in one Node process\n');
 }

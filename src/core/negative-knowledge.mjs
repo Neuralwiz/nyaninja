@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { classifyExecutionFailure } from './preview-failure-scope.mjs';
+import { workspaceCheck, isProductSourceCheckCwd } from './engineering-check.mjs';
+import { invokesTestRunner } from './failed-candidate-evidence.mjs';
 import {
   receiptAppliesToCurrentContext,
   receiptCommitSha,
@@ -69,6 +71,14 @@ function failureClass(entry) {
   const classified = classifyExecutionFailure(entry);
   if (classified === 'authorization' || classified === 'unknown_side_effect') return classified;
   if (classified === 'infrastructure' || classified === 'resource_exhaustion') return 'infrastructure';
+  // A failed checkout check is diagnostic evidence. The same command must be
+  // allowed to run again after a product-source edit, which does not change
+  // the Studio workspace revision.
+  const checkCwd = entry?.input?.cwd ?? entry?.output?.session?.cwd ?? null;
+  if (entry?.name === 'terminal_exec' && isProductSourceCheckCwd(checkCwd) &&
+      (workspaceCheck(entry.input) || invokesTestRunner(entry.input?.command))) {
+    return null;
+  }
   if (classifyToolOutcome(entry) === 'failure') return 'strategy';
   return null;
 }

@@ -55,6 +55,7 @@ export const UPDATE_PLAN_TOOL = Object.freeze({
             title: { type: 'string', minLength: 2, maxLength: MISSION_LIMITS.stepTitleChars },
             status: { type: 'string', enum: [...PLAN_STATUSES] },
             note: { type: 'string', maxLength: MISSION_LIMITS.stepNoteChars },
+            optional: { type: 'boolean' },
             receipts: { type: 'array', maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', maxLength: 40 } }
           },
           required: ['title', 'status'], additionalProperties: false
@@ -111,6 +112,7 @@ export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set
       title: clean(step.title, MISSION_LIMITS.stepTitleChars),
       status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
       ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {}),
+      ...(step.optional === true ? { optional: true } : {}),
       ...(lockGoal ? { receipts: [...new Set([...(memory.plan.find(prior => prior.title === clean(step.title, MISSION_LIMITS.stepTitleChars))?.receipts ?? []), ...(Array.isArray(step.receipts) ? step.receipts : [])].filter(ref => knownReceiptIds.has(ref)))].slice(-MISSION_LIMITS.receiptRefsPerFinding) } : {})
     })).filter(step => step.title);
     // A plan rewrite must not silently erase unfinished work. Explicitly mark

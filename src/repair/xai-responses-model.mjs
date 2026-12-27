@@ -361,12 +361,16 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try {
           providerDispatched = true;
           onEvent?.({ type: 'model_progress', phase: 'provider_dispatched' });
+          const cacheKey = typeof runId === 'string' && runId.trim() ? ('nyaninja:' + runId).slice(0, 128) : null;
           const response = await fetchImpl('https://api.x.ai/v1/responses', {
             method: 'POST',
-            headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+            headers: {
+              authorization: 'Bearer ' + apiKey, 'content-type': 'application/json',
+              ...(cacheKey ? { 'x-grok-conv-id': cacheKey } : {})
+            },
             body: JSON.stringify({
               model: requestModel, input: responseInput(messages), max_output_tokens: reservation?.outputTokens ?? maxOutputTokens,
-              ...(typeof runId === 'string' && runId.trim() ? { prompt_cache_key: ('nyaninja:' + runId).slice(0, 128) } : {}),
+              ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
               ...(effort ? { reasoning: { effort } } : {}),
               store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
             }),

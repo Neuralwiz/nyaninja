@@ -1,12 +1,22 @@
 /**
- * Deterministic audit of claimed capability-graph connections against source.
- * A descriptive evidence string is not a runtime connection until the cited
- * source actually contains that evidence. This grants no authority.
+ * Deterministic audit of claimed capability-graph connections against source
+ * and optional runtime receipts. A descriptive evidence string is not a runtime
+ * connection until stronger evidence exists. This grants no authority.
  */
 import { createHash } from 'node:crypto';
 
 export const CAPABILITY_CONNECTION_AUDIT_SCHEMA = 'nyaninja/capability-connection-audit/v1';
 const SHA256 = /^[a-f0-9]{64}$/;
+const LEVELS = Object.freeze([
+  'descriptive_only',
+  'source_present',
+  'imported',
+  'registered',
+  'reachable',
+  'executed',
+  'consumed',
+  'independently_verified'
+]);
 function canonicalJson(value) {
   if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
   if (value && typeof value === 'object') {
@@ -42,6 +52,76 @@ function evidencePresent(evidence, files) {
   return hit ? { present: true, path: hit.path } : { present: false, path: null };
 }
 
+function highestLevel(flags) {
+  if (flags.independentlyVerified) return 'independently_verified';
+  if (flags.consumed) return 'consumed';
+  if (flags.executed) return 'executed';
+  if (flags.reachable) return 'reachable';
+  if (flags.registered) return 'registered';
+  if (flags.imported) return 'imported';
+  if (flags.sourcePresent) return 'source_present';
+  return 'descriptive_only';
+}
+
+function endpointName(value) {
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (isRecord(value) && typeof value.capability === 'string' && value.capability.trim()) return value.capability.trim();
+  return null;
+}
+
+function receiptBound(receipt, endpoint, sourceRevision) {
+  if (!isRecord(receipt) || receipt.status !== 'ok' || typeof receipt.name !== 'string' || !endpoint) return false;
+  if (receipt.name !== endpoint) return false;
+  if (sourceRevision && receipt.sourceRevision !== sourceRevision) return false;
+  return true;
+}
+
+function classifyConnection(connection, files, sourceRevision = null) {
+  const from = endpointName(connection.from);
+  const to = endpointName(connection.to);
+  const evidence = typeof connection.evidence === 'string' ? connection.evidence : '';
+  const observed = evidencePresent(evidence, files);
+  const imported = evidencePresent(connection.importEvidence, files);
+  const registered = evidencePresent(connection.registrationEvidence, files);
+  const reachable = evidencePresent(connection.entrypointEvidence, files);
+  const sourceBound = observed.present && imported.present && registered.present && reachable.present;
+  const executed = sourceBound && receiptBound(connection.executionReceipt, from, sourceRevision);
+  const consumedOutput = typeof connection.executionReceipt?.outputDigest === 'string' &&
+    connection.executionReceipt.outputDigest === connection.consumerReceipt?.inputDigest;
+  const consumed = executed && connection.consumedByNext === true &&
+    receiptBound(connection.consumerReceipt, to, sourceRevision) && consumedOutput;
+  const independentlyVerified = consumed && connection.independentVerification === 'passed' &&
+    typeof connection.independentVerifierId === 'string' && connection.independentVerifierId &&
+    typeof connection.constructorId === 'string' && connection.constructorId &&
+    connection.independentVerifierId !== connection.constructorId;
+  const flags = {
+    sourcePresent: observed.present,
+    imported: imported.present,
+    registered: registered.present,
+    reachable: reachable.present,
+    executed,
+    consumed,
+    independentlyVerified
+  };
+  const connectionLevel = highestLevel(flags);
+  return {
+    from,
+    to,
+    evidence,
+    sourcePresent: observed.present,
+    sourcePath: observed.path,
+    importPresent: imported.present,
+    registrationPresent: registered.present,
+    reachableFromEntrypoint: reachable.present,
+    executed,
+    consumed,
+    independentlyVerified,
+    connectionLevel,
+    productionConnected: independentlyVerified === true,
+    status: observed.present ? connectionLevel : 'descriptive_only'
+  };
+}
+
 export function auditCapabilityConnections({
   connections,
   sourceFiles,
@@ -66,21 +146,14 @@ export function auditCapabilityConnections({
   const files = normalizeFiles(sourceFiles);
   const rows = connections.map((connection, index) => {
     if (!isRecord(connection)) fail('CAPABILITY_AUDIT_CONNECTION_INVALID');
-    const from = connection.from?.capability ?? connection.from ?? null;
-    const to = connection.to?.capability ?? connection.to ?? null;
-    const evidence = typeof connection.evidence === 'string' ? connection.evidence : '';
-    const observed = evidencePresent(evidence, files);
+    const classified = classifyConnection(connection, files, sourceRevision);
     return Object.freeze({
       index,
-      from,
-      to,
-      evidence,
-      sourcePresent: observed.present,
-      sourcePath: observed.path,
-      status: observed.present ? 'source_present' : 'descriptive_only'
+      ...classified
     });
   });
   const present = rows.filter(row => row.sourcePresent).length;
+  const productionConnected = rows.filter(row => row.productionConnected).length;
   const body = {
     schema: CAPABILITY_CONNECTION_AUDIT_SCHEMA,
     status: 'completed',
@@ -88,7 +161,11 @@ export function auditCapabilityConnections({
     fileCount: files.length,
     connectionCount: rows.length,
     sourcePresentCount: present,
-    descriptiveOnlyCount: rows.length - present,
+    descriptiveOnlyCount: rows.filter(row => row.status === 'descriptive_only').length,
+    productionConnectedCount: productionConnected,
+    connectionLevels: Object.freeze(Object.fromEntries(LEVELS.map(level => [
+      level, rows.filter(row => row.connectionLevel === level).length
+    ]))),
     connections: rows,
     sourceDigest: digest(files.map(({ path, sha256 }) => ({ path, sha256 }))),
     authority: 'observation_only',

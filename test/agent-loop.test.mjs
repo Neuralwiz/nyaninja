@@ -1612,9 +1612,9 @@ test('a capability that failed is removed from the next model tool catalog and r
  assert.ok(catalogs[1].includes('web_read'),'unrelated alternatives remain available');
  const readMap=content=>JSON.parse(content.slice('CURRENT RUNTIME TOOL MAP (per-call authoritative): '.length));
  assert.ok(readMap(runtimeMaps[0][0]).availableToolNames.includes('terminal_exec'),'the initial self-map matches the first offered catalog');
- assert.ok(!readMap(runtimeMaps[1][0]).availableToolNames.includes('terminal_exec'),'the next self-map no longer offers the suppressed tool');
- assert.ok(readMap(runtimeMaps[1][0]).suppressedTools.some(item=>item.name==='terminal_exec'&&item.reason==='SHELL_EXECUTION_BLOCKED'),'the self-map records the exact blocker');
- assert.ok(readMap(runtimeMaps[1][0]).availableToolNames.includes('web_read'),'the self-map keeps unrelated available alternatives visible');
+ assert.ok(!readMap(runtimeMaps[1].at(-1)).availableToolNames.includes('terminal_exec'),'the next self-map no longer offers the suppressed tool');
+ assert.ok(readMap(runtimeMaps[1].at(-1)).suppressedTools.some(item=>item.name==='terminal_exec'&&item.reason==='SHELL_EXECUTION_BLOCKED'),'the self-map records the exact blocker');
+ assert.ok(readMap(runtimeMaps[1].at(-1)).availableToolNames.includes('web_read'),'the self-map keeps unrelated available alternatives visible');
  assert.ok(result.receipts.some(receipt=>receipt.name==='terminal_exec'&&receipt.status==='failed'));
 });
 

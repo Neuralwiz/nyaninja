@@ -507,3 +507,46 @@ test('a changed tool contract does not reuse a prior source receipt', async () =
   assert.ok(second.receipts.some(receipt => receipt.name === 'workspace_read_file' &&
     (receipt.status === 'unknown' || receipt.output?.reason === 'TOOL_CONTRACT_CHANGED_DURING_RECOVERY' || receipt.status === 'ok')));
 });
+
+test('truncated github file content is reused at the same revision instead of fetched again', async () => {
+  let reads = 0;
+  const longContent = 'export const value = 1;\n'.repeat(500) + '…';
+  const registry = new ToolRegistry().register({
+    name: 'github_inspect_public_source',
+    description: 'Read confirmed-public GitHub source',
+    risk: 'read',
+    capabilities: ['github.repositories.read'],
+    effects: ['network.read'],
+    inputSchema: {
+      type: 'object',
+      properties: { repository: { type: 'string' }, path: { type: 'string' } },
+      required: ['repository'],
+      additionalProperties: false
+    },
+    execute: async ({ path }) => {
+      reads++;
+      return {
+        status: 'ok', repository: 'Neuralwiz/nyaninja', commitSha: COMMIT, path,
+        content: longContent, sourceRead: true, startLine: 1, endLine: 500
+      };
+    }
+  });
+  let turn = 0;
+  const args = { repository: 'Neuralwiz/nyaninja', path: FILE };
+  const result = await runAgent({
+    runId: 'reuse-truncated-github-read',
+    goal: 'Read the working-set source twice',
+    registry, authorizeTool: allow, answerPolicy,
+    sourceCommitSha: COMMIT,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6 }),
+    model: {
+      complete: async () => {
+        turn++;
+        if (turn <= 2) return { kind: 'tool_calls', calls: [{ id: 'read-' + turn, name: 'github_inspect_public_source', arguments: args }] };
+        return { kind: 'final', text: 'The working-set source was already inspected.' };
+      }
+    }
+  });
+  assert.equal(reads, 1);
+  assert.equal(result.receipts.some(receipt => receipt.name === 'github_inspect_public_source' && receipt.status === 'duplicate'), true);
+});

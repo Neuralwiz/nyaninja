@@ -136,14 +136,11 @@ function laboratoryFixture({ dirtyFiles = 0 } = {}) {
     get checkoutCommands() { return checkoutCommands; },
     executionAgent: {
       async executeTerminal({ command }) {
-        if (command.includes('git clone') || command.includes('fetch --depth 50') || command.includes('status --porcelain')) {
+        if (command.includes('git clone') || command.includes('ISOLATED_NEW_CHECKOUT') || command.includes('fetch --depth 50') || command.includes('status --porcelain')) {
           checkoutCommands += 1;
-          if (state.dirtyFiles) {
-            return { success: false, stdout: 'status=dirty_checkout\ncommit=' + COMMIT + '\ndirty=' + state.dirtyFiles + '\n' };
-          }
           return {
             success: true,
-            stdout: `reused=true\ncommit=${COMMIT}\nshallow=true\ndirty=0\nroot=/opt/nyaninja-source\n`
+            stdout: `receipt=${JSON.stringify({ status: 'checked_out', preflight: state.dirtyFiles ? 'RESUMABLE' : 'READY', commit: COMMIT, commitSha: COMMIT, shallow: true, dirty: state.dirtyFiles, dirtyFiles: state.dirtyFiles, reused: true, root: '/opt/nyaninja-source' })}\nreused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
           };
         }
         return { success: true, stdout: '' };
@@ -201,7 +198,7 @@ test('laboratory checkout reuses a dirty same-commit tree without clobbering it'
   assert.equal(result.reused, true);
   assert.equal(result.dirtyFiles, 2);
   assert.equal(result.commitSha, COMMIT);
-  assert.equal(fixture.checkoutCommands, 0);
+  assert.equal(fixture.checkoutCommands, 1);
 
   const verifier = createLaboratoryMissionVerifierTools({
     executionAgent: fixture.executionAgent,

@@ -8,10 +8,11 @@ const PROOF_KINDS = new Set(['test', 'build', 'runtime', 'browser', 'experiment'
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
 
-/** Workspace results bind the file sha256; other tasks may carry an explicit artifact digest. */
+/** Workspace results bind the file sha256; Laboratory verify binds the checkout patch digest. */
 export function boundTaskArtifactDigest(result) {
   if (DIGEST.test(result?.artifactDigest ?? '')) return result.artifactDigest;
   if (DIGEST.test(result?.sha256 ?? '')) return result.sha256;
+  if (DIGEST.test(result?.patchSha256 ?? '')) return result.patchSha256;
   return null;
 }
 

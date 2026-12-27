@@ -24,12 +24,26 @@ const DEFINITIVE_PRE_EXECUTION_FAILURES = new Set([
   'MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED',
   // Deterministic Laboratory/product-source rejections with no ambiguous mutation.
   'PRODUCT_SOURCE_CHECKOUT_DIRTY',
+  'PRODUCT_SOURCE_CHECKOUT_TIMEOUT',
+  'PRODUCT_SOURCE_CHECKOUT_FAILED',
+  'PRODUCT_SOURCE_IDENTITY_UNKNOWN',
+  'PRODUCT_SOURCE_LEASE_UNREADABLE',
+  'PRODUCT_SOURCE_RESUME_COMMIT_MISMATCH',
+  'PRODUCT_SOURCE_MISSION_ID_REQUIRED',
+  'PRODUCT_SOURCE_PROJECT_ID_REQUIRED',
   'LABORATORY_COMMIT_REQUIRED',
   'LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED',
   'LABORATORY_MISSION_IDENTITY_MISMATCH',
   'LABORATORY_COMMIT_UNCONFIRMED',
   'LABORATORY_CHECKOUT_IDENTITY_MISMATCH',
-  'LABORATORY_CHECKOUT_MISSING'
+  'LABORATORY_CHECKOUT_MISSING',
+  'LABORATORY_CONSTRUCT_INPUT_INVALID',
+  'LABORATORY_WRITE_SCOPE_DENIED',
+  'PROTECTED_PATH',
+  'OUTSIDE_ALLOWED_WRITE_PATHS',
+  'WRITE_SCOPE_EMPTY',
+  'MISSION_TOOL_ARGUMENTS_INVALID',
+  'TOOL_ARGUMENTS_INVALID'
 ]);
 const OBSERVED_ERROR_CODE = /^[A-Z0-9_:-]{1,120}$/;
 
@@ -289,8 +303,18 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
-        return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
+        await emit({
+          type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked',
+          taskId, reason,
+          taskState: awaitingApproval ? 'awaiting_approval' : 'blocked',
+          ...(Array.isArray(authorization?.argumentNames) ? { argumentNames: authorization.argumentNames.slice(0, 16) } : {}),
+          ...(typeof authorization?.validationCode === 'string' ? { validationCode: authorization.validationCode.slice(0, 64) } : {}),
+          ...(typeof authorization?.validationPath === 'string' ? { validationPath: authorization.validationPath.slice(0, 120) } : {})
+        });
+        return {
+          taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason,
+          ...(Array.isArray(authorization?.argumentNames) ? { argumentNames: authorization.argumentNames.slice(0, 16) } : {})
+        };
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,

@@ -181,6 +181,37 @@ test('finish guard asks for one alternative query before accepting an unread sou
   assert.equal(blocked.reason, 'SOURCE_INCOMPLETE');
 });
 
+test('verified checkout content reads count as source reads and checkout alone does not', () => {
+  const diagnose = {
+    kind: 'tool', name: 'github_diagnose_source', status: 'ok',
+    output: { sourceReadiness: 'public_repository_confirmed' }
+  };
+  const checkout = {
+    kind: 'tool', name: 'product_source_checkout', status: 'ok',
+    output: { commitSha: 'a'.repeat(40), root: '/opt/nyaninja-source' }
+  };
+  const listing = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'ls src', cwd: '/opt/nyaninja-source' },
+    output: { exitCode: 0, stdout: 'expiry.mjs\n', session: { cwd: '/opt/nyaninja-source' } }
+  };
+  const unread = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'cat src/expiry.mjs', cwd: '/opt/nyaninja-source' },
+    output: { exitCode: 0, stdout: 'export function expired() {}\n', session: { cwd: '/opt/nyaninja-source' } }
+  };
+  assert.equal(sourceInspectionRemainsIncomplete([diagnose, checkout, listing]), true);
+  assert.equal(sourceInvestigationFinishGuard([diagnose, checkout]).reason, 'SOURCE_NOT_READ');
+  assert.match(sourceInvestigationFinishGuard([diagnose, checkout]).message, /cat of that path/);
+  const read = composeSourceKnowledgeState([diagnose, checkout, unread]);
+  assert.equal(read.sourceRead, true);
+  assert.equal(read.checkoutSourceRead, true);
+  assert.equal(read.commitSha, 'a'.repeat(40));
+  assert.equal(sourceInspectionRemainsIncomplete([diagnose, checkout, unread]), false);
+  assert.equal(sourceInvestigationFinishGuard([diagnose, checkout, unread]), null);
+  assert.equal(sourceInspectionRemainsIncomplete([diagnose, unread]), true);
+});
+
 test('unread source or diagnose-only inspection cannot be treated as completed work', () => {
   assert.equal(sourceInspectionRemainsIncomplete([{
     kind: 'tool', name: 'github_inspect_public_source', status: 'failed',

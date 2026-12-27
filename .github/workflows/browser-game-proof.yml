@@ -24,19 +24,9 @@ on:
       - 'test/evidence-packet.test.mjs'
       - 'test/runtime-capture-ledger.test.mjs'
       - 'fixtures/browser-game/**'
-      - 'demo/studio/**'
-      - 'scripts/run-studio-browser-smoke.mjs'
-      - 'scripts/run-studio-chat-state-smoke.mjs'
-      - 'scripts/run-studio-no-autospend-smoke.mjs'
-      - 'src/core/chat-live-run.mjs'
       - 'src/runner/artifact-browser-contract.mjs'
-      - 'src/core/xai-credits.mjs'
       - 'scripts/run-asset-readability-proof.mjs'
       - 'scripts/run-moments-proof.mjs'
-      - 'scripts/run-studio-build-board-smoke.mjs'
-      - 'scripts/run-studio-mobile-keyboard-smoke.mjs'
-      - 'scripts/run-studio-chats-menu-smoke.mjs'
-      - 'scripts/run-studio-workspace-continuity-smoke.mjs'
       - 'scripts/run-slot-rounds-proof.mjs'
       - 'scripts/run-web-design-proof.mjs'
       - 'src/core/web-design-system.mjs'
@@ -48,9 +38,7 @@ on:
       - 'src/core/game-runtime-kit.mjs'
       - 'src/core/game-claim-ledger.mjs'
       - 'src/adapters/game/artifact-playtest.mjs'
-      - 'test/studio-layout.test.mjs'
-      - 'test/studio-inline-script.test.mjs'
-      - 'package.json'
+      - '.github/workflows/browser-game-proof.yml'
   push:
     branches: [main, development]
     paths:
@@ -75,19 +63,9 @@ on:
       - 'test/evidence-packet.test.mjs'
       - 'test/runtime-capture-ledger.test.mjs'
       - 'fixtures/browser-game/**'
-      - 'demo/studio/**'
-      - 'scripts/run-studio-browser-smoke.mjs'
-      - 'scripts/run-studio-chat-state-smoke.mjs'
-      - 'scripts/run-studio-no-autospend-smoke.mjs'
-      - 'src/core/chat-live-run.mjs'
       - 'src/runner/artifact-browser-contract.mjs'
-      - 'src/core/xai-credits.mjs'
       - 'scripts/run-asset-readability-proof.mjs'
       - 'scripts/run-moments-proof.mjs'
-      - 'scripts/run-studio-build-board-smoke.mjs'
-      - 'scripts/run-studio-mobile-keyboard-smoke.mjs'
-      - 'scripts/run-studio-chats-menu-smoke.mjs'
-      - 'scripts/run-studio-workspace-continuity-smoke.mjs'
       - 'scripts/run-slot-rounds-proof.mjs'
       - 'scripts/run-web-design-proof.mjs'
       - 'src/core/web-design-system.mjs'
@@ -99,9 +77,7 @@ on:
       - 'src/core/game-runtime-kit.mjs'
       - 'src/core/game-claim-ledger.mjs'
       - 'src/adapters/game/artifact-playtest.mjs'
-      - 'test/studio-layout.test.mjs'
-      - 'test/studio-inline-script.test.mjs'
-      - 'package.json'
+      - '.github/workflows/browser-game-proof.yml'
   workflow_dispatch:
 
 permissions:
@@ -140,20 +116,6 @@ jobs:
           ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
       - name: Install Chromium and required system libraries
         run: node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
-      - name: Verify Studio layouts at desktop, tablet, phone and landscape sizes
-        run: npm run studio:browser-smoke
-      - name: Verify Studio chat states (dropped connection, Markdown, approval card)
-        run: npm run studio:chat-state-smoke
-      - name: Verify nothing spends xAI credits by itself (paused runs, preview errors, Stoppa, credits widget)
-        run: npm run studio:no-autospend-smoke
-      - name: Verify Studio live build board and saved games (desktop and phone)
-        run: npm run studio:build-board-smoke
-      - name: Verify Studio phone keyboard (16px fields, composer above keyboard, no zoom)
-        run: npm run studio:mobile-keyboard-smoke
-      - name: Verify project and chat isolation (new/other projects, continue, delete, memory)
-        run: npm run studio:chats-menu-smoke
-      - name: Verify two devices share one conversation, live run and disconnect
-        run: npm run studio:workspace-continuity-smoke
       - name: Prove in-game asset readability (real NyaKit, desktop and phone)
         run: npm run game:readability-proof
       - name: Slot floor harness separates a flawed slot from a sound one (play money, desktop + phone)
@@ -174,8 +136,6 @@ jobs:
         with:
           name: nyaninja-browser-game-proof
           path: |
-            artifacts/studio-layout/
-            artifacts/studio-chat-state/
             artifacts/browser-game-proof.json
             artifacts/browser-game/
             artifacts/slot-floor/

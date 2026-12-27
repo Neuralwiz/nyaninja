@@ -88,6 +88,12 @@ function modelTelemetryProjection(entry) {
     inputBytes: tokenCount(raw.inputBytes) ?? tokenCount(entry.output?.inputBytes) ?? tokenCount(entry.input?.inputBytes),
     model
   };
+  const cachedShare = finiteNumber(raw.cachedShare);
+  const prefixSharedChars = tokenCount(raw.prefixSharedChars);
+  const prefixStableShare = finiteNumber(raw.prefixStableShare);
+  if (cachedShare !== null) telemetry.cachedShare = cachedShare;
+  if (prefixSharedChars !== null) telemetry.prefixSharedChars = prefixSharedChars;
+  if (prefixStableShare !== null) telemetry.prefixStableShare = prefixStableShare;
   if (Object.values(telemetry).every(value => value === null)) return null;
   return Object.freeze(telemetry);
 }

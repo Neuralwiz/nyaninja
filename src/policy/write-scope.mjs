@@ -83,6 +83,39 @@ export function authorizeProjectWorkspaceWrite(filePath, policy = {}) {
   } catch (error) { return { allowed: false, path: file, reason: error.message }; }
 }
 
+// Isolated Mission-bound Laboratory checkouts may edit ordinary product source
+// and ordinary product tests required by the repair. They still cannot touch
+// deploy config, secrets, CI, policy, schemas or NyaNinja runtime-core files.
+const LABORATORY_CHECKOUT_PROTECTED = [
+  String.raw`^\.github(?:\/|$)`,
+  String.raw`(^|\/)node_modules(?:\/|$)`,
+  String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
+  String.raw`(^|\/)(?:wrangler\.(?:toml|jsonc?))$`,
+  String.raw`(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)`,
+  String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
+  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|adapter-contract|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api|chat-runtime|project-preview-http|owner-project-http|capability-projection|direct-chat-dispatch|agent-run-budget|agent-checkpoint-runtime|agent-completion-guards|capability-experience|tool-schema-exposure|deterministic-first-read|mission-fence|creative-compute-contract|creative-compute-doctor|creative-compute-pipeline|creative-laboratory-receipt|creative-snapshot-binding|creative-compute-tools|write-scope)\.mjs$`,
+  ...SENSITIVE_PATHS
+].map(pattern => new RegExp(pattern, 'i'));
+
+export function authorizeLaboratoryCheckoutWrite(filePath, policy = {}) {
+  if (policy.schema !== WRITE_POLICY_SCHEMA) return { allowed: false, reason: 'POLICY_SCHEMA_INVALID' };
+  let file;
+  try { file = normalizeProjectPath(filePath); }
+  catch (error) { return { allowed: false, reason: error.message }; }
+  if (file.split('/').some(part => part.startsWith('.'))) return { allowed: false, path: file, reason: 'PROTECTED_PATH' };
+  if (LABORATORY_CHECKOUT_PROTECTED.some(pattern => pattern.test(file))) {
+    return { allowed: false, path: file, reason: 'PROTECTED_PATH' };
+  }
+  if (!Array.isArray(policy.allowedWritePaths) || !policy.allowedWritePaths.length) {
+    return { allowed: false, path: file, reason: 'WRITE_SCOPE_EMPTY' };
+  }
+  try {
+    return matchesAllowed(file, policy.allowedWritePaths)
+      ? { allowed: true, path: file, reason: null }
+      : { allowed: false, path: file, reason: 'OUTSIDE_ALLOWED_WRITE_PATHS' };
+  } catch (error) { return { allowed: false, path: file, reason: error.message }; }
+}
+
 export function authorizeWriteSet(paths,policy={}) {
   if(!Array.isArray(paths)) return {allowed:false,reason:'WRITE_SET_INVALID',denied:[]};
   const decisions=paths.map(p=>authorizeWrite(p,policy)), denied=decisions.filter(x=>!x.allowed);

@@ -5,10 +5,8 @@ on:
     paths:
       - 'src/adapters/browser/**'
       - 'src/runner/browser-handoff-target.mjs'
-      - 'src/runner/worker-api.mjs'
       - 'src/runner/nyaninja-execution-agent.mjs'
       - 'src/core/chat-experience.mjs'
-      - 'src/core/agent-loop.mjs'
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
       - 'scripts/run-computer-intelligence-proof.mjs'
@@ -34,17 +32,14 @@ on:
       - 'src/runner/browser-resume-url-store.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
-      - 'package.json'
       - '.github/workflows/web-agent-proof.yml'
   push:
     branches: [main, development]
     paths:
       - 'src/adapters/browser/**'
       - 'src/runner/browser-handoff-target.mjs'
-      - 'src/runner/worker-api.mjs'
       - 'src/runner/nyaninja-execution-agent.mjs'
       - 'src/core/chat-experience.mjs'
-      - 'src/core/agent-loop.mjs'
       - 'scripts/run-web-agent-proof.mjs'
       - 'scripts/run-web-observe-repair-proof.mjs'
       - 'scripts/run-computer-intelligence-proof.mjs'
@@ -70,7 +65,6 @@ on:
       - 'src/runner/browser-resume-url-store.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
-      - 'package.json'
       - '.github/workflows/web-agent-proof.yml'
   workflow_dispatch:
 

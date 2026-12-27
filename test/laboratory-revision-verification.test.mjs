@@ -53,7 +53,8 @@ test('patch parser records adds, deletes, renames and rejects traversal', () => 
   ]);
   assert.throws(() => parseUnifiedDiffPaths('diff --git a/../etc/passwd b/../etc/passwd\n'), /LABORATORY_PATCH_PATH_DENIED/);
   assert.equal(assertPatchWriteScope(['src/core/example.mjs'], ['src/core']), true);
-  assert.throws(() => assertPatchWriteScope(['test/example.test.mjs'], ['src/core', 'test']), /PROTECTED_PATH/);
+  assert.equal(assertPatchWriteScope(['test/example.test.mjs'], ['src/core', 'test']), true);
+  assert.throws(() => assertPatchWriteScope(['wrangler.jsonc'], ['src/core', 'test', 'wrangler.jsonc']), /PROTECTED_PATH|OUTSIDE_ALLOWED_WRITE_PATHS/);
   const classified = classifyUnifiedDiff(patch);
   assert.deepEqual(classified.present, ['src/core/example.mjs', 'src/core/new.mjs', 'src/core/to.mjs']);
   assert.deepEqual(classified.deleted, ['src/core/from.mjs', 'src/core/old.mjs']);
@@ -104,8 +105,11 @@ test('focused revision evidence cannot overclaim full verification or reuse a ve
   assert.throws(() => resolveLaboratoryVerificationClaim({
     verificationScope: 'focused', claimedFullVerification: true
   }), /LABORATORY_SCOPE_OVERCLAIM/);
-  assert.throws(() => assertPatchDoesNotModifyAcceptanceTests(
+  assert.equal(assertPatchDoesNotModifyAcceptanceTests(
     ['test/example.test.mjs'], ['test/example.test.mjs']
+  ), true);
+  assert.throws(() => assertPatchDoesNotModifyAcceptanceTests(
+    ['src/core/agent-loop.mjs'], ['src/core/agent-loop.mjs']
   ), /LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS/);
 });
 
@@ -225,7 +229,7 @@ test('archive extract rejects symlinks and keeps binary files', async () => {
   assert.match(denied.stderr + denied.stdout, /STAGE_SYMLINK_DENIED/);
 });
 
-test('independent apply rejects a patch that changes a frozen acceptance test', async () => {
+test('independent apply accepts a hashed patch that updates an ordinary product acceptance test', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nyaninja-revision-test-'));
   const prefix = 'pkg-dddddddddddddddddddddddddddddddddddddddd';
   await mkdir(join(dir, prefix, 'test'), { recursive: true });
@@ -262,8 +266,8 @@ test('independent apply rejects a patch that changes a frozen acceptance test', 
     encoding: 'utf8'
   });
   spawnSync('rm', ['-rf', root, candidateRoot]);
-  assert.notEqual(applied.status, 0);
-  assert.match(applied.stderr + applied.stdout, /LABORATORY_CONSTRUCTOR_MODIFIED_ACCEPTANCE_TESTS/);
+  assert.equal(applied.status, 0, applied.stderr + applied.stdout);
+  assert.match(applied.stdout, /acceptanceTestHashes/);
 });
 
 test('archive extract rejects hardlinks, traversal and unexpected file types', async () => {

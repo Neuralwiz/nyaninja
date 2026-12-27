@@ -1,11 +1,258 @@
 /**
- * Choose neural or deterministic construction from requirements, observed
- * quality, compatibility and authorized budget. Not a second planner.
+ * Choose a permitted construction method from requirements, observed toolchain
+ * and authorized budget. This annotates the existing Operator path. It is not
+ * a second planner and it does not execute tools.
  */
-import { discoverNeuralGeometryProviders, qualityRequirementsFromText, selectNeuralGeometryProvider } from './neural-geometry-provider.mjs';
-import { projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
+import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
+import { deriveCreativeRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
+import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
+import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
+import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const maturity = Object.freeze({
+  implementation: 'present',
+  integration: 'connected',
+  verification: 'not_run',
+  deployment: 'not_applicable'
+});
+
+const NEED_OPS = Object.freeze({
+  geometry: Object.freeze(['add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
+  materials: Object.freeze(['add_material']),
+  rig: Object.freeze(['add_armature', 'bind_mesh']),
+  animation: Object.freeze(['add_action', 'sample_motion']),
+  export: Object.freeze(['export_glb'])
+});
+
+function hasAny(ops, names) {
+  return names.some(name => ops.has(name));
+}
+
+function capability(id, title, inputs, outputs) {
+  return Object.freeze({
+    id,
+    version: '1.0.0',
+    domain: 'construction',
+    title,
+    description: title,
+    maturity,
+    inputs,
+    outputs,
+    evidence: Object.freeze([{ kind: 'source', ref: 'src/core/blender-operations.mjs' }])
+  });
+}
+
+export function createConstructionCapabilityGraph(blenderOperations = BLENDER_BRIDGE_OPS) {
+  const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
+  const capabilities = [];
+  const connections = [];
+  if (hasAny(ops, NEED_OPS.geometry)) {
+    capabilities.push(capability(
+      'construct_geometry',
+      'Construct scene geometry',
+      [],
+      [{ id: 'mesh', type: 'nyaninja.blender.mesh.v1' }]
+    ));
+  }
+  if (ops.has('add_material') && capabilities.some(node => node.id === 'construct_geometry')) {
+    capabilities.push(capability(
+      'assign_materials',
+      'Assign distinct materials',
+      [{ id: 'mesh', type: 'nyaninja.blender.mesh.v1' }],
+      [{ id: 'material', type: 'nyaninja.blender.material.v1' }]
+    ));
+    connections.push({
+      from: { capability: 'construct_geometry', port: 'mesh' },
+      to: { capability: 'assign_materials', port: 'mesh' },
+      evidence: 'add_material'
+    });
+  }
+  if (ops.has('add_armature') && capabilities.some(node => node.id === 'construct_geometry')) {
+    capabilities.push(capability(
+      'construct_rig',
+      'Construct an armature',
+      [{ id: 'mesh', type: 'nyaninja.blender.mesh.v1' }],
+      [{ id: 'rig', type: 'nyaninja.blender.rig.v1' }]
+    ));
+    connections.push({
+      from: { capability: 'construct_geometry', port: 'mesh' },
+      to: { capability: 'construct_rig', port: 'mesh' },
+      evidence: 'add_armature'
+    });
+  }
+  if (ops.has('bind_mesh') && capabilities.some(node => node.id === 'construct_rig')) {
+    capabilities.push(capability(
+      'bind_rig',
+      'Bind mesh to armature',
+      [
+        { id: 'mesh', type: 'nyaninja.blender.mesh.v1' },
+        { id: 'rig', type: 'nyaninja.blender.rig.v1' }
+      ],
+      [{ id: 'bound', type: 'nyaninja.blender.bound-mesh.v1' }]
+    ));
+    connections.push({
+      from: { capability: 'construct_geometry', port: 'mesh' },
+      to: { capability: 'bind_rig', port: 'mesh' },
+      evidence: 'bind_mesh'
+    });
+    connections.push({
+      from: { capability: 'construct_rig', port: 'rig' },
+      to: { capability: 'bind_rig', port: 'rig' },
+      evidence: 'bind_mesh'
+    });
+  }
+  if (ops.has('add_action') && capabilities.some(node => node.id === 'construct_rig')) {
+    capabilities.push(capability(
+      'author_action',
+      'Author an action',
+      [{ id: 'rig', type: 'nyaninja.blender.rig.v1' }],
+      [{ id: 'clip', type: 'nyaninja.blender.clip.v1' }]
+    ));
+    connections.push({
+      from: { capability: 'construct_rig', port: 'rig' },
+      to: { capability: 'author_action', port: 'rig' },
+      evidence: 'add_action'
+    });
+  }
+  if (ops.has('export_glb') && capabilities.some(node => node.id === 'construct_geometry')) {
+    capabilities.push(capability(
+      'export_candidate',
+      'Export a GLB candidate',
+      [{ id: 'mesh', type: 'nyaninja.blender.mesh.v1' }],
+      [{ id: 'glb', type: 'nyaninja.product.candidate-glb.v1' }]
+    ));
+    connections.push({
+      from: { capability: 'construct_geometry', port: 'mesh' },
+      to: { capability: 'export_candidate', port: 'mesh' },
+      evidence: 'export_glb'
+    });
+  }
+  if (!capabilities.length) return null;
+  return createCapabilityGraph({ capabilities, connections });
+}
+
+export function assessNativeConstructionFeasibility({
+  requirements = '',
+  blenderAvailable = false,
+  blenderOperations = BLENDER_BRIDGE_OPS,
+  graphCompilerAvailable = true
+} = {}) {
+  const derived = deriveCreativeRequirements(requirements);
+  const text = String(requirements ?? '');
+  const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
+  const needs = Object.freeze({
+    geometry: text.trim().length > 0,
+    materials: derived.requested.materials.length > 0 || /\b(?:material|armor|hide|metal|rust)\b/i.test(text),
+    rig: derived.requested.limbCount != null ||
+      /\b(?:articulat(?:e|ed|ion)|rig(?:ged|ging)?|joints?|limbs?|stilts?|appendages?)\b/i.test(text),
+    animation: derived.requested.motion.length > 0 || /\b(?:motion|move|moving|walk|stride|sway|scan(?:ning)?)\b/i.test(text),
+    cinematic: /\b(?:photoreal(?:istic)?|cinematic|neural geometry|high[- ]detail organic)\b/i.test(text)
+  });
+  const supported = Object.freeze({
+    geometry: blenderAvailable === true && hasAny(ops, NEED_OPS.geometry),
+    materials: needs.materials !== true || (blenderAvailable === true && hasAny(ops, NEED_OPS.materials)),
+    rig: needs.rig !== true || (blenderAvailable === true && NEED_OPS.rig.every(name => ops.has(name))),
+    animation: needs.animation !== true || (blenderAvailable === true && NEED_OPS.animation.every(name => ops.has(name))),
+    cinematic: false
+  });
+  const missingOperations = [];
+  if (needs.geometry && !supported.geometry) missingOperations.push(...NEED_OPS.geometry.filter(name => !ops.has(name)));
+  if (needs.materials && !supported.materials) missingOperations.push('add_material');
+  if (needs.rig && !supported.rig) missingOperations.push(...NEED_OPS.rig.filter(name => !ops.has(name)));
+  if (needs.animation && !supported.animation) missingOperations.push(...NEED_OPS.animation.filter(name => !ops.has(name)));
+  const hardMissing = ['geometry', 'materials', 'rig', 'animation'].filter(key => needs[key] && !supported[key]);
+  let feasibility = 'unmet';
+  if (blenderAvailable && hardMissing.length === 0 && needs.cinematic) feasibility = 'partial_prototype';
+  else if (blenderAvailable && hardMissing.length === 0) feasibility = 'local_construction';
+  else if (!blenderAvailable && graphCompilerAvailable && needs.geometry) feasibility = 'partial_prototype';
+  const graph = blenderAvailable ? createConstructionCapabilityGraph([...ops]) : null;
+  let prerequisites = { status: 'not_run', missing: [], target: null };
+  if (graph) {
+    const target = needs.animation && graph.capabilities.some(node => node.id === 'author_action')
+      ? 'author_action'
+      : needs.rig && graph.capabilities.some(node => node.id === 'bind_rig')
+        ? 'bind_rig'
+        : needs.materials && graph.capabilities.some(node => node.id === 'assign_materials')
+          ? 'assign_materials'
+          : graph.capabilities.some(node => node.id === 'export_candidate')
+            ? 'export_candidate'
+            : graph.capabilities[0]?.id ?? null;
+    if (target) {
+      try {
+        const analysis = analyzeCapabilityPrerequisites(graph, { target, supplied: [] });
+        prerequisites = {
+          status: analysis.unresolvedInputs.length === 0 ? 'ready' : 'blocked',
+          missing: analysis.unresolvedInputs ?? [],
+          target,
+          graphDigest: graph.digest
+        };
+      } catch (error) {
+        prerequisites = { status: 'unknown', missing: [], reason: String(error?.message ?? error).slice(0, 80) };
+      }
+    }
+  }
+  return Object.freeze({
+    schema: 'nyaninja/native-construction-feasibility/v1',
+    requirements: derived,
+    needs,
+    supported,
+    missingOperations: Object.freeze([...new Set(missingOperations)]),
+    hardMissing: Object.freeze(hardMissing),
+    feasibility,
+    cinematicRequirement: needs.cinematic ? 'unmet' : 'not_requested',
+    visualQuality: 'not_run',
+    physicalValidity: 'not_run',
+    prerequisites,
+    assumedCapabilities: Object.freeze([]),
+    recipeUsed: false
+  });
+}
+
+function candidateMethods({
+  blenderAvailable,
+  graphCompilerAvailable,
+  imageProviderConfigured,
+  paidBudgetAuthorized,
+  feasibility,
+  priorCandidateValid,
+  defects
+}) {
+  const rows = [];
+  if (priorCandidateValid && defects.length) {
+    rows.push(Object.freeze({
+      method: 'targeted_blender_repair',
+      feasible: blenderAvailable === true,
+      cost: 'local',
+      reason: 'PRESERVE_VERIFIED_UNAFFECTED_WORK'
+    }));
+  }
+  rows.push(Object.freeze({
+    method: 'structured_blender',
+    feasible: blenderAvailable === true && (feasibility.feasibility === 'local_construction' || feasibility.feasibility === 'partial_prototype'),
+    cost: 'local',
+    reason: feasibility.feasibility === 'partial_prototype' ? 'NATIVE_PROTOTYPE_WITH_QUALITY_LIMIT' : 'BLENDER_COMPATIBLE'
+  }));
+  rows.push(Object.freeze({
+    method: 'asset_graph',
+    feasible: graphCompilerAvailable === true && blenderAvailable !== true,
+    cost: 'local',
+    reason: 'BLENDER_UNAVAILABLE'
+  }));
+  rows.push(Object.freeze({
+    method: blenderAvailable ? 'concept_image_then_blender' : 'concept_image_then_graph',
+    feasible: imageProviderConfigured === true && paidBudgetAuthorized === true,
+    cost: 'xai_concept_optional',
+    reason: 'CONCEPT_REFERENCE_OPTIONAL'
+  }));
+  rows.push(Object.freeze({
+    method: 'hybrid_creative_compute_then_blender',
+    feasible: false,
+    cost: 'unauthorized_external',
+    reason: 'PROVIDER_NOT_AUTHORIZED'
+  }));
+  return Object.freeze(rows);
+}
 
 export function selectCreativeConstructionMethod({
   requirements = '',
@@ -18,11 +265,21 @@ export function selectCreativeConstructionMethod({
   remainingUsd = null,
   falConfigured = false,
   voyagerConfigured = false,
+  blenderOperations = BLENDER_BRIDGE_OPS,
   observedVisualDefects = [],
-  priorCandidateValid = false
+  priorCandidateValid = false,
+  algorithmSteps = []
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
+  const derived = deriveCreativeRequirements(text);
+  const structure = deriveCreativeGeometryStructure(text);
+  const composition = planCreativeConstructionComposition({
+    requirements: text,
+    structure,
+    blenderOperations,
+    algorithmSteps
+  });
   const neuralRequired = requiresNeuralCreativeProduction(text);
   const neural = discoverNeuralGeometryProviders({
     observation,
@@ -33,118 +290,102 @@ export function selectCreativeConstructionMethod({
     voyagerConfigured
   });
   const wantsConcept = /\b(?:concept|reference|moodboard|turnaround|multi[- ]view)\b/i.test(text);
-  const wantsOrganic = /\b(?:organic|sculpt|creature|anatomy|surface|skin|hide|chitin|boss)\b/i.test(text);
   const defects = Array.isArray(observedVisualDefects) ? observedVisualDefects : [];
-  if (priorCandidateValid && defects.length) {
+  const feasibility = assessNativeConstructionFeasibility({
+    requirements: text,
+    blenderAvailable,
+    blenderOperations,
+    graphCompilerAvailable
+  });
+  const candidates = candidateMethods({
+    blenderAvailable,
+    graphCompilerAvailable,
+    imageProviderConfigured,
+    paidBudgetAuthorized,
+    feasibility,
+    priorCandidateValid,
+    defects
+  });
+  const base = {
+    schema: 'nyaninja/creative-construction-method/v1',
+    neural,
+    intent,
+    requirements: derived,
+    feasibility,
+    structure,
+    composition,
+    candidateMethods: candidates,
+    selectedProvider: null,
+    unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),
+    recipeFallback: false,
+    primitiveFallback: false,
+    visualQuality: 'not_run',
+    creativeComputeAvailable: creativeComputeAvailable === true
+  };
+  if (priorCandidateValid && defects.length && blenderAvailable) {
     return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
+      ...base,
       method: 'targeted_blender_repair',
-      neural,
       reason: 'PRESERVE_VERIFIED_UNAFFECTED_WORK',
       regenerateEntireAsset: false,
-      recipeFallback: false
+      operatorPath: Object.freeze(['application_visual_observe', 'application_invoke', 'chat_asset_import_engine_manifest'])
     });
   }
-  const hostedNeural = selectNeuralGeometryProvider({
-    providers: neural.providers,
-    remainingUsd,
-    qualityRequirements: qualityRequirementsFromText(text)
-  });
-  const conceptAuthorized = neural.providers.some(item => item.id === 'xai.concept-image' && item.authorized);
-  if (blenderAvailable && creativeComputeAvailable && hostedNeural && conceptAuthorized && (neuralRequired || wantsOrganic || wantsConcept)) {
+  if (wantsConcept && imageProviderConfigured && paidBudgetAuthorized) {
     return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
-      method: 'hybrid_creative_compute_then_blender',
-      neural,
-      intent,
-      selectedProvider: hostedNeural.id,
-      operatorPath: Object.freeze([
-        'game_asset_generate',
-        'creative_compute_plan',
-        'creative_compute_produce',
-        'application_invoke',
-        'application_visual_observe',
-        'chat_asset_import_engine_manifest'
-      ]),
-      creativeComputeMode: 'neural',
-      reason: 'HOSTED_NEURAL_GEOMETRY_AUTHORIZED',
-      regenerateEntireAsset: true,
-      recipeFallback: false,
-      primitiveFallback: false
-    });
-  }
-  if (blenderAvailable && (neuralRequired || wantsOrganic) && neural.selected === 'local.neural-geometry') {
-    return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
-      method: 'hybrid_neural_then_blender',
-      neural,
-      intent,
-      reason: 'NEURAL_GEOMETRY_AVAILABLE',
-      regenerateEntireAsset: true,
-      recipeFallback: false,
-      primitiveFallback: false
-    });
-  }
-  if (neuralRequired || wantsOrganic) {
-    const blockedProvider = hostedNeural && !conceptAuthorized
-      ? neural.providers.find(item => item.id === 'xai.concept-image')
-      : neural.providers.find(item => item.kind === 'neural_geometry' && item.available === true && item.authorized !== true)
-        ?? neural.providers.find(item => item.kind === 'neural_geometry' && item.available !== true);
-    const blocked = blockedProvider?.reason ?? neural.reason ?? 'NO_AUTHORIZED_NEURAL_PROVIDER';
-    return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
-      method: null,
-      neural,
-      intent,
-      status: 'not_run',
-      reason: blocked,
-      regenerateEntireAsset: false,
-      recipeFallback: false,
-      primitiveFallback: false
-    });
-  }
-  if (wantsConcept && conceptAuthorized) {
-    return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
+      ...base,
       method: blenderAvailable ? 'concept_image_then_blender' : 'concept_image_then_graph',
-      neural,
-      intent,
       reason: 'CONCEPT_REFERENCE_AUTHORIZED',
       regenerateEntireAsset: true,
-      recipeFallback: false,
-      primitiveFallback: false
+      operatorPath: Object.freeze([
+        'game_asset_generate',
+        blenderAvailable ? 'application_invoke' : 'chat_asset_compile_graph'
+      ])
     });
   }
-  if (blenderAvailable) {
+  if (blenderAvailable && feasibility.hardMissing.length === 0) {
     return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
+      ...base,
       method: 'structured_blender',
-      neural,
-      intent,
-      reason: 'BLENDER_COMPATIBLE',
+      status: feasibility.feasibility === 'partial_prototype' ? 'partial' : 'ready',
+      reason: feasibility.feasibility === 'partial_prototype'
+        ? (neuralRequired || feasibility.needs.cinematic ? 'NATIVE_PROTOTYPE_CINEMATIC_UNMET' : 'NATIVE_PROTOTYPE')
+        : 'NATIVE_CONSTRUCTION_FEASIBLE',
+      qualityClass: feasibility.feasibility,
       regenerateEntireAsset: !priorCandidateValid,
-      recipeFallback: false,
-      primitiveFallback: false
+      operatorPath: Object.freeze([
+        'application_discover',
+        'application_invoke',
+        'application_observe',
+        'application_visual_observe',
+        'chat_asset_import_engine_manifest'
+      ])
     });
   }
-  if (graphCompilerAvailable) {
+  if (blenderAvailable && feasibility.hardMissing.length) {
     return Object.freeze({
-      schema: 'nyaninja/creative-construction-method/v1',
+      ...base,
+      method: null,
+      status: 'not_run',
+      reason: 'NATIVE_REQUIREMENT_UNMET',
+      regenerateEntireAsset: false
+    });
+  }
+  if (!blenderAvailable && graphCompilerAvailable) {
+    return Object.freeze({
+      ...base,
       method: 'asset_graph',
-      neural,
       reason: 'BLENDER_UNAVAILABLE',
-      regenerateEntireAsset: true,
-      recipeFallback: false
+      qualityClass: 'partial_prototype',
+      regenerateEntireAsset: true
     });
   }
   return Object.freeze({
-    schema: 'nyaninja/creative-construction-method/v1',
+    ...base,
     method: null,
-    neural,
     status: 'not_run',
-    reason: 'NO_COMPATIBLE_CONSTRUCTION_METHOD',
-    regenerateEntireAsset: false,
-    recipeFallback: false
+    reason: blenderAvailable ? 'NATIVE_REQUIREMENT_UNMET' : 'NO_COMPATIBLE_CONSTRUCTION_METHOD',
+    regenerateEntireAsset: false
   });
 }
 
