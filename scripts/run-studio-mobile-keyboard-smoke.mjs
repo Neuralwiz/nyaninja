@@ -214,7 +214,9 @@ try {
       fixture.innerHTML = '<details class="turn-work"><summary>Arbete</summary></details>' +
         '<div class="turn-step"><button class="turn-step-thumb" aria-label="Visa bild"></button></div>' +
         '<div class="workspace-tabs"><button class="workspace-tab">Översikt</button><button class="workspace-tab">Filer</button><button class="workspace-tab">Terminal</button></div>' +
-        '<div class="workspace-file-list"><button><span class="workspace-file-name">a-very-long-workspace-file-name-that-cannot-fit.mjs</span><span class="workspace-file-meta">23 KB</span></button></div>';
+        '<div class="workspace-file-list"><button><span class="workspace-file-name">a-very-long-workspace-file-name-that-cannot-fit.mjs</span><span class="workspace-file-meta">23 KB</span></button></div>' +
+        '<button class="jump-latest" aria-label="Till senaste">Senaste</button>' +
+        '<button class="turn-live-preview">Öppna förhandsvisning</button>';
       document.body.append(fixture);
       const style = selector => getComputedStyle(fixture.querySelector(selector));
       const box = selector => fixture.querySelector(selector).getBoundingClientRect();
@@ -222,6 +224,8 @@ try {
         summaryHeight: box('.turn-work > summary').height,
         thumbnailHeight: box('.turn-step-thumb').height,
         tabHeight: box('.workspace-tab').height,
+        jumpHeight: box('.jump-latest').height,
+        previewHeight: box('.turn-live-preview').height,
         tabSnap: style('.workspace-tabs').scrollSnapType,
         tabOverscroll: style('.workspace-tabs').overscrollBehaviorX,
         filenameMinWidth: style('.workspace-file-name').minWidth,
@@ -231,8 +235,9 @@ try {
       return data;
     });
     if (profile === 'mobile') {
-      check('mobile work summaries, evidence thumbnails and tabs have 44px touch targets',
-        polish.summaryHeight >= 44 && polish.thumbnailHeight >= 44 && polish.tabHeight >= 44,
+      check('mobile work, evidence, tabs, jump and preview have 44px touch targets',
+        polish.summaryHeight >= 44 && polish.thumbnailHeight >= 44 && polish.tabHeight >= 44 &&
+          polish.jumpHeight >= 44 && polish.previewHeight >= 44,
         JSON.stringify(polish));
     }
     check(profile + ': workspace tabs stay scrollable without hijacking the page',
