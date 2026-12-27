@@ -132,8 +132,11 @@ test('Studio restore uses the same saved verdict fields as the live done event',
 test('Studio consumes server heartbeats and says so on the turn line when the server goes quiet', () => {
   assert.match(source, /else if\(event===\"heartbeat\"\)onHeartbeat\?\.\(payload\)/);
   assert.match(source, /onHeartbeat:\(\)=>\{if\(ownsStream\(\)\)noteTurnSignal\(assistant\);\}/);
-  assert.match(source, /const stale=silent>35_000/);
-  assert.match(source, /"ingen signal på "/);
+  assert.match(source, /const stale=silent>35_000,quiet=!stale&&idle>25_000/);
+  assert.match(source, /"Ingen anslutningssignal på "/);
+  assert.match(source, /"Inget nytt arbetssteg på "/);
+  assert.match(source, /quiet?"Väntar på nytt steg/);
+  assert.match(source, /function noteTurnProgress\(item\)/);
 });
 
 test('Studio auto-opens the exact signed build artifact even while gameplay verification is still incomplete', () => {
