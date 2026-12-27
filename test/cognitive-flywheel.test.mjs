@@ -412,6 +412,42 @@ test('pattern proof accepts a journal-bound skill verification in the declared s
   assert.equal(unbound.reason, 'PATTERN_SCOPE_UNBOUND');
 });
 
+test('pattern proof rejects a skill verification receipt from a different skill', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-cross-skill-proof', projectId: 'project-flywheel', missionId: 'mission-cross-skill'
+  });
+  const skillA = 'a'.repeat(64);
+  const skillB = 'b'.repeat(64);
+  const evidenceA = 'c'.repeat(64);
+  await journal.append({
+    kind: 'cognition', name: 'cognition.skill_verified', status: 'completed',
+    input: { skillId: 'skill-a', skillSha256: skillA },
+    output: {
+      status: 'passed', independent: true, verifierId: 'independent-investigation-verifier',
+      evidenceDigest: evidenceA, skillSha256: skillA, grantsPermission: false
+    }
+  });
+  await journal.append({
+    kind: 'cognition', name: 'cognition.skill_recorded', status: 'unknown',
+    input: { skillId: 'skill-b', skillSha256: skillB },
+    output: {
+      skill: {
+        skillSha256: skillB,
+        patternIds: { primitives: ['pat_b'], pattern: 'pat_b_main', patternSystem: 'pat_b_sys', metaPattern: 'pat_b_meta' },
+        validityScope: { domains: ['tool_ordering'] }
+      }
+    }
+  });
+  const verify = createIndependentPatternVerifier({ journal });
+  const rejected = await verify({
+    pattern: { patternId: 'pat_b' },
+    evidenceRefs: [skillB, evidenceA],
+    scope: 'tool_ordering'
+  });
+  assert.equal(rejected.verified, false);
+  assert.equal(rejected.reason, 'INDEPENDENT_OUTCOME_REQUIRED');
+});
+
 test('closure without a prior forecast leaves calibration not_run', async () => {
   const journal = new RunJournal({
     runId: 'flywheel-no-forecast', projectId: 'project-flywheel', missionId: 'mission-forecast'
