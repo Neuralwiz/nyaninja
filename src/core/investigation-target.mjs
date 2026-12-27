@@ -548,7 +548,11 @@ function linuxObservation(entry) {
 
 function terminalFailed(entry) {
   const output = isRecord(entry?.output) ? entry.output : {};
-  return entry?.status === 'failed' || output.ok === false ||
+  const text = [output.stdout, output.stderr].filter(value => typeof value === 'string').join('\n');
+  const tapFailed = typeof entry?.input?.command === 'string' &&
+    /(?:^|[\n;&|])\s*(?:node --test\b|npm test\b|npm run test\b)/.test(entry.input.command) &&
+    (/(?:^|\n)not ok \d+/.test(text) || /(?:^|\n)# fail [1-9]\d*/.test(text));
+  return entry?.status === 'failed' || output.ok === false || tapFailed ||
     (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0);
 }
 
