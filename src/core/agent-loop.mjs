@@ -29,6 +29,7 @@ import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,format
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
+import { projectFailedCandidateEvidence, formatFailedCandidateEvidence, repeatedDisprovenCandidate, failedCandidateFinishGuard, findReusableTerminalTest, invokesTestRunner } from './failed-candidate-evidence.mjs';
 import { findReusableSourceRead, isReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput, sourceObservationEpoch } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
@@ -144,7 +145,16 @@ function requestFootprint(messages,tools){
 function compactToolMessage(message,limit) {
  if(message?.role!=='tool')return message;
  const content=message.content;
- if(typeof content==='string')return content.length>limit?{...message,content:content.slice(0,limit)+'…[compacted]'}:message;
+ if(typeof content==='string'){
+  if(content.length<=limit)return message;
+  // Test failures live at the end of TAP. Keep the head and the failing tail.
+  if(/(?:^|\n)not ok \d+|(?:^|\n)# fail [1-9]/.test(content)&&limit>240){
+   const head=Math.max(80,Math.floor(limit*0.35));
+   const tail=Math.max(120,limit-head-16);
+   return {...message,content:content.slice(0,head)+'…[compacted]'+content.slice(-tail)};
+  }
+  return {...message,content:content.slice(0,limit)+'…[compacted]'};
+ }
  if(Array.isArray(content)){
   const raw=content.filter(part=>part?.type==='input_text').map(part=>String(part.text??'')).join('\n');
   const text=raw.length>limit?raw.slice(0,limit)+'…[compacted]':raw;
@@ -663,6 +673,22 @@ export async function runAgent({
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd:runCostUsd()});
    return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};
   }
+  {
+   const failedCandidate=projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision});
+   const remainingUsd=budget.remainingUsd();
+   const averageCostUsd=measuredAverageSettledCostUsd(currentReceipts());
+   const needsPaidCorrection=failedCandidate&&['awaiting_correction','correction_untested'].includes(failedCandidate.status);
+   if(needsPaidCorrection&&Number.isFinite(remainingUsd)&&Number.isFinite(averageCostUsd)&&remainingUsd<averageCostUsd){
+    await record({kind:'mission',name:'failed_candidate.budget_hold',status:'blocked',input:{step},output:{
+     reason:'COST_CEILING_EXCEEDED',remainingUsd,averageCostUsd,briefDigest:failedCandidate.digest,budgetPhase:failedCandidate.budgetPhase,
+     verified:failedCandidate.verification?.status??'not_run',status:failedCandidate.status
+    }});
+    const failure=await persistContinuation(step);
+    if(failure)return failure;
+    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd:runCostUsd()});
+    return {status:'blocked',reason:'COST_CEILING_EXCEEDED',answer:formatFailedCandidateEvidence(failedCandidate),receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport(),checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+   }
+  }
   if(mission) {
    const stepsLeft=policy.maxSteps-step;
    if(stepsLeft===policy.budgetNoteStepsLeft&&policy.maxSteps>policy.budgetNoteStepsLeft*2)
@@ -1119,6 +1145,29 @@ export async function runAgent({
      }else continuePlan=true;
     }
    }
+   if(response.kind==='final'&&!continuePlan&&!forceFinal&&step<policy.maxSteps){
+    const verificationRequired=Boolean(registry.get('independent_verify'));
+    const failedGuard=failedCandidateFinishGuard(projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision}),{verificationRequired});
+    if(failedGuard){
+     const lastGuard=[...currentReceipts()].reverse().find(receipt=>receipt.kind==='mission'&&receipt.name==='finish_guard');
+     const toolsAfterGuard=lastGuard?currentReceipts().slice(currentReceipts().indexOf(lastGuard)+1).filter(receipt=>receipt.kind==='tool'):[];
+     const decision=finishGuardDecision({nudge:failedGuard,lastGuard,toolsAfterGuard});
+     const mustBlock=failedGuard.blocked===true||failedGuard.reason==='FAILED_CANDIDATE_VERIFICATION_REQUIRED'||decision.action==='block';
+     if(mustBlock){
+      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason:failedGuard.reason,blocked:true}});
+      emit({type:'agent.finish_guard',step,reason:failedGuard.reason,blocked:true});
+      return {status:'blocked',reason:failedGuard.reason,answer:decision.message||failedGuard.message,receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
+     }
+     if(finishGuardContinuations<maxFinishGuardContinuations){
+      finishGuardContinuations++;
+      await record({kind:'mission',name:'finish_guard',status:'ok',input:{step},output:{reason:failedGuard.reason,continuation:finishGuardContinuations}});
+      emit({type:'agent.finish_guard',step,reason:failedGuard.reason});
+      messages.push({role:'assistant',content:response.text});
+      messages.push({role:'system',content:'NOT FINISHED: '+failedGuard.message});
+      continuePlan=true;
+     }
+    }
+   }
    if(continuePlan){
     lastStepStart=messages.length;
     const failure=await persistContinuation(step);
@@ -1487,6 +1536,33 @@ export async function runAgent({
     receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
     environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest
    });
+   const failedCandidate=projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision:revisionForStrategy});
+   if(repeatedDisprovenCandidate(failedCandidate,tool.name,call.arguments)){
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
+     output:{reason:'FAILED_CANDIDATE_REPEATED',patchDigest:failedCandidate.patchDigest,workspaceRevision:Number.isSafeInteger(revisionForStrategy)?revisionForStrategy:null}
+    });
+    const recoveryHint='This patch digest already failed its test on the unchanged baseline. Do not reapply the same content under a new name. Use the recorded counterevidence and change the patch.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',reason:'FAILED_CANDIDATE_REPEATED',recoveryHint,receipt:receipt.id,patchDigest:failedCandidate.patchDigest
+    })});
+    messages.push({role:'system',content:recoveryHint+'\n'+(formatFailedCandidateEvidence(failedCandidate)??'')});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'FAILED_CANDIDATE_REPEATED'});
+    continue;
+   }
+   if(tool.name==='terminal_exec'&&invokesTestRunner(call.arguments?.command)){
+    const reusable=findReusableTerminalTest({
+     receipts:currentReceipts(),command:call.arguments.command,cwd:call.arguments.cwd??null
+    });
+    if(reusable){
+     const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:{...reusable.output,reused:true,priorReceipt:reusable.id}});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      output:reusable.output,receipt:receipt.id,priorReceipt:reusable.id,reused:true
+     })});
+     emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:true,priorReceipt:reusable.id});
+     continue;
+    }
+   }
    if(strategyBlockedByNegativeKnowledge(negativeKnowledge,{
     tool:tool.name,workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
     environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest,input:call.arguments
