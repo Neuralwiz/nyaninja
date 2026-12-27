@@ -5,6 +5,7 @@
  */
 import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
 import { deriveCreativeRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
+import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 
@@ -266,11 +267,19 @@ export function selectCreativeConstructionMethod({
   voyagerConfigured = false,
   blenderOperations = BLENDER_BRIDGE_OPS,
   observedVisualDefects = [],
-  priorCandidateValid = false
+  priorCandidateValid = false,
+  algorithmSteps = []
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
   const derived = deriveCreativeRequirements(text);
+  const structure = deriveCreativeGeometryStructure(text);
+  const composition = planCreativeConstructionComposition({
+    requirements: text,
+    structure,
+    blenderOperations,
+    algorithmSteps
+  });
   const neuralRequired = requiresNeuralCreativeProduction(text);
   const neural = discoverNeuralGeometryProviders({
     observation,
@@ -303,6 +312,8 @@ export function selectCreativeConstructionMethod({
     intent,
     requirements: derived,
     feasibility,
+    structure,
+    composition,
     candidateMethods: candidates,
     selectedProvider: null,
     unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),

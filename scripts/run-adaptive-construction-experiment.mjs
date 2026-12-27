@@ -173,10 +173,18 @@ const receipt = {
   schema: 'nyaninja/adaptive-construction-experiment/v1',
   status: constructed.status === 'ok' && doctor.status === 'passed' &&
     resumed.sceneDigest === exported.sceneDigest && repair.preservedHull !== false &&
-    imported.status === 'candidate_stored' ? 'passed' : 'failed',
+    imported.status === 'candidate_stored' &&
+    resumed.requirementSatisfaction?.status === 'passed' ? 'passed' : 'failed',
   studio: { status: imported.status, assetId: imported.assetId ?? null, sha256: imported.chatAsset?.sha256 ?? null },
   doctorErrors: doctor.errors ?? [],
   requirementsExtracted: method.requirements,
+  structure: method.structure,
+  composition: {
+    status: method.composition?.status ?? 'not_run',
+    reason: method.composition?.reason ?? null,
+    phases: method.composition?.phases ?? []
+  },
+  requirementSatisfaction: resumed.requirementSatisfaction ?? null,
   capabilitiesDiscovered: {
     blender: discovered.applications.find(item => item.applicationId === 'blender')?.available === true,
     operations: discovered.blenderOperationCatalog?.operationNames ?? [],

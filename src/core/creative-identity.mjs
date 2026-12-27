@@ -19,14 +19,22 @@ function unique(values, max = 16) {
   return [...new Set(values.filter(Boolean))].slice(0, max);
 }
 
+const LIMB_WORDS = Object.freeze({
+  two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10
+});
+const LIMB_NOUN = '(?:limbs?|legs?|arms?|tentacles?|wings?|appendages?|stilts?|ben)';
+
+function stemMatch(word, stems) {
+  return stems.some(stem => word === stem || word.startsWith(stem));
+}
+
 export function deriveCreativeRequirements(requirements = '') {
   const text = String(requirements ?? '').slice(0, 4000);
   const words = tokens(text);
-  const askedLimbs = text.match(/\b(\d+)\s*[- ]?(?:limb|leg|arm|tentacle|wing|appendage)s?\b/i)
-    || text.match(/\b(two|three|four|five|six|seven|eight|nine|ten)\s*[- ]?(?:limb|leg|arm|tentacle|wing|appendage)s?\b/i);
-  const limbWords = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+  const askedLimbs = text.match(new RegExp('\\b(\\d+)\\s+(?:[\\p{L}\\p{N}-]+\\s+){0,3}' + LIMB_NOUN + '\\b', 'iu'))
+    || text.match(new RegExp('\\b(two|three|four|five|six|seven|eight|nine|ten)\\s+(?:[\\p{L}\\p{N}-]+\\s+){0,3}' + LIMB_NOUN + '\\b', 'iu'));
   const limbCount = askedLimbs
-    ? (Number(askedLimbs[1]) || limbWords[String(askedLimbs[1]).toLowerCase()] || null)
+    ? (Number(askedLimbs[1]) || LIMB_WORDS[String(askedLimbs[1]).toLowerCase()] || null)
     : null;
   return Object.freeze({
     schema: 'nyaninja/creative-requirements/v1',
@@ -35,13 +43,13 @@ export function deriveCreativeRequirements(requirements = '') {
     assumedHumanoid: false,
     recipeRejected: RECIPE_TERMS.test(text),
     requested: Object.freeze({
-      silhouette: unique(words.filter(word => /silhouett|profile|outline|shape|mass/.test(word))),
-      mood: unique(words.filter(word => /dark|fantasy|ancient|sacred|brutal|elegant|ritual|abyss/.test(word))),
-      materials: unique(words.filter(word => /metal|bone|stone|hide|chitin|cloth|obsidian|gold|rust|crystal|armor|organic|layer/.test(word))),
-      motion: unique(words.filter(word => /walk|crawl|slither|fly|hover|strike|idle|attack|swim|weight/.test(word))),
-      anatomy: unique(words.filter(word => /anatom|limb|appendage|nonhuman|morpholog|joint|transition/.test(word))),
-      articulation: unique(words.filter(word => /rig|articul|joint|weight|deform/.test(word))),
-      production: unique(words.filter(word => /cinematic|layer|material|uv|topology|studio|interactive/.test(word))),
+      silhouette: unique(words.filter(word => stemMatch(word, ['silhouett', 'profile', 'outline', 'shape', 'mass']))),
+      mood: unique(words.filter(word => stemMatch(word, ['dark', 'fantasy', 'ancient', 'sacred', 'brutal', 'elegant', 'ritual', 'abyss']))),
+      materials: unique(words.filter(word => stemMatch(word, ['metal', 'bone', 'stone', 'hide', 'chitin', 'cloth', 'obsidian', 'gold', 'rust', 'crystal', 'armor', 'organic', 'layer']))),
+      motion: unique(words.filter(word => stemMatch(word, ['walk', 'crawl', 'slither', 'fly', 'hover', 'strike', 'idle', 'attack', 'swim', 'weight', 'scan']))),
+      anatomy: unique(words.filter(word => stemMatch(word, ['anatom', 'limb', 'appendage', 'nonhuman', 'morpholog', 'joint', 'transition', 'stilt']))),
+      articulation: unique(words.filter(word => /^(?:rig|rigged|rigging|articul\w*|joints?|weights?|deform\w*)$/i.test(word))),
+      production: unique(words.filter(word => stemMatch(word, ['cinematic', 'layer', 'material', 'uv', 'topology', 'studio', 'interactive']))),
       limbCount
     }),
     identityHints: Object.freeze(unique(words, 24))
