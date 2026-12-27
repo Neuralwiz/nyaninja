@@ -1828,6 +1828,49 @@ test('budget recovery retries a smaller repair catalog even when message text ca
   assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
 });
 
+test('context budget fitting reuses project feedback for an unchanged decision', async () => {
+ let feedbackCalls=0,modelCalls=0;
+ const events=[];
+ const model={
+  budgetFit:async()=>({remainingMicroUsd:100,minimumMicroUsd:200}),
+  complete:async()=>{modelCalls++;return {kind:'final',text:'Task inspection complete.'};}
+ };
+ const result=await runAgent({
+  runId:'preparation-feedback-single-evidence',
+  goal:'Compare the current project tools',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  projectFeedback:async()=>{feedbackCalls++;return {status:'observed',next:'inspect'};},
+  onEvent:event=>events.push(event),
+  policy:runPolicy({maxSteps:2,maxModelRetries:0})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(modelCalls,1);
+ assert.equal(feedbackCalls,1,'compact budget fitting must not re-read unchanged project feedback');
+ assert.ok(events.some(event=>event.type==='agent.model_progress'&&event.phase==='context_ready'));
+});
+
+test('new evidence during context fitting invalidates cached project feedback', async () => {
+ let feedbackCalls=0,modelCalls=0;
+ const journal=new RunJournal({runId:'preparation-new-evidence',store:memoryJournalStore()});
+ const model={
+  budgetFit:async()=>{
+   await journal.append({kind:'tool',name:'external_probe',status:'ok',
+    input:{},output:{revision:'new'}});
+   return {remainingMicroUsd:100,minimumMicroUsd:200};
+  },
+  complete:async()=>{modelCalls++;return {kind:'final',text:'Latest evidence received.'};}
+ };
+ const result=await runAgent({
+  runId:'preparation-new-evidence',goal:'Compare current project evidence',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,journal,
+  projectFeedback:async()=>{feedbackCalls++;return {status:'observed',next:'inspect'};},
+  policy:runPolicy({maxSteps:2,maxModelRetries:0})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(modelCalls,1);
+ assert.equal(feedbackCalls,2,'a fresh tool receipt requires another feedback read');
+});
+
 test('a long-context request is fitted before the first paid model call', async () => {
   const registry = new ToolRegistry();
   for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'terminal_exec', 'game_asset_generate', 'search_images', 'slot_design_math', 'web_scaffold_app', 'chat_asset_produce', 'browser_tabs']) {
