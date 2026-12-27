@@ -145,6 +145,39 @@ test('TAP failure with exit 0 is a failed test and projects a journal brief', ()
   ] }).execute.nextAction, 'diagnose');
 });
 
+test('a later untested patch invalidates an earlier pass, and verification contradictions stay failed', () => {
+  const write = (id, source) => ({
+    id, kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 -c \'from pathlib import Path\nnew = ' + JSON.stringify(source) + '\nPath("src/expiry.mjs").write_text(new)\'' },
+    output: { exitCode: 0, sha256: sha256(source), stdout: 'written\n' }
+  });
+  const fail = { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n', sha256: sha256(WRONG) } };
+  const pass = { id: 'pass', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs' }, output: { exitCode: 0, stdout: '# fail 0\n', sha256: sha256(RIGHT) } };
+  const stale = projectFailedCandidateEvidence([
+    write('bad', WRONG), fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
+    write('good', RIGHT), pass, write('again', WRONG)
+  ]);
+  assert.equal(stale.status, 'correction_untested');
+
+  const contradicted = projectFailedCandidateEvidence([
+    write('bad', WRONG), fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
+    write('good', RIGHT), pass,
+    { id: 'ver', kind: 'verification', name: 'independent_patch', status: 'failed', output: { status: 'passed', resultDigest: sha256(RIGHT), patchDigest: sha256(RIGHT) } }
+  ]);
+  assert.notEqual(contradicted.status, 'verified');
+  assert.equal(contradicted.verification.status, 'failed');
+
+  const passingThenFailing = projectFailedCandidateEvidence([
+    write('good', RIGHT), pass,
+    write('bad', WRONG), fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } }
+  ]);
+  assert.equal(passingThenFailing.disprovenPatchDigests.includes(sha256(RIGHT)), false);
+  assert.equal(passingThenFailing.disprovenPatchDigests.includes(sha256(WRONG)), true);
+});
+
 test('failed candidate is repaired from counterevidence and independently verified', async () => {
   const started = Date.now();
   const root = makeFixture();
@@ -262,12 +295,15 @@ test('identical patch content under another name is blocked and a failed rollbac
         if (calls === 2) return { kind: 'tool_calls', calls: [{ id: 'bad', name: 'terminal_exec', arguments: { command: writeCommand('alpha', WRONG) } }] };
         if (calls === 3) return { kind: 'tool_calls', calls: [{ id: 'test', name: 'terminal_exec', arguments: { command: 'node --test test/expiry.test.mjs' } }] };
         if (calls === 4) return { kind: 'tool_calls', calls: [{ id: 'undo', name: 'terminal_exec', arguments: { command: 'git checkout -- src/expiry.mjs' } }] };
+        if (calls === 5) return { kind: 'tool_calls', calls: [{ id: 'next', name: 'terminal_exec', arguments: { command: writeCommand('replacement', RIGHT) } }] };
         return { kind: 'final', text: 'repaired' };
       }
     }
   });
   assert.equal(failed.status, 'blocked');
   assert.equal(failed.reason, 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED');
+  assert.equal(counters2.commands.some(command => command.includes(JSON.stringify(RIGHT))), false);
+  assert.equal(journal2.entries.some(row => row.output?.reason === 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED' && row.status === 'blocked'), true);
   rmSync(root, { recursive: true, force: true });
   rmSync(root2, { recursive: true, force: true });
 });

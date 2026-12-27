@@ -186,8 +186,9 @@ function latestVerification(rows) {
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index];
     if (row?.kind !== 'verification') continue;
-    const status = row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
-      : row.status === 'failed' || row.output?.status === 'failed' ? 'failed' : 'not_run';
+    const statuses = [row.status, row.output?.status].filter(value => value != null);
+    const status = statuses.includes('failed') ? 'failed'
+      : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
     return {
       status,
       receiptId: row.id ?? null,
@@ -236,7 +237,8 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
       failedTest = observed;
       failedIndex = index;
     } else if (observed.status === 'passed' && failedTest && index > failedIndex) {
-      passedAfter = observed;
+      const latestMutation = rows.findLastIndex(isCandidateMutation);
+      if (index > latestMutation) passedAfter = observed;
     } else if (observed.status === 'infrastructure' && !failedTest) {
       failedTest = observed;
       failedIndex = index;
@@ -278,7 +280,11 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
   for (let index = 0; index < rows.length; index++) {
     if (!isCandidateMutation(rows[index])) continue;
     const digest = candidatePatchDigest(rows[index]);
-    const laterFail = rows.slice(index).some(row => terminalTestObservation(row)?.status === 'failed');
+    let laterFail = false;
+    for (let cursor = index; cursor < rows.length; cursor++) {
+      if (cursor > index && (isCandidateMutation(rows[cursor]) || isCandidateRollback(rows[cursor]))) break;
+      if (terminalTestObservation(rows[cursor])?.status === 'failed') { laterFail = true; break; }
+    }
     if (digest && laterFail) disproven.push(digest);
   }
 
@@ -346,7 +352,12 @@ export function repeatedDisprovenCandidate(brief, toolName, args) {
 }
 
 export function failedCandidateBlocksExecution(brief) {
-  return Boolean(brief && ['rollback_failed', 'rollback_unverified', 'failed_unrestored', 'infrastructure'].includes(brief.status));
+  return Boolean(brief && ['rollback_failed', 'rollback_unverified', 'infrastructure'].includes(brief.status));
+}
+
+export function failedCandidateAllowsDispatch(brief, toolName, args) {
+  if (!failedCandidateBlocksExecution(brief)) return true;
+  return isCandidateRollback({ kind: 'tool', name: toolName, input: args, status: 'ok' });
 }
 
 export function failedCandidateFinishGuard(brief, { verificationRequired = false } = {}) {

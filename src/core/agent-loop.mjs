@@ -29,7 +29,7 @@ import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,format
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
-import { projectFailedCandidateEvidence, formatFailedCandidateEvidence, repeatedDisprovenCandidate, failedCandidateFinishGuard, findReusableTerminalTest, invokesTestRunner } from './failed-candidate-evidence.mjs';
+import { projectFailedCandidateEvidence, formatFailedCandidateEvidence, repeatedDisprovenCandidate, failedCandidateFinishGuard, failedCandidateAllowsDispatch, findReusableTerminalTest, invokesTestRunner } from './failed-candidate-evidence.mjs';
 import { findReusableSourceRead, isReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput, sourceObservationEpoch } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
@@ -1537,6 +1537,19 @@ export async function runAgent({
     environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest
    });
    const failedCandidate=projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision:revisionForStrategy});
+   if(!failedCandidateAllowsDispatch(failedCandidate,tool.name,call.arguments)&&tool.risk!=='read'){
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
+     output:{reason:'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED',workspaceRevision:Number.isSafeInteger(revisionForStrategy)?revisionForStrategy:null}
+    });
+    const recoveryHint='Rollback of the failed candidate is not verified. Reconcile the restored revision before any new mutation. A rollback command may still run.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',reason:'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED',recoveryHint,receipt:receipt.id
+    })});
+    messages.push({role:'system',content:recoveryHint+'\n'+(formatFailedCandidateEvidence(failedCandidate)??'')});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED'});
+    continue;
+   }
    if(repeatedDisprovenCandidate(failedCandidate,tool.name,call.arguments)){
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
