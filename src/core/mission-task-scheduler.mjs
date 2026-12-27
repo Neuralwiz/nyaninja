@@ -455,7 +455,9 @@ export async function runMissionTaskGraph({
     const outcomes = [await Promise.race([...inFlight.values(), ...launched])];
     states = await store.getTaskStates(identity);
     if (!outcomes.some(item => item.claimed)) {
-      if (inFlight.size) continue;
+      // A refused claim or approval check cannot busy-spin while another task
+      // owns a slot. Wait for one real settlement before attempting admission again.
+      if (inFlight.size) { await Promise.race(inFlight.values()); states = await store.getTaskStates(identity); continue; }
       const approval = outcomes.find(item => item.status === 'awaiting_approval');
       if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
       const denied = outcomes.find(item => item.status === 'blocked');
