@@ -47,6 +47,8 @@ This slice builds humanoid, skeleton, wraith and tentacle-horror recipes. A fina
 
 Run `npm run blender:zero-credit` with Blender available. Set `NYANINJA_BLENDER_ARTIFACT_DIR` to choose a dedicated output directory. The fixture reimports the GLB in a separate workspace, checks its rig and Idle action, and verifies the delivered master, GLB and renders against their original hashes. The receipt covers local packaging only. Ordinary chat, visual quality and autonomous construction remain untested.
 
+The deterministic production-chain proof is `node --test test/blender-production-chain.test.mjs`. It binds one Mission identity across Blender construct, persist/resume, render observation, a measured visual repair, GLB export/reimport, Asset DNA on the existing project asset store, and the Studio `chatAsset` descriptor. Ordinary live chat remains `not_run` without model credentials.
+
 Production readiness requires technical validity and independently assessed visual quality in addition to requirement and animation checks. Independent improvement requires comparable measured views, matching scene and image evidence for both versions, a change from failed to passed, and no increase in measured defect count.
 
 ### Blender revision evidence

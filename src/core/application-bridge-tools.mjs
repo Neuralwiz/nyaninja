@@ -5,7 +5,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
@@ -85,14 +85,18 @@ async function readWorkspaceText(projectCoordinator, path) {
   let offset = 0;
   let content = '';
   let sha256 = null;
-  for (;;) {
-    const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
-    if (!file || typeof file.content !== 'string') return content.length ? content : null;
-    if (sha256 && file.sha256 !== sha256) return null;
-    sha256 = file.sha256;
-    content += file.content;
-    if (file.nextOffset == null) return content;
-    offset = file.nextOffset;
+  try {
+    for (;;) {
+      const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+      if (!file || typeof file.content !== 'string') return content.length ? content : null;
+      if (sha256 && file.sha256 !== sha256) return null;
+      sha256 = file.sha256;
+      content += file.content;
+      if (file.nextOffset == null) return content;
+      offset = file.nextOffset;
+    }
+  } catch {
+    return content.length ? content : null;
   }
 }
 
@@ -139,6 +143,45 @@ async function workspaceHasBlend(projectCoordinator) {
   });
 }
 
+function missionBinding(fence, projectId, extra = {}) {
+  const current = typeof fence === 'function' ? fence() : fence;
+  return Object.freeze({
+    schema: 'nyaninja/application-mission-binding/v1',
+    projectId: current?.projectId ?? projectId ?? null,
+    missionId: current?.missionId ?? extra.missionId ?? null,
+    runId: current?.runId ?? null,
+    attemptId: current?.attemptId ?? null,
+    sceneDigest: extra.sceneDigest ?? null,
+    workspaceRevision: Number.isSafeInteger(extra.workspaceRevision) ? extra.workspaceRevision : null,
+    blendSha256: extra.blendSha256 ?? null,
+    glbSha256: extra.glbSha256 ?? null,
+    contentDigest: extra.contentDigest ?? null
+  });
+}
+
+async function hashPersistedArtifact({ localBlender, projectCoordinator, binaryPath, manifestPath, hashField }) {
+  if (typeof localBlender?.readBytes === 'function') {
+    const bytes = await localBlender.readBytes(binaryPath);
+    if (bytes) return sha256(bytes);
+    const manifestBytes = await localBlender.readBytes(manifestPath);
+    if (manifestBytes) {
+      try {
+        const manifest = JSON.parse(manifestBytes.toString('utf8'));
+        if (typeof manifest?.[hashField] === 'string' && /^[a-f0-9]{64}$/.test(manifest[hashField])) return manifest[hashField];
+      } catch { /* unbound persist is ignored */ }
+    }
+  }
+  const manifestText = await readWorkspaceText(projectCoordinator, manifestPath);
+  if (!manifestText) return null;
+  try {
+    const manifest = JSON.parse(manifestText);
+    return typeof manifest?.[hashField] === 'string' && /^[a-f0-9]{64}$/.test(manifest[hashField])
+      ? manifest[hashField] : null;
+  } catch {
+    return null;
+  }
+}
+
 async function currentWorkspaceRevision(projectCoordinator) {
   if (typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
     const snapshot = await projectCoordinator.getWorkspaceSnapshot();
@@ -177,6 +220,7 @@ export function createApplicationBridgeTools({
   getMissionRunFence = null,
   mcpServersJson = null,
   localBlender = null,
+  missionId = null,
   loadBinaryAssets = null,
   falConfigured = false,
   voyagerConfigured = false,
@@ -198,8 +242,49 @@ export function createApplicationBridgeTools({
     return executionAgent.observeComputer(fence());
   };
 
+  const syncLocalPersist = async () => {
+    if (typeof localBlender?.workspace !== 'string' || typeof projectCoordinator?.writeWorkspaceFile !== 'function') return;
+    const root = localBlender.workspace;
+    const walk = async (relative = '') => {
+      const entries = await readdir(path.join(root, relative), { withFileTypes: true }).catch(() => []);
+      const files = [];
+      for (const entry of entries) {
+        const next = relative ? relative + '/' + entry.name : entry.name;
+        if (entry.isDirectory()) files.push(...await walk(next));
+        else files.push(next);
+      }
+      return files;
+    };
+    const listed = typeof projectCoordinator.listWorkspaceFiles === 'function'
+      ? await projectCoordinator.listWorkspaceFiles() : [];
+    const prior = new Map((Array.isArray(listed) ? listed : []).map(file => [
+      typeof file?.path === 'string' && file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path,
+      file
+    ]));
+    for (const relative of await walk('assets')) {
+      if (!relative.startsWith('assets/application/') && !relative.startsWith('assets/construction/')) continue;
+      const bytes = await readFile(path.join(root, relative));
+      if (bytes.includes(0)) continue;
+      const content = bytes.toString('utf8');
+      const contentSha = sha256(content);
+      const previous = prior.get(relative);
+      if (previous?.sha256 === contentSha) continue;
+      await projectCoordinator.writeWorkspaceFile({
+        path: relative,
+        content,
+        mode: previous ? 'replace' : 'create',
+        expectedSha256: previous?.sha256 ?? null,
+        ...(fence() ? { missionRunFence: fence() } : {})
+      });
+    }
+  };
+
   const runBlender = async request => {
-    if (typeof localBlender?.run === 'function') return localBlender.run(request);
+    if (typeof localBlender?.run === 'function') {
+      const ran = await localBlender.run(request);
+      if (ran?.status === 'ok') await syncLocalPersist();
+      return ran;
+    }
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
     await writeText(projectCoordinator, BRIDGE_PATH, BLENDER_BRIDGE_SCRIPT, fence());
@@ -361,14 +446,14 @@ export function createApplicationBridgeTools({
         const ran = await runBlender(request);
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
-        let blendSha256 = null;
-        let glbSha256 = null;
-        if (typeof localBlender?.readBytes === 'function') {
-          const blendBytes = await localBlender.readBytes(BLEND_PATH);
-          if (blendBytes) blendSha256 = sha256(blendBytes);
-          const glbBytes = await localBlender.readBytes(GLB_PATH);
-          if (glbBytes) glbSha256 = sha256(glbBytes);
-        }
+        const blendSha256 = await hashPersistedArtifact({
+          localBlender, projectCoordinator, binaryPath: BLEND_PATH,
+          manifestPath: 'assets/application/persist/blend-manifest.json', hashField: 'blendSha256'
+        });
+        const glbSha256 = await hashPersistedArtifact({
+          localBlender, projectCoordinator, binaryPath: GLB_PATH,
+          manifestPath: 'assets/application/persist/glb-manifest.json', hashField: 'glbSha256'
+        });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const state = projectApplicationState({
           applicationId: 'blender',
@@ -389,7 +474,11 @@ export function createApplicationBridgeTools({
           observation,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
-          visualQuality: 'not_run'
+          visualQuality: 'not_run',
+          missionBinding: missionBinding(fence, projectId, {
+            missionId, sceneDigest: observation.sceneDigest, workspaceRevision,
+            blendSha256, glbSha256, contentDigest: state.contentDigest
+          })
         };
       }
     },
@@ -504,6 +593,11 @@ export function createApplicationBridgeTools({
           workspaceRevision,
           visualQuality: 'not_run',
           independentVerification: 'not_run',
+          missionBinding: missionBinding(fence, projectId, {
+            missionId, sceneDigest: observation.sceneDigest, workspaceRevision,
+            blendSha256: blend?.sha256 ?? null, glbSha256: glb?.sha256 ?? null,
+            contentDigest: state.contentDigest
+          }),
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: doctor?.status === 'passed' ? 'passed' : doctor?.status === 'failed' ? 'failed' : 'not_run',
@@ -533,6 +627,7 @@ export function createApplicationBridgeTools({
         properties: {
           views: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'string' } },
           requirements: { type: 'string', maxLength: 4000 },
+          expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           frame: { type: 'integer', minimum: 0, maximum: 240 },
           armature: { type: 'string', minLength: 1, maxLength: 63 },
           groundObject: { type: 'string', minLength: 1, maxLength: 63 },
@@ -554,7 +649,10 @@ export function createApplicationBridgeTools({
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow, discoverContacts = false } = {}, context = {}) => {
+      execute: async ({ views, requirements = '', expectedSceneDigest, frame, armature, groundObject, contactPoints, plantWindow, discoverContacts = false } = {}, context = {}) => {
+        if (expectedSceneDigest && !/^[a-f0-9]{64}$/.test(expectedSceneDigest)) {
+          throw new Error('BLENDER_EXPECTED_SCENE_INVALID');
+        }
         if (discoverContacts && (!armature || !groundObject || plantWindow)) {
           throw new Error('BLENDER_DISCOVERY_SCOPE_INVALID');
         }
@@ -575,10 +673,12 @@ export function createApplicationBridgeTools({
           const ran = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1',
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
+            ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
+              { op: 'save_blend', args: { path: BLEND_PATH } },
               { op: 'inspect', args: {} }
             ]
           });
@@ -586,7 +686,15 @@ export function createApplicationBridgeTools({
         })();
         if (invoked.status !== 'ok') return invoked;
         const observation = invoked.result.observation;
-        const renders = invoked.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
+        const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
+        const objectNames = (Array.isArray(observation.objects) ? observation.objects : [])
+          .map(item => item?.name).filter(Boolean).slice(0, 32);
+        const renders = (invoked.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? []).map(render => ({
+          ...render,
+          sceneDigest: observation.sceneDigest,
+          workspaceRevision,
+          objects: objectNames
+        }));
         const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
         const visual = await observeCreativeVisuals({
           renders,
@@ -594,7 +702,6 @@ export function createApplicationBridgeTools({
           objects: observation.objects,
           readBytes
         });
-        const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const identity = deriveCreativeIdentity({ requirements: boundRequirements, observation });
         const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
         const animation = measureAnimationObservation({
@@ -685,6 +792,11 @@ export function createApplicationBridgeTools({
           modelImages,
           visualQuality: critic.visualQuality ?? 'not_run',
           independentVisualAssessment: critic.independentVisualAssessment,
+          missionBinding: missionBinding(fence, projectId, {
+            missionId, sceneDigest: observation.sceneDigest, workspaceRevision,
+            blendSha256: invoked.result.receipts.find(item => item.op === 'save_blend')?.output?.sha256 ?? null,
+            contentDigest: state.contentDigest
+          }),
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',

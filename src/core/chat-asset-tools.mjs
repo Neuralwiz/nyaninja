@@ -8,6 +8,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
+import { bindStoredGlbDna } from '../asset3d/stored-glb-dna.mjs';
 import { compactConstructionCapabilityNote, normalizeCompileGraphArguments, voxelBudgetSuggestion } from '../asset3d/asset-graph-repair.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
@@ -180,11 +181,46 @@ export function createChatAssetTools({
         if (!stored || stored.sha256 !== sha256 || !read) fail('CHAT_ASSET_STORED_REVISION_UNAVAILABLE');
         const persisted = await read(stored);
         if (createHash('sha256').update(persisted).digest('hex') !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        const parentVersionId = typeof baseline?.versionId === 'string' ? baseline.versionId : null;
+        const bound = await bindStoredGlbDna({
+          projectId, assetId, bytes: persisted, parentVersionId
+        });
+        const dnaPath = 'assets/construction/dna/' + bound.revision.versionId + '.json';
+        const dnaJson = JSON.stringify({
+          schema: 'nyaninja/blender-asset-binding/v1',
+          projectId,
+          missionId: typeof getMissionRunFence === 'function' ? getMissionRunFence()?.missionId ?? null : null,
+          assetId,
+          revision: bound.revision,
+          dna: bound.dna,
+          sceneDigest: sourceEvidence?.sceneDigest ?? null,
+          blendSha256: sourceEvidence?.blendSha256 ?? null,
+          glbSha256: sha256
+        });
+        if (typeof projectCoordinator.writeWorkspaceFile === 'function' &&
+            typeof projectCoordinator.readWorkspaceFile === 'function') {
+          const files = await readWorkspaceFiles(projectCoordinator);
+          if (!files.some(file => file.path === dnaPath || file.path === '/workspace/' + dnaPath)) {
+            try {
+              await projectCoordinator.writeWorkspaceFile({
+                path: dnaPath, content: dnaJson, mode: 'create', expectedSha256: null,
+                ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {})
+              });
+            } catch (error) {
+              if (!['PROJECT_WORKSPACE_FILE_ALREADY_EXISTS', 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION'].includes(error?.message)) throw error;
+            }
+          }
+        }
         const chatAsset = { assetId, path, sha256, name: candidateName, version: stored.version ?? 1,
-          parentId: baselineId ?? null, graphSha256: sourceEvidence?.graphSha256 ?? null, clips: report.clips, triangles: report.triangles, joints: report.joints, doctor: report.status, visualQuality: 'not_run', generationProof };
+          parentId: baselineId ?? null, graphSha256: sourceEvidence?.graphSha256 ?? bound.revision.graphSha256,
+          versionId: bound.revision.versionId, clips: report.clips, triangles: report.triangles, joints: report.joints,
+          doctor: report.status, visualQuality: 'not_run', generationProof };
         if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status, visualQuality: 'not_run', generationProof });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
+          assetDna: bound.dna, assetRevision: bound.revision, dnaPath,
+          motionEvidence: bound.motion, formatVerification: bound.format,
+          independentVerification: report.status === 'passed' ? 'passed' : 'failed',
           ...(baselineStructural ? { revisionObservation: { baselineSha256: baseline.sha256, candidateSha256: sha256,
             baselineStatus: baselineStructural.status, candidateStatus: report.status,
             removedClips: (baselineStructural.clips ?? []).filter(clip => !(report.clips ?? []).includes(clip)),
@@ -716,7 +752,10 @@ export function createChatAssetTools({
         const manifest = JSON.parse(part.content);
         if (manifest?.schema !== 'nyaninja/engine-glb-export/v1') fail('ENGINE_MANIFEST_INVALID');
         const importer = createChatAssetTools({ projectCoordinator, projectId, ownerGoal, bucket, emit, getMissionRunFence }).find(tool => tool.name === 'chat_asset_import_chunks');
-        return importer.execute({ chunks: manifest.chunks, glbSha256: manifest.glbSha256, baselineId });
+        return importer.execute({
+          chunks: manifest.chunks, glbSha256: manifest.glbSha256, baselineId,
+          sceneDigest: manifest.sceneDigest, blendSha256: manifest.blendSha256
+        });
       }
     },
     {
@@ -728,9 +767,11 @@ export function createChatAssetTools({
           path: { type: 'string', minLength: 1, maxLength: 240 }, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
         }, required: ['path','sha256'], additionalProperties: false } },
         glbSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-        baselineId: { type: 'string', minLength: 1, maxLength: 64 }
+        baselineId: { type: 'string', minLength: 1, maxLength: 64 },
+        sceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        blendSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
       }, required: ['chunks','glbSha256'], additionalProperties: false },
-      execute: async ({ chunks, glbSha256, baselineId }) => {
+      execute: async ({ chunks, glbSha256, baselineId, sceneDigest, blendSha256 }) => {
         if (!Array.isArray(chunks) || !chunks.length || chunks.length > 64 || !/^[a-f0-9]{64}$/.test(glbSha256)) fail('CHAT_ASSET_CHUNKS_INVALID');
         if (typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_SOURCE_READ_UNAVAILABLE');
         const decoded = [];
@@ -756,7 +797,11 @@ export function createChatAssetTools({
         }
         const bytes = Buffer.concat(decoded, total);
         if (createHash('sha256').update(bytes).digest('hex') !== glbSha256) fail('CHAT_ASSET_HASH_MISMATCH');
-        return storeCandidate({ bytes, baselineId, sourceEvidence: { chunkCount: chunks.length, glbSha256 } });
+        return storeCandidate({ bytes, baselineId, sourceEvidence: {
+          chunkCount: chunks.length, glbSha256,
+          ...(sceneDigest ? { sceneDigest } : {}),
+          ...(blendSha256 ? { blendSha256 } : {})
+        } });
       }
     },
     {

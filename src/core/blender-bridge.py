@@ -444,6 +444,60 @@ def op_save_blend(args, workspace):
     return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_path(path), "persist": persist}
 
 
+def persist_glb_chunks(workspace, glb_path):
+    data = glb_path.read_bytes()
+    persist = workspace / BLEND_PERSIST_DIR
+    persist.mkdir(parents=True, exist_ok=True)
+    for stale in persist.glob("glb-chunk-*.txt"):
+        stale.unlink()
+    chunks = []
+    for index, offset in enumerate(range(0, len(data), BLEND_CHUNK_BYTES)):
+        encoded = base64.b64encode(data[offset:offset + BLEND_CHUNK_BYTES])
+        name = "glb-chunk-%03d.txt" % index
+        (persist / name).write_bytes(encoded)
+        chunks.append({
+            "path": (BLEND_PERSIST_DIR + "/" + name),
+            "sha256": digest_bytes(encoded),
+        })
+    manifest = {
+        "schema": "nyaninja/application-glb-persist/v1",
+        "glbPath": glb_path.relative_to(workspace).as_posix(),
+        "glbSha256": digest_bytes(data),
+        "chunks": chunks,
+    }
+    encoded_manifest = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    (persist / "glb-manifest.json").write_bytes(encoded_manifest)
+    return {
+        "manifestPath": BLEND_PERSIST_DIR + "/glb-manifest.json",
+        "manifestSha256": digest_bytes(encoded_manifest),
+        "chunkCount": len(chunks),
+        "glbSha256": manifest["glbSha256"],
+    }
+
+
+def restore_glb_from_chunks(workspace, glb_rel):
+    manifest_path = workspace / BLEND_PERSIST_DIR / "glb-manifest.json"
+    if not manifest_path.is_file():
+        fail("BLENDER_FILE_MISSING")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != "nyaninja/application-glb-persist/v1":
+        fail("BLENDER_PERSIST_INVALID")
+    parts = []
+    for chunk in manifest.get("chunks") or []:
+        chunk_path = workspace_path(workspace, chunk.get("path"), must_exist=True)
+        encoded = chunk_path.read_bytes()
+        if digest_bytes(encoded) != chunk.get("sha256"):
+            fail("BLENDER_PERSIST_HASH_MISMATCH")
+        parts.append(base64.b64decode(encoded, validate=True))
+    data = b"".join(parts)
+    if digest_bytes(data) != manifest.get("glbSha256"):
+        fail("BLENDER_PERSIST_HASH_MISMATCH")
+    target = workspace_path(workspace, glb_rel, suffix=".glb")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
 def op_add_primitive(args):
     kind = args.get("kind")
     if kind not in PRIMITIVES:
@@ -1092,7 +1146,8 @@ def op_export_glb(args, workspace):
     data = path.read_bytes()
     if data[:4] != b"glTF":
         fail("BLENDER_GLB_INVALID")
-    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data)}
+    persist = persist_glb_chunks(workspace, path)
+    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data), "persist": persist}
 
 
 def mesh_required(name):
@@ -1203,14 +1258,18 @@ def op_import_mesh(args, workspace):
     suffix = Path(rel).suffix.lower() if isinstance(rel, str) else ""
     if suffix not in {".glb", ".gltf", ".obj"}:
         fail("BLENDER_IMPORT_INVALID")
-    path = workspace_path(workspace, rel, must_exist=True, suffix=suffix)
+    path = workspace_path(workspace, rel, suffix=suffix)
+    if not path.is_file():
+        if suffix != ".glb":
+            fail("BLENDER_FILE_MISSING")
+        path = restore_glb_from_chunks(workspace, rel)
     if suffix == ".obj":
         bpy.ops.wm.obj_import(filepath=str(path))
     else:
         bpy.ops.import_scene.gltf(filepath=str(path))
     imported = [obj.name for obj in bpy.context.selected_objects]
     ensure_object_budget()
-    return {"imported": imported, "path": rel}
+    return {"imported": imported, "path": rel, "sha256": digest_path(path)}
 
 
 def op_add_constraint(args):

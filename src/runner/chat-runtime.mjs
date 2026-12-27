@@ -2322,6 +2322,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       executionAgent,
       projectCoordinator,
       projectId,
+      missionId,
       getMissionRunFence: currentMissionRunFence,
       mcpServersJson: env.APPLICATION_MCP_SERVERS_JSON ?? null,
       loadBinaryAssets: async snapshot => {
