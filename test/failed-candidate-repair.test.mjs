@@ -81,6 +81,11 @@ function registryFor(root, journal, counters) {
           counters.revision += 1;
           return { exitCode: 1, stdout: '', stderr: 'rollback failed', success: false, sha256: fileDigest(root), fileDigest: fileDigest(root), restoredSha256: fileDigest(root), workspaceRevision: counters.revision };
         }
+        if (counters.noopRollback && /git checkout/.test(input.command)) {
+          writeFileSync(join(root, 'src/expiry.mjs'), WRONG);
+          counters.revision += 1;
+          return { exitCode: 0, stdout: '', stderr: '', success: true, sha256: fileDigest(root), fileDigest: fileDigest(root), restoredSha256: fileDigest(root), workspaceRevision: counters.revision };
+        }
         const output = runTerminal(root, input.command);
         if (/write_text|git checkout/.test(input.command)) counters.revision += 1;
         if (/git checkout/.test(input.command)) output.restoredSha256 = fileDigest(root);
@@ -145,6 +150,77 @@ test('TAP failure with exit 0 is a failed test and projects a journal brief', ()
   ] }).execute.nextAction, 'diagnose');
 });
 
+test('rollback stays unverified without a baseline or when exit 0 leaves a changed file', () => {
+  const write = {
+    id: 'bad', kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 -c \'from pathlib import Path\nnew = "x"\nPath("src/expiry.mjs").write_text(new)\'' },
+    output: { exitCode: 0, stdout: 'written\n' }
+  };
+  const fail = {
+    id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'node --test test/expiry.test.mjs' },
+    output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n' }
+  };
+  const missingBaseline = projectFailedCandidateEvidence([
+    write, fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: 'b'.repeat(64), sha256: 'b'.repeat(64) } }
+  ]);
+  assert.equal(missingBaseline.rollbackStatus, 'unverified');
+  assert.equal(missingBaseline.status, 'rollback_unverified');
+  assert.equal(missingBaseline.baselineSha256, null);
+
+  const cleanTreeWithoutBaseline = projectFailedCandidateEvidence([
+    write, fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs && git diff --stat && git status --porcelain' }, output: { exitCode: 0, stdout: '' } }
+  ]);
+  assert.equal(cleanTreeWithoutBaseline.rollbackStatus, 'unverified');
+  assert.equal(cleanTreeWithoutBaseline.status, 'rollback_unverified');
+
+  const leftover = projectFailedCandidateEvidence([
+    { id: 'r0', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'sha256sum src/expiry.mjs' }, output: { exitCode: 0, sha256: sha256(BASELINE) } },
+    write, fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(WRONG), sha256: sha256(WRONG) } }
+  ]);
+  assert.equal(leftover.rollbackStatus, 'unverified');
+  assert.equal(leftover.status, 'rollback_unverified');
+  assert.equal(leftover.baselineSha256, sha256(BASELINE));
+  assert.equal(leftover.restoredSha256, sha256(WRONG));
+
+  const checkoutBaseline = 'c'.repeat(64);
+  const checkoutRestored = projectFailedCandidateEvidence([
+    { id: 'checkout', kind: 'tool', name: 'product_source_checkout', status: 'ok', output: { status: 'checked_out', commitSha: 'd'.repeat(40), patchSha256: 'e'.repeat(64), identitySha256: checkoutBaseline } },
+    write, fail,
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 0, commitSha: 'd'.repeat(40), patchSha256: 'e'.repeat(64), identitySha256: checkoutBaseline } }
+  ]);
+  assert.equal(checkoutRestored.rollbackStatus, 'verified');
+  assert.equal(checkoutRestored.baselineCommitSha, 'd'.repeat(40));
+  assert.equal(checkoutRestored.restoredSha256, checkoutBaseline);
+
+  const workspaceBaseline = sha256(BASELINE);
+  const mixedWorkspace = projectFailedCandidateEvidence([
+    { id: 'checkout', kind: 'tool', name: 'product_source_checkout', status: 'ok', output: { status: 'checked_out', commitSha: 'd'.repeat(40), patchSha256: 'e'.repeat(64), identitySha256: checkoutBaseline } },
+    { id: 'rd', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, content: BASELINE } },
+    { id: 'wr', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/expiry.mjs', content: WRONG }, output: { path: 'src/expiry.mjs', sha256: sha256(WRONG) } },
+    { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/workspace' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n' } },
+    { id: 'undo', kind: 'tool', name: 'workspace_restore_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, restoredSha256: workspaceBaseline } }
+  ]);
+  assert.equal(mixedWorkspace.rollbackStatus, 'verified');
+  assert.equal(mixedWorkspace.baselineSha256, workspaceBaseline);
+  assert.equal(mixedWorkspace.restoredSha256, workspaceBaseline);
+  assert.equal(mixedWorkspace.baselineCommitSha, null);
+
+  const historical = projectFailedCandidateEvidence([
+    { id: 'rd', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline } },
+    { id: 'wr', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/expiry.mjs', content: WRONG }, output: { path: 'src/expiry.mjs', sha256: sha256(WRONG) } },
+    { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/workspace' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n' } },
+    { id: 'undo', kind: 'tool', name: 'workspace_restore_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { exitCode: 0 } },
+    { id: 'hist', kind: 'tool', name: 'workspace_read_file_version', status: 'ok', input: { path: 'src/expiry.mjs', version: 1 }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, content: BASELINE } }
+  ]);
+  assert.equal(historical.rollbackStatus, 'unverified');
+  assert.equal(historical.status, 'rollback_unverified');
+  assert.equal(historical.restoredSha256, null);
+});
+
 test('a later untested patch invalidates an earlier pass, and verification contradictions stay failed', () => {
   const write = (id, source) => ({
     id, kind: 'tool', name: 'terminal_exec', status: 'ok',
@@ -153,15 +229,16 @@ test('a later untested patch invalidates an earlier pass, and verification contr
   });
   const fail = { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n', sha256: sha256(WRONG) } };
   const pass = { id: 'pass', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs' }, output: { exitCode: 0, stdout: '# fail 0\n', sha256: sha256(RIGHT) } };
+  const baseline = { id: 'base', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'sha256sum src/expiry.mjs' }, output: { exitCode: 0, sha256: sha256(BASELINE) } };
   const stale = projectFailedCandidateEvidence([
-    write('bad', WRONG), fail,
+    baseline, write('bad', WRONG), fail,
     { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
     write('good', RIGHT), pass, write('again', WRONG)
   ]);
   assert.equal(stale.status, 'correction_untested');
 
   const contradicted = projectFailedCandidateEvidence([
-    write('bad', WRONG), fail,
+    baseline, write('bad', WRONG), fail,
     { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
     write('good', RIGHT), pass,
     { id: 'ver', kind: 'verification', name: 'independent_patch', status: 'failed', output: { status: 'passed', resultDigest: sha256(RIGHT), patchDigest: sha256(RIGHT) } }
@@ -170,7 +247,7 @@ test('a later untested patch invalidates an earlier pass, and verification contr
   assert.equal(contradicted.verification.status, 'failed');
 
   const passingThenFailing = projectFailedCandidateEvidence([
-    write('good', RIGHT), pass,
+    baseline, write('good', RIGHT), pass,
     write('bad', WRONG), fail,
     { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } }
   ]);
@@ -247,7 +324,7 @@ test('failed candidate is repaired from counterevidence and independently verifi
 test('identical patch content under another name is blocked and a failed rollback stops the run', async () => {
   const root = makeFixture();
   const journal = new RunJournal({ runId: 'repair-guards', store: memoryJournalStore() });
-  const counters = { commands: [], revision: 1, verifyCalls: 0, failRollback: false };
+  const counters = { commands: [], revision: 1, verifyCalls: 0, failRollback: false, noopRollback: false };
   const registry = registryFor(root, journal, counters);
   let modelCalls = 0;
   const blocked = await runAgent({
@@ -277,7 +354,7 @@ test('identical patch content under another name is blocked and a failed rollbac
 
   const root2 = makeFixture();
   const journal2 = new RunJournal({ runId: 'repair-rollback', store: memoryJournalStore() });
-  const counters2 = { commands: [], revision: 1, verifyCalls: 0, failRollback: true };
+  const counters2 = { commands: [], revision: 1, verifyCalls: 0, failRollback: true, noopRollback: false };
   let calls = 0;
   const failed = await runAgent({
     runId: 'repair-rollback',
@@ -304,14 +381,46 @@ test('identical patch content under another name is blocked and a failed rollbac
   assert.equal(failed.reason, 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED');
   assert.equal(counters2.commands.some(command => command.includes(JSON.stringify(RIGHT))), false);
   assert.equal(journal2.entries.some(row => row.output?.reason === 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED' && row.status === 'blocked'), true);
+
+  const root3 = makeFixture();
+  const journal3 = new RunJournal({ runId: 'repair-noop-rollback', store: memoryJournalStore() });
+  const counters3 = { commands: [], revision: 1, verifyCalls: 0, failRollback: false, noopRollback: true };
+  let noopCalls = 0;
+  const leftover = await runAgent({
+    runId: 'repair-noop-rollback',
+    goal: 'Rollback exit 0 must still restore the baseline file',
+    journal: journal3,
+    registry: registryFor(root3, journal3, counters3),
+    authorizeTool: allow,
+    answerPolicy,
+    getWorkspaceRevision: async () => counters3.revision,
+    policy: runPolicy({ maxSteps: 8, maxToolCalls: 8 }),
+    model: {
+      complete: async () => {
+        noopCalls += 1;
+        if (noopCalls === 1) return { kind: 'tool_calls', calls: [{ id: 'base', name: 'terminal_exec', arguments: { command: 'sha256sum src/expiry.mjs' } }] };
+        if (noopCalls === 2) return { kind: 'tool_calls', calls: [{ id: 'bad', name: 'terminal_exec', arguments: { command: writeCommand('alpha', WRONG) } }] };
+        if (noopCalls === 3) return { kind: 'tool_calls', calls: [{ id: 'test', name: 'terminal_exec', arguments: { command: 'node --test test/expiry.test.mjs' } }] };
+        if (noopCalls === 4) return { kind: 'tool_calls', calls: [{ id: 'undo', name: 'terminal_exec', arguments: { command: 'git checkout -- src/expiry.mjs' } }] };
+        if (noopCalls === 5) return { kind: 'tool_calls', calls: [{ id: 'next', name: 'terminal_exec', arguments: { command: writeCommand('replacement', RIGHT) } }] };
+        return { kind: 'final', text: 'repaired' };
+      }
+    }
+  });
+  assert.equal(leftover.status, 'blocked');
+  assert.equal(leftover.reason, 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED');
+  assert.equal(fileDigest(root3), sha256(WRONG));
+  assert.equal(counters3.commands.some(command => command.includes(JSON.stringify(RIGHT))), false);
+  assert.equal(projectFailedCandidateEvidence(journal3.entries).rollbackStatus, 'unverified');
   rmSync(root, { recursive: true, force: true });
   rmSync(root2, { recursive: true, force: true });
+  rmSync(root3, { recursive: true, force: true });
 });
 
 test('compaction, stale reuse, budget hold, resume and unverified completion stay fail-closed', async () => {
   const root = makeFixture();
   const journal = new RunJournal({ runId: 'repair-resume', store: memoryJournalStore() });
-  const counters = { commands: [], revision: 1, verifyCalls: 0, failRollback: false };
+  const counters = { commands: [], revision: 1, verifyCalls: 0, failRollback: false, noopRollback: false };
   const checkpoints = new Map();
   const checkpointStore = {
     async get({ runId }) { const row = checkpoints.get(runId); return row ? structuredClone(row) : null; },
@@ -393,7 +502,7 @@ test('compaction, stale reuse, budget hold, resume and unverified completion sta
 
   const staleRoot = makeFixture();
   const staleJournal = new RunJournal({ runId: 'repair-stale', store: memoryJournalStore() });
-  const stale = { commands: [], revision: 1, verifyCalls: 0, failRollback: false };
+  const stale = { commands: [], revision: 1, verifyCalls: 0, failRollback: false, noopRollback: false };
   let staleCalls = 0;
   await runAgent({
     runId: 'repair-stale',
@@ -435,6 +544,7 @@ test('a saved patch plus digest-bound laboratory verification marks the replacem
   });
   const patchB = sha256('saved-b');
   const rows = [
+    { id: 'base', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'sha256sum src/expiry.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 0, sha256: sha256(BASELINE) } },
     write('bad', WRONG),
     { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n', sha256: sha256(WRONG), patchSha256: sha256('saved-a') } },
     { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
