@@ -45,6 +45,41 @@ test('open-plan continuation stops without another model call when remaining bud
     receipt.output?.reason === 'OPEN_PLAN_BUDGET_RESERVED'));
 });
 
+test('a budget pause strips unsupported completion claims without another model call', async () => {
+  let modelCalls = 0;
+  let validations = 0;
+  const result = await runAgent({
+    runId: 'open-plan-budget-answer-policy',
+    goal: 'Repair the working set and verify independently',
+    registry: registry(),
+    authorizeTool: allow,
+    answerPolicy: {
+      validate: async text => {
+        validations++;
+        return /deployed the repair/i.test(text) ? { ok: false, violations: ['UNSUPPORTED_DEPLOY_CLAIM'] } : { ok: true };
+      },
+      strip: async () => 'The repair is not verified.'
+    },
+    missionMemory: true,
+    policy: runPolicy({ maxSteps: 12, maxToolCalls: 12, remainingUsd: 0.15 }),
+    model: {
+      complete: async () => {
+        modelCalls++;
+        const telemetry = { costUsd: 0.064, costSource: 'provider', inputTokens: 1000, outputTokens: 80, effectiveModel: 'grok-4.7' };
+        if (modelCalls === 1) return { ...calls(1, plan(['Inspect source', 'in_progress'], ['Independent verification', 'pending'])), telemetry };
+        return { kind: 'final', text: 'I ran the tests and deployed the repair.', telemetry };
+      }
+    }
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'OPEN_PLAN_BUDGET_RESERVED');
+  assert.equal(modelCalls, 2);
+  assert.ok(validations >= 1, 'the pause answer is checked against the evidence policy');
+  assert.doesNotMatch(result.answer, /deployed the repair/);
+  assert.match(result.answer, /The repair is not verified/);
+  assert.match(result.answer, /Independent verification: not_run/);
+});
+
 test('a repeated final with the same open plan does not buy another identical-context call', async () => {
   let modelCalls = 0;
   const seen = [];

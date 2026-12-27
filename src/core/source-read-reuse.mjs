@@ -53,13 +53,13 @@ function normalizeSearchArgs(args = {}) {
 
 function normalizeTerminalArgs(args = {}) {
   return {
-    command: clip(args.command, 2000)?.replace(/\s+/g, ' ') ?? null,
+    command: clip(args.command, 20000)?.replace(/\s+/g, ' ') ?? null,
     cwd: clip(args.cwd, 240)
   };
 }
 
 export function isReadOnlyProductSourceTerminal(args = {}) {
-  const command = clip(args.command, 2000);
+  const command = clip(args.command, 20000);
   if (!command) return false;
   if (TERMINAL_UNSAFE.test(command)) return false;
   return READ_ONLY_TERMINAL.test(command);
@@ -164,7 +164,10 @@ function workspaceObservationStale(receipts, fromIndex, path, currentRevision, c
   if (workspaceRevisionChanged(currentRevision, prior)) return true;
   if (path && later.some(entry => mutatedPaths(entry).includes(path))) return true;
   if (!path && later.some(entry => mutatedPaths(entry).length > 0 ||
-      (entry?.name === 'terminal_exec' && entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true))) {
+      (entry?.name === 'terminal_exec' && entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true) ||
+      (entry?.name === 'terminal_exec' && ['ok', 'unknown', 'failed'].includes(entry.status) &&
+        !isReadOnlyProductSourceTerminal(entry.input ?? {})) ||
+      (entry?.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)))) {
     return true;
   }
   if (later.some(entry => WORKSPACE_MUTATION_TOOLS.has(entry?.name) && ['ok', 'unknown'].includes(entry.status) &&
@@ -178,6 +181,28 @@ function workspaceObservationStale(receipts, fromIndex, path, currentRevision, c
   }
   if (laterContentDigestChanged(receipts, fromIndex, path, contentDigest(prior))) return true;
   return false;
+}
+
+/** Count mutations that can change a later identical source observation. */
+export function sourceObservationEpoch(receipts = []) {
+  let epoch = 0;
+  for (const entry of Array.isArray(receipts) ? receipts : []) {
+    if (entry?.kind !== 'tool') continue;
+    if (WORKSPACE_MUTATION_TOOLS.has(entry.name) && ['ok', 'unknown'].includes(entry.status)) {
+      epoch++;
+      continue;
+    }
+    if (entry.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)) {
+      epoch++;
+      continue;
+    }
+    if (entry.name === 'terminal_exec' && ['ok', 'unknown', 'failed'].includes(entry.status) &&
+        (!isReadOnlyProductSourceTerminal(entry.input ?? {}) ||
+          (entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true))) {
+      epoch++;
+    }
+  }
+  return epoch;
 }
 
 /**

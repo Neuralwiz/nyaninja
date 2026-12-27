@@ -29,7 +29,7 @@ import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,format
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
-import { findReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput } from './source-read-reuse.mjs';
+import { findReusableSourceRead, isReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput, sourceObservationEpoch } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -1065,8 +1065,14 @@ export async function runAgent({
      const incompleteNote=budgetCannotCoverContinuation
       ?'Paused: remaining budget cannot cover the next model call plus the remaining mandatory verification step. Independent verification: '+verificationStatus+'. Open steps: '+openSummary
       :'Incomplete: the plan still has open steps and this answer added no new tool evidence. Independent verification: '+verificationStatus+'. Open steps: '+openSummary;
+     let safeAnswer=typeof response.text==='string'?response.text:'';
+     try{
+      const checked=await answerPolicy.validate(safeAnswer,allReceipts);
+      if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
+     }catch{safeAnswer='';}
+     const visibleAnswer=String(safeAnswer||'').trim();
      return {status:budgetCannotCoverContinuation?'blocked':'completed_with_caveat',reason,
-      answer:withRemainingPlan((typeof response.text==='string'?response.text:'')+'\n\n'+incompleteNote),
+      answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+incompleteNote),
       receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
       checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
     }
@@ -1453,7 +1459,8 @@ export async function runAgent({
    if(reusableRead){
     let reuseDecision; try{reuseDecision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
     catch{reuseDecision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
-    if(reuseDecision?.allowed&&tool.risk!=='external'&&tool.approvalPolicy!=='always'&&!reuseDecision?.requiresApproval){
+    const priorContractMatches=typeof reusableRead.contractDigest==='string'&&reusableRead.contractDigest===tool.contractDigest;
+    if(priorContractMatches&&reuseDecision?.allowed&&tool.risk!=='external'&&tool.approvalPolicy!=='always'&&!reuseDecision?.requiresApproval){
      const visible=priorObservationVisibleInFull(messages,reusableRead);
      if(visible){
       const reusedOutput=reusedSourceReadOutput(reusableRead);
@@ -1500,7 +1507,10 @@ export async function runAgent({
     ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
     : runId + ':' + tool.name + ':' + serializedArguments;
    const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
-   const idempotencyMaterialScoped = idempotencyMaterial + callScope;
+   const observationScope = isReusableSourceRead(tool, call.arguments)
+    ? ':obs:' + sourceObservationEpoch(currentReceipts()) + ':' + (typeof sourceCommitSha === 'string' ? sourceCommitSha : '')
+    : '';
+   const idempotencyMaterialScoped = idempotencyMaterial + callScope + observationScope;
    // Resolve pre-upgrade operations before using the richer identity. An old
    // interrupted effect must never be treated as permission to run it again.
    let key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
@@ -1510,6 +1520,11 @@ export async function runAgent({
     prior=await idempotency.get(key);
    } else if (inputDigest !== null && prior?.status === 'completed') {
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
+   }
+   if(!prior&&observationScope){
+    const legacyKey='act_'+digest(idempotencyMaterial+callScope).slice(0,32);
+    const legacy=await idempotency.get(legacyKey);
+    if(legacy?.status==='completed'&&reusableRead){key=legacyKey;prior=legacy;}
    }
    const readTimeoutRetry=tool.risk==='read'&&prior?.status==='unknown'&&
     prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&
