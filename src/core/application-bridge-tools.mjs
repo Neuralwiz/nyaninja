@@ -27,6 +27,7 @@ import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
+import { evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
@@ -404,7 +405,12 @@ export function createApplicationBridgeTools({
           sceneDigest: observation.sceneDigest,
           blendSha256,
           glbSha256,
-          visualQuality: 'not_run'
+          visualQuality: 'not_run',
+          requirementSatisfaction: evaluateCreativeStructureSatisfaction({
+            requirements: missionRequirements,
+            observation,
+            glbSha256
+          })
         };
       }
     },
@@ -596,7 +602,7 @@ export function createApplicationBridgeTools({
             plantWindow.frameEnd <= plantWindow.frameStart || plantWindow.frameEnd - plantWindow.frameStart >= 24)) {
           throw new Error('BLENDER_PLANT_WINDOW_INVALID');
         }
-        const boundRequirements = String(requirements || missionRequirements || '');
+        const boundRequirements = String(missionRequirements || requirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
           'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
           'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
@@ -676,6 +682,10 @@ export function createApplicationBridgeTools({
             signal: context?.signal ?? null
           }) ?? assessed;
         }
+        const requirementSatisfaction = evaluateCreativeStructureSatisfaction({
+          requirements: boundRequirements,
+          observation
+        });
         const critic = assessCreativeVisualsIndependently({
           renders,
           sceneDigest: observation.sceneDigest,
@@ -727,8 +737,11 @@ export function createApplicationBridgeTools({
             technicalArtifactValidity: 'not_run',
             independentVisualAssessment: critic.independentVisualAssessment,
             visualQuality: critic.visualQuality ?? 'not_run',
-            animationQuality: animation.status === 'measured' ? 'measured' : 'not_run'
+            animationQuality: animation.status === 'measured' ? 'measured' : 'not_run',
+            requirementSatisfaction: requirementSatisfaction.status === 'passed' ? 'passed'
+              : requirementSatisfaction.status === 'failed' ? 'failed' : 'not_run'
           }),
+          requirementSatisfaction,
           technique: proposeCreativeTechnique({
             kind: 'visual_defect_diagnosis',
             evidenceDigests: [state.contentDigest, ...renders.map(item => item.sha256)].filter(Boolean).slice(0, 12),

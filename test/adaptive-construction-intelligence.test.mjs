@@ -37,6 +37,9 @@ test('unseen construction requirements are extracted without a creature recipe',
   assert.equal(method.feasibility.needs.materials, true);
   assert.equal(method.method, 'structured_blender');
   assert.equal(method.recipeFallback, false);
+  assert.equal(method.requirements.requested.articulation.includes('original'), false);
+  assert.equal(method.structure.parts.find(part => part.role === 'stilt')?.count, 3);
+  assert.equal(method.composition.status, 'not_run');
 });
 
 test('a valid construction capability is discovered through the real registry', () => {

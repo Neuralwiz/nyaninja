@@ -280,6 +280,7 @@ def scene_observation():
             "name": obj.name,
             "type": obj.type,
             "location": [round(v, 6) for v in obj.location],
+            "worldLocation": [round(v, 6) for v in obj.matrix_world.translation],
             "rotationEuler": [round(v, 6) for v in obj.rotation_euler],
             "scale": [round(v, 6) for v in obj.scale],
             "parent": obj.parent.name if obj.parent else None,
@@ -319,6 +320,8 @@ def scene_observation():
                     "parent": bone.parent.name if bone.parent else None,
                     "head": [round(v, 6) for v in bone.head_local],
                     "tail": [round(v, 6) for v in bone.tail_local],
+                    "worldHead": [round(v, 6) for v in (obj.matrix_world @ bone.head_local)],
+                    "worldTail": [round(v, 6) for v in (obj.matrix_world @ bone.tail_local)],
                 }
                 for bone in list(obj.data.bones)[:MAX_BONES]
             ]
