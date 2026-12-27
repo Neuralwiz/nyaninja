@@ -254,7 +254,7 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /while\(turn\.steps\.children\.length>80\)/);
   assert.match(html, /for\(const item of activity\)turnEvent\(lastAssistant,item,\{replay:true\}\)/);
   assert.doesNotMatch(html, /class="message-status"|"agent-activity"|ARBETSFÖRLOPP/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === '.turn-work[data-state="working"] .turn-dot' && /dots/.test(rule.props.get("animation") ?? "")), "a working group shows the three breathing dots");
+  assert.ok(cssDeclarations.some(rule => rule.selector === ".turn-work > summary::before" && rule.props.get("background") === "#2ee56a"), "a working group shows the bot mark beside the live status");
   assert.ok(!cssDeclarations.some(rule => !rule.media && rule.selector === ".turn-work" && (rule.props.has("background") || rule.props.has("box-shadow"))), "a step group is not a boxed card");
   assert.equal(decl('.turn-work[data-signal="stale"] .turn-meta', "color"), "var(--warn)");
   assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
@@ -511,7 +511,7 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 });
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
-  assert.equal(decl(".prompt-row", "border-radius"), "24px");
+  assert.equal(decl(".prompt-row", "border-radius"), "28px");
   assert.match(decl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
   assert.equal(decl(".chat-message.user", "box-shadow"), "none");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)");
@@ -596,8 +596,8 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 
 
 test("Studio uses one midnight and moonlight design-token system", async () => {
-  assert.match(cssSource, /--ink-0: #101011/);
-  assert.match(cssSource, /--accent: #e08a4f/);
+  assert.match(cssSource, /--ink-0: #000000/);
+  assert.match(cssSource, /--accent: #2ee56a/);
   assert.match(cssSource, /--chat-max: 760px/);
   assert.equal(decl(".prompt-row", "background"), "var(--ink-2)", "a quiet, stable composer surface");
   assert.equal(decl(".prompt-row", "backdrop-filter"), undefined, "composer does not require expensive backdrop effects");
@@ -735,11 +735,11 @@ test("Live View opens a tab only after the owner clicks the handoff control", ()
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(decl(".chat-log.active", "gap"), "clamp(18px, 2.4vh, 28px)", "conversation turns keep a compact Cursor-like rhythm");
+  assert.equal(decl(".chat-log.active", "gap"), "clamp(12px, 1.8vh, 18px)", "conversation turns keep a compact chat rhythm");
   assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
   assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
-  assert.equal(decl(".chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
+  assert.equal(decl(".chat-message", "line-height"), "1.42", "long answers stay compact without looking cramped");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
@@ -796,7 +796,7 @@ test("Studio conversation styling lives in one stylesheet, with context on the c
   assert.match(cssSource, /scroll-padding-bottom: 36px/);
   assert.match(cssSource, /var\(--accent-line\)/);
   assert.match(cssSource, /\.starters \{ width: min\(100%, var\(--chat-max\)\); display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(cssSource, /\.studio \.ninja-emblem \{ width: 28px; opacity: \.8; \}/);
+  assert.match(cssSource, /\.studio \.ninja-emblem \{ width: 56px; opacity: 1; \}/);
   assert.match(cssSource, /@media \(max-width: 360px\)[\s\S]*?\.starters \{ grid-template-columns: 1fr; \}/);
   assert.match(markup, /id="composerContext"/);
   assert.match(markup, /id="contextProject"/);

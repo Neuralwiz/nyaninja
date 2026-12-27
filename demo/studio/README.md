@@ -28,9 +28,9 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 ## Design system
 
-`studio.css` owns the charcoal tokens, shell, conversation, plan, sources, suggestions, composer and responsive layout. The inline viewer, library and finance styles consume these tokens. Connections and Robot run outside the shell; Robotlabbet also exports its stylesheet with the scenario.
+`studio.css` owns the black chat tokens, shell, conversation, plan, sources, suggestions, composer and responsive layout. The inline viewer, library and finance styles consume these tokens. Connections and Robot run outside the shell; Robotlabbet also exports its stylesheet with the scenario.
 
-- **Tokens first.** Obsidian surfaces (`--ink-0…4`), restrained neutral text (`--text-1…4`), one warm NyaNinja orange accent (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for live state, focus and links; semantic colours are reserved for actual status. Elevation (`--elev-1`, `--elev-2`) and a restrained accent glow stay on chrome and the composer, never as decoration.
+- **Tokens first.** True-black surfaces (`--ink-0…4`), light system text (`--text-1…4`), one NyaNinja identity green (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for the bot mark, live state, focus and links; semantic colours are reserved for actual status. The conversation uses a native chat rhythm: assistant text on the canvas, user turns in dark bubbles, and owner decisions as rounded cards.
 - **Each component is defined once.** Breakpoints change tokens or layout only. Workspace rules sit with the other component sections; reduced motion stays last. `test/studio-layout.test.mjs` enforces one base rule per core selector and reserves `!important` for `[hidden]` and reduced motion.
 - **Layout contract.** The chat remains the main surface at a `--chat-max` reading width. The history drawer overlays it without changing its dimensions; the Studio panel remains a separate right-side workspace on wide screens and a full-screen surface on phones. Plans signal availability without forcing the workspace open.
 - **Truthful UI.** Every status comes from a streamed event or the journal. Nothing on the build board is timed, estimated or simulated.
