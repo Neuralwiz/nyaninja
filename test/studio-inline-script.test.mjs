@@ -135,7 +135,7 @@ test('Studio consumes server heartbeats and says so on the turn line when the se
   assert.match(source, /const stale=silent>35_000,quiet=!stale&&idle>25_000/);
   assert.match(source, /"Ingen anslutningssignal på "/);
   assert.match(source, /"Inget nytt arbetssteg på "/);
-  assert.match(source, /quiet?"Väntar på nytt steg/);
+  assert.ok(source.includes('quiet?"Väntar på nytt steg'), 'quiet state is distinct from working');
   assert.match(source, /function noteTurnProgress\(item\)/);
 });
 
