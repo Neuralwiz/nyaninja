@@ -371,6 +371,47 @@ test('pattern proof rejects a failed journal receipt and unbound scope', async (
   assert.equal(rejected.reason, 'INDEPENDENT_OUTCOME_REQUIRED');
 });
 
+test('pattern proof accepts a journal-bound skill verification in the declared scope', async () => {
+  const journal = new RunJournal({
+    runId: 'flywheel-skill-proof', projectId: 'project-flywheel', missionId: 'mission-skill-proof'
+  });
+  const skillSha256 = 'a'.repeat(64);
+  const evidenceDigest = 'b'.repeat(64);
+  await journal.append({
+    kind: 'cognition', name: 'cognition.skill_verified', status: 'completed',
+    input: { skillId: 'skill-adaptive-tool-ordering', skillSha256 },
+    output: {
+      status: 'passed', independent: true, verifierId: 'independent-investigation-verifier',
+      evidenceDigest, skillSha256, grantsPermission: false
+    }
+  });
+  await journal.append({
+    kind: 'cognition', name: 'cognition.skill_recorded', status: 'unknown',
+    input: { skillId: 'skill-adaptive-tool-ordering', skillSha256 },
+    output: {
+      skill: {
+        skillSha256,
+        patternIds: { primitives: ['pat_order'], pattern: 'pat_order_main', patternSystem: 'pat_order_sys', metaPattern: 'pat_order_meta' },
+        validityScope: { domains: ['tool_ordering', 'code_development'] }
+      }
+    }
+  });
+  const verify = createIndependentPatternVerifier({ journal });
+  const accepted = await verify({
+    pattern: { patternId: 'pat_order' },
+    evidenceRefs: [skillSha256, evidenceDigest],
+    scope: 'tool_ordering'
+  });
+  assert.equal(accepted.verified, true);
+  const unbound = await verify({
+    pattern: { patternId: 'pat_order' },
+    evidenceRefs: [skillSha256, evidenceDigest],
+    scope: 'animation'
+  });
+  assert.equal(unbound.verified, false);
+  assert.equal(unbound.reason, 'PATTERN_SCOPE_UNBOUND');
+});
+
 test('closure without a prior forecast leaves calibration not_run', async () => {
   const journal = new RunJournal({
     runId: 'flywheel-no-forecast', projectId: 'project-flywheel', missionId: 'mission-forecast'
