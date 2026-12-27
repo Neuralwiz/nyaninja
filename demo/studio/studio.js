@@ -574,16 +574,19 @@ let activeMissionId=(()=>{try{
  * and owner-triggered preview inspections that can happen before the composer is used. */
 function ensureActiveMissionId(){
  if(activeMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(activeMissionId))return activeMissionId;
- // The landing page keeps history closed, but a later paid turn must resume the
- // confirmed Mission for this project instead of minting a second identity.
- try{
-  const confirmed=localStorage.getItem(missionConfirmationKey);
-  if(confirmed&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(confirmed)&&!missionBoundToOtherProject(confirmed)){
-   activeMissionId=confirmed;setMissionLocation(activeMissionId);announceMissionReplayContext();
-   try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
-   return activeMissionId;
-  }
- }catch{}
+ // A send from the start screen with no open Mission is a new chat. Resume the
+ // confirmed Mission only while that conversation is already open, or after an
+ // explicit "Fortsätt uppdraget" / saved-chat open that sets activeMissionId.
+ if(!startScreenActive()){
+  try{
+   const confirmed=localStorage.getItem(missionConfirmationKey);
+   if(confirmed&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(confirmed)&&!missionBoundToOtherProject(confirmed)){
+    activeMissionId=confirmed;setMissionLocation(activeMissionId);announceMissionReplayContext();
+    try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+    return activeMissionId;
+   }
+  }catch{}
+ }
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}

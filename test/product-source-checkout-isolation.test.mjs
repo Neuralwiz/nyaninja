@@ -254,6 +254,7 @@ test('verified task evidence does not complete a Mission with open plan steps', 
     executionStatus: 'blocked',
     resultDigest: digest
   });
+  assert.equal(outcome.taskVerification, 'passed');
   assert.equal(outcome.independentVerification, 'passed');
   assert.equal(outcome.outcomeVerification, 'not_run');
   assert.equal(outcome.executionCompleted, false);

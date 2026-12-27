@@ -13,6 +13,7 @@ import {createProgressLedger,failureOf,describeNoProgress,progressActionFingerpr
 import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
+import {classifyCausalOutcome} from './causal-outcome.mjs';
 import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
 import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
@@ -91,7 +92,7 @@ export function memoryIdempotencyStore() {
    const holdAgain=prior.status==='started'&&['pending_approval','pending_input'].includes(value.status)&&
     prior.executionId===value.executionId;
    if(!pendingHold&&!holdAgain&&!recoveryAlreadyApplied&&!evidenceBackedCompletion&&!evidenceBackedAbsence&&!recoveredRetry&&!readTimeoutRetry&&
-    (prior.status!=='started'||!['completed','unknown','failed','cancelled'].includes(value.status))) {
+    (prior.status!=='started'||!['completed','unknown','failed','cancelled','blocked'].includes(value.status))) {
     throw new Error('IDEMPOTENCY_TRANSITION_DENIED');
    }
    if(recoveryAlreadyApplied)return;
@@ -1968,7 +1969,14 @@ export async function runAgent({
     if(tool.risk!=='read'&&[output,receiptOutput].some(value=>value?.status==='unknown'||value?.status==='output_redacted')){
      throw new Error('TOOL_EFFECT_UNKNOWN');
     }
-    if(String(tool.name).startsWith('mission_laboratory_')&&['failed','blocked'].includes(output?.status)){
+    if(String(tool.name).startsWith('mission_laboratory_')&&output?.status==='blocked'){
+     await idempotency.update(key,{runId,status:'blocked',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
+     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:call.arguments,output:{...receiptOutput,idempotencyKey:key,effectState:'blocked_before_side_effect'},startedAt:toolStartedAt});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',reason:output.reason??'LABORATORY_BLOCKED',path:output.path??null,recoveryHint:output.recoveryHint??'This Laboratory call was rejected before any checkout mutation. Correct the named path or arguments once. Do not retry the identical protected write.',receipt:receipt.id})});
+     emit({type:'agent.tool_blocked',name:tool.name,status:'blocked',reason:output.reason??'LABORATORY_BLOCKED'});
+     return null;
+    }
+    if(String(tool.name).startsWith('mission_laboratory_')&&output?.status==='failed'){
      const laboratoryError=new Error(typeof output.reason==='string'?output.reason:'LABORATORY_EXECUTION_FAILED');
      laboratoryError.laboratory=output;
      laboratoryError.validation={code:output.validationCode??output.reason??null,path:output.validationPath??null,argumentNames:output.argumentNames??[]};
@@ -2041,9 +2049,11 @@ export async function runAgent({
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
-    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
-    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:error?.sideEffect??null});
-    const status=diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
+    const causal=classifyCausalOutcome({code:failureCode,toolRisk:tool.risk,outcomeStatus:error?.laboratory?.status??null,sideEffect:error?.sideEffect??(['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode)?'none':null)});
+    const preSideEffect=['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID'].includes(failureCode)||causal.state==='rejected'&&['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode);
+    const initialStatus=interrupted&&tool.risk==='read'?'cancelled':preSideEffect?'blocked':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
+    const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:preSideEffect?'none':(error?.sideEffect??null)});
+    const status=preSideEffect?'blocked':diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     const priorRecord=await idempotency.get(key);
     const readRetries=Number.isSafeInteger(priorRecord?.readRetries)?priorRecord.readRetries:0;
     const retryableReadTimeout=tool.risk==='read'&&status==='unknown'&&

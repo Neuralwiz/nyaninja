@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { composeBoundExecutionIdentity, inspectBoundExecutionIdentity } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
-import { authorizeWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
+import { authorizeLaboratoryCheckoutWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { PRODUCT_REPOSITORY, PRODUCT_SOURCE_ROOT, parseProductSourceCheckoutOutput, parseProductSourcePatchOutput, productSourceCheckoutCommand, productSourcePatchCommand } from './product-source-workspace.mjs';
 import { JSON_STAGING_MAX_FILES, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
 
@@ -139,14 +139,20 @@ const VERIFIER_OUTPUT_SCHEMA = Object.freeze({
   properties: {
     status: { type: 'string', enum: ['passed', 'failed', 'not_run'] },
     resultDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-    verifier: { type: 'string' }
+    verifier: { type: 'string' },
+    evaluatorDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }
   },
   required: ['status', 'resultDigest', 'verifier'],
   additionalProperties: false
 });
 
 function verdict(status, resultDigest, verifier) {
-  return { status, resultDigest, verifier };
+  return {
+    status,
+    resultDigest,
+    verifier,
+    evaluatorDigest: sha256(canonicalJson({ verifier, resultDigest, status }))
+  };
 }
 
 function boundResult(input, context = {}) {
@@ -216,7 +222,7 @@ function remoteMatches(remote) {
 }
 
 function scopedWrite(path, allowedWritePaths) {
-  return authorizeWrite(path, { schema: WRITE_POLICY_SCHEMA, allowedWritePaths });
+  return authorizeLaboratoryCheckoutWrite(path, { schema: WRITE_POLICY_SCHEMA, allowedWritePaths });
 }
 
 async function inspectCheckout(executionAgent, missionFence) {
@@ -414,7 +420,7 @@ export function createLaboratoryMissionTools({
 
   tools.push(Object.freeze({
     name: 'mission_laboratory_construct',
-    description: 'Apply authorized scoped replacements on the product-source checkout. Protected evaluators, tests, policy and authorization paths are denied. This is not an unrestricted terminal.',
+    description: 'Apply authorized scoped replacements on the Mission-bound product-source checkout. Ordinary source and ordinary product tests required by the task are writable. Deploy config, secrets, CI, policy, schemas and NyaNinja runtime-core files stay denied. This is not an unrestricted terminal.',
     risk: 'write',
     version: '1.0.0',
     capabilities: Object.freeze(['process.execute', 'workspace.read']),
@@ -451,7 +457,12 @@ export function createLaboratoryMissionTools({
       }
       for (const edit of edits) {
         const decision = scopedWrite(edit.path, allowedWritePaths);
-        if (!decision.allowed) throw new Error(decision.reason ?? 'LABORATORY_WRITE_SCOPE_DENIED');
+        if (!decision.allowed) {
+          const error = new Error(decision.reason ?? 'LABORATORY_WRITE_SCOPE_DENIED');
+          error.path = decision.path ?? edit.path;
+          error.sideEffect = 'none';
+          throw error;
+        }
       }
       const applied = await executionAgent.applyProductSourceEdits({
         commitSha,
@@ -485,6 +496,38 @@ export function createLaboratoryMissionTools({
         boundExecutionIdentity: bound.boundExecutionIdentity,
         environmentDigest: bound.environmentDigest
       };
+    },
+    reconcile: async ({ commitSha, edits } = {}) => {
+      const inspected = await inspectCheckout(executionAgent, getMissionFence());
+      if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha) {
+        return { status: 'unknown', evidence: { state: 'checkout_unreadable', commitSha: inspected?.commitSha ?? null } };
+      }
+      const files = [];
+      for (const edit of Array.isArray(edits) ? edits : []) {
+        let file;
+        try { file = await executionAgent.readProductSourceFile({ path: edit.path, offset: 0, maxChars: 24000 }, getMissionFence()); }
+        catch { return { status: 'unknown', evidence: { state: 'file_unreadable', path: edit.path } }; }
+        if (file?.status !== 'ok' || typeof file.content !== 'string') {
+          return { status: 'unknown', evidence: { state: 'file_unreadable', path: edit.path } };
+        }
+        files.push({ path: edit.path, sha256: file.sha256, hasNew: file.content.includes(edit.newString), hasOld: file.content.includes(edit.oldString) });
+      }
+      if (files.length && files.every(file => file.hasNew && !file.hasOld)) {
+        return {
+          status: 'completed',
+          evidence: { state: 'applied', commitSha, patchSha256: inspected.patchSha256 ?? null, files },
+          output: {
+            status: 'applied', commitSha, repository: PRODUCT_REPOSITORY,
+            files: files.map(file => ({ path: file.path, newSha256: file.sha256 })),
+            changedPaths: inspected.changedPaths ?? files.map(file => file.path),
+            patchSha256: inspected.patchSha256 ?? null
+          }
+        };
+      }
+      if (files.length && files.every(file => file.hasOld && !file.hasNew)) {
+        return { status: 'not_applied', evidence: { state: 'not_applied', commitSha, files } };
+      }
+      return { status: 'unknown', evidence: { state: 'ambiguous', commitSha, patchSha256: inspected.patchSha256 ?? null, files } };
     }
   }));
 

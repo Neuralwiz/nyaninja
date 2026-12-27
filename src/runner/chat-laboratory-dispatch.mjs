@@ -7,6 +7,7 @@ import { canonicalJson } from '../core/journal.mjs';
 import { sanitizeObservedTaskError } from '../core/mission-task-scheduler.mjs';
 import { validateToolArguments } from '../core/tool-registry.mjs';
 import { LABORATORY_MISSION_TOOL_BINDINGS } from './mission-laboratory-bindings.mjs';
+import { authorizeLaboratoryCheckoutWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const LABORATORY_TOOLS = new Map(LABORATORY_MISSION_TOOL_BINDINGS.map(binding => [binding.toolName, binding]));
@@ -272,7 +273,8 @@ export function createChatLaboratoryDispatch({
   ownerId,
   getMissionFence,
   assertMissionFence = null,
-  getLaboratoryIdentity = null
+  getLaboratoryIdentity = null,
+  settleVerifiedDelivery = null
 } = {}) {
   if (!coordinator || !runtime || !registry || !Array.isArray(bindings) ||
       typeof authorizeTask !== 'function' || typeof verifyTask !== 'function' ||
@@ -306,6 +308,30 @@ export function createChatLaboratoryDispatch({
         taskState: 'uncommitted',
         recoveryHint: 'Correct the named Laboratory arguments. Known checkout or saved-patch identity is bound automatically when present. This call was not committed to the Mission plan.'
       };
+    }
+    if (toolName === 'mission_laboratory_construct' || toolName === 'mission_laboratory_verify') {
+      const allowedWritePaths = Array.isArray(args?.allowedWritePaths) ? args.allowedWritePaths : [];
+      const candidatePaths = toolName === 'mission_laboratory_construct'
+        ? (Array.isArray(args?.edits) ? args.edits.map(edit => edit?.path) : [])
+        : allowedWritePaths;
+      for (const path of candidatePaths) {
+        const decision = authorizeLaboratoryCheckoutWrite(path, {
+          schema: WRITE_POLICY_SCHEMA,
+          allowedWritePaths: allowedWritePaths.length ? allowedWritePaths : [path]
+        });
+        if (!decision.allowed) {
+          return {
+            status: 'blocked',
+            reason: decision.reason ?? 'PROTECTED_PATH',
+            path: decision.path ?? path,
+            toolName,
+            taskId: null,
+            claimId: null,
+            taskState: 'uncommitted',
+            recoveryHint: 'This Laboratory write was rejected before any checkout mutation and was not committed to the Mission plan. Choose an ordinary source or test path. Deploy config, secrets, CI, policy and runtime-core files stay protected.'
+          };
+        }
+      }
     }
 
     let task = matchingTask(mission.compiledPlan, toolName, args);
@@ -415,9 +441,12 @@ export function createChatLaboratoryDispatch({
         ?? (typeof state?.reason === 'string' ? state.reason
           : typeof result?.reason === 'string' ? result.reason
           : 'LABORATORY_EXECUTION_FAILED');
+      const blockedBeforeEffect = ['blocked', 'failed'].includes(failed?.status ?? state?.status) &&
+        /^(PROTECTED_PATH|OUTSIDE_ALLOWED_WRITE_PATHS|WRITE_SCOPE_EMPTY|LABORATORY_WRITE_SCOPE_DENIED|LABORATORY_CONSTRUCT_INPUT_INVALID|MISSION_TOOL_ARGUMENTS_INVALID|TOOL_ARGUMENTS_INVALID|LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED)$/.test(reason);
       return {
         status: failed?.status === 'unknown' || state?.status === 'unknown' ? 'unknown'
-          : verificationReason === 'LABORATORY_VERIFICATION_PENDING' ? 'blocked' : 'failed',
+          : blockedBeforeEffect || failed?.status === 'blocked' || state?.status === 'blocked' ||
+            verificationReason === 'LABORATORY_VERIFICATION_PENDING' ? 'blocked' : 'failed',
         reason: /^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : 'LABORATORY_EXECUTION_FAILED',
         toolName,
         taskId: failed?.taskId ?? task.id,
@@ -430,6 +459,9 @@ export function createChatLaboratoryDispatch({
           ?? (/^[A-Z0-9_:-]{1,120}$/.test(reason) ? reason : sanitizeObservedTaskError(reason)),
         tasks: diagnostics
       };
+    }
+    if (result?.status === 'completed' && typeof settleVerifiedDelivery === 'function') {
+      await settleVerifiedDelivery({ projectId, missionId, taskStates, compiledPlan: mission.compiledPlan });
     }
     return {
       ...state.result,

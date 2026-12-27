@@ -249,7 +249,7 @@ test('laboratory checkout, inspect and scoped construct settle only after indepe
   assert.equal(fixture.files.get('src/core/example.mjs').content.includes('value = 2'), true);
 });
 
-test('construct rejects protected evaluator paths and write-scope escapes', async () => {
+test('construct allows ordinary product tests and still rejects runtime-core and write-scope escapes', async () => {
   const fixture = laboratoryFixture();
   const tool = createLaboratoryMissionTools({
     executionAgent: fixture.executionAgent,
@@ -264,7 +264,7 @@ test('construct rejects protected evaluator paths and write-scope escapes', asyn
       oldString: 'a',
       newString: 'b'
     }]
-  }), /PROTECTED_PATH|LABORATORY_WRITE_SCOPE_DENIED|OUTSIDE_ALLOWED_WRITE_PATHS/);
+  }), /OUTSIDE_ALLOWED_WRITE_PATHS|LABORATORY_WRITE_SCOPE_DENIED/);
   await assert.rejects(() => tool.execute({
     commitSha: COMMIT,
     allowedWritePaths: ['src/core'],
