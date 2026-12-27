@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
  * Delivery receipt for one short-lived branch targeting main.
- * Classifies required checks, optionally waits for GitHub, and reports what
- * improved. It never merges, deploys or updates the default branch.
+ * Runs fast patch checks, then risk-based local integration checks, and can
+ * wait for GitHub. It never merges, deploys or updates the default branch.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { classifyFromGit } from './classify-verification.mjs';
+import { runFastCheck } from './run-fast-check.mjs';
 
 const args = new Set(process.argv.slice(2));
 const wait = args.has('--wait');
+const fastOnly = args.has('--fast');
 const baseRef = process.argv.includes('--base')
   ? process.argv[process.argv.indexOf('--base') + 1]
   : 'origin/main';
@@ -18,6 +20,10 @@ const git = (...parts) => execFileSync('git', parts, { encoding: 'utf8' }).trim(
 const fail = message => {
   console.error('deliver: REFUSED · ' + message);
   process.exit(1);
+};
+const writeReceipt = receipt => {
+  mkdirSync('artifacts', { recursive: true });
+  writeFileSync('artifacts/delivery-receipt.json', JSON.stringify(receipt, null, 2) + '\n');
 };
 
 git('fetch', '--quiet', 'origin', 'main');
@@ -42,17 +48,33 @@ const receipt = {
   requiredChecks: scope.requiredChecks,
   skippedChecks: scope.skippedChecks,
   localCommands: scope.localCommands,
+  steps: {
+    fast: { status: 'not_run' },
+    integration: { status: 'not_run' },
+    github: { status: 'not_run' },
+    merge: { status: 'needs_human' },
+    deploy: { status: 'not_run' }
+  },
   github: { status: 'not_run' },
   merge: 'owner_or_authorized_maintainer',
   deploy: 'not_run'
 };
 
 if (!scope.documentationOnly) {
-  for (const command of scope.localCommands) {
-    if (command.startsWith('npx ') || command.startsWith('Review ')) continue;
-    const [bin, ...rest] = command.split(' ');
-    const run = spawnSync(bin, rest, { stdio: 'inherit' });
-    if (run.status !== 0) fail('local verification failed: ' + command);
+  const fast = runFastCheck({ base, head });
+  receipt.steps.fast = { status: fast.status, durationMs: fast.durationMs, detail: fast.steps };
+  if (fast.status !== 'passed') {
+    writeReceipt(receipt);
+    fail('fast check failed for ' + head.slice(0, 12));
+  }
+}
+
+if (!fastOnly && !scope.documentationOnly) {
+  const tests = spawnSync('npm', ['test'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  receipt.steps.integration = { status: tests.status === 0 ? 'passed' : 'failed' };
+  if (tests.status !== 0) {
+    writeReceipt(receipt);
+    fail('integration tests failed for ' + head.slice(0, 12));
   }
 }
 
@@ -62,13 +84,12 @@ if (wait) {
     status: view.status === 0 ? 'passed' : 'failed',
     output: (view.stdout || view.stderr || '').trim().slice(0, 4000)
   };
+  receipt.steps.github = { status: receipt.github.status };
   if (view.status !== 0) {
-    mkdirSync('artifacts', { recursive: true });
-    writeFileSync('artifacts/delivery-receipt.json', JSON.stringify(receipt, null, 2) + '\n');
+    writeReceipt(receipt);
     fail('required GitHub checks are not green for ' + head.slice(0, 12));
   }
 }
 
-mkdirSync('artifacts', { recursive: true });
-writeFileSync('artifacts/delivery-receipt.json', JSON.stringify(receipt, null, 2) + '\n');
+writeReceipt(receipt);
 console.log(JSON.stringify(receipt, null, 2));

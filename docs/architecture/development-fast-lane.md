@@ -25,12 +25,20 @@ Report verified product change, not pull-request count:
 
 Missing timing, cost or verification evidence stays `not_run`.
 
+## Three verification levels
+
+1. **Fast check after every patch.** `scripts/run-fast-check.mjs` and the CI `fast` job run diff hygiene, syntax and tests bound to the changed files. This is feedback, not a merge or production claim.
+2. **Integration check before merge.** The CI `verify` job runs the full unit suite and Bubblewrap. Docker, Worker bundle, repair acceptance, mission acceptance and Chromium proofs run only when the classified files require them.
+3. **Production gate.** `scripts/await-github-ci.mjs` waits for the exact `main` commit and the required workflows for that change. `scripts/deploy.mjs` keeps the existing safety checks, then verifies Cloudflare `/health` for that same SHA.
+
+A slow CI or deploy is reported as a pending delivery, never as finished.
+
 ## Verification tiers
 
 | Change surface | Required verification |
 |---|---|
 | Documentation only | Markdown/link review; no test or deployment run |
-| Pure module / business logic | Syntax, full `npm test` and CI integration checks. Skip Docker and Chromium unless those contracts changed. |
+| Pure module / business logic | Fast check, then full `npm test` and CI integration checks. Skip Docker, repair/mission acceptance and Chromium unless those contracts changed. |
 | Mission, Runner, journal, policy, approvals, persistence or evidence | Full CI plus focused adversarial, replay, lease and migration tests |
 | Studio UI | Studio reliability proof. Studio checks are not repeated inside Browser Game Proof. |
 | Browser, gameplay, assets or visual/runtime evidence | The matching Chromium proof, including the relevant desktop/mobile paths |

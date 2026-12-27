@@ -3,6 +3,8 @@
  * Required release gates stay fail-closed. Expensive browser, game and container
  * proofs run only when their contract changed.
  */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const VERIFICATION_SCOPE_SCHEMA = 'nyaninja/verification-scope/v1';
@@ -127,6 +129,33 @@ const VIDEO = [
   /^\.github\/workflows\/video-adapter-ci\.yml$/
 ];
 
+const REPAIR = [
+  /^src\/repair\//,
+  /^src\/core\/journal\.mjs$/,
+  /^scripts\/run-closed-repair-loop\.mjs$/,
+  /^scripts\/run-exp001-to-chg001\.mjs$/,
+  /^scripts\/run-self-repair-proof\.mjs$/,
+  /^test\/closed-repair-loop\.test\.mjs$/,
+  /^test\/bubblewrap-executor\.test\.mjs$/,
+  /^container\//
+];
+
+const MISSION = [
+  /^src\/core\/mission-/,
+  /^src\/runner\/runner-/,
+  /^scripts\/run-adaptive-mission-acceptance\.mjs$/,
+  /^test\/.*mission.*\.test\.mjs$/
+];
+
+export const REQUIRED_WORKFLOWS = Object.freeze([
+  Object.freeze({ key: 'verify', path: '.github/workflows/ci.yml', name: 'NyaNinja CI', check: 'NyaNinja CI / verify' }),
+  Object.freeze({ key: 'studioReliability', path: '.github/workflows/studio-reliability-proof.yml', name: 'Studio real-browser reliability proof', check: 'Studio real-browser reliability proof' }),
+  Object.freeze({ key: 'webAgent', path: '.github/workflows/web-agent-proof.yml', name: 'Web agent real Chromium proof', check: 'Web agent real Chromium proof' }),
+  Object.freeze({ key: 'browserGame', path: '.github/workflows/browser-game-proof.yml', name: 'Browser game exploit and repair proof', check: 'Browser game exploit and repair proof' }),
+  Object.freeze({ key: 'assetReadability', path: '.github/workflows/game-asset-readability.yml', name: 'Game asset readability', check: 'Game asset readability' }),
+  Object.freeze({ key: 'videoAdapter', path: '.github/workflows/video-adapter-ci.yml', name: 'Video adapter integration', check: 'Video adapter integration' })
+]);
+
 function unique(files) {
   return [...new Set((Array.isArray(files) ? files : [])
     .map(file => String(file ?? '').trim().replaceAll('\\', '/'))
@@ -135,6 +164,23 @@ function unique(files) {
 
 export function isDocumentationOnlyPath(file) {
   return DOCUMENTATION(String(file ?? ''));
+}
+
+export function targetedTestsForFiles(files, { root = process.cwd() } = {}) {
+  const tests = new Set();
+  for (const file of unique(files)) {
+    if (/^test\/.+\.test\.mjs$/.test(file) && existsSync(join(root, file))) tests.add(file);
+    const stem = file.split('/').pop()?.replace(/\.(mjs|js)$/, '');
+    if (!stem) continue;
+    const candidate = 'test/' + stem + '.test.mjs';
+    if (existsSync(join(root, candidate))) tests.add(candidate);
+  }
+  return [...tests].sort();
+}
+
+export function requiredWorkflowsForScope(scope) {
+  if (!scope || scope.documentationOnly) return [];
+  return REQUIRED_WORKFLOWS.filter(workflow => scope[workflow.key] === true || (workflow.key === 'verify' && scope.verify === true));
 }
 
 export function classifyVerificationScope(files, { unknownDiff = false } = {}) {
@@ -156,7 +202,10 @@ export function classifyVerificationScope(files, { unknownDiff = false } = {}) {
     webAgent: runtime && any(WEB_AGENT),
     browserGame: runtime && any(BROWSER_GAME),
     assetReadability: runtime && any(ASSET_READABILITY),
-    videoAdapter: runtime && any(VIDEO)
+    videoAdapter: runtime && any(VIDEO),
+    repairAcceptance: runtime && any(REPAIR),
+    missionAcceptance: runtime && any(MISSION),
+    fastTests: targetedTestsForFiles(changedFiles)
   };
 
   const requiredChecks = [];
@@ -166,8 +215,8 @@ export function classifyVerificationScope(files, { unknownDiff = false } = {}) {
     skippedChecks.push('NyaNinja CI', 'Studio reliability', 'Web agent Chromium', 'Browser game proof', 'Asset readability', 'Video adapter');
     localCommands.push('Review the documentation diff; no test or deploy run is required.');
   } else if (runtime) {
-    requiredChecks.push('NyaNinja CI / verify');
-    localCommands.push('node --experimental-vm-modules scripts/check-syntax.mjs', 'npm test');
+    requiredChecks.push('NyaNinja CI / fast', 'NyaNinja CI / verify');
+    localCommands.push('node scripts/run-fast-check.mjs', 'npm test');
     if (scope.container) localCommands.push('node scripts/container-image-pin.mjs verify');
     else skippedChecks.push('Laboratory Dockerfile build');
     if (scope.wrangler) localCommands.push('npx wrangler deploy --dry-run');
@@ -209,7 +258,9 @@ export function githubOutputLines(scope) {
     'web_agent=' + (scope.webAgent ? 'true' : 'false'),
     'browser_game=' + (scope.browserGame ? 'true' : 'false'),
     'asset_readability=' + (scope.assetReadability ? 'true' : 'false'),
-    'video=' + (scope.videoAdapter ? 'true' : 'false')
+    'video=' + (scope.videoAdapter ? 'true' : 'false'),
+    'repair=' + (scope.repairAcceptance ? 'true' : 'false'),
+    'mission=' + (scope.missionAcceptance ? 'true' : 'false')
   ];
 }
 

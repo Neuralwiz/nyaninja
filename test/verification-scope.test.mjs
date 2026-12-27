@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { classifyVerificationScope } from '../scripts/verification-scope.mjs';
+import { classifyVerificationScope, targetedTestsForFiles } from '../scripts/verification-scope.mjs';
 
 test('a model budget change requires unit CI and skips Chromium and Docker', () => {
   const scope = classifyVerificationScope(['src/core/agent-run-budget.mjs', 'test/agent-run-budget.test.mjs']);
@@ -12,7 +12,9 @@ test('a model budget change requires unit CI and skips Chromium and Docker', () 
   assert.equal(scope.webAgent, false);
   assert.equal(scope.browserGame, false);
   assert.equal(scope.assetReadability, false);
-  assert.deepEqual(scope.requiredChecks, ['NyaNinja CI / verify']);
+  assert.deepEqual(scope.requiredChecks, ['NyaNinja CI / fast', 'NyaNinja CI / verify']);
+  assert.equal(scope.repairAcceptance, false);
+  assert.equal(scope.missionAcceptance, false);
   assert.ok(scope.skippedChecks.includes('Browser game exploit and repair proof'));
   assert.ok(scope.skippedChecks.includes('Laboratory Dockerfile build'));
 });
@@ -51,6 +53,21 @@ test('Worker API changes stay on unit and bundle checks', () => {
   assert.equal(scope.studioReliability, false);
   assert.equal(scope.browserGame, false);
   assert.equal(scope.assetReadability, false);
+});
+
+test('changed source files bind to existing unit tests for the fast check', () => {
+  assert.deepEqual(
+    targetedTestsForFiles(['scripts/verification-scope.mjs', 'test/await-github-ci.test.mjs']),
+    ['test/await-github-ci.test.mjs', 'test/verification-scope.test.mjs']
+  );
+});
+
+test('CI splits fast feedback from the verify release job', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /^  fast:$/m);
+  assert.match(workflow, /^  verify:$/m);
+  assert.match(workflow, /needs: fast/);
+  assert.match(workflow, /node scripts\/run-fast-check\.mjs/);
 });
 
 test('Chromium workflows no longer start from unrelated Worker or package changes', async () => {

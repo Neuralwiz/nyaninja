@@ -56,4 +56,4 @@ The one-PR-to-main convention below applies to authorized repository maintainers
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
 - Keep artifact URL validation, browser inspection, and build-event presentation logic in `src/runner/artifact-browser-contract.mjs`; preserve the `worker-api.mjs` named exports until callers have been migrated deliberately. Changes to this module must run Browser Game Proof.
 - Measure progress by verified improvements, time from problem to verified change, and cost per verified improvement. Pull-request count is not a product metric.
-- `scripts/deliver-change.mjs` classifies the branch diff, runs the required local checks and can wait for GitHub. It never merges or deploys. The owner still authorizes merge and production deployment.
+- `scripts/run-fast-check.mjs` is the patch-level check. `scripts/deliver-change.mjs` classifies the branch diff, runs fast then integration checks and can wait for GitHub. It never merges or deploys. The owner still authorizes merge and production deployment. Slow CI or deploy stays a pending delivery.

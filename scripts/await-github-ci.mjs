@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { classifyVerificationScope, requiredWorkflowsForScope } from "./verification-scope.mjs";
 
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
@@ -11,7 +12,7 @@ const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function defaultCommitChangedFiles(sha) {
   try {
-    return execFileSync("git", ["diff", "--name-only", sha + "^", sha], { encoding: "utf8" })
+    return execFileSync("git", ["diff", "--name-only", sha + "^", sha], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
       .split("\n")
       .map(file => file.trim())
       .filter(Boolean);
@@ -27,7 +28,7 @@ function defaultCommitChangesNothing(sha) {
 
 function defaultParentSha(sha) {
   try {
-    const parent = execFileSync("git", ["rev-parse", sha + "^"], { encoding: "utf8" }).trim();
+    const parent = execFileSync("git", ["rev-parse", sha + "^"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     return /^[0-9a-f]{40}$/i.test(parent) ? parent : null;
   } catch {
     return null;
@@ -41,6 +42,15 @@ export function isDocumentationOnlyPath(file) {
 
 function documentationOnlyChange(files) {
   return Array.isArray(files) && files.length > 0 && files.every(isDocumentationOnlyPath);
+}
+
+function requiredWorkflowsForFiles(files) {
+  if (!Array.isArray(files)) return null;
+  return requiredWorkflowsForScope(classifyVerificationScope(files));
+}
+
+function workflowMatchesRequired(run, required) {
+  return run?.path === required.path || run?.name === required.name;
 }
 
 function resolveGithubToken(explicitToken) {
@@ -276,7 +286,12 @@ export async function waitForGitHubCheck({
         const allTriggeredChecksPassed = checks.every(run =>
           run.status === "completed" && (run.conclusion === "success" || (run.name !== CHECK_NAME && run.conclusion === "skipped")));
 
-        if (requiredPassed && allWorkflowsPassed && allTriggeredChecksPassed) {
+        const requiredForChange = requiredWorkflowsForFiles(commitChangedFiles(evidenceSha));
+        const missingRequired = Array.isArray(requiredForChange)
+          ? requiredForChange.filter(required => !workflows.some(run => workflowMatchesRequired(run, required)))
+          : [];
+
+        if (requiredPassed && allWorkflowsPassed && allTriggeredChecksPassed && missingRequired.length === 0) {
           const ids = checks.map(run => run.id).join(",");
           log("GitHub Actions " + workflows.length + " workflow(s), " + verifyChecks.length +
             " required verify check(s) and " + (checks.length - verifyChecks.length) +
@@ -284,6 +299,10 @@ export async function waitForGitHubCheck({
             (evidenceSha === sha ? "" : " as evidence for documentation-only " + sha.slice(0, 7)) +
             " (checks " + ids + ").");
           return { sha, checkRunId: verifyChecks[0].id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
+        }
+
+        if (missingRequired.length && now() - started >= emptyCommitGraceMs && workflows.length) {
+          throw new Error("GITHUB_CI_REQUIRED_WORKFLOW_MISSING:" + missingRequired.map(item => item.name).join(","));
         }
 
         // An empty merge can start Workers Builds while GitHub starts no workflow,
@@ -319,7 +338,8 @@ export async function waitForGitHubCheck({
               .map(run => "GitHub Actions verify #" + run.id + " is " + String(run.status) +
                 (run.conclusion ? "/" + run.conclusion : ""))),
           ...checks.filter(run => run.name !== CHECK_NAME && run.status !== "completed")
-            .map(run => run.name + " is " + String(run.status))
+            .map(run => run.name + " is " + String(run.status)),
+          ...missingRequired.map(item => "waiting for required workflow " + item.name)
         ];
         lastState = pending.join("; ");
       }
