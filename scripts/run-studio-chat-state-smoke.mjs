@@ -424,16 +424,21 @@ const mid = await page.evaluate(() => {
     text: document.querySelector('#operator').innerText, steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
     draft: document.querySelector('.chat-message.assistant .message-body').classList.contains('is-draft'),
     draftHtml: document.querySelector('.chat-message.assistant .message-body').innerHTML,
-    mode: document.querySelector('#commandForm').dataset.mode, send: document.querySelector('.send').textContent.trim() };
+    mode: document.querySelector('#commandForm').dataset.mode, send: document.querySelector('.send').textContent.trim(),
+    detailsOpen: turn.open };
 });
 check('live line names the page being read', mid.label === 'Läser sv.wikipedia.org/wiki/Mount_Everest', mid.label);
 check('one live step group while working, elapsed time beside it', mid.statusLines === 1 && /^\d+ s$/.test(mid.meta), mid.meta);
+check('working tool history stays visually collapsed until explicitly opened', mid.detailsOpen === false);
 check('header pill says one short thing', /^Arbetar · \d+:\d\d$/.test(mid.header.trim()), mid.header);
 check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
 check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
 check('interim text is shown as a draft', mid.draft);
 check('the draft renders Markdown live and hides the suggestion line', /<strong>Wikipedia<\/strong>/.test(mid.draftHtml) && !/förslag|Läck/.test(mid.draftHtml), mid.draftHtml.slice(0, 160));
 check('the send button is the stop button while working', mid.mode === 'stop' && mid.send === 'Stoppa', mid.mode + ' / ' + mid.send);
+// Expanding a live group is a real user choice, not reset by heartbeat or status ticks.
+await page.locator('.chat-message.assistant .turn-work summary').first().click();
+check('one click reveals real live steps for inspection', await page.locator('.chat-message.assistant .turn-work').first().evaluate(node => node.open === true));
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
 releaseResearch();
 check('one owner message starts only one research run', chatCalls === 1, 'chat POSTs ' + chatCalls);
@@ -450,6 +455,16 @@ const done = await page.evaluate(() => {
     mode: document.querySelector('#commandForm').dataset.mode };
 });
 check('what NyaNinja wrote while working stays in the turn, between its step groups', done.order === 'steps > text:Jag läser Wikipedia först. > steps > answer', done.order);
+const errorGrouping = await page.evaluate(() => {
+ const turn={steps:document.createElement('ol'),open:[],count:0,startedAt:null};
+ addTurnStep(turn,{text:'Läste en fil',state:'done',toolName:'workspace_read_file'});
+ addTurnStep(turn,{text:'Kunde inte läsa filen',state:'failed',toolName:'workspace_read_file'});
+ addTurnStep(turn,{text:'Körde kommando',state:'done',toolName:'terminal_exec'});
+ addTurnStep(turn,{text:'Kommandot misslyckades',state:'failed',toolName:'terminal_exec'});
+ return [...turn.steps.children].map(node=>node.dataset.state+':'+node.querySelector('.turn-step-label').textContent);
+});
+check('failed reads and commands remain separate, visible history entries',
+ errorGrouping.join(' | ') === 'done:Läste en fil | failed:Kunde inte läsa filen | done:Körde kommando | failed:Kommandot misslyckades', errorGrouping.join(' | '));
 check('finished groups fold into plain summaries', done.summaries[0] === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest' && done.summaries.at(-1) === 'Klart men inte oberoende verifierat' && done.closed && done.open === 0, done.summaries.join(' | '));
 check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
 const completed = page.locator('#chatLog .mission-plan-card [data-status="done"]:visible');
