@@ -13,19 +13,19 @@
 
 :root {
   color-scheme: dark;
-  --ink-0: #101011;
-  --ink-1: #16171a;
-  --ink-2: #1c1d21;
-  --ink-3: #26282d;
-  --line-1: rgb(255 255 255 / 7%);
-  --line-2: rgb(255 255 255 / 11%);
-  --line-3: rgb(255 255 255 / 18%);
-  --text-1: #f5f5f6;
-  --text-2: #d1d3d7;
-  --text-3: #aaadb5;
-  --text-4: #92969f;
-  --primary: #f2f2f2;
-  --accent: #e08a4f;
+  --ink-0: #000000;
+  --ink-1: #0c0c0c;
+  --ink-2: #1c1c1e;
+  --ink-3: #2c2c2e;
+  --line-1: rgb(255 255 255 / 8%);
+  --line-2: rgb(255 255 255 / 12%);
+  --line-3: rgb(255 255 255 / 20%);
+  --text-1: #ffffff;
+  --text-2: #ebebf5;
+  --text-3: #aeaeb2;
+  --text-4: #8e8e93;
+  --primary: #f5f5f7;
+  --accent: #2ee56a;
   --ok: #4fd6a0;
   --bad: #ff7482;
   --font-mono: "Geist Mono", ui-monospace, monospace;

@@ -30,32 +30,32 @@
 :root {
   color-scheme: dark;
 
-  /* Obsidian canvas, panels, inputs, hover and selected surfaces. */
-  --ink-0: #101011;
-  --ink-1: #16171a;
-  --ink-2: #1c1d21;
-  --ink-3: #26282d;
-  --ink-4: #32353c;
-  --line-1: rgb(255 255 255 / 7%);
-  --line-2: rgb(255 255 255 / 11%);
-  --line-3: rgb(255 255 255 / 18%);
+  /* True black canvas, iOS-like grouped surfaces. */
+  --ink-0: #000000;
+  --ink-1: #0c0c0c;
+  --ink-2: #1c1c1e;
+  --ink-3: #2c2c2e;
+  --ink-4: #3a3a3c;
+  --line-1: rgb(255 255 255 / 8%);
+  --line-2: rgb(255 255 255 / 12%);
+  --line-3: rgb(255 255 255 / 20%);
 
   /* Text: every step passes WCAG AA (4.5:1) on --ink-2. */
-  --text-1: #f5f5f6;
-  --text-2: #d1d3d7;
-  --text-3: #aaadb5;
-  --text-4: #92969f;
+  --text-1: #ffffff;
+  --text-2: #ebebf5;
+  --text-3: #aeaeb2;
+  --text-4: #8e8e93;
 
   /* Primary action: a single light control. */
-  --primary: #f2f2f2;
+  --primary: #f5f5f7;
   --primary-hover: #ffffff;
-  --on-primary: #101011;
+  --on-primary: #000000;
 
-  /* Sparse warm accent: live state, focus and links — graphite stays dominant. */
-  --accent: #e08a4f;
-  --accent-strong: #f0b07a;
-  --accent-soft: rgba(224, 138, 79, .14);
-  --accent-line: rgba(224, 138, 79, .32);
+  /* Bot identity green, used sparingly for live state, focus and links. */
+  --accent: #2ee56a;
+  --accent-strong: #6ef09a;
+  --accent-soft: rgba(46, 229, 106, .14);
+  --accent-line: rgba(46, 229, 106, .32);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -69,12 +69,12 @@
   --bad-line: rgba(255, 116, 130, .42);
 
   /* Type: Geist for everything, Geist Mono for code and clocks. */
-  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", "Geist", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --fs-xs: 12px;
   --fs-sm: 13px;
-  --fs-md: 14px;
-  --fs-lg: 16px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
   --fs-xl: 20px;
   --fs-display: clamp(30px, 4cqi, 42px);
 
@@ -123,7 +123,7 @@
   --studio-offset: 0px;
   --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
   /* Top inset reserved under floating mobile chrome (menu, new chat, workspace). */
-  --studio-mobile-chrome-clearance: calc(var(--safe-top) + 10px + var(--control-touch) + 12px);
+  --studio-mobile-chrome-clearance: calc(var(--safe-top) + 8px + var(--control-touch) + 28px);
   --panel-pad: clamp(20px, 4vw, 42px);
   --rail-width: 316px;
   /* Set from visualViewport: keyboard height and visible height (iOS does not resize the page). */
@@ -183,11 +183,14 @@ svg { display: block; }
   align-items: center;
   gap: 6px;
   padding: var(--safe-top) max(12px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
-  border-bottom: 1px solid var(--line-1);
-  background: color-mix(in srgb, var(--ink-0) 86%, var(--ink-1));
-  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 3%);
+  border-bottom: 0;
+  background: var(--ink-0);
+  box-shadow: none;
 }
-.studio-brand { flex: 1 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--line-1); }
+.studio-brand { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; overflow: hidden; margin-left: 4px; padding-left: 0; border-left: 0; }
+.header-bot { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; }
+.header-bot svg { width: 28px; height: 28px; }
+.header-identity-name { color: var(--text-1); font-size: 15px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; }
 .studio-brand-context {
   min-width: 0;
   max-width: 42%;
@@ -232,9 +235,9 @@ svg { display: block; }
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-2);
+  border-radius: var(--radius-pill);
+  background: var(--ink-2);
+  color: var(--text-1);
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 .studio-menu-toggle:hover, .quick-chat:hover, .studio-toggle:hover { background: var(--ink-3); color: var(--text-1); }
@@ -410,9 +413,9 @@ svg { display: block; }
   gap: 10px;
   text-align: center;
 }
-.home-brand { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; font-weight: 560; letter-spacing: -.02em; }
+.home-brand { display: none; }
 .ninja-emblem svg { width: 100%; height: auto; }
-.studio .ninja-emblem { width: 28px; opacity: .8; }
+.studio .ninja-emblem { width: 56px; opacity: 1; }
 .home-prompt-title {
   margin: 0;
   color: var(--text-1);
@@ -672,9 +675,7 @@ svg { display: block; }
    keyboard instead pin the compact composer below the scrolling content. */
 .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden]))) {
   overflow-y: auto;
-  background:
-    radial-gradient(ellipse 640px 280px at 50% 28%, rgb(224 138 79 / 4.5%), transparent 68%),
-    radial-gradient(ellipse 420px 220px at 50% 78%, rgb(255 255 255 / 1.6%), transparent 74%);
+  background: var(--ink-0);
 }
 .operator-empty {
   flex: none;
@@ -722,7 +723,7 @@ svg { display: block; }
   scrollbar-gutter: stable;
   scroll-padding-bottom: 36px;
 }
-.chat-log.active { display: flex; flex-direction: column; align-items: center; gap: clamp(18px, 2.4vh, 28px); }
+.chat-log.active { display: flex; flex-direction: column; align-items: center; gap: clamp(12px, 1.8vh, 18px); }
 
 .chat-message {
   min-width: 0;
@@ -730,8 +731,8 @@ svg { display: block; }
   width: min(100%, var(--chat-max));
   color: var(--text-1);
   font-size: var(--fs-lg);
-  line-height: 1.55;
-  letter-spacing: -.006em;
+  line-height: 1.42;
+  letter-spacing: -.011em;
   overflow-wrap: anywhere;
   text-wrap: pretty;
   animation: rise .16s var(--ease) both;
@@ -742,14 +743,14 @@ svg { display: block; }
   align-self: flex-end;
   width: auto;
   max-width: min(78%, 640px);
-  padding: 9px 13px;
-  border: 1px solid var(--line-1);
-  border-radius: 16px 16px 5px 16px;
-  background: color-mix(in srgb, var(--ink-2) 92%, var(--ink-3));
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ink-3);
   box-shadow: none;
-  font-size: var(--fs-md);
-  line-height: 1.5;
-  letter-spacing: -.006em;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  letter-spacing: -.011em;
 }
 .chat-message.assistant { align-self: stretch; position: relative; max-width: min(100%, 72ch); padding-left: 0; }
 /* A quiet live rail makes the active response easy to find without adding another status card. */
@@ -757,7 +758,7 @@ svg { display: block; }
 .chat-message.assistant:has(.message-body.is-draft)::before {
   content: ""; position: absolute; top: 3px; bottom: 5px; left: -10px; width: 2px;
   border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-line) 72%, transparent);
-  opacity: .35;
+  opacity: .28;
 }
 .chat-message.assistant .message-body { text-wrap: wrap; }
 .message-edit {
@@ -786,10 +787,10 @@ svg { display: block; }
 .chat-message .message-image { display: block; max-width: 100%; max-height: 240px; margin-top: 10px; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line-2); object-fit: contain; }
 
 /* Rendered answers: Markdown built from DOM nodes only. */
-.message-body.markdown { white-space: normal; line-height: 1.7; color: var(--text-1); overflow-wrap: anywhere; }
+.message-body.markdown { white-space: normal; line-height: 1.45; color: var(--text-1); overflow-wrap: anywhere; }
 .message-body.markdown > :first-child { margin-top: 0; }
 .message-body.markdown > :last-child { margin-bottom: 0; }
-.message-body.markdown p { margin: 0 0 .95em; max-width: 72ch; }
+.message-body.markdown p { margin: 0 0 .85em; max-width: 72ch; }
 .message-body.markdown :is(h2, h3, h4, h5, h6) { color: var(--text-1); font-weight: 620; letter-spacing: -.03em; text-wrap: balance; }
 .message-body.markdown h2 { margin: 1.45em 0 .45em; font-size: 1.22em; line-height: 1.28; }
 .message-body.markdown h3 { margin: 1.25em 0 .4em; font-size: 1.08em; line-height: 1.32; }
@@ -938,7 +939,7 @@ svg { display: block; }
   gap: 8px;
   max-width: 100%;
   min-height: 30px;
-  padding: 3px 2px;
+  padding: 3px 2px 3px 26px;
   border-radius: var(--radius-xs);
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -948,6 +949,16 @@ svg { display: block; }
   transition: color var(--fast) var(--ease);
 }
 .turn-work > summary::-webkit-details-marker { display: none; }
+.turn-work > summary::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 7px 7px 8px 8px;
+  background: #2ee56a;
+  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 18%);
+}
 .turn-work > summary:hover { color: var(--text-1); }
 .turn-work > summary:focus-visible { outline: none; box-shadow: var(--ring); }
 .turn-work > summary::after {
@@ -973,14 +984,7 @@ svg { display: block; }
 .turn-work[data-state="working"] > summary,
 .turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
-  display: block;
-  width: 4px;
-  height: 4px;
-  margin: 0 12px 0 1px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 6px 0 0 var(--accent-line), 12px 0 0 var(--accent-line);
-  animation: dots 1.2s steps(1, end) infinite;
+  display: none;
 }
 .turn-work[data-state="waiting"] > summary { color: var(--warn); }
 .turn-work[data-state="waiting"] .turn-dot { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); animation: pulse 1.6s var(--ease) infinite; }
@@ -1187,8 +1191,10 @@ svg { display: block; }
   display: grid;
   gap: 10px;
   margin-top: 14px;
-  padding: 2px 0 2px 16px;
-  border-left: 2px solid var(--accent);
+  padding: 16px 16px 14px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--ink-2);
 }
 .approval-card > strong { display: flex; align-items: center; gap: 8px; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
 .approval-card > strong::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: none; }
@@ -1230,18 +1236,38 @@ svg { display: block; }
 .approval-actions.paused-run { margin-top: 12px; }
 .approval-card .approval-actions[hidden] { display: none; }
 .approval-card[data-state="pending"] > strong::before { animation: pulse 1.4s var(--ease) infinite; }
-.approval-card:is([data-state="approved"], [data-state="done"], [data-state="continued"]) { border-left-color: var(--ok); }
+.approval-card:is([data-state="approved"], [data-state="done"], [data-state="continued"]) { box-shadow: inset 0 0 0 1px var(--ok-line); }
 .approval-card:is([data-state="approved"], [data-state="done"], [data-state="continued"]) > strong { color: var(--ok); }
 .approval-card:is([data-state="approved"], [data-state="done"], [data-state="continued"]) > strong::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
-.approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) { border-left-color: var(--line-3); }
+.approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) { box-shadow: inset 0 0 0 1px var(--line-2); }
 .approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) > strong { color: var(--text-3); }
 .approval-card:is([data-state="denied"], [data-state="superseded"], [data-state="expired"], [data-state="error"]) > strong::before { background: var(--text-4); box-shadow: none; }
-.decision-card .decision-actions { align-items: center; }
+.decision-card .decision-actions:not([hidden]) { display: grid; grid-template-columns: 1fr; align-items: stretch; gap: 8px; }
+.decision-card .decision-actions .button-primary,
+.decision-card .decision-actions .button-secondary {
+  width: 100%;
+  min-height: 48px;
+  justify-content: flex-start;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: var(--ink-3);
+  box-shadow: none;
+  color: var(--text-1);
+  text-align: left;
+}
+.decision-card .decision-actions .button-primary { background: color-mix(in srgb, var(--ink-3) 70%, var(--accent-soft)); }
+.approval-card:not(.decision-card) .approval-actions:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.approval-card .approval-actions .button-primary,
+.approval-card .approval-actions .button-secondary {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 14px;
+}
 .decision-card .decision-other { min-width: min(100%, 220px); flex: 1 1 180px; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-1); color: var(--text-1); font: 400 var(--fs-sm)/1.4 var(--font-sans); }
 .decision-card[data-state="pending"] > strong::before { animation: pulse 1.4s var(--ease) infinite; }
-.decision-card:is([data-state="answered"], [data-state="continued"]) { border-left-color: var(--ok); }
+.decision-card:is([data-state="answered"], [data-state="continued"]) { box-shadow: inset 0 0 0 1px var(--ok-line); }
 .decision-card:is([data-state="answered"], [data-state="continued"]) > strong { color: var(--ok); }
-.decision-card[data-state="superseded"] { border-left-color: var(--line-3); }
+.decision-card[data-state="superseded"] { box-shadow: inset 0 0 0 1px var(--line-2); }
 .decision-card[data-state="superseded"] > strong { color: var(--text-3); }
 .browser-handoff .handoff-meta {
   justify-self: start;
@@ -1472,14 +1498,14 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   max-width: 100%;
   min-height: 56px;
   margin: 0 var(--chat-gutter);
-  padding: 8px 8px 8px 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 24px;
+  padding: 6px 8px 6px 8px;
+  border: 0;
+  border-radius: 28px;
   background: var(--ink-2);
-  box-shadow: var(--elev-1);
+  box-shadow: none;
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), background var(--fast) var(--ease);
 }
-.prompt-row:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft), var(--elev-2); }
+.prompt-row:focus-within { border-color: transparent; box-shadow: 0 0 0 3px var(--accent-soft); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 .composer-context {
   display: flex;
@@ -1526,9 +1552,9 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 50%;
   background: transparent;
-  color: var(--text-3);
+  color: var(--text-1);
 }
 .attach-screenshot span, .composer-hint { display: none; }
 .attach-screenshot svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
@@ -1550,7 +1576,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   line-height: 1.5;
   resize: none;
   overflow-y: auto;
-  caret-color: var(--accent);
+  caret-color: var(--text-1);
 }
 #commandInput:focus-visible { outline: 0; }
 #commandInput::placeholder { color: var(--text-4); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1598,20 +1624,17 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 #commandForm.handoff-waiting .send { width: auto; gap: 6px; padding: 0 14px 0 16px; border-radius: var(--radius-pill); background: var(--warn); box-shadow: none; color: var(--on-primary); font-size: var(--fs-sm); font-weight: 650; opacity: 1; cursor: pointer; display: inline-flex; }
 #commandForm.handoff-waiting .send .send-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 #commandForm.handoff-waiting .send svg { display: block; }
-/* The first brief gets a full writing surface. Keep one form and one draft
+/* Home and transcript share one compact chat composer. Keep one form and one draft
    across empty, keyboard, library, handoff and transcript states. */
 @media (min-height: 540px) {
   :where(html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden])))) .prompt-row {
-    padding: 12px 12px 10px;
-    box-shadow: var(--elev-2);
+    padding: 6px 8px;
+    box-shadow: none;
   }
   html:not(.keyboard-open) .prompt-shell:not(:has(.chat-log.active, .mission-library:not([hidden]))) .composer-main {
-    #commandInput { grid-area: 1 / 1 / 2 / -1; padding: 4px 8px 8px; min-height: 64px; }
-    .attach-screenshot { grid-row: 2; width: auto; padding: 0 10px; }
-    .attach-screenshot span { display: inline; }
-    .send { grid-row: 2; }
+    #commandInput { min-height: 40px; }
     @container conversation (min-width: 560px) {
-      .composer-hint { grid-area: 2 / 2; display: block; align-self: center; justify-self: end; margin-right: 10px; color: var(--text-4); font-size: var(--fs-xs); letter-spacing: .01em; }
+      .composer-hint { display: none; }
     }
   }
 }
@@ -2379,23 +2402,33 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   }
   .studio-brand {
     display: flex;
+    flex-direction: column;
     position: fixed;
     z-index: 1;
-    top: calc(var(--safe-top) + 10px);
-    left: calc(max(12px, env(safe-area-inset-left, 0px)) + (var(--control-touch) + 8px) * 2);
+    top: calc(var(--safe-top) + 4px);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--control-touch) + 8px);
     right: calc(max(12px, env(safe-area-inset-right, 0px)) + var(--control-touch) + 8px);
-    height: var(--control-touch);
+    height: auto;
     margin: 0;
-    padding: 0 14px;
+    padding: 0;
     border: 0;
     border-left: 0;
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ink-1) 88%, transparent);
-    box-shadow: 0 0 0 1px var(--line-1), 0 12px 28px -16px rgb(0 0 0 / 78%);
-    backdrop-filter: blur(16px) saturate(1.15);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
     pointer-events: none;
     justify-content: center;
+    gap: 2px;
   }
+  .header-bot { width: 44px; height: 44px; flex-basis: 44px; }
+  .header-bot svg { width: 44px; height: 44px; }
+  .header-identity-name { font-size: 13px; font-weight: 650; }
+  .studio-brand-context,
+  .studio-crumb-sep,
+  .studio-crumb-chat,
+  .studio-crumb-chat:not(:empty),
+  .studio-brand:has(.studio-crumb-chat:not(:empty)) .studio-crumb-sep { display: none; }
   .studio-brand-context,
   .studio-crumb-chat:not(:empty) { max-width: 100%; font-size: var(--fs-xs); }
   .studio.preview-active .studio-brand,
@@ -2409,18 +2442,17 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     z-index: 1;
     pointer-events: auto;
     border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--ink-1) 90%, transparent);
-    box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgb(0 0 0 / 72%);
-    backdrop-filter: blur(14px) saturate(1.1);
+    width: var(--control-touch);
+    height: var(--control-touch);
+    background: var(--ink-2);
+    box-shadow: none;
+    backdrop-filter: none;
   }
   .studio-menu-toggle {
     top: calc(var(--safe-top) + 10px);
     left: max(12px, env(safe-area-inset-left, 0px));
   }
-  .quick-chat {
-    top: calc(var(--safe-top) + 10px);
-    left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--control-touch) + 8px);
-  }
+  .quick-chat { display: none; }
   .studio-toggle {
     top: calc(var(--safe-top) + 10px);
     right: max(12px, env(safe-area-inset-right, 0px));
@@ -2428,7 +2460,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
     width: var(--control-touch);
     padding: 0;
     margin-left: 0;
-    box-shadow: 0 0 0 1px var(--line-2), 0 10px 28px -14px rgb(0 0 0 / 72%);
+    box-shadow: none;
   }
   /* Preview chrome and the Studio close control own the top-right.
      Park the workspace toggle with the left cluster so it cannot cover Stäng. */
@@ -2436,7 +2468,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio.preview-active .studio-toggle,
   .studio.preview-expanded .studio-toggle {
     right: auto;
-    left: calc(max(12px, env(safe-area-inset-left, 0px)) + (var(--control-touch) + 8px) * 2);
+    left: calc(max(12px, env(safe-area-inset-left, 0px)) + var(--control-touch) + 8px);
   }
   .studio.studio-open .studio-panel-head {
     top: calc(var(--safe-top) + 10px);

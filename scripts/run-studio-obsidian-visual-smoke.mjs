@@ -118,8 +118,8 @@ try {
 
     assert.equal(metrics.overflowX, 0, viewport.name + ': horizontal overflow');
     assert.ok(metrics.composer && metrics.composer.x >= 12 && metrics.composer.right <= viewport.width - 12, viewport.name + ': composer gutters');
-    assert.equal(metrics.ink0, '#101011', viewport.name + ': obsidian canvas token');
-    assert.equal(metrics.accent, '#e08a4f', viewport.name + ': NyaNinja accent token');
+    assert.equal(metrics.ink0, '#000000', viewport.name + ': black chat canvas token');
+    assert.equal(metrics.accent, '#2ee56a', viewport.name + ': NyaNinja identity accent token');
     if (viewport.width <= 700) {
       assert.equal(metrics.brandDisplay, 'flex', viewport.name + ': phone identity missing');
       assert.equal(metrics.brandContext?.truncated, false, viewport.name + ': phone identity truncated');
