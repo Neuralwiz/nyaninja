@@ -69,6 +69,7 @@ if (direct) {
     say(`only docs/non-build files changed since ${short(live)}; Workers Builds skips them, so /health stays at ${short(live)} by design`);
     process.exit(0);
   }
+  try { await waitForGitHubCheck({ sha: head }); } catch (error) { fail('exact-head CI gate: ' + error.message); }
   say('waiting for Workers Builds to deploy production (up to 15 minutes)');
 }
 for (let i = 0; i < 90; i++) {

@@ -301,7 +301,26 @@ test("CI gate still fails closed when a changed commit never receives a workflow
     commitChangesNothing: () => false,
     commitChangedFiles: () => ["src/runner/worker-api.mjs"],
     log: () => {}
-  }), /GITHUB_CI_WAIT_TIMEOUT/);
+  }), /GITHUB_CI_WAIT_TIMEOUT|GITHUB_CI_REQUIRED_WORKFLOW_MISSING/);
+});
+
+test("CI gate fails closed when a classified required workflow never appears", async () => {
+  const sha = "f".repeat(40);
+  await assert.rejects(waitForGitHubCheck({
+    sha,
+    fetcher: fetcherFor([{
+      check_runs: [check("completed", "success", { suiteId: 17 })],
+      workflow_runs: [workflow(sha, { suiteId: 17 })]
+    }]),
+    sleep: async () => {},
+    now: () => 1,
+    maxWaitMs: 10,
+    pollMs: 1,
+    emptyCommitGraceMs: 0,
+    commitChangesNothing: () => false,
+    commitChangedFiles: () => ["src/core/gameplay-contract.mjs"],
+    log: () => {}
+  }), /GITHUB_CI_REQUIRED_WORKFLOW_MISSING:Browser game exploit and repair proof/);
 });
 
 test("CI gate binds a documentation-only main HEAD to the verified ancestor", async () => {

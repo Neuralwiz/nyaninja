@@ -5,7 +5,7 @@ on:
     paths:
       - 'demo/studio/**'
       - 'src/core/web-design-audit.mjs'
-      - 'src/runner/worker-api.mjs'
+      - 'src/core/xai-credits.mjs'
       - 'src/runner/chat-run-host.mjs'
       - 'src/runner/chat-activity-projection.mjs'
       - 'src/runner/chat-runtime.mjs'
@@ -14,14 +14,13 @@ on:
       - 'src/core/mission-replay-projection.mjs'
       - 'scripts/run-studio-*-smoke.mjs'
       - 'scripts/run-studio-obsidian-visual-smoke.mjs'
-      - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
   push:
     branches: [main, development]
     paths:
       - 'demo/studio/**'
       - 'src/core/web-design-audit.mjs'
-      - 'src/runner/worker-api.mjs'
+      - 'src/core/xai-credits.mjs'
       - 'src/runner/chat-run-host.mjs'
       - 'src/runner/chat-activity-projection.mjs'
       - 'src/runner/chat-runtime.mjs'
@@ -30,7 +29,6 @@ on:
       - 'src/core/mission-replay-projection.mjs'
       - 'scripts/run-studio-*-smoke.mjs'
       - 'scripts/run-studio-obsidian-visual-smoke.mjs'
-      - 'package.json'
       - '.github/workflows/studio-reliability-proof.yml'
   workflow_dispatch:
 
