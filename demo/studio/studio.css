@@ -2319,6 +2319,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .turn-step { min-height: var(--control-touch); }
   .turn-step-thumb { width: var(--control-touch); height: var(--control-touch); border-radius: var(--radius-sm); }
   .turn-step-thumb img { display: block; }
+  .jump-latest { width: var(--control-touch); height: var(--control-touch); margin-top: -54px; }
+  .turn-live-preview { min-height: var(--control-touch); }
   .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
 }
 
