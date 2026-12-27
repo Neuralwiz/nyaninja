@@ -691,6 +691,7 @@ export async function runAgent({
  };
  const discoveredToolNames=new Set();
  const capabilityProjectionCache=createCapabilityProjectionCache();
+ let stableRequestToolOrder=[];
  let lastFocusRanking=null;
  let lastFocusDigest=null;
  let runtimeToolMapDigest=null;
@@ -920,10 +921,23 @@ export async function runAgent({
      }
      lastFocusRanking=ranked;
      const focusedTools=syncRuntimeToolMap(ranked.tools);
-     const requestTools=exposeToolSchemas(focusedTools,{
+     const requestToolsUnsorted=exposeToolSchemas(focusedTools,{
       uncertainty:ranked.uncertainty??catalogUncertainty({catalogSize:catalog.length,previousFailureClass}),
       discoveredToolNames:[...discoveredToolNames]
-     }).slice().sort((left,right)=>String(left?.name??'').localeCompare(String(right?.name??'')));
+     });
+     // Keep the first ranked order for this run. Later turns may add a newly
+     // discovered tool at the end, but they do not reshuffle schemas that were
+     // already sent, which would break the provider prompt-cache prefix.
+     const exposedByName=new Map(requestToolsUnsorted.map(tool=>[tool.name,tool]));
+     const orderedTools=[];
+     for(const name of stableRequestToolOrder){
+      if(exposedByName.has(name))orderedTools.push(exposedByName.get(name));
+     }
+     for(const tool of requestToolsUnsorted){
+      if(!orderedTools.some(item=>item.name===tool.name))orderedTools.push(tool);
+     }
+     stableRequestToolOrder=orderedTools.map(tool=>tool.name);
+     const requestTools=orderedTools;
      modelContextDigest=refreshSystemSelfModel();
      // Bound outbound tool history on every call. Durable messages, receipts and
      // tool-call IDs stay intact; only the model-facing view is windowed.
