@@ -234,6 +234,122 @@ test('repeated identical workspace_search reuses the prior receipt until revisio
   assert.equal(seen[2].includes('composeComputerKnowledge'), false);
 });
 
+test('after a context rebase truncates a prior read, the identical read re-serves the stored content', async () => {
+  const payload = 'WORKING_SET_SOURCE_' + 'x'.repeat(1800);
+  let reads = 0;
+  const registry = new ToolRegistry().register({
+    name: 'workspace_read_file',
+    description: 'Read a workspace file',
+    risk: 'read',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async ({ path }) => {
+      reads++;
+      return { path, content: payload, sha256: 'd'.repeat(64), workspaceRevision: 1 };
+    }
+  });
+  let turn = 0;
+  const seen = [];
+  const result = await runAgent({
+    runId: 'reuse-after-rebase',
+    goal: 'Read the working-set source, compact, then read it again',
+    registry, authorizeTool: allow, answerPolicy, missionMemory: true,
+    getWorkspaceRevision: async () => 1,
+    policy: runPolicy({ maxSteps: 8, maxToolCalls: 8, maxContextChars: 800, rebasedToolChars: 400 }),
+    model: {
+      complete: async ({ messages }) => {
+        turn++;
+        seen.push(messages.filter(message => message.role === 'tool').at(-1)?.content ?? '');
+        if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'read-1', name: 'workspace_read_file', arguments: { path: FILE } }] };
+        if (turn === 2) return { kind: 'tool_calls', calls: [{ id: 'read-other', name: 'workspace_read_file', arguments: { path: 'src/core/agent-loop.mjs' } }] };
+        if (turn === 3) return { kind: 'tool_calls', calls: [{ id: 'read-2', name: 'workspace_read_file', arguments: { path: FILE } }] };
+        return { kind: 'final', text: 'The working-set source was restored from the stored receipt.' };
+      }
+    }
+  });
+  assert.equal(reads, 2, 'the original file is not re-executed; the intervening different file is');
+  assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'rebase'),
+    'the identical re-read happens after a forced context rebase');
+  const replayed = result.receipts.find(receipt => receipt.name === 'workspace_read_file' && receipt.status === 'duplicate');
+  assert.ok(replayed);
+  assert.equal(replayed.output.replayed, true);
+  assert.equal(replayed.output.content, payload);
+  assert.match(seen[3], /WORKING_SET_SOURCE_/);
+  assert.equal(seen[3].includes('already observed at this revision'), false,
+    'a pointer is not enough after the original tool message left the compacted context');
+});
+
+test('an identical read with no compaction returns a pointer to the still-visible receipt', async () => {
+  const { registry, reads } = githubRegistry();
+  const seen = [];
+  let turn = 0;
+  const args = { repository: 'Neuralwiz/nyaninja', path: FILE };
+  const result = await runAgent({
+    runId: 'reuse-pointer-without-compaction',
+    goal: 'Read the same public file twice without compacting',
+    registry, authorizeTool: allow, answerPolicy,
+    sourceCommitSha: COMMIT,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6, maxContextChars: 240000 }),
+    model: {
+      complete: async ({ messages }) => {
+        turn++;
+        seen.push(messages.filter(message => message.role === 'tool').at(-1)?.content ?? '');
+        if (turn <= 2) return { kind: 'tool_calls', calls: [{ id: 'read-' + turn, name: 'github_inspect_public_source', arguments: args }] };
+        return { kind: 'final', text: 'The first receipt is still visible.' };
+      }
+    }
+  });
+  assert.equal(reads(), 1);
+  assert.equal(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'rebase'), false);
+  assert.match(seen[2], /already observed at this revision, receipt r/);
+  assert.equal(seen[2].includes(CONTENT), false);
+});
+
+test('a different line range is never treated as a duplicate observation', async () => {
+  let reads = 0;
+  const registry = new ToolRegistry().register({
+    name: 'github_inspect_public_source',
+    description: 'Read confirmed-public GitHub source',
+    risk: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        repository: { type: 'string' }, path: { type: 'string' },
+        startLine: { type: 'integer' }, lineCount: { type: 'integer' }
+      },
+      required: ['repository'],
+      additionalProperties: false
+    },
+    execute: async ({ path, startLine = 1, lineCount = 200 }) => {
+      reads++;
+      return {
+        status: 'ok', repository: 'Neuralwiz/nyaninja', commitSha: COMMIT, path,
+        content: 'range-' + startLine + '-' + lineCount, sourceRead: true, startLine, lineCount
+      };
+    }
+  });
+  let turn = 0;
+  const result = await runAgent({
+    runId: 'reuse-different-range',
+    goal: 'Read two different ranges of the same file',
+    registry, authorizeTool: allow, answerPolicy, sourceCommitSha: COMMIT,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6 }),
+    model: {
+      complete: async () => {
+        turn++;
+        if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'range-1', name: 'github_inspect_public_source', arguments: { repository: 'Neuralwiz/nyaninja', path: FILE, startLine: 1, lineCount: 20 } }] };
+        if (turn === 2) return { kind: 'tool_calls', calls: [{ id: 'range-2', name: 'github_inspect_public_source', arguments: { repository: 'Neuralwiz/nyaninja', path: FILE, startLine: 21, lineCount: 20 } }] };
+        return { kind: 'final', text: 'Both ranges were read.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(reads, 2, 'a different startLine/lineCount is a fresh observation');
+  const receipts = result.receipts.filter(receipt => receipt.name === 'github_inspect_public_source');
+  assert.equal(receipts[0].output.content, 'range-1-20');
+  assert.equal(receipts[1].status, 'ok');
+  assert.equal(receipts[1].output.content, 'range-21-20');
+});
+
 test('a workspace revision change invalidates a prior file observation', async () => {
   let revision = 1;
   let reads = 0;

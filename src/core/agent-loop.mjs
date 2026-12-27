@@ -29,7 +29,7 @@ import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,format
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
-import { findReusableSourceRead, reusedSourceReadOutput } from './source-read-reuse.mjs';
+import { findReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -1454,13 +1454,25 @@ export async function runAgent({
     let reuseDecision; try{reuseDecision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
     catch{reuseDecision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
     if(reuseDecision?.allowed&&tool.risk!=='external'&&tool.approvalPolicy!=='always'&&!reuseDecision?.requiresApproval){
-     const reusedOutput=reusedSourceReadOutput(reusableRead);
-     const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:reusedOutput});
-     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
-      status:'duplicate',note:reusedOutput.note,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true
-     })});
-     emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:false,priorReceipt:reusableRead.id});
-     continue;
+     const visible=priorObservationVisibleInFull(messages,reusableRead);
+     if(visible){
+      const reusedOutput=reusedSourceReadOutput(reusableRead);
+      const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:reusedOutput});
+      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+       status:'duplicate',note:reusedOutput.note,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true
+      })});
+      emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:false,priorReceipt:reusableRead.id});
+      continue;
+     }
+     if(observationOutputStoredInFull(reusableRead)){
+      const replayedOutput=replayedSourceReadOutput(reusableRead);
+      const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:replayedOutput});
+      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+       output:reusableRead.output,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true,replayed:true
+      })});
+      emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:true,priorReceipt:reusableRead.id});
+      continue;
+     }
     }
    }
    const strategyEnvironment=strategyEnvironmentFromReceipts(currentReceipts());

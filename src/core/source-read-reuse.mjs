@@ -228,3 +228,68 @@ export function reusedSourceReadOutput(prior) {
     workspaceRevision: Number.isSafeInteger(prior?.output?.workspaceRevision) ? prior.output.workspaceRevision : null
   };
 }
+
+function truncatedStoredText(value) {
+  return typeof value === 'string' && (value.endsWith('…') || value.includes('[depth-limit]') ||
+    value.includes('[circular]') || value.includes('…[truncated]') || value.includes('…[compacted]'));
+}
+
+function toolMessageText(message) {
+  if (typeof message?.content === 'string') return message.content;
+  if (Array.isArray(message?.content)) {
+    return message.content.map(part => typeof part?.text === 'string' ? part.text : '').join('\n');
+  }
+  return '';
+}
+
+/** True when the journal still holds the observation payload in full. */
+export function observationOutputStoredInFull(prior) {
+  if (!successfulObservation(prior)) return false;
+  const output = prior.output;
+  if (truncatedStoredText(output.content) || truncatedStoredText(output.stdout) || truncatedStoredText(output.stderr)) {
+    return false;
+  }
+  if (GITHUB_SOURCE_TOOLS.has(prior.name)) {
+    return typeof output.content === 'string' || Array.isArray(output.matches) || Array.isArray(output.paths);
+  }
+  if (WORKSPACE_SOURCE_TOOLS.has(prior.name)) return typeof output.content === 'string';
+  if (SEARCH_TOOLS.has(prior.name)) return Array.isArray(output.matches);
+  if (prior.name === 'terminal_exec') return typeof output.stdout === 'string' || typeof output.stderr === 'string';
+  return false;
+}
+
+/**
+ * True when the prior receipt's tool message is still in `messages` uncompacted
+ * and still contains the stored observation payload.
+ */
+export function priorObservationVisibleInFull(messages, prior) {
+  if (!observationOutputStoredInFull(prior)) return false;
+  const id = typeof prior?.id === 'string' ? prior.id : '';
+  if (!/^r[1-9][0-9]{0,5}$/.test(id)) return false;
+  const payload = typeof prior.output?.content === 'string' ? prior.output.content
+    : typeof prior.output?.stdout === 'string' ? prior.output.stdout
+      : Array.isArray(prior.output?.matches) ? JSON.stringify(prior.output.matches)
+        : null;
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.role !== 'tool') continue;
+    const text = toolMessageText(message);
+    if (!text.includes('"receipt":"' + id + '"') && !text.includes('"receipt": "' + id + '"')) continue;
+    if (text.includes('…[compacted]') || text.includes('…[truncated]')) return false;
+    if (typeof payload === 'string' && payload.length) {
+      const escaped = JSON.stringify(payload).slice(1, -1);
+      if (!text.includes(payload) && !text.includes(escaped)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function replayedSourceReadOutput(prior) {
+  return {
+    ...(isRecord(prior?.output) ? prior.output : {}),
+    reused: true,
+    replayed: true,
+    priorReceipt: prior?.id ?? null,
+    note: reusedSourceReadNote(prior?.id)
+  };
+}
