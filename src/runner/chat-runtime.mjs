@@ -1703,10 +1703,38 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }));
   }
 
+  const readProductSourceIdentityFields = async () => {
+    if (!executionAgent) return null;
+    try {
+      const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
+        ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
+        : typeof executionAgent.inspectProductSource === 'function'
+          ? await executionAgent.inspectProductSource(currentMissionRunFence())
+          : null;
+      if (inspected?.status !== 'ok' || !/^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') ||
+          !/^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '')) {
+        return null;
+      }
+      const identitySha256 = /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? '')
+        ? inspected.identitySha256
+        : (/^[a-f0-9]{64}$/.test(inspected.acceptanceTestDigest ?? '')
+          ? inspected.acceptanceTestDigest
+          : inspected.patchSha256);
+      return {
+        commitSha: inspected.commitSha,
+        patchSha256: inspected.patchSha256,
+        identitySha256,
+        checkInputsDigest: identitySha256
+      };
+    } catch {
+      return null;
+    }
+  };
+
   if (executionAgent && projectCoordinator && projectOwned) {
     registry.register({
       name: 'product_source_checkout',
-      description: 'Create or refresh a persistent isolated checkout of a confirmed-public repository at ' + PRODUCT_SOURCE_ROOT + '. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. The receipt reports workingDirectory and terminalCwd as ' + PRODUCT_SOURCE_ROOT + '; inspect and test that tree with terminal_exec using that cwd. An unchanged checkout of the same commit is reused. A dirty checkout is preserved and not overwritten. This checkout does not allocate Mission taskId/claimId. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
+      description: 'Create or refresh a Mission-bound checkout of a confirmed-public repository. Use this for large GitHub repositories, including NyaNinja’s own source, instead of cloning into /workspace or /tmp or importing into the size-limited Studio workspace. Preflight returns READY, RESUMABLE, ISOLATED_NEW_CHECKOUT or BLOCKED with the exact commit, dirty state, lease and working directory. An unchanged checkout of the same commit is reused. A dirty checkout from another Mission is preserved and this Mission receives an isolated clean tree. Resume continues the same Mission checkout and base commit. This checkout does not allocate Mission taskId/claimId. For independent Laboratory verification, call mission_commit_plan and then mission_laboratory_* or mission_execute_committed. update_plan is display-only. Publishing still uses github_writeback_prepare and github_writeback_publish after owner approval.',
       risk: 'write', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'], effects: ['process', 'network.read'],
       concurrency: 'serial',
       inputSchema: {
@@ -1730,26 +1758,56 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
           throw error;
         }
-        const command = productSourceCheckoutCommand({ repository: probe.repository, ref: probe.commitSha });
-        if (missionId) await assertCurrentMissionRunFence();
+        if (!missionId || !projectId) throw new Error('PRODUCT_SOURCE_MISSION_ID_REQUIRED');
+        const command = productSourceCheckoutCommand({
+          repository: probe.repository, ref: probe.commitSha, missionId, projectId
+        });
+        await assertCurrentMissionRunFence();
         const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
         const result = await executionAgent.executeTerminal({ command, cwd: '/workspace', timeoutSeconds: 120, session: true }, workspace, [], currentMissionRunFence());
-        if (result?.success !== true) {
-          try { parseProductSourceCheckoutOutput(result?.stdout ?? ''); }
-          catch (error) {
-            if (String(error?.message ?? '') === 'PRODUCT_SOURCE_CHECKOUT_DIRTY') throw error;
+        let parsed;
+        try { parsed = parseProductSourceCheckoutOutput(result?.stdout ?? ''); }
+        catch (error) {
+          if (error?.preflight === 'BLOCKED') {
+            return productSourceCheckoutModelResult({
+              repository: probe.repository,
+              commitSha: probe.commitSha,
+              preflight: 'BLOCKED',
+              missionId,
+              projectId,
+              reason: String(error.message ?? 'PRODUCT_SOURCE_CHECKOUT_BLOCKED'),
+              recovery: error.recovery ?? 'Do not reset, clean or overwrite the existing checkout. Retry only after identity can be established.',
+              requestedCommitSha: probe.commitSha,
+              currentCommitSha: error.receipt?.currentCommitSha ?? null,
+              dirtyFiles: error.receipt?.dirtyFiles ?? null,
+              savedPatchPath: error.receipt?.savedPatchPath ?? workspace.files?.find?.(file => file.path === ('self-repair/nyaninja-' + String(error.receipt?.currentCommitSha ?? '').slice(0, 12) + '.patch'))?.path ?? null
+            });
           }
-          throw new Error('PRODUCT_SOURCE_CHECKOUT_FAILED');
+          if (result?.success !== true) throw new Error(String(error?.message ?? 'PRODUCT_SOURCE_CHECKOUT_FAILED'));
+          throw error;
         }
-        const parsed = parseProductSourceCheckoutOutput(result.stdout);
         if (parsed.commitSha !== probe.commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
-        return productSourceCheckoutModelResult({
-          repository: probe.repository,
-          commitSha: parsed.commitSha,
-          shallow: parsed.shallow,
-          dirtyFiles: parsed.dirtyFiles,
-          reused: parsed.reused === true
-        });
+        const identity = await readProductSourceIdentityFields();
+        return {
+          ...productSourceCheckoutModelResult({
+            repository: probe.repository,
+            commitSha: parsed.commitSha,
+            shallow: parsed.shallow,
+            dirtyFiles: parsed.dirtyFiles,
+            reused: parsed.reused === true,
+            root: parsed.root,
+            preflight: parsed.preflight,
+            identitySha256: parsed.identitySha256,
+            patchSha256: parsed.patchSha256,
+            missionId,
+            projectId,
+            preservedRoot: parsed.preservedRoot,
+            requestedCommitSha: probe.commitSha,
+            currentCommitSha: parsed.currentCommitSha ?? parsed.commitSha,
+            savedPatchPath: parsed.savedPatchPath ?? workspace.files.find(file => file.path === ('self-repair/nyaninja-' + parsed.commitSha.slice(0, 12) + '.patch'))?.path ?? null
+          }),
+          ...(identity?.commitSha === parsed.commitSha ? identity : {})
+        };
       }
     });
     registry.register({
@@ -1760,8 +1818,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => {
         if (missionId) await assertCurrentMissionRunFence();
+        const bound = typeof executionAgent.resolveProductSourceRoot === 'function'
+          ? await executionAgent.resolveProductSourceRoot(currentMissionRunFence())
+          : { root: PRODUCT_SOURCE_ROOT };
         const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
-        const result = await executionAgent.executeTerminal({ command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true }, workspace, [], currentMissionRunFence());
+        const result = await executionAgent.executeTerminal({ command: productSourcePatchCommand(bound?.root ?? PRODUCT_SOURCE_ROOT), cwd: '/workspace', timeoutSeconds: 60, session: true }, workspace, [], currentMissionRunFence());
         if (result?.exitCode === 2) throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');
         if (result?.success !== true) throw new Error('PRODUCT_SOURCE_PATCH_FAILED');
         const parsed = parseProductSourcePatchOutput(result.stdout);
@@ -2346,7 +2407,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               ? () => executionAgent.inspectProductSourceReadiness(currentMissionRunFence())
               : null;
             if (!inspectReady) assertVerifiedProductSourceCheckout(null);
-            assertVerifiedProductSourceCheckout(await inspectReady());
+            const ready = await inspectReady();
+            if (ready?.bound === false) assertVerifiedProductSourceCheckout(null);
+            if (typeof ready?.root === 'string' && ready.root !== input.cwd && !String(input.cwd).startsWith(ready.root + '/')) {
+              assertVerifiedProductSourceCheckout(null);
+            }
+            assertVerifiedProductSourceCheckout(ready);
           }
         }
         emit({ type: 'workspace.snapshot_started' });
@@ -2393,6 +2459,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           } catch {
             sessionCwdUnknown = true;
           }
+        }
+        if (typeof input.cwd !== 'string' && isProductSourceTerminalCwd(effectiveCwd)) {
+          const inspectReady = typeof executionAgent.inspectProductSourceReadiness === 'function'
+            ? () => executionAgent.inspectProductSourceReadiness(currentMissionRunFence())
+            : null;
+          if (!inspectReady) assertVerifiedProductSourceCheckout(null);
+          const ready = await inspectReady();
+          if (ready?.bound === false) assertVerifiedProductSourceCheckout(null);
+          if (typeof ready?.root === 'string' && ready.root !== effectiveCwd && !String(effectiveCwd).startsWith(ready.root + '/')) {
+            assertVerifiedProductSourceCheckout(null);
+          }
+          assertVerifiedProductSourceCheckout(ready);
         }
         const productSourceCommand = isProductSourceTerminalCwd(effectiveCwd) || sessionCwdUnknown;
         const reusable = secretEnv || productSourceCommand ? null : classifyReusableTerminalCommand(input.command);
@@ -2549,26 +2627,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const { workspaceFiles, workspaceRejectedPaths, capturedFiles, captureError, ...publicResult } = result;
         const checkArgs = { command: input.command, cwd: typeof input.cwd === 'string' ? input.cwd : effectiveCwd };
         let checkIdentity = {};
-        if (workspaceCheck(checkArgs)) {
-          if (isProductSourceCheckCwd(checkArgs.cwd) &&
-              (typeof executionAgent.inspectProductSourceIdentity === 'function' ||
-               typeof executionAgent.inspectProductSource === 'function')) {
-            try {
-              const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
-                ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
-                : await executionAgent.inspectProductSource(currentMissionRunFence());
-              if (inspected?.status === 'ok' && /^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '') &&
-                  /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '')) {
-                checkIdentity = {
-                  commitSha: inspected.commitSha,
-                  patchSha256: inspected.patchSha256,
-                  checkInputsDigest: inspected.identitySha256 ?? inspected.acceptanceTestDigest ?? inspected.patchSha256
-                };
-              }
-            } catch { checkIdentity = {}; }
-          } else {
-            checkIdentity = { checkInputsDigest: checkInputsDigest(snapshot.files) };
+        if (isProductSourceTerminalCwd(effectiveCwd) || isProductSourceCheckCwd(checkArgs.cwd)) {
+          const identity = await readProductSourceIdentityFields();
+          if (identity) {
+            checkIdentity = {
+              commitSha: identity.commitSha,
+              patchSha256: identity.patchSha256,
+              identitySha256: identity.identitySha256
+            };
+            if (workspaceCheck(checkArgs)) checkIdentity.checkInputsDigest = identity.checkInputsDigest;
           }
+        } else if (workspaceCheck(checkArgs)) {
+          checkIdentity = { checkInputsDigest: checkInputsDigest(snapshot.files) };
         }
         const finalResult = { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision, ...checkIdentity };
         return injectedSecretValues.length > 0 ? scrubSecretPayload(finalResult, injectedSecretValues) : finalResult;

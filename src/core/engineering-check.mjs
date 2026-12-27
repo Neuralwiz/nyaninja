@@ -5,6 +5,7 @@ const NODE_TEST = /^node --test(?: --test-force-exit)?(?: [A-Za-z0-9_./-]+)*$/;
 const TEST_FILE = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:test|spec)\.(?:mjs|js|cjs)$/;
 const WORKSPACE_ROOT = '/workspace';
 const PRODUCT_SOURCE_ROOT = '/opt/nyaninja-source';
+const PRODUCT_SOURCE_MISSIONS_ROOT = '/opt/nyaninja-missions';
 
 function confinedCwd(cwd, root) {
   return typeof cwd === 'string' && (cwd === root || cwd.startsWith(root + '/')) &&
@@ -12,7 +13,12 @@ function confinedCwd(cwd, root) {
 }
 
 export function isProductSourceCheckCwd(cwd) {
-  return confinedCwd(cwd, PRODUCT_SOURCE_ROOT);
+  if (confinedCwd(cwd, PRODUCT_SOURCE_ROOT)) return true;
+  if (typeof cwd !== 'string' || !cwd.startsWith(PRODUCT_SOURCE_MISSIONS_ROOT + '/')) return false;
+  const rest = cwd.slice(PRODUCT_SOURCE_MISSIONS_ROOT.length + 1);
+  const slash = rest.indexOf('/');
+  if (slash < 1) return false;
+  return confinedCwd(cwd, PRODUCT_SOURCE_MISSIONS_ROOT + '/' + rest.slice(0, slash) + '/source');
 }
 
 export function isWorkspaceCheckCwd(cwd) {

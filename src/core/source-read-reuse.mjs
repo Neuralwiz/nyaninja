@@ -167,7 +167,21 @@ function workspaceObservationStale(receipts, fromIndex, path, currentRevision, c
       (entry?.name === 'terminal_exec' && entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true) ||
       (entry?.name === 'terminal_exec' && ['ok', 'unknown', 'failed'].includes(entry.status) &&
         !isReadOnlyProductSourceTerminal(entry.input ?? {})) ||
-      (entry?.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)))) {
+      (entry?.name === 'product_source_checkout' && ['ok', 'unknown'].includes(entry.status)) ||
+      (entry?.name === 'product_source_checkout' && entry.output?.preflight === 'BLOCKED'))) {
+    return true;
+  }
+  const priorCommit = prior?.output?.commitSha ?? null;
+  const laterCheckout = later.find(entry => entry?.name === 'product_source_checkout' && entry.status === 'ok');
+  if (laterCheckout && typeof laterCheckout.output?.commitSha === 'string' &&
+      typeof priorCommit === 'string' && laterCheckout.output.commitSha !== priorCommit) {
+    return true;
+  }
+  const priorIdentity = prior?.output?.identitySha256 ?? prior?.output?.patchSha256 ?? null;
+  const laterIdentity = [...later].reverse().find(entry =>
+    typeof (entry?.output?.identitySha256 ?? entry?.output?.patchSha256) === 'string');
+  if (typeof priorIdentity === 'string' && laterIdentity &&
+      (laterIdentity.output.identitySha256 ?? laterIdentity.output.patchSha256) !== priorIdentity) {
     return true;
   }
   if (later.some(entry => WORKSPACE_MUTATION_TOOLS.has(entry?.name) && ['ok', 'unknown'].includes(entry.status) &&

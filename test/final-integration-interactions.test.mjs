@@ -75,10 +75,10 @@ function laboratoryFixture() {
     workspace,
     executionAgent: {
       async executeTerminal({ command }) {
-        if (command.includes('git clone') || command.includes('fetch --depth 50')) {
+        if (command.includes('git clone') || command.includes('ISOLATED_NEW_CHECKOUT') || command.includes('fetch --depth 50')) {
           return {
             success: true,
-            stdout: `reused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
+            stdout: `receipt=${JSON.stringify({ status: 'checked_out', preflight: state.dirtyFiles ? 'RESUMABLE' : 'READY', commit: COMMIT, commitSha: COMMIT, shallow: true, dirty: state.dirtyFiles, dirtyFiles: state.dirtyFiles, reused: true, root: '/opt/nyaninja-source' })}\nreused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
           };
         }
         workspace.set('self-repair/nyaninja-' + COMMIT.slice(0, 12) + '.patch', {
@@ -446,7 +446,7 @@ test('declared capture, unknown identities, blockers, reuse and working-set defe
     compatibilityDigest: composeComputationCompatibility(changedPreview).digest
   }, artifacts).reason, 'COMPUTATION_COMPATIBILITY_CHANGED');
 
-  assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'product_source_checkout' }), false);
+  assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'product_source_checkout' }), true);
   assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'mission_laboratory_checkout' }), true);
   assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'mission_laboratory_inspect' }), false);
   assert.equal(isLinuxComputerMutation({ kind: 'tool', name: 'laboratory_world', input: { action: 'inspect' } }), false);
