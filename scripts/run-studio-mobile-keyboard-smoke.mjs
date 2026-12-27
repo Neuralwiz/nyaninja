@@ -241,7 +241,7 @@ try {
         JSON.stringify(polish));
     }
     check(profile + ': workspace tabs stay scrollable without hijacking the page',
-      polish.tabSnap.includes('proximity') && polish.tabOverscroll === 'contain', JSON.stringify(polish));
+      /^x(?:\\s+proximity)?$/.test(polish.tabSnap) && polish.tabOverscroll === 'contain', JSON.stringify(polish));
     check(profile + ': long workspace file names yield space to stable file metadata',
       polish.filenameMinWidth === '0px' && polish.metaFlex === '0', JSON.stringify(polish));
     await p.close();
