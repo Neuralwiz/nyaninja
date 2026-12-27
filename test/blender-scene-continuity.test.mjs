@@ -34,7 +34,11 @@ test('observe resumes persisted Blender scene rather than resetting it', async (
   assert.equal(result.reason, 'INTENTIONAL_STOP_BEFORE_BLENDER');
   assert.equal(request.resumeBlend, 'assets/application/scene.blend');
   assert.equal(request.resetScene, undefined);
-  assert.deepEqual(request.operations, [{ op: 'inspect', args: {} }]);
+  assert.deepEqual(request.operations, [
+    { op: 'measure_geometry', args: {} },
+    { op: 'sample_motion', args: {} },
+    { op: 'inspect', args: {} }
+  ]);
 });
 
 test('explicit reset and resume cannot silently select different Blender state', async () => {
