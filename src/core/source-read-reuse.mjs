@@ -1,12 +1,13 @@
 /**
- * Reuse identical read-only source receipts within one Operator run.
- * This is not a cache store: it only matches still-valid journal receipts
- * from the current run and never applies to mutating tools.
+ * Reuse verified read-only observations within one Operator run.
+ * Matching is digest- and revision-bound. Any file-content or revision change
+ * invalidates the prior receipt. Mutating tools are never reused.
  */
 import { canonicalJson } from './journal.mjs';
 
 const GITHUB_SOURCE_TOOLS = new Set(['github_inspect_public_source', 'github_inspect_source']);
 const WORKSPACE_SOURCE_TOOLS = new Set(['workspace_read_file', 'mission_workspace_read']);
+const SEARCH_TOOLS = new Set(['workspace_search']);
 const WORKSPACE_MUTATION_TOOLS = new Set([
   'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
   'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
@@ -43,9 +44,16 @@ function normalizeWorkspaceArgs(args = {}) {
   };
 }
 
+function normalizeSearchArgs(args = {}) {
+  return {
+    query: clip(args.query, 160),
+    pathPrefix: clip(args.pathPrefix ?? args.path, 240) ?? ''
+  };
+}
+
 function normalizeTerminalArgs(args = {}) {
   return {
-    command: clip(args.command, 2000),
+    command: clip(args.command, 2000)?.replace(/\s+/g, ' ') ?? null,
     cwd: clip(args.cwd, 240)
   };
 }
@@ -59,7 +67,7 @@ export function isReadOnlyProductSourceTerminal(args = {}) {
 
 export function isReusableSourceRead(tool, args = {}) {
   if (!tool || typeof tool.name !== 'string') return false;
-  if (GITHUB_SOURCE_TOOLS.has(tool.name) || WORKSPACE_SOURCE_TOOLS.has(tool.name)) {
+  if (GITHUB_SOURCE_TOOLS.has(tool.name) || WORKSPACE_SOURCE_TOOLS.has(tool.name) || SEARCH_TOOLS.has(tool.name)) {
     return tool.risk === 'read';
   }
   if (tool.name === 'terminal_exec') return isReadOnlyProductSourceTerminal(args);
@@ -69,10 +77,18 @@ export function isReusableSourceRead(tool, args = {}) {
 function normalizedArgs(toolName, args) {
   if (GITHUB_SOURCE_TOOLS.has(toolName)) return normalizeGithubArgs(args);
   if (WORKSPACE_SOURCE_TOOLS.has(toolName)) return normalizeWorkspaceArgs(args);
+  if (SEARCH_TOOLS.has(toolName)) return normalizeSearchArgs(args);
   return normalizeTerminalArgs(args);
 }
 
-function successfulSourceRead(entry) {
+function contentDigest(entry) {
+  const output = isRecord(entry?.output) ? entry.output : {};
+  if (SHA256.test(output.sha256 ?? '')) return output.sha256;
+  if (SHA256.test(output.contentSha256 ?? '')) return output.contentSha256;
+  return null;
+}
+
+function successfulObservation(entry) {
   if (entry?.kind !== 'tool' || entry.status !== 'ok' || !isRecord(entry.output)) return false;
   if (entry.output.reused === true) return false;
   if (GITHUB_SOURCE_TOOLS.has(entry.name)) {
@@ -81,6 +97,7 @@ function successfulSourceRead(entry) {
       Array.isArray(entry.output.paths) || entry.output.sourceRead === true;
   }
   if (WORKSPACE_SOURCE_TOOLS.has(entry.name)) return typeof entry.output.content === 'string';
+  if (SEARCH_TOOLS.has(entry.name)) return Array.isArray(entry.output.matches);
   if (entry.name === 'terminal_exec') {
     return isReadOnlyProductSourceTerminal(entry.input ?? {}) &&
       (entry.output.exitCode === 0 || entry.output.exitCode === undefined) &&
@@ -126,43 +143,46 @@ function githubCommitChanged(receipts, fromIndex, priorCommit, sourceCommitSha) 
   return false;
 }
 
-function unnamedWorkspaceMutation(entry) {
-  if (entry?.kind !== 'tool' || !['ok', 'unknown'].includes(entry.status)) return false;
-  if (entry.name === 'terminal_exec') {
-    return Boolean(entry.output?.workspaceSync) && mutatedPaths(entry).length === 0 &&
-      entry.output.workspaceSync.complete !== true;
-  }
-  if (!WORKSPACE_MUTATION_TOOLS.has(entry.name)) return false;
-  return mutatedPaths(entry).length === 0;
+function laterContentDigestChanged(receipts, fromIndex, path, priorDigest) {
+  if (!path || !priorDigest) return false;
+  return receipts.slice(fromIndex + 1).some(entry => {
+    if (entry?.kind !== 'tool' || entry.status !== 'ok') return false;
+    const observedPath = clip(entry.output?.path ?? entry.input?.path, 240);
+    if (observedPath !== path) return false;
+    const digest = contentDigest(entry);
+    return Boolean(digest && digest !== priorDigest);
+  });
+}
+
+function workspaceRevisionChanged(currentRevision, prior) {
+  const priorRevision = Number.isSafeInteger(prior?.output?.workspaceRevision) ? prior.output.workspaceRevision : null;
+  return Number.isSafeInteger(currentRevision) && priorRevision !== null && currentRevision !== priorRevision;
 }
 
 function workspaceObservationStale(receipts, fromIndex, path, currentRevision, currentDigest, prior) {
   const later = receipts.slice(fromIndex + 1);
-  if (path) {
-    if (later.some(entry => mutatedPaths(entry).includes(path))) return true;
-  } else if (later.some(entry => mutatedPaths(entry).length > 0 || unnamedWorkspaceMutation(entry))) {
+  if (workspaceRevisionChanged(currentRevision, prior)) return true;
+  if (path && later.some(entry => mutatedPaths(entry).includes(path))) return true;
+  if (!path && later.some(entry => mutatedPaths(entry).length > 0 ||
+      (entry?.name === 'terminal_exec' && entry.output?.workspaceSync && entry.output.workspaceSync.complete !== true))) {
     return true;
   }
-  if (later.some(unnamedWorkspaceMutation)) return true;
+  if (later.some(entry => WORKSPACE_MUTATION_TOOLS.has(entry?.name) && ['ok', 'unknown'].includes(entry.status) &&
+      mutatedPaths(entry).length === 0)) {
+    return true;
+  }
   if (typeof currentDigest === 'string' && SHA256.test(currentDigest) &&
       typeof prior?.output?.inputDigest === 'string' && SHA256.test(prior.output.inputDigest) &&
       currentDigest !== prior.output.inputDigest) {
     return true;
   }
-  const priorRevision = Number.isSafeInteger(prior?.output?.workspaceRevision) ? prior.output.workspaceRevision : null;
-  if (Number.isSafeInteger(currentRevision) && priorRevision !== null && currentRevision !== priorRevision) {
-    // A later named mutation of a different path does not stale this file.
-    // An unexplained revision change does.
-    const accounted = later.some(entry => mutatedPaths(entry).length > 0);
-    if (!accounted || (path && later.some(entry => mutatedPaths(entry).includes(path)))) return true;
-    if (!path) return true;
-  }
+  if (laterContentDigestChanged(receipts, fromIndex, path, contentDigest(prior))) return true;
   return false;
 }
 
 /**
- * Find a still-valid identical source read from this run.
- * Returns the original successful receipt, or null when a fresh read is required.
+ * Find a still-valid identical observation from this run.
+ * Returns the original successful receipt, or null when a fresh observation is required.
  */
 export function findReusableSourceRead({
   tool, args = {}, receipts = [], workspaceRevision = null, inputDigest = null, sourceCommitSha = null
@@ -172,10 +192,12 @@ export function findReusableSourceRead({
   const wanted = canonicalJson(normalizedArgs(tool.name, args));
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
-    if (!successfulSourceRead(entry) || entry.name !== tool.name) continue;
+    if (!successfulObservation(entry) || entry.name !== tool.name) continue;
     if (canonicalJson(normalizedArgs(entry.name, entry.input ?? {})) !== wanted) continue;
     if (GITHUB_SOURCE_TOOLS.has(tool.name)) {
       if (githubCommitChanged(rows, index, entry.output?.commitSha ?? sourceCommitSha, sourceCommitSha)) continue;
+      const path = clip(args.path ?? entry.input?.path ?? entry.output?.path, 512);
+      if (laterContentDigestChanged(rows, index, path, contentDigest(entry))) continue;
     } else {
       const path = WORKSPACE_SOURCE_TOOLS.has(tool.name)
         ? clip(args.path ?? entry.input?.path ?? entry.output?.path, 240)
@@ -190,7 +212,7 @@ export function findReusableSourceRead({
 export function reusedSourceReadNote(priorReceiptId) {
   const id = typeof priorReceiptId === 'string' && /^r[1-9][0-9]{0,5}$/.test(priorReceiptId)
     ? priorReceiptId : 'prior';
-  return 'already read at this revision, receipt ' + id;
+  return 'already observed at this revision, receipt ' + id;
 }
 
 export function reusedSourceReadOutput(prior) {
@@ -200,7 +222,9 @@ export function reusedSourceReadOutput(prior) {
     note: reusedSourceReadNote(prior?.id),
     repository: prior?.output?.repository ?? prior?.input?.repository ?? null,
     path: prior?.output?.path ?? prior?.input?.path ?? null,
+    query: prior?.output?.query ?? prior?.input?.query ?? null,
     commitSha: prior?.output?.commitSha ?? null,
+    contentDigest: contentDigest(prior),
     workspaceRevision: Number.isSafeInteger(prior?.output?.workspaceRevision) ? prior.output.workspaceRevision : null
   };
 }

@@ -67,9 +67,9 @@ test('repeat github_inspect_public_source read returns a reused receipt without 
   const reused = result.receipts.find(receipt => receipt.name === 'github_inspect_public_source' && receipt.status === 'duplicate');
   assert.ok(reused);
   assert.equal(reused.output.reused, true);
-  assert.match(reused.output.note, /^already read at this revision, receipt r[1-9][0-9]*$/);
+  assert.match(reused.output.note, /^already observed at this revision, receipt r[1-9][0-9]*$/);
   assert.equal(typeof reused.output.content, 'undefined');
-  assert.match(seen[2], /already read at this revision, receipt r/);
+  assert.match(seen[2], /already observed at this revision, receipt r/);
   assert.equal(seen[2].includes(CONTENT), false, 'the repeated read does not resend file content into context');
 });
 
@@ -190,5 +190,81 @@ test('read-only product source terminal reads reuse until the workspace digest c
     tool, args, receipts: [prior], workspaceRevision: 4
   });
   assert.equal(stale, null);
-  assert.equal(reusedSourceReadNote('r7'), 'already read at this revision, receipt r7');
+  assert.equal(reusedSourceReadNote('r7'), 'already observed at this revision, receipt r7');
+});
+
+test('repeated identical workspace_search reuses the prior receipt until revision changes', async () => {
+  let searches = 0;
+  let revision = 2;
+  const registry = new ToolRegistry().register({
+    name: 'workspace_search',
+    description: 'Search the workspace',
+    risk: 'read',
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string' }, pathPrefix: { type: 'string' } },
+      required: ['query'],
+      additionalProperties: false
+    },
+    execute: async ({ query }) => {
+      searches++;
+      return { query, matches: [{ path: FILE, line: 1, text: 'composeComputerKnowledge' }], workspaceRevision: revision };
+    }
+  });
+  let turn = 0;
+  const seen = [];
+  const result = await runAgent({
+    runId: 'reuse-workspace-search',
+    goal: 'Search the same symbol twice',
+    registry, authorizeTool: allow, answerPolicy,
+    getWorkspaceRevision: async () => revision,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6 }),
+    model: {
+      complete: async ({ messages }) => {
+        turn++;
+        seen.push(messages.filter(message => message.role === 'tool').at(-1)?.content ?? '');
+        if (turn <= 2) return { kind: 'tool_calls', calls: [{ id: 'search-' + turn, name: 'workspace_search', arguments: { query: 'product_source_checkout' } }] };
+        return { kind: 'final', text: 'The search receipt was reused.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(searches, 1);
+  assert.match(seen[2], /already observed at this revision, receipt r/);
+  assert.equal(seen[2].includes('composeComputerKnowledge'), false);
+});
+
+test('a workspace revision change invalidates a prior file observation', async () => {
+  let revision = 1;
+  let reads = 0;
+  const registry = new ToolRegistry().register({
+    name: 'workspace_read_file',
+    description: 'Read a workspace file',
+    risk: 'read',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async ({ path }) => {
+      reads++;
+      return { path, content: 'rev-' + revision, sha256: String(revision).padStart(64, '0'), workspaceRevision: revision };
+    }
+  });
+  let turn = 0;
+  const result = await runAgent({
+    runId: 'reuse-invalidated-by-revision',
+    goal: 'Read the same file across a revision change',
+    registry, authorizeTool: allow, answerPolicy,
+    getWorkspaceRevision: async () => revision,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6 }),
+    model: {
+      complete: async () => {
+        turn++;
+        if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'read-1', name: 'workspace_read_file', arguments: { path: FILE } }] };
+        if (turn === 2) { revision = 2; return { kind: 'tool_calls', calls: [{ id: 'read-2', name: 'workspace_read_file', arguments: { path: FILE } }] }; }
+        return { kind: 'final', text: 'The file was re-read after the revision change.' };
+      }
+    }
+  });
+  assert.equal(reads, 2, 'a revision change must not serve the stale observation');
+  const readsOut = result.receipts.filter(receipt => receipt.name === 'workspace_read_file');
+  assert.equal(readsOut[1].status, 'ok');
+  assert.equal(readsOut[1].output.content, 'rev-2');
 });

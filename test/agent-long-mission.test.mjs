@@ -82,7 +82,7 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   const result = await runAgent({ runId: 'no-early-quit', goal: 'Compare A and B', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true });
   assert.equal(result.status, 'completed_with_caveat');
   assert.match(transcript[2], /NOT FINISHED: your plan still has 3 open step\(s\)/);
-  assert.match(result.answer, /^Compared A and B\.\n\nÅterstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
+  assert.match(result.answer, /^Compared A and B\.[\s\S]*Återstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 2,
     'progress still continues the plan, but a repeated identical final stops instead of spending more calls');
   assert.equal(result.progress.modelCalls, 5);
@@ -272,7 +272,7 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
   const brief = afterRebase.find(message => /^MISSION BRIEF/.test(message.content)).content;
   assert.match(brief, /\[>\] 1\. Read 12 sources/);
   assert.match(brief, /r\d+ read_source ok/);
-  const carried = afterRebase.filter(message => message.role !== 'system' || !/^MISSION INTELLIGENCE/.test(message.content));
+  const carried = afterRebase.filter(message => message.role !== 'system' || !/^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE)/.test(message.content));
   assert.equal(carried[carried.length - 1 - 3].role, 'assistant', 'the last step keeps its assistant tool-call message');
   assert.deepEqual(carried.slice(-3).map(message => message.role), ['tool', 'tool', 'tool']);
   assert.ok(carried.slice(-3).every(message => message.content.length <= 6000 + 20), 'carried tool results are bounded');

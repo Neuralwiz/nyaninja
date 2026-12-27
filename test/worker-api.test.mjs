@@ -4062,7 +4062,8 @@ test('public chat streams the mission plan live and never hides open steps in th
     assert.match(stream, /Planen har 1 öppna steg · fortsätter arbetet/);
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
     assert.equal(done.status, 'completed_with_caveat');
-    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(arbetet är sparat i samma uppdrag och kan återupptas\):\n- Skriv jämförelse \(pågår\)$/);
+    assert.match(done.answer, /^Här är läget\.[\s\S]*Återstående plan \(arbetet är sparat i samma uppdrag och kan återupptas\):\n- Skriv jämförelse \(pågår\)$/);
+    assert.match(done.answer, /Independent verification: not_run/);
     assert.equal(checkpointRows.size, 1, 'unfinished work keeps the Operator checkpoint');
     assert.equal(done.progress.modelCalls, 3);
     assert.equal(done.progress.openPlanSteps, 1);

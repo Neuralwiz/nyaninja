@@ -45,10 +45,11 @@ test('open-plan continuation stops without another model call when remaining bud
     receipt.output?.reason === 'OPEN_PLAN_BUDGET_RESERVED'));
 });
 
-test('consecutive continue_open_plan nudges without new tool progress are capped at 1', async () => {
+test('a repeated final with the same open plan does not buy another identical-context call', async () => {
   let modelCalls = 0;
+  const seen = [];
   const result = await runAgent({
-    runId: 'open-plan-no-progress-cap',
+    runId: 'open-plan-same-context-stop',
     goal: 'Finish the open plan',
     registry: registry(),
     authorizeTool: allow,
@@ -56,15 +57,23 @@ test('consecutive continue_open_plan nudges without new tool progress are capped
     missionMemory: true,
     policy: runPolicy({ maxSteps: 12, maxToolCalls: 12, maxOpenPlanContinuations: 6 }),
     model: {
-      complete: async () => {
+      complete: async ({ messages }) => {
         modelCalls++;
-        if (modelCalls === 1) return calls(1, plan(['Inspect source', 'in_progress'], ['Verify', 'pending']));
+        seen.push(messages.map(message => message?.content ?? '').join('\n'));
+        if (modelCalls === 1) return calls(1, plan(['Inspect source', 'in_progress'], ['Independent verification', 'pending']));
         return { kind: 'final', text: 'Still not finished.' };
       }
     }
   });
   assert.equal(result.status, 'completed_with_caveat');
+  assert.equal(result.reason, 'OPEN_PLAN_INCOMPLETE');
   assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 1);
-  assert.equal(modelCalls, 3, 'one continuation is allowed, then a repeated final without tool progress stops');
+  assert.equal(modelCalls, 3, 'one continuation is allowed, then a repeated final with the same context stops');
+  assert.match(seen[1], /CURRENT PLAN STATE/);
+  assert.match(seen[1], /OPEN STEPS \(2\): 1\. Inspect source \[in_progress\]; 2\. Independent verification \[pending\]/);
+  assert.match(seen[1], /Independent verification: not_run/);
+  assert.match(result.answer, /Independent verification: not_run/);
+  assert.match(result.answer, /Inspect source/);
+  assert.doesNotMatch(result.answer, /\bverified\b/i);
   assert.match(result.answer, /Återstående plan/);
 });

@@ -73,6 +73,10 @@ function modelTelemetryProjection(entry) {
   if (!raw) return null;
   const model = [raw.effectiveModel, raw.requestedModel, raw.model]
     .find(value => typeof value === 'string' && MODEL_ID.test(value)) ?? null;
+  const started = Date.parse(entry.startedAt ?? '');
+  const finished = Date.parse(entry.finishedAt ?? '');
+  const latencyFromClock = Number.isFinite(started) && Number.isFinite(finished) && finished >= started
+    ? finished - started : null;
   const telemetry = {
     inputTokens: tokenCount(raw.inputTokens),
     cachedInputTokens: tokenCount(raw.cachedInputTokens),
@@ -80,6 +84,8 @@ function modelTelemetryProjection(entry) {
     reasoningTokens: tokenCount(raw.reasoningTokens),
     costUsd: finiteNumber(raw.costUsd),
     costSource: typeof raw.costSource === 'string' && COST_SOURCE.test(raw.costSource) ? raw.costSource : null,
+    latencyMs: tokenCount(raw.durationMs) ?? tokenCount(raw.latencyMs) ?? latencyFromClock,
+    inputBytes: tokenCount(raw.inputBytes) ?? tokenCount(entry.output?.inputBytes) ?? tokenCount(entry.input?.inputBytes),
     model
   };
   if (Object.values(telemetry).every(value => value === null)) return null;

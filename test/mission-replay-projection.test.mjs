@@ -140,6 +140,7 @@ test('Mission Replay of a model entry includes sanitized per-call telemetry', as
         effectiveModel: 'grok-4.7',
         requestedModel: 'grok-4.7',
         durationMs: 1800,
+        inputBytes: 48210,
         frameTypes: ['secret-frame']
       }
     }
@@ -152,6 +153,8 @@ test('Mission Replay of a model entry includes sanitized per-call telemetry', as
     reasoningTokens: 40,
     costUsd: 0.064,
     costSource: 'provider',
+    latencyMs: 1800,
+    inputBytes: 48210,
     model: 'grok-4.7'
   });
   assert.equal(JSON.stringify(snapshot).includes('private prompt must not leak'), false);
