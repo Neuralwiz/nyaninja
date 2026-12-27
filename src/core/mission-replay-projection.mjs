@@ -55,6 +55,43 @@ function costCeilingDiagnostic(entry) {
   });
 }
 
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+const COST_SOURCE = /^[A-Za-z0-9_.:-]{1,40}$/;
+
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function tokenCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function modelTelemetryProjection(entry) {
+  if (entry?.kind !== 'model') return null;
+  const raw = entry.output?.telemetry && typeof entry.output.telemetry === 'object' && !Array.isArray(entry.output.telemetry)
+    ? entry.output.telemetry : null;
+  if (!raw) return null;
+  const model = [raw.effectiveModel, raw.requestedModel, raw.model]
+    .find(value => typeof value === 'string' && MODEL_ID.test(value)) ?? null;
+  const started = Date.parse(entry.startedAt ?? '');
+  const finished = Date.parse(entry.finishedAt ?? '');
+  const latencyFromClock = Number.isFinite(started) && Number.isFinite(finished) && finished >= started
+    ? finished - started : null;
+  const telemetry = {
+    inputTokens: tokenCount(raw.inputTokens),
+    cachedInputTokens: tokenCount(raw.cachedInputTokens),
+    outputTokens: tokenCount(raw.outputTokens),
+    reasoningTokens: tokenCount(raw.reasoningTokens),
+    costUsd: finiteNumber(raw.costUsd),
+    costSource: typeof raw.costSource === 'string' && COST_SOURCE.test(raw.costSource) ? raw.costSource : null,
+    latencyMs: tokenCount(raw.durationMs) ?? tokenCount(raw.latencyMs) ?? latencyFromClock,
+    inputBytes: tokenCount(raw.inputBytes) ?? tokenCount(entry.output?.inputBytes) ?? tokenCount(entry.input?.inputBytes),
+    model
+  };
+  if (Object.values(telemetry).every(value => value === null)) return null;
+  return Object.freeze(telemetry);
+}
+
 function fail(code) {
   throw new Error(code);
 }
@@ -102,6 +139,7 @@ export async function createMissionReplaySnapshot({
       fail('MISSION_REPLAY_RECEIPT_HASH_INVALID');
     }
     const diagnostic = sourceDiagnostic(entry) ?? costCeilingDiagnostic(entry) ?? toolFailureDiagnostic(entry);
+    const telemetry = modelTelemetryProjection(entry);
     return Object.freeze({
       id: entry.runId + ':' + entry.seq + ':' + entry.hash,
       runId: entry.runId,
@@ -118,7 +156,8 @@ export async function createMissionReplaySnapshot({
       chainIntegrity: 'verified',
       outcomeVerification: 'not_asserted',
       ...(entry.kind === 'tool' ? { subject: toolCallSubject(entry.name, entry.input ?? {}) } : {}),
-      ...(diagnostic ? { diagnostic } : {})
+      ...(diagnostic ? { diagnostic } : {}),
+      ...(telemetry ? { telemetry } : {})
     });
   });
 

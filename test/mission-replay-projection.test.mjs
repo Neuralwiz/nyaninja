@@ -119,6 +119,48 @@ test('Mission Replay exposes a bounded cost-ceiling capsule without request payl
   assert.equal(JSON.stringify(snapshot).includes('private prompt must not leak'), false);
 });
 
+test('Mission Replay of a model entry includes sanitized per-call telemetry', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-model-telemetry-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'model', name: 'complete', status: 'ok',
+    input: { missionId: 'mission-alpha', step: 3, prompt: 'private prompt must not leak' },
+    output: {
+      responseKind: 'tool_calls',
+      telemetry: {
+        inputTokens: 1200,
+        cachedInputTokens: 800,
+        outputTokens: 90,
+        reasoningTokens: 40,
+        costUsd: 0.064,
+        costSource: 'provider',
+        effectiveModel: 'grok-4.7',
+        requestedModel: 'grok-4.7',
+        durationMs: 1800,
+        inputBytes: 48210,
+        frameTypes: ['secret-frame']
+      }
+    }
+  });
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+  assert.deepEqual(snapshot.items[0].telemetry, {
+    inputTokens: 1200,
+    cachedInputTokens: 800,
+    outputTokens: 90,
+    reasoningTokens: 40,
+    costUsd: 0.064,
+    costSource: 'provider',
+    latencyMs: 1800,
+    inputBytes: 48210,
+    model: 'grok-4.7'
+  });
+  assert.equal(JSON.stringify(snapshot).includes('private prompt must not leak'), false);
+  assert.equal(JSON.stringify(snapshot).includes('secret-frame'), false);
+});
+
 test('Mission Replay snapshot exposes bounded history and honest truncation', async () => {
   const runtime = await journalWithEntries();
   const snapshot = await createMissionReplaySnapshot({
