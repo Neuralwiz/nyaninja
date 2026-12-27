@@ -23,6 +23,10 @@ function matchesPart(object, partName) {
 }
 
 function extentOf(object) {
+  const size = Array.isArray(object?.bounds?.size) ? object.bounds.size : null;
+  if (size && size.every(value => Number.isFinite(value))) {
+    return Math.max(Math.abs(size[0]), Math.abs(size[1]), Math.abs(size[2]));
+  }
   const scale = Array.isArray(object?.scale) ? object.scale : [1, 1, 1];
   return Math.max(Math.abs(scale[0] ?? 1), Math.abs(scale[1] ?? 1), Math.abs(scale[2] ?? 1));
 }
@@ -89,15 +93,15 @@ export function verifyStructuralRequirements({
       }));
     }
   }
-  const objectFor = name => {
+  const objectsFor = name => {
     const binding = byPart.get(name);
-    const match = objects.find(object => binding?.objects.includes(object.name));
-    return match ?? objects.find(object => matchesPart(object, name)) ?? null;
+    const bound = objects.filter(object => binding?.objects.includes(object.name));
+    return bound.length ? bound : objects.filter(object => matchesPart(object, name));
   };
   for (const constraint of structural.constraints) {
-    const subject = objectFor(constraint.subject);
-    const object = constraint.object ? objectFor(constraint.object) : null;
-    if (!subject || (constraint.object && !object)) {
+    const subjects = objectsFor(constraint.subject);
+    const targets = constraint.object ? objectsFor(constraint.object) : [];
+    if (!subjects.length || (constraint.object && !targets.length)) {
       unsatisfied.push(Object.freeze({
         kind: constraint.kind,
         subject: constraint.subject,
@@ -108,56 +112,99 @@ export function verifyStructuralRequirements({
       continue;
     }
     if (constraint.kind === 'elevation') {
-      const delta = axis(subject, 2) - axis(object, 2);
-      const ok = constraint.relation === 'above' ? delta > 0.02 : delta < -0.02;
-      if (!ok) {
-        unsatisfied.push(Object.freeze({
-          kind: 'elevation',
-          subject: constraint.subject,
-          relation: constraint.relation,
-          object: constraint.object,
-          observedSubjectZ: axis(subject, 2),
-          observedObjectZ: axis(object, 2)
-        }));
+      for (const subject of subjects) {
+        for (const object of targets) {
+          const delta = axis(subject, 2) - axis(object, 2);
+          const ok = constraint.relation === 'above' ? delta > 0.02 : delta < -0.02;
+          if (!ok) {
+            unsatisfied.push(Object.freeze({
+              kind: 'elevation',
+              subject: constraint.subject,
+              instance: subject.name,
+              relation: constraint.relation,
+              object: constraint.object,
+              observedSubjectZ: axis(subject, 2),
+              observedObjectZ: axis(object, 2)
+            }));
+          }
+        }
       }
     } else if (constraint.kind === 'laterality') {
-      const others = objects.filter(item => item.name !== subject.name);
-      const reference = others.length
-        ? others.reduce((sum, item) => sum + axis(item, 0), 0) / others.length
-        : 0;
-      const ok = constraint.relation === 'left' ? axis(subject, 0) < reference - 0.02 : axis(subject, 0) > reference + 0.02;
-      if (!ok) {
-        unsatisfied.push(Object.freeze({
-          kind: 'laterality',
-          subject: constraint.subject,
-          relation: constraint.relation,
-          observedX: axis(subject, 0),
-          referenceX: Number(reference.toFixed(4))
-        }));
+      for (const subject of subjects) {
+        const others = objects.filter(item => item.name !== subject.name);
+        const reference = others.length
+          ? others.reduce((sum, item) => sum + axis(item, 0), 0) / others.length
+          : 0;
+        const ok = constraint.relation === 'left' ? axis(subject, 0) < reference - 0.02 : axis(subject, 0) > reference + 0.02;
+        if (!ok) {
+          unsatisfied.push(Object.freeze({
+            kind: 'laterality',
+            subject: constraint.subject,
+            instance: subject.name,
+            relation: constraint.relation,
+            observedX: axis(subject, 0),
+            referenceX: Number(reference.toFixed(4))
+          }));
+        }
       }
     } else if (constraint.kind === 'extent') {
-      if (!(extentOf(subject) > extentOf(object) + 0.02)) {
-        unsatisfied.push(Object.freeze({
-          kind: 'extent',
-          subject: constraint.subject,
-          relation: constraint.relation,
-          object: constraint.object,
-          observedSubjectExtent: extentOf(subject),
-          observedObjectExtent: extentOf(object)
-        }));
+      for (const subject of subjects) {
+        for (const object of targets) {
+          if (!(extentOf(subject) > extentOf(object) + 0.02)) {
+            unsatisfied.push(Object.freeze({
+              kind: 'extent',
+              subject: constraint.subject,
+              instance: subject.name,
+              relation: constraint.relation,
+              object: constraint.object,
+              observedSubjectExtent: extentOf(subject),
+              observedObjectExtent: extentOf(object)
+            }));
+          }
+        }
       }
     }
   }
+  const armatures = (observation.objects ?? []).filter(item => item?.type === 'ARMATURE');
+  const armatureNames = new Set(armatures.map(item => item.name));
+  const boundToRig = object => typeof object?.parent === 'string' && armatureNames.has(object.parent);
   if (structural.articulations.length || structural.motions.length) {
-    const armatures = (observation.objects ?? []).filter(item => item?.type === 'ARMATURE');
     if (!armatures.length) {
       unsatisfied.push(Object.freeze({ kind: 'articulation', reason: 'ARMATURE_MISSING' }));
+    } else {
+      const subjects = [...new Set([
+        ...structural.articulations,
+        ...structural.motions.map(item => item.subject).filter(Boolean)
+      ])];
+      for (const subject of subjects) {
+        const matches = objectsFor(subject);
+        if (!matches.length || matches.some(object => !boundToRig(object))) {
+          unsatisfied.push(Object.freeze({
+            kind: 'articulation',
+            subject,
+            reason: matches.length ? 'SUBJECT_NOT_BOUND_TO_ARMATURE' : 'STRUCTURE_UNBOUND'
+          }));
+        }
+      }
     }
   }
   if (structural.motions.length) {
     const actions = Array.isArray(observation.actions) ? observation.actions : [];
     if (!actions.length) {
       unsatisfied.push(Object.freeze({ kind: 'motion', reason: 'ACTION_MISSING' }));
+    } else {
+      for (const motion of structural.motions) {
+        const subject = objectStem(motion.subject);
+        const bound = actions.some(action => (Array.isArray(action.channels) ? action.channels : [])
+          .some(channel => objectStem(channel?.dataPath).includes(subject)));
+        if (!subject || !bound) {
+          unsatisfied.push(Object.freeze({
+            kind: 'motion',
+            subject: motion.subject ?? null,
+            reason: 'MOTION_NOT_BOUND_TO_SUBJECT'
+          }));
+        }
+      }
     }
   }
   const satisfiedBindings = bindings.filter(item => item.satisfied);
@@ -243,7 +290,7 @@ export function proposeStructuralCorrections({
   const objects = geometryObjects(observation);
   for (const defect of verification.unsatisfied) {
     if (defect.kind === 'elevation' && defect.subject && defect.object) {
-      const subject = objects.find(item => matchesPart(item, defect.subject));
+      const subject = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, defect.subject));
       const object = objects.find(item => matchesPart(item, defect.object));
       if (subject && object) {
         const targetZ = defect.relation === 'above' ? axis(object, 2) + 0.35 : axis(object, 2) - 0.35;
@@ -254,7 +301,7 @@ export function proposeStructuralCorrections({
       }
     }
     if (defect.kind === 'laterality' && defect.subject) {
-      const subject = objects.find(item => matchesPart(item, defect.subject));
+      const subject = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, defect.subject));
       if (subject) {
         const x = defect.relation === 'left' ? Math.min(axis(subject, 0), -0.4) - 0.05 : Math.max(axis(subject, 0), 0.4) + 0.05;
         operations.push({
@@ -264,7 +311,7 @@ export function proposeStructuralCorrections({
       }
     }
     if (defect.kind === 'extent' && defect.subject) {
-      const subject = objects.find(item => matchesPart(item, defect.subject));
+      const subject = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, defect.subject));
       if (subject) {
         const scale = Array.isArray(subject.scale) ? subject.scale : [1, 1, 1];
         operations.push({

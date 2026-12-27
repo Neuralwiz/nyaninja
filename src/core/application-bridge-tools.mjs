@@ -203,12 +203,17 @@ export function createApplicationBridgeTools({
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
-  const structuralFeedback = (observation, algorithms = []) => {
-    if (!String(missionRequirements ?? '').trim() || !observation) {
+  const structuralFeedback = (observation, requirements = missionRequirements) => {
+    const bound = String(requirements || missionRequirements || '').trim();
+    if (!bound || !observation) {
       return { structuralVerification: null, structuralRepair: null };
     }
+    const algorithms = selectCreativeConstructionMethod({
+      requirements: bound,
+      blenderAvailable: true
+    }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
-      requirements: missionRequirements,
+      requirements: bound,
       observation
     });
     return {
@@ -220,10 +225,6 @@ export function createApplicationBridgeTools({
       })
     };
   };
-  const selectedAlgorithms = () => selectCreativeConstructionMethod({
-    requirements: missionRequirements,
-    blenderAvailable: true
-  }).geometryAlgorithms?.parts ?? [];
 
   const observeComputer = async () => {
     if (typeof localBlender?.observe === 'function') return localBlender.observe();
@@ -417,7 +418,7 @@ export function createApplicationBridgeTools({
           ],
           workspaceRevision
         });
-        const structural = structuralFeedback(observation, selectedAlgorithms());
+        const structural = structuralFeedback(observation);
         return {
           status: 'observed',
           applicationState: state,
@@ -548,7 +549,7 @@ export function createApplicationBridgeTools({
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
-          ...structuralFeedback(observation, selectedAlgorithms()),
+          ...structuralFeedback(observation),
           blend,
           glb,
           packaged,
@@ -681,7 +682,7 @@ export function createApplicationBridgeTools({
           workspaceRevision
         });
         const repair = proposeTargetedRepairs({ grounded, observation });
-        const structural = structuralFeedback(observation, selectedAlgorithms());
+        const structural = structuralFeedback(observation, boundRequirements);
         const combinedRepair = Object.freeze({
           ...repair,
           operations: Object.freeze([

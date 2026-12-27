@@ -129,6 +129,58 @@ test('structural verification binds objects and proposes targeted corrections', 
   assert.equal(repair.preservedObjects.includes('Bell'), true);
 });
 
+test('spatial, rig and motion checks cover every bound instance and subject', () => {
+  const mixedRibbons = verifyStructuralRequirements({
+    requirements: JELLY,
+    observation: {
+      objects: [
+        { name: 'Bell', type: 'MESH', location: [0, 0, 0.9], parent: 'Rig' },
+        { name: 'RibbonA', type: 'MESH', location: [0.2, 0, 0.4], parent: 'Rig' },
+        { name: 'RibbonB', type: 'MESH', location: [-0.2, 0, 1.3], parent: 'Rig' },
+        { name: 'RibbonC', type: 'MESH', location: [0, 0.2, 0.4], parent: 'Rig' },
+        { name: 'RibbonD', type: 'MESH', location: [0, -0.2, 0.4], parent: 'Rig' },
+        { name: 'Core', type: 'MESH', location: [0, 0, 0.9], parent: 'Rig' },
+        { name: 'Rig', type: 'ARMATURE' }
+      ],
+      actions: [{ name: 'Pulse', channels: [{ dataPath: 'pose.bones["bell"].rotation_euler' }] }]
+    }
+  });
+  assert.equal(mixedRibbons.status, 'failed');
+  assert.equal(mixedRibbons.unsatisfied.some(item => item.kind === 'elevation' && item.instance === 'RibbonB'), true);
+
+  const unboundRig = verifyStructuralRequirements({
+    requirements: CRANE,
+    observation: {
+      objects: [
+        { name: 'Base', type: 'MESH', location: [0, 0, 0.2], bounds: { size: [0.8, 0.8, 0.3] } },
+        { name: 'Boom', type: 'MESH', location: [0.5, 0, 0.7], bounds: { size: [1.6, 0.1, 0.1] } },
+        { name: 'Counterweight', type: 'MESH', location: [-0.3, 0, 0.1], bounds: { size: [0.2, 0.2, 0.2] } },
+        { name: 'Pivot', type: 'MESH', location: [0, 0, 0.4], bounds: { size: [0.1, 0.1, 0.2] } },
+        { name: 'OtherRig', type: 'ARMATURE' }
+      ],
+      actions: [{ name: 'Idle', channels: [{ dataPath: 'pose.bones["root"].rotation_euler' }] }]
+    }
+  });
+  assert.equal(unboundRig.status, 'failed');
+  assert.equal(unboundRig.unsatisfied.some(item => item.reason === 'SUBJECT_NOT_BOUND_TO_ARMATURE'), true);
+  assert.equal(unboundRig.unsatisfied.some(item => item.reason === 'MOTION_NOT_BOUND_TO_SUBJECT'), true);
+
+  const appliedScale = verifyStructuralRequirements({
+    requirements: CRANE,
+    observation: {
+      objects: [
+        { name: 'Base', type: 'MESH', location: [0, 0, 0.2], scale: [1, 1, 1], bounds: { size: [0.8, 0.8, 0.3] }, parent: 'Rig' },
+        { name: 'Boom', type: 'MESH', location: [0.5, 0, 0.7], scale: [1, 1, 1], bounds: { size: [1.8, 0.12, 0.12] }, parent: 'Rig' },
+        { name: 'Counterweight', type: 'MESH', location: [-0.3, 0, 0.1], scale: [1, 1, 1], bounds: { size: [0.2, 0.2, 0.2] }, parent: 'Rig' },
+        { name: 'Pivot', type: 'MESH', location: [0, 0, 0.4], scale: [1, 1, 1], bounds: { size: [0.1, 0.1, 0.2] }, parent: 'Rig' },
+        { name: 'Rig', type: 'ARMATURE' }
+      ],
+      actions: [{ name: 'Scan', channels: [{ dataPath: 'pose.bones["boom"].rotation_euler' }] }]
+    }
+  });
+  assert.equal(appliedScale.unsatisfied.some(item => item.kind === 'extent'), false);
+});
+
 test('Blender scenes are verified against two unseen structural briefs', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-geometry-'));
   try {
