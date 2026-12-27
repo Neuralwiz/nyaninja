@@ -13,6 +13,7 @@ from pathlib import Path
 
 import bpy
 from mathutils import Euler, Vector
+from mathutils.bvhtree import BVHTree
 
 MAX_OPS = 64
 MAX_OBJECTS = 256
@@ -285,6 +286,7 @@ def scene_observation():
             "scale": [round(v, 6) for v in obj.scale],
             "parent": obj.parent.name if obj.parent else None,
             "hide": bool(obj.hide_get()),
+            "semanticId": obj.get("semanticId") if isinstance(obj.get("semanticId"), str) else None,
         }
         if obj.type in {"MESH", "CURVE", "META", "SURFACE"}:
             corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
@@ -529,19 +531,31 @@ def op_add_primitive(args):
         obj.data.name = name
     obj.rotation_euler = Euler(vec3(args.get("rotation"), (0.0, 0.0, 0.0)))
     obj.scale = vec3(args.get("scale"), (1.0, 1.0, 1.0))
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
-    return {"name": obj.name, "type": obj.type}
+    return {"name": obj.name, "type": obj.type, "semanticId": obj.get("semanticId")}
 
 
 def op_transform(args):
     obj = object_by_name(args.get("name"))
     if "location" in args:
-        obj.location = vec3(args.get("location"))
+        if args.get("space") == "world":
+            matrix = obj.matrix_world.copy()
+            matrix.translation = vec3(args.get("location"))
+            obj.matrix_world = matrix
+        else:
+            obj.location = vec3(args.get("location"))
     if "rotation" in args:
         obj.rotation_euler = Euler(vec3(args.get("rotation")))
     if "scale" in args:
         obj.scale = vec3(args.get("scale"), (1.0, 1.0, 1.0))
-    return {"name": obj.name}
+    bpy.context.view_layer.update()
+    return {
+        "name": obj.name,
+        "space": "world" if args.get("space") == "world" else "local",
+        "worldLocation": [round(v, 6) for v in obj.matrix_world.translation],
+    }
 
 
 def op_join(args):
@@ -1331,6 +1345,8 @@ def op_add_curve(args):
         obj.data.bevel_resolution = 2
         obj.data.resolution_u = 8
     mesh = convert_active_to_mesh(name)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        mesh["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
     return {"name": mesh.name, "type": mesh.type}
 
@@ -1352,8 +1368,112 @@ def op_add_metaball(args):
     obj.data.resolution = resolution
     obj.data.render_resolution = resolution
     mesh = convert_active_to_mesh(name)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        mesh["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
     return {"name": mesh.name, "type": mesh.type}
+
+
+def evaluated_bvh(obj):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        mesh.transform(evaluated.matrix_world)
+        mesh.calc_loop_triangles()
+        verts = [vertex.co.copy() for vertex in mesh.vertices]
+        polys = [tuple(triangle.vertices) for triangle in mesh.loop_triangles]
+        if not verts or not polys:
+            return None, []
+        return BVHTree.FromPolygons(verts, polys), verts
+    finally:
+        evaluated.to_mesh_clear()
+
+
+def world_bounds_z(obj):
+    corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+    return min(point.z for point in corners), max(point.z for point in corners)
+
+
+def op_measure_geometry(args):
+    ground_z = float(args.get("groundZ", 0.0))
+    contact = float(args.get("contactDistance", 0.02))
+    meshes = [obj for obj in bpy.context.scene.objects if obj.type in {"MESH", "CURVE", "META", "SURFACE"} and not obj.hide_get()]
+    trees = {}
+    samples = {}
+    for obj in meshes[:64]:
+        tree, verts = evaluated_bvh(obj)
+        trees[obj.name] = tree
+        samples[obj.name] = verts
+    pairs = []
+    gaps = []
+    for obj in meshes[:64]:
+        low, _high = world_bounds_z(obj)
+        gap = low - ground_z
+        pairs.append({
+            "kind": "ground_contact",
+            "subject": obj.name,
+            "object": "ground",
+            "gap": round(gap, 6),
+            "contact": abs(gap) <= contact,
+        })
+    names = [obj.name for obj in meshes[:32]]
+    for index, left in enumerate(names):
+        for right in names[index + 1:]:
+            tree_a = trees.get(left)
+            tree_b = trees.get(right)
+            overlap = bool(tree_a and tree_b and tree_a.overlap(tree_b))
+            nearest = None
+            if tree_a and samples.get(right):
+                distances = []
+                for point in samples[right][:48]:
+                    hit = tree_a.find_nearest(point)
+                    if hit and hit[3] is not None:
+                        distances.append(hit[3])
+                if distances:
+                    nearest = min(distances)
+            penetrating = overlap
+            separated = nearest is None or nearest > contact
+            pairs.append({
+                "kind": "non_penetration",
+                "subject": left,
+                "object": right,
+                "a": left,
+                "b": right,
+                "penetrating": penetrating,
+                "distance": None if nearest is None else round(nearest, 6),
+            })
+            if separated and not overlap:
+                gaps.append({"a": left, "b": right, "distance": None if nearest is None else round(nearest, 6)})
+            elif nearest is not None and nearest <= contact:
+                gaps.append({"a": left, "b": right, "distance": round(nearest, 6), "touching": True})
+    touching = [item for item in gaps if item.get("touching")]
+    connected = len(names) <= 1 or (len(touching) >= max(0, len(names) - 1) and not any(
+        item.get("distance") is not None and item.get("distance") > contact and not item.get("touching") for item in gaps
+    ) and len(touching) > 0)
+    # A construction is connected when every mesh touches at least one other mesh.
+    adjacency = {name: set() for name in names}
+    for item in touching:
+        adjacency[item["a"]].add(item["b"])
+        adjacency[item["b"]].add(item["a"])
+    seen = set()
+    if names:
+        stack = [names[0]]
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            stack.extend(adjacency[current] - seen)
+    connected = len(names) > 0 and len(seen) == len(names)
+    observation = scene_observation()
+    return {
+        "status": "measured",
+        "pairs": pairs,
+        "connected": {"status": "measured", "connected": connected, "gaps": [item for item in gaps if not item.get("touching")][:24]},
+        "sceneDigest": observation["sceneDigest"],
+        "objectCount": len(names),
+    }
 
 
 def op_import_mesh(args, workspace):
@@ -1907,6 +2027,7 @@ OPS = {
     "run_isolated_script": op_run_isolated_script,
     "separate_loose": lambda args, workspace: op_separate_loose(args),
     "analyze_curvature": lambda args, workspace: op_analyze_curvature(args),
+    "measure_geometry": lambda args, workspace: op_measure_geometry(args),
 }
 
 

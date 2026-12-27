@@ -93,7 +93,7 @@ test('a valid observation of the wrong structure fails requirement satisfaction'
   });
   assert.equal(blob.status, 'failed');
   assert.equal(blob.doctorPassIsNotRequirementSatisfaction, true);
-  assert.equal(blob.missing.some(item => item.startsWith('stilt:')), true);
+  assert.equal(blob.missing.includes('stilt'), true);
 
   const matched = evaluateCreativeStructureSatisfaction({
     requirements: UNSEEN,
@@ -111,7 +111,7 @@ test('a valid observation of the wrong structure fails requirement satisfaction'
       actions: [{ name: 'Scan' }]
     }
   });
-  assert.equal(matched.status, 'passed');
+  assert.notEqual(matched.status, 'passed');
   assert.equal(matched.visualQuality, 'not_run');
 });
 
@@ -157,7 +157,7 @@ test('finish guard refuses a stored candidate until observed structure matches t
 test('part counts stay bound to their own nouns and motion requests need a clip', () => {
   const mixed = deriveCreativeGeometryStructure('Create a 3D creature with four wings and two legs');
   assert.equal(mixed.parts.find(part => part.role === 'wing')?.count, 4);
-  assert.equal(mixed.parts.find(part => part.role === 'stilt')?.count, 2);
+  assert.equal(mixed.parts.find(part => part.role === 'leg')?.count, 2);
   const swaying = deriveCreativeGeometryStructure('Create a 3D model with a hull and a sail, with a slow swaying motion.');
   assert.equal(swaying.needs.animation, true);
   const staticScene = evaluateCreativeStructureSatisfaction({
@@ -170,8 +170,8 @@ test('part counts stay bound to their own nouns and motion requests need a clip'
       actions: []
     }
   });
-  assert.equal(staticScene.status, 'failed');
-  assert.equal(staticScene.missing.includes('animation'), true);
+  assert.notEqual(staticScene.status, 'passed');
+  assert.equal(staticScene.verification.unchecked.some(item => item.reason === 'MOTION_NOT_MEASURED') || staticScene.status === 'failed', true);
 });
 
 test('spatial relations use world coordinates rather than parent-local placement', () => {

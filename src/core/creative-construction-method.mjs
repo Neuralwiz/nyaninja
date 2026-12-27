@@ -219,11 +219,13 @@ export function assessNativeConstructionFeasibility({
 }
 
 function partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable }) {
-  const blob = [part.name, ...(part.modifiers ?? []), ...(part.materials ?? [])].join(' ');
-  if (blenderAvailable && /\b(?:ribbon|sail|spar|curve|cable|trail|trailing)\b/.test(blob) && ops.has('add_curve')) {
+  const modifiers = [...(part.modifiers ?? []), ...(part.materials ?? [])];
+  const thinOrTrailing = modifiers.some(item => /^(?:trailing|thin|tunna|tunn|cable|chain)$/.test(item));
+  const fusedVolume = modifiers.some(item => /^(?:organic|translucent|soft|fused)$/.test(item));
+  if (blenderAvailable && thinOrTrailing && ops.has('add_curve')) {
     return 'add_curve';
   }
-  if (blenderAvailable && /\b(?:organic|translucent|bell|soft|fused|metaball)\b/.test(blob) && ops.has('add_metaball')) {
+  if (blenderAvailable && fusedVolume && ops.has('add_metaball')) {
     return 'add_metaball';
   }
   if (blenderAvailable && ops.has('add_primitive')) return 'add_primitive';

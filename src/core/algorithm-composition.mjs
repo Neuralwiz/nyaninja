@@ -101,6 +101,47 @@ export function planAlgorithmComposition({ steps = [], resourceBudget = { timeou
   return Object.freeze({ ...body, compositionDigest: digestValue(body) });
 }
 
+export async function executeAlgorithmComposition({ steps = [], runStep, initialInput = {} } = {}) {
+  if (!Array.isArray(steps) || !steps.length || typeof runStep !== 'function') {
+    return Object.freeze({
+      status: 'not_run',
+      reason: 'COMPOSITION_EXECUTOR_MISSING',
+      receipts: Object.freeze([]),
+      carried: Object.freeze({ ...initialInput }),
+      verification: 'not_run',
+      parentVerificationInherited: false
+    });
+  }
+  let carried = { ...initialInput };
+  const receipts = [];
+  for (const step of steps) {
+    const input = { ...carried, ...(step.input ?? {}) };
+    let output;
+    try {
+      output = await runStep({ ...step, input, carried });
+    } catch (error) {
+      output = { status: 'failed', reason: String(error?.message ?? error).slice(0, 120) };
+    }
+    const status = output?.status === 'failed' ? 'failed' : 'ok';
+    receipts.push(Object.freeze({
+      algorithmId: step.algorithmId ?? step.op ?? null,
+      input,
+      output: output ?? null,
+      status
+    }));
+    if (status !== 'ok') break;
+    if (output && typeof output === 'object') carried = { ...carried, ...output };
+  }
+  return Object.freeze({
+    status: receipts.length === steps.length && receipts.every(item => item.status === 'ok') ? 'executed' : 'failed',
+    receipts: Object.freeze(receipts),
+    carried: Object.freeze(carried),
+    verification: 'not_run',
+    parentVerificationInherited: false,
+    requiresIndependentVerification: true
+  });
+}
+
 export function verifyAlgorithmComposition({ plan, verification } = {}) {
   if (!plan || plan.schema !== ALGORITHM_COMPOSITION_SCHEMA) fail('ALGORITHM_COMPOSITION_PLAN_INVALID');
   if (verification?.independent !== true || verification?.status !== 'passed' ||

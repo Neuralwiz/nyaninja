@@ -12,7 +12,9 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const RECIPE_TERMS = /\b(?:default boss|stock dragon|template robot|factory humanoid|creature recipe)\b/i;
 const NUMBER_WORDS = Object.freeze({
   one: 1, single: 1, two: 2, pair: 2, three: 3, four: 4, five: 5, six: 6,
-  seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12
+  seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  en: 1, ett: 1, två: 2, tva: 2, tre: 3, fyra: 4, fem: 5, sex: 6,
+  sju: 7, åtta: 8, atta: 8, nio: 9, tio: 10
 });
 const STOP_WORDS = new Set([
   'the', 'and', 'with', 'from', 'that', 'this', 'must', 'stay', 'remain', 'keep',
@@ -21,10 +23,23 @@ const STOP_WORDS = new Set([
   'farther', 'further', 'than', 'extend', 'slow', 'gentle', 'motion', 'rotation',
   'scanning', 'scan', 'pulsing', 'pulse', 'moving', 'original', 'construct',
   'build', 'create', 'make', 'model', 'asset', 'scene', 'object', 'request',
-  'structure', 'structures', 'part', 'parts'
+  'structure', 'structures', 'part', 'parts',
+  'och', 'att', 'som', 'för', 'med', 'den', 'det', 'en', 'ett', 'på', 'av',
+  'ska', 'skall', 'inte', 'alla', 'fritt', 'faktiskt', 'nedtill', 'delar',
+  'fungerar', 'består', 'bestar', 'hänger', 'hanger', 'sitta', 'ihop',
+  'rendera', 'bild', 'resultatet', 'verifiera', 'kraven', 'hårda', 'harda',
+  'tak', 'minuter', 'total', 'tid', 'modellkostnad', 'usd', 'bygg', 'gå',
+  'gar', 'under', 'över', 'nedtill', 'upp', 'ned', 'marken', 'ground',
+  'golvet', 'floor', 'modell', 'modellen', '3d', 'strukturellt',
+  'delar', 'fungerar', 'funger', 'står', 'star', 'stand', 'stands', 'split', 'splits',
+  'reach', 'consist', 'consists', 'hänger', 'hanger', 'resultat', 'resultatet',
+  'krav', 'kraven', 'mark', 'trädet', 'act', 'acts', 'freely', 'connected', 'walking', 'gående', 'gaende',
+  'interaktiv', 'interactive', 'gånganimation', 'animation', 'animering', '3d-modell',
+  'skapa', 'världsklass', 'rendered', 'preview', 'förhandsbild',
+  'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered)$/;
-const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled)$/;
+const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn)$/;
 const RELATION_NOISE = new Set([
   'hanging', 'hang', 'centered', 'centre', 'center', 'offset', 'angled', 'must',
   'stay', 'remain', 'extend', 'four', 'three', 'two', 'five', 'six'
@@ -48,12 +63,25 @@ function stemMatch(word, stems) {
   return stems.some(stem => word === stem || word.startsWith(stem));
 }
 
-function singular(noun) {
+function swedishText(text) {
+  return /[åäö]/i.test(String(text ?? '')) || /\b(?:och|ska|ett|inte|hänger|marken)\b/i.test(String(text ?? ''));
+}
+
+function singular(noun, swedish = false) {
   const value = String(noun ?? '').toLowerCase();
   if (value.endsWith('ies') && value.length > 4) return value.slice(0, -3) + 'y';
   if (value.endsWith('ses') && value.length > 4) return value.slice(0, -2);
+  if (/(?:ches|shes|xes|zes)$/.test(value) && value.length > 4) return value.slice(0, -2);
   if (value.endsWith('s') && !value.endsWith('ss') && value.length > 3) return value.slice(0, -1);
+  if (!swedish) return value;
+  if (/(?:arna|erna|orna)$/.test(value) && value.length > 5) return value.replace(/(?:arna|erna|orna)$/, '');
+  if (/(?:ar|er|or)$/.test(value) && value.length > 4) return value.slice(0, -2);
+  if (/(?:en|et)$/.test(value) && value.length > 4) return value.slice(0, -2);
   return value;
+}
+
+function identityAliases(raw, name) {
+  return [...new Set([String(raw ?? '').toLowerCase(), name, singular(raw)].filter(Boolean))];
 }
 
 function parseCount(token) {
@@ -83,15 +111,15 @@ function isPartNoun(word) {
 }
 
 function extractPartsFromText(text) {
-  const tokens = String(text ?? '').toLowerCase().match(/[a-z0-9]+(?:-[a-z0-9]+)*|,|;|\./g) ?? [];
+  const swedish = swedishText(text);
+  const tokens = String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*|,|;|\./gu) ?? [];
   const parts = [];
   const seen = new Set();
   for (let index = 0; index < tokens.length; index += 1) {
     const rawNoun = tokens[index];
     if (rawNoun === ',' || rawNoun === ';' || rawNoun === '.') continue;
-    const name = singular(rawNoun);
-    if (!isPartNoun(rawNoun) && !isPartNoun(name)) continue;
-    if (!isPartNoun(name) || seen.has(name)) continue;
+    const name = singular(rawNoun, swedish);
+    if (!isPartNoun(rawNoun) || !isPartNoun(name) || seen.has(name)) continue;
     const prefix = [];
     for (let cursor = index - 1; cursor >= 0 && prefix.length < 5; cursor -= 1) {
       const previous = tokens[cursor];
@@ -116,20 +144,24 @@ function extractPartsFromText(text) {
       if (token === ',' || token === ';' || token === '.') break;
       if (isPartNoun(token) || isPartNoun(singular(token))) clauseNouns.push(singular(token));
     }
-    const headed = prefix.some(word => word === 'a' || word === 'an' || word === 'the' || parseCount(word) != null);
-    const plural = rawNoun.endsWith('s') && !rawNoun.endsWith('ss');
+    const nearby = tokens.slice(Math.max(0, index - 3), index);
+    const headed = [...prefix, ...nearby].some(word => word === 'a' || word === 'an' || word === 'the' || word === 'en' || word === 'ett' || parseCount(word) != null);
+    const plural = (rawNoun.endsWith('s') && !rawNoun.endsWith('ss')) || /(?:ar|er|or|arna|erna|orna)$/.test(rawNoun);
+    const definite = /(?:en|et)$/.test(rawNoun) && rawNoun.length > 4;
     const following = tokens[index + 1];
     const adjectiveChain = Boolean(following) && (isPartNoun(following) || isPartNoun(singular(following)));
-    if (adjectiveChain && !plural && parseCount(rawNoun) == null) continue;
-    if (!headed && !plural && clauseNouns.at(-1) !== name) continue;
-    const count = prefix.map(parseCount).find(value => value != null) ??
-      (plural ? null : 1);
+    if (adjectiveChain && !plural && !definite && !headed && parseCount(rawNoun) == null) continue;
+    if (!headed && !plural && !definite && clauseNouns.at(-1) !== name) continue;
+    const explicitCount = prefix.map(parseCount).find(value => value != null) ?? null;
+    const count = explicitCount ?? (plural ? null : 1);
     const local = [...prefix, rawNoun, ...suffix];
     seen.add(name);
     parts.push(Object.freeze({
       id: name,
       name,
+      aliases: Object.freeze(identityAliases(rawNoun, name)),
       count,
+      countMode: explicitCount != null ? 'exact' : 'minimum',
       materials: Object.freeze(unique(prefix.filter(word => MATERIAL_WORDS.test(word)), 6)),
       modifiers: Object.freeze(unique(prefix.filter(word => FORM_WORDS.test(word) || SPATIAL_WORDS.has(word)), 8)),
       laterality: local.includes('left') ? 'left' : local.includes('right') ? 'right' : null,
@@ -147,14 +179,46 @@ function extractPartsFromText(text) {
   return parts;
 }
 
+function unresolvedClauses(text, parts, constraints) {
+  const clauses = String(text ?? '').split(/[.;:\n]+/).map(item => item.trim()).filter(item => item.length >= 8);
+  const known = new Set([
+    ...parts.map(part => part.name),
+    ...constraints.flatMap(item => [item.subject, item.object].filter(Boolean))
+  ]);
+  return clauses.filter(clause => {
+    const words = clause.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+    const content = words.filter(word => isPartNoun(word) || parseCount(word) != null);
+    if (!content.length) return false;
+    const swedish = swedishText(text);
+    return !content.some(word => known.has(singular(word, swedish)) || known.has(word));
+  }).slice(0, 12);
+}
+
 function extractConstraints(text, parts) {
   const constraints = [];
   const names = parts.map(part => part.name);
-  const named = name => names.find(item => item === singular(name) || item === name) ?? singular(name);
+  const swedish = swedishText(text);
+  const named = name => names.find(item => item === singular(name, swedish) || item === name) ?? singular(name, swedish);
   const patterns = [
     {
-      re: /\b(?:the\s+)?([a-z][a-z-]{2,}s?)\s+must\s+(?:stay|remain|hang|be|sit)\s+(above|below|under|over)\s+(?:the\s+)?([a-z][a-z-]{2,}s?)\b/gi,
+      re: /\b(?:the\s+)?([\p{L}][\p{L}-]{2,}s?)\s+(?:must\s+)?(?:stay|remain|hang|be|sit|hänger|hanger|sitta)\s+(?:fritt\s+)?(?:i\s+[\p{L}\s]{0,40})?(above|below|under|over|över|under)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
       kind: 'elevation'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(above|below|under|over|över)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
+      kind: 'elevation'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:ska|must|skall)\s+(?:faktiskt\s+)?(?:nå|na|reach|touch)\s+(?:the\s+)?(marken|ground|golvet|floor)\b/giu,
+      kind: 'ground_contact'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:får inte|far inte|must not|ska inte)\s+(?:gå in i|ga in i|intersect|penetrate|overlap)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
+      kind: 'non_penetration'
+    },
+    {
+      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected)\b/giu,
+      kind: 'connected'
     },
     {
       re: /\b(?:the\s+)?([a-z][a-z-]{2,}s?)\s+centered\s+(above|below|under|over)\s+(?:the\s+)?([a-z][a-z-]{2,}s?)\b/gi,
@@ -171,6 +235,33 @@ function extractConstraints(text, parts) {
   ];
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern.re)) {
+      if (pattern.kind === 'ground_contact') {
+        constraints.push(Object.freeze({
+          kind: 'ground_contact',
+          subject: singular(match[1], swedishText(text)),
+          relation: 'touches',
+          object: 'ground'
+        }));
+        continue;
+      }
+      if (pattern.kind === 'non_penetration') {
+        constraints.push(Object.freeze({
+          kind: 'non_penetration',
+          subject: singular(match[1], swedishText(text)),
+          relation: 'separated_from',
+          object: singular(match[2], swedishText(text))
+        }));
+        continue;
+      }
+      if (pattern.kind === 'connected') {
+        constraints.push(Object.freeze({
+          kind: 'connected',
+          subject: parts[0]?.name ?? 'assembly',
+          relation: 'connected',
+          object: null
+        }));
+        continue;
+      }
       if (pattern.kind === 'extent') {
         const subject = named(match[1]);
         const object = named(match[2]);
@@ -186,7 +277,7 @@ function extractConstraints(text, parts) {
       const subject = named(match[1]);
       const object = named(match[3]);
       if (!isPartNoun(subject) || !isPartNoun(object)) continue;
-      const relation = match[2] === 'over' ? 'above' : match[2] === 'under' ? 'below' : match[2];
+      const relation = match[2] === 'over' || match[2] === 'över' ? 'above' : match[2] === 'under' ? 'below' : match[2];
       constraints.push(Object.freeze({
         kind: 'elevation',
         subject,
@@ -214,21 +305,76 @@ function extractConstraints(text, parts) {
   }).slice(0, 16);
 }
 
+function normalizeStructuredRequirements(input) {
+  const sourceText = String(input.sourceText ?? input.requirements ?? '').slice(0, 4000);
+  const derived = sourceText ? deriveStructuralRequirements(sourceText) : null;
+  const parts = (Array.isArray(input.parts) ? input.parts : []).slice(0, 16).map(part => {
+    const name = singular(part?.name ?? part?.id ?? '');
+    const count = Number.isSafeInteger(part?.count) ? part.count : null;
+    return Object.freeze({
+      id: String(part?.id ?? name),
+      name,
+      aliases: Object.freeze([...(Array.isArray(part?.aliases) ? part.aliases : []), name].map(item => String(item).toLowerCase()).filter(Boolean)),
+      count,
+      countMode: part?.countMode === 'exact' || count != null ? 'exact' : 'minimum',
+      materials: Object.freeze(Array.isArray(part?.materials) ? part.materials.slice(0, 6) : []),
+      modifiers: Object.freeze(Array.isArray(part?.modifiers) ? part.modifiers.slice(0, 8) : []),
+      laterality: part?.laterality ?? null,
+      elevation: part?.elevation ?? null,
+      articulated: part?.articulated === true,
+      source: String(part?.source ?? 'structured').slice(0, 160)
+    });
+  }).filter(part => part.name);
+  const constraints = (Array.isArray(input.constraints) ? input.constraints : []).slice(0, 16).map(item => Object.freeze({
+    kind: String(item?.kind ?? 'unknown'),
+    subject: item?.subject ? singular(item.subject) : null,
+    relation: item?.relation ?? null,
+    object: item?.object ? singular(item.object) : null
+  }));
+  const unresolved = [
+    ...(Array.isArray(input.unresolved) ? input.unresolved : []),
+    ...(derived?.unresolved ?? [])
+  ].map(item => String(item).slice(0, 240)).filter(Boolean).slice(0, 12);
+  return Object.freeze({
+    schema: 'nyaninja/creative-structural-requirements/v1',
+    source: 'structured_requirements',
+    assumedHumanoid: false,
+    recipeUsed: false,
+    parts: Object.freeze(parts.length ? parts : (derived?.parts ?? [])),
+    relationships: Object.freeze(constraints.filter(item => item.object)),
+    constraints: Object.freeze(constraints.length ? constraints : (derived?.constraints ?? [])),
+    unresolved: Object.freeze(unresolved),
+    symmetry: derived?.symmetry ?? Object.freeze({ asymmetric: false, symmetric: false, radial: false, equalParts: Object.freeze([]) }),
+    articulations: Object.freeze(Array.isArray(input.articulations) ? input.articulations.slice(0, 12) : (derived?.articulations ?? [])),
+    motions: Object.freeze(Array.isArray(input.motions) ? input.motions.slice(0, 8) : (derived?.motions ?? [])),
+    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16))
+  });
+}
+
 export function deriveStructuralRequirements(requirements = '') {
+  if (requirements && typeof requirements === 'object' && !Array.isArray(requirements)) {
+    return normalizeStructuredRequirements(requirements);
+  }
   const text = String(requirements ?? '').slice(0, 4000);
   const body = structuralBody(text);
-  const extracted = extractPartsFromText(body);
+  const prefix = body === text ? '' : text.slice(0, text.length - body.length);
+  const extracted = [
+    ...extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source))),
+    ...extractPartsFromText(body)
+  ].filter((part, index, rows) => rows.findIndex(item => item.name === part.name) === index);
   const constraints = extractConstraints(text.toLowerCase(), extracted);
   const parts = [...extracted];
   const seen = new Set(parts.map(part => part.name));
   for (const constraint of constraints) {
     for (const name of [constraint.subject, constraint.object]) {
-      if (!name || seen.has(name) || !isPartNoun(name)) continue;
+      if (!name || name === 'ground' || seen.has(name) || !isPartNoun(name)) continue;
       seen.add(name);
       parts.push(Object.freeze({
         id: name,
         name,
         count: 1,
+        countMode: 'minimum',
+        aliases: Object.freeze([name]),
         materials: Object.freeze([]),
         modifiers: Object.freeze([]),
         laterality: null,
@@ -252,9 +398,9 @@ export function deriveStructuralRequirements(requirements = '') {
   if (motionMatch) {
     motions.push(Object.freeze({
       kind: String(motionMatch[1]).toLowerCase(),
-      subject: singular(motionMatch[2])
+      subject: singular(motionMatch[2], swedishText(text))
     }));
-  } else if (/\b(?:motion|move|moving|walk|scan(?:ning)?|puls(?:e|ing)|rotat(?:e|ion)|sway)\b/i.test(text)) {
+  } else if (/\b(?:motion|move|moving|walk|walking|gående|gaende|scan(?:ning)?|puls(?:e|ing)|rotat(?:e|ion)|sway)\b/i.test(text)) {
     motions.push(Object.freeze({
       kind: 'requested_motion',
       subject: articulations[0] ?? parts[0]?.name ?? null
@@ -268,6 +414,11 @@ export function deriveStructuralRequirements(requirements = '') {
     parts: Object.freeze(parts.slice(0, 16)),
     relationships: Object.freeze(constraints.filter(item => item.object).slice(0, 16)),
     constraints: Object.freeze(constraints),
+    unresolved: Object.freeze(unresolvedClauses(text, parts, constraints).filter(clause => {
+      const colon = text.indexOf(':');
+      return colon < 0 || clause !== text.slice(0, colon).trim();
+    })),
+    subjectLabel: text.includes(':') ? text.slice(0, text.indexOf(':')).trim().slice(0, 160) : null,
     symmetry: Object.freeze({
       asymmetric,
       symmetric,

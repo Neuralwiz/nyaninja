@@ -11,7 +11,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'shade_smooth', 'subdivision_surface', 'remesh', 'boolean', 'bevel', 'displace',
   'add_curve', 'add_metaball', 'import_mesh', 'add_constraint', 'add_shape_key',
   'correct_weights', 'sample_motion', 'run_isolated_script',
-  'separate_loose', 'analyze_curvature'
+  'separate_loose', 'analyze_curvature', 'measure_geometry'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -28,7 +28,8 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
       name: 'string (1-63 chars)', location: '[x,y,z]', rotation: '[x,y,z]', scale: '[x,y,z]' }
   }),
   transform: Object.freeze({ required: ['name'], args: {
-    name: 'existing object name', location: '[x,y,z]', rotation: '[x,y,z]', scale: '[x,y,z]' } }),
+    name: 'existing object name', location: '[x,y,z]', rotation: '[x,y,z]', scale: '[x,y,z]', space: 'local or world' } }),
+  measure_geometry: Object.freeze({ required: [], args: { groundZ: 'number', contactDistance: 'number' } }),
   join: Object.freeze({ required: ['names'], args: { names: 'array of 2-32 mesh object names', name: 'optional result object name' } }),
   save_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
   open_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),

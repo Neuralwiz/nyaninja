@@ -203,26 +203,59 @@ export function createApplicationBridgeTools({
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
-  const structuralFeedback = (observation, requirements = missionRequirements) => {
+  const structuralFeedback = (observation, requirements = missionRequirements, extras = {}) => {
     const bound = String(missionRequirements || requirements || '').trim();
     if (!bound || !observation) {
-      return { structuralVerification: null, structuralRepair: null };
+      return { structuralVerification: null, structuralRepair: null, requirementSatisfaction: null };
     }
+    const measured = {
+      ...observation,
+      geometryMeasurements: extras.geometryMeasurements ?? observation.geometryMeasurements ?? null,
+      motionMeasurement: extras.motionMeasurement ?? observation.motionMeasurement ?? null,
+      glbSha256: extras.glbSha256 ?? observation.glbSha256 ?? null,
+      workspaceRevision: extras.workspaceRevision ?? observation.workspaceRevision ?? null
+    };
     const algorithms = selectCreativeConstructionMethod({
       requirements: bound,
       blenderAvailable: true
     }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
       requirements: bound,
-      observation
+      observation: measured,
+      glbSha256: measured.glbSha256,
+      workspaceRevision: measured.workspaceRevision,
+      missionId: missionBinding().missionId
     });
     return {
       structuralVerification,
       structuralRepair: proposeStructuralCorrections({
         verification: structuralVerification,
-        observation,
+        observation: measured,
         algorithms
+      }),
+      requirementSatisfaction: evaluateCreativeStructureSatisfaction({
+        requirements: bound,
+        observation: measured,
+        glbSha256: measured.glbSha256,
+        workspaceRevision: measured.workspaceRevision,
+        missionId: missionBinding().missionId
       })
+    };
+  };
+
+  const measurementExtras = (ran, observation, extras = {}) => {
+    const geometry = ran?.result?.receipts?.find(item => item.op === 'measure_geometry')?.output ?? null;
+    const motion = ran?.result?.receipts?.find(item => item.op === 'sample_motion')?.output ?? null;
+    const samples = Array.isArray(motion?.samples) ? motion.samples : [];
+    const displaced = samples.length >= 2 && samples.some((sample, index) => {
+      if (index === 0) return false;
+      const previous = samples[index - 1];
+      return JSON.stringify(sample?.bones ?? sample) !== JSON.stringify(previous?.bones ?? previous);
+    });
+    return {
+      geometryMeasurements: geometry,
+      motionMeasurement: motion ? { status: motion.status === 'not_run' ? 'not_run' : 'measured', displaced, sceneDigest: motion.sceneDigest ?? observation?.sceneDigest ?? null } : null,
+      ...extras
     };
   };
 
@@ -391,7 +424,7 @@ export function createApplicationBridgeTools({
         const request = {
           schema: 'nyaninja/blender-bridge-request/v1',
           resumeBlend: resumeBlend || BLEND_PATH,
-          operations: [{ op: 'inspect', args: {} }]
+          operations: [{ op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} }]
         };
         const ran = await runBlender(request);
         if (ran.status !== 'ok') return ran;
@@ -418,11 +451,11 @@ export function createApplicationBridgeTools({
           ],
           workspaceRevision
         });
-        const structural = structuralFeedback(observation);
+        const structural = structuralFeedback(observation, missionRequirements, measurementExtras(ran, observation, { glbSha256, workspaceRevision }));
         return {
           status: 'observed',
           applicationState: state,
-          observation,
+          observation: { ...observation, geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null },
           ...structural,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
@@ -430,12 +463,7 @@ export function createApplicationBridgeTools({
           sceneDigest: observation.sceneDigest,
           blendSha256,
           glbSha256,
-          visualQuality: 'not_run',
-          requirementSatisfaction: evaluateCreativeStructureSatisfaction({
-            requirements: missionRequirements,
-            observation,
-            glbSha256
-          })
+          visualQuality: 'not_run'
         };
       }
     },
@@ -471,12 +499,15 @@ export function createApplicationBridgeTools({
           operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
         });
         const validated = validateBlenderOperations(operations);
-        if (validated.length > 62) throw new Error('BLENDER_OPERATIONS_INVALID');
+        if (validated.length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
         const requestOps = validated.map(item => ({ op: item.op, args: item.args }));
         if (saveBlend !== false && !requestOps.some(item => item.op === 'save_blend')) {
           requestOps.push({ op: 'save_blend', args: { path: BLEND_PATH } });
         }
+        if (!requestOps.some(item => item.op === 'measure_geometry')) requestOps.push({ op: 'measure_geometry', args: {} });
+        if (!requestOps.some(item => item.op === 'sample_motion')) requestOps.push({ op: 'sample_motion', args: {} });
         if (!requestOps.some(item => item.op === 'inspect')) requestOps.push({ op: 'inspect', args: {} });
+        if (requestOps.length > 64) throw new Error('BLENDER_OPERATIONS_INVALID');
         const autoResume = !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         const ran = await runBlender({
@@ -549,7 +580,7 @@ export function createApplicationBridgeTools({
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
-          ...structuralFeedback(observation),
+          ...structuralFeedback(observation, missionRequirements, measurementExtras(ran, observation, { glbSha256: glb?.sha256 ?? null, workspaceRevision })),
           blend,
           glb,
           packaged,
@@ -642,6 +673,7 @@ export function createApplicationBridgeTools({
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
               { op: 'inspect', args: {} }
@@ -682,7 +714,7 @@ export function createApplicationBridgeTools({
           workspaceRevision
         });
         const repair = proposeTargetedRepairs({ grounded, observation });
-        const structural = structuralFeedback(observation, boundRequirements);
+        const structural = structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision }));
         const combinedRepair = Object.freeze({
           ...repair,
           operations: Object.freeze([
@@ -718,9 +750,14 @@ export function createApplicationBridgeTools({
             signal: context?.signal ?? null
           }) ?? assessed;
         }
+        const measuredObservation = {
+          ...observation,
+          ...measurementExtras(invoked, observation, { workspaceRevision })
+        };
         const requirementSatisfaction = evaluateCreativeStructureSatisfaction({
           requirements: boundRequirements,
-          observation
+          observation: measuredObservation,
+          workspaceRevision
         });
         const critic = assessCreativeVisualsIndependently({
           renders,
@@ -761,7 +798,7 @@ export function createApplicationBridgeTools({
           identity,
           grounded,
           repair: combinedRepair,
-          ...structural,
+          ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision })),
           hypotheses,
           animation,
           memory,
