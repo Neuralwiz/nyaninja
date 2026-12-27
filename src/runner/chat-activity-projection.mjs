@@ -432,8 +432,31 @@ export function projectChatAgentActivityFromEvent(event, {
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
 
-/** A bounded, owner-scoped replay of sanitized run activity; raw events are never returned. */
-export function projectChatActivityFromEvents(events, limit = 120, filter = {}) {
+export const CHAT_ACTIVITY_PAGE_SIZE = 120;
+export const CHAT_ACTIVITY_PAGE_LIMIT_MAX = 160;
+export const CHAT_AGENT_ACTIVITY_PAGE_SIZE = 256;
+
+function boundedActivityPageLimit(limit) {
+  return Number.isSafeInteger(limit) ? Math.max(1, Math.min(CHAT_ACTIVITY_PAGE_LIMIT_MAX, limit)) : CHAT_ACTIVITY_PAGE_SIZE;
+}
+
+function activityCursorValue(value, fallback = 0) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
+function isAfterActivityCursor(item, { afterSeq = 0, afterIndex = 0, afterId = null } = {}) {
+  if (typeof afterId === 'string' && afterId && item?.id === afterId) return false;
+  const seq = Number.isSafeInteger(item?.seq) ? item.seq : 0;
+  const index = Number.isSafeInteger(item?.index) ? item.index : 0;
+  if (seq > afterSeq) return true;
+  if (seq < afterSeq) return false;
+  if (index > afterIndex) return true;
+  if (index < afterIndex) return false;
+  return typeof afterId === 'string' && afterId ? item?.id !== afterId && String(item?.id || '') > afterId : afterSeq === 0 && afterIndex === 0;
+}
+
+/** Collect every sanitized activity item for a run, oldest first. */
+export function collectChatActivityFromEvents(events, filter = {}) {
   const projected = [];
   for (const event of Array.isArray(events) ? events : []) {
     // Runner task settlements are durable Mission events, not agent-activity
@@ -480,6 +503,8 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       if (runnerPayload.attestationRequired === true) details.attestationRequired = true;
       projected.push({
         id: String(event.eventId ?? 'runner-task-' + String(event.seq ?? projected.length)) + ':runner-task',
+        seq: Number.isSafeInteger(event.seq) ? event.seq : 0,
+        index: 0,
         kind: 'mission.task_completed',
         tone: verified ? 'success' : 'error',
         label: verified ? 'Bakgrundsuppgift verifierad' : 'Bakgrundsuppgift klar · verifieringen misslyckades',
@@ -566,6 +591,8 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       }
       projected.push({
         id: String(event.eventId ?? 'activity-' + String(event.seq ?? projected.length)) + ':' + item.index,
+        seq: Number.isSafeInteger(event.seq) ? event.seq : 0,
+        index: item.index,
         kind: item.activityType,
         tone: ['success', 'warning', 'error'].includes(item.tone) ? item.tone : 'working',
         label: item.label.slice(0, 220),
@@ -574,6 +601,48 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       });
     }
   }
-  const boundedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(160, limit)) : 120;
-  return projected.slice(-boundedLimit);
+  return projected;
+}
+
+/** A bounded, owner-scoped replay of sanitized run activity; raw events are never returned. */
+export function projectChatActivityFromEvents(events, limit = 120, filter = {}) {
+  const projected = collectChatActivityFromEvents(events, filter);
+  return projected.slice(-boundedActivityPageLimit(limit));
+}
+
+/**
+ * Forward page over the same sanitized activity. `afterSeq`/`afterIndex`/`afterId`
+ * continue from the last rendered item so Studio can load more than one page
+ * without gaps or duplicates. The persist window stays 256; this cursor is the
+ * continuation, not a larger cap.
+ */
+export function pageChatActivityFromEvents(events, {
+  limit = CHAT_ACTIVITY_PAGE_SIZE,
+  afterSeq = 0,
+  afterIndex = 0,
+  afterId = null,
+  runId = undefined,
+  attemptId = undefined
+} = {}) {
+  const projected = collectChatActivityFromEvents(events, { runId, attemptId });
+  const cursor = {
+    afterSeq: activityCursorValue(afterSeq, 0),
+    afterIndex: activityCursorValue(afterIndex, 0),
+    afterId: typeof afterId === 'string' && afterId.length > 0 && afterId.length <= 240 ? afterId : null
+  };
+  const start = cursor.afterSeq === 0 && cursor.afterIndex === 0 && !cursor.afterId
+    ? 0
+    : projected.findIndex(item => isAfterActivityCursor(item, cursor));
+  const from = start < 0 ? projected.length : start;
+  const pageSize = boundedActivityPageLimit(limit);
+  const items = projected.slice(from, from + pageSize);
+  const last = items.at(-1) ?? null;
+  return {
+    items,
+    total: projected.length,
+    hasMore: from + items.length < projected.length,
+    nextAfterSeq: last && Number.isSafeInteger(last.seq) ? last.seq : cursor.afterSeq,
+    nextAfterIndex: last && Number.isSafeInteger(last.index) ? last.index : cursor.afterIndex,
+    nextAfterId: last && typeof last.id === 'string' ? last.id : cursor.afterId
+  };
 }

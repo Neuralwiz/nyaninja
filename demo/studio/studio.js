@@ -1,5 +1,6 @@
 const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
+const journalProgress=()=>window.NyaNinjaJournalProgress||null;
 let previewRevision=null,previewProjectId=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
 let previewCapture=null,previewGeneration=0;
 function cancelPreviewCapture(){
@@ -914,7 +915,7 @@ function createTurn(item,{live=true}={}){
  newTurnGroup(turn);
  if(live){
   setTurnLive(turn,"Tänker");activeTurn=turn;renderTurnMeta(turn);
-  clearInterval(turnTicker);turnTicker=setInterval(()=>{if(activeTurn)renderTurnMeta(activeTurn);else{clearInterval(turnTicker);turnTicker=null;}},1000);
+  clearInterval(turnTicker);turnTicker=setInterval(()=>{if(activeTurn){renderTurnMeta(activeTurn);maybePollJournalProgress(activeTurn);}else{clearInterval(turnTicker);turnTicker=null;}},1000);
  }
  return turn;
 }
@@ -1041,8 +1042,8 @@ function freezeNarration(turn){
 }
 function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
 // Heartbeats prove the connection is alive, not that useful work has advanced.
-function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
-function noteTurnProgress(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();turn.progressAt=turn.signalAt;renderTurnMeta(turn);}}
+function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();stopJournalFallback();renderTurnMeta(turn);}}
+function noteTurnProgress(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();turn.progressAt=turn.signalAt;stopJournalFallback();renderTurnMeta(turn);}}
 function setTurnClockPaused(turn,paused,now=Date.now()){
  if(!turn)return;
  if(paused){if(!Number.isFinite(turn.pauseStartedAt))turn.pauseStartedAt=now;}
@@ -1059,14 +1060,19 @@ function renderTurnMeta(turn){
  const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt||now):0;
  const idle=turn.state==="working"?now-(turn.progressAt||turn.startedAt||now):0;
  const stale=silent>35_000,quiet=!stale&&idle>25_000;
+ const journal=journalFallback&&journalFallback.missionId===activeMissionId?journalFallback.classified:null;
  turn.work.dataset.signal=stale?"stale":quiet?"quiet":"ok";
- if(stale)parts.push("Ingen anslutningssignal på "+Math.round(silent/1000)+" s");
+ if(journal?.connectionLabel){
+  parts.push(journal.connectionLabel);
+  if(journal.label)parts.push(journal.label);
+  if(Number.isFinite(journal.ageMs))parts.push("senaste serverhändelse för "+Math.round(journal.ageMs/1000)+" s sedan");
+ }else if(stale)parts.push("Ingen anslutningssignal på "+Math.round(silent/1000)+" s");
  else if(quiet)parts.push("Inget nytt arbetssteg på "+Math.round(idle/1000)+" s");
  if(turn.state==="working")parts.push(formatDuration(elapsed));
  else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(activeTurnElapsedMs(turn,turn.endedAt)));
  turn.meta.textContent=parts.join(" · ");
  turn.meta.title=formatClock(elapsed);
- if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen anslutningssignal":quiet?"Väntar på nytt steg · "+formatClock(elapsed):"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
+ if(turn===activeTurn&&!pendingHandoff)setOperatorState(journal?.connectionLabel?journal.connectionLabel:stale?"Ingen anslutningssignal":quiet?"Väntar på nytt steg · "+formatClock(elapsed):"Arbetar · "+formatClock(elapsed),journal||stale?"warning":"working");
 }
 const INSPECT_TOOLS=/^(workspace_(list_files|read_file|search|analyze)|game_inspect_project)$/;
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
@@ -1173,8 +1179,15 @@ function turnBudgetText(reason){
  return "Körningsgränsen nådd · sparat arbete finns kvar";
 }
 /** Every streamed status and every replayed journal activity goes through here. */
-function turnEvent(item,payload,{replay=false}={}){
+function turnEvent(item,payload,{replay=false,journal=false}={}){
  const turn=item?._turn;if(!turn||!payload)return;
+ const api=journalProgress();
+ if(api&&payload.id){
+  turn.seenActivityIds=turn.seenActivityIds||new Set();
+  const key=api.activityKey(payload);
+  if(key&&turn.seenActivityIds.has(key))return;
+  if(key)turn.seenActivityIds.add(key);
+ }
  const raw=String(payload.phase||payload.kind||"");
  const phase=TURN_HISTORY_PHASES[raw]||raw.toLowerCase().replace(/\./g,"_");
  const details=payload.details&&typeof payload.details==="object"?payload.details:{};
@@ -1185,6 +1198,7 @@ function turnEvent(item,payload,{replay=false}={}){
  const label=typeof payload.label==="string"?payload.label:"";
  const at=Date.parse(payload.occurredAt||"")||Date.now();
  if(!replay)turn.signalAt=Date.now();
+ if(journal){turn.progressAt=Date.now();turn.journalEventAt=Date.parse(payload.occurredAt||"")||Date.now();}
  turn._sonicCurrentSeq=Number.isSafeInteger(payload.seq)?payload.seq:null;
  window.dispatchEvent(new CustomEvent("nyaninja:sonic-event",{detail:{
   phase,tone,toolName,label,occurredAt:payload.occurredAt||null,replay,
@@ -2452,6 +2466,100 @@ async function followLiveRun({assistant,body,signal,onDone,windowMs=45*60_000}){
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&liveStream&&Date.now()-liveStream.lastByteAt>20_000)liveStream.cancel();});
 window.addEventListener("online",()=>{if(liveStream&&Date.now()-liveStream.lastByteAt>5_000)liveStream.cancel();});
 
+let journalFallback=null;
+function stopJournalFallback(){
+ if(journalFallback?.timer)clearInterval(journalFallback.timer);
+ journalFallback=null;
+}
+function chatHistoryPath(missionId=activeMissionId){
+ return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/chat";
+}
+async function fetchMissionChatPage({missionId=activeMissionId,cursor={afterSeq:0,afterIndex:0,afterId:null},signal=null}={}){
+ const api=journalProgress();
+ const path=api?api.chatActivityPath(projectId,missionId,cursor):chatHistoryPath(missionId);
+ const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal});
+ return response;
+}
+async function loadAllMissionChat(missionId=activeMissionId,signal=null){
+ const api=journalProgress();
+ let cursor={afterSeq:0,afterIndex:0,afterId:null},payload=null,activity=[],seen=new Set(),guard=0;
+ do{
+  const response=await fetchMissionChatPage({missionId,cursor,signal});
+  if(response.status===404||response.status===401||response.status===403||!response.ok)return {ok:false,status:response.status,payload:null,activity:[]};
+  payload=await response.json();
+  if(payload?.ok!==true||!Array.isArray(payload.messages))return {ok:false,status:response.status,payload,activity:[]};
+  if(payload.mission?.missionId&&payload.mission.missionId!==missionId)return {ok:false,status:response.status,payload,activity:[]};
+  const page=Array.isArray(payload.activity)?payload.activity:[];
+  activity.push(...(api?api.dedupActivity(page,seen):page));
+  if(!api||!payload.activityCursor?.hasMore)break;
+  const next={afterSeq:payload.activityCursor.nextAfterSeq,afterIndex:payload.activityCursor.nextAfterIndex,afterId:payload.activityCursor.nextAfterId};
+  if(next.afterSeq===cursor.afterSeq&&next.afterIndex===cursor.afterIndex&&next.afterId===cursor.afterId)break;
+  cursor=next;
+ }while(++guard<64);
+ return {ok:true,status:200,payload:{...payload,activity},activity};
+}
+function applyJournalActivity(assistant,items){
+ const turn=assistant?._turn;if(!turn)return [];
+ const api=journalProgress();
+ const rows=Array.isArray(items)?items:[];
+ const before=turn.seenActivityIds?turn.seenActivityIds.size:0;
+ for(const item of rows)turnEvent(assistant,item,{replay:true,journal:true});
+ const after=turn.seenActivityIds?turn.seenActivityIds.size:before;
+ return after>before?rows.filter(item=>{const key=api?.activityKey(item);return key&&turn.seenActivityIds.has(key);}):rows;
+}
+function renderJournalProgress(assistant,state,classified){
+ const turn=assistant?._turn;if(!turn||turn.state!=="working"||!classified)return;
+ const age=Number.isFinite(classified.ageMs)?"senaste serverhändelse för "+Math.round(classified.ageMs/1000)+" s sedan":null;
+ setTurnLive(turn,[classified.connectionLabel,classified.label,age].filter(Boolean).join(" · "));
+ if(classified.state==="paused"||classified.state==="waiting")setTurnClockPaused(turn,classified.state==="paused");
+ else setTurnClockPaused(turn,false);
+ if(journalFallback)journalFallback.classified=classified;
+ renderTurnMeta(turn);
+}
+async function pollJournalProgress(assistant,{signal=null,liveSignalLost=true}={}){
+ const api=journalProgress();
+ const turn=assistant?._turn;
+ if(!api||!turn||turn.state!=="working"||!activeMissionId)return null;
+ if(!journalFallback||journalFallback.missionId!==activeMissionId){
+  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,timer:null};
+ }
+ if(journalFallback.busy)return journalFallback.classified;
+ journalFallback.busy=true;
+ try{
+  const response=await fetchMissionChatPage({missionId:activeMissionId,cursor:journalFallback.cursor,signal});
+  if(!response.ok)return journalFallback.classified;
+  const payload=await response.json();
+  if(payload?.ok!==true||payload.mission?.missionId&&payload.mission.missionId!==activeMissionId)return journalFallback.classified;
+  const fresh=applyJournalActivity(assistant,payload.activity);
+  const last=fresh.at(-1)||api.latestActivity(payload.activity);
+  if(last)journalFallback.cursor=api.nextActivityCursor(last,journalFallback.cursor);
+  if(payload.activityCursor?.hasMore){
+   journalFallback.cursor={afterSeq:payload.activityCursor.nextAfterSeq,afterIndex:payload.activityCursor.nextAfterIndex,afterId:payload.activityCursor.nextAfterId};
+  }
+  const classified=api.classifyJournalProgress({
+   activity:fresh.length?fresh:(Array.isArray(payload.activity)?payload.activity:[]),
+   pendingRun:payload.pendingRun,mission:payload.mission,messages:payload.messages,liveSignalLost,now:Date.now()
+  });
+  renderJournalProgress(assistant,payload,classified);
+  return {classified,payload};
+ }catch(error){
+  if(signal?.aborted||error?.name==="AbortError")throw error;
+  return journalFallback?.classified||null;
+ }finally{if(journalFallback)journalFallback.busy=false;}
+}
+function maybePollJournalProgress(turn){
+ const api=journalProgress();
+ if(!api||!turn||turn.state!=="working"||!activeMissionId)return;
+ const silent=Date.now()-(turn.signalAt||turn.startedAt||Date.now());
+ if(silent<api.SILENCE_MS)return;
+ if(!journalFallback){
+  journalFallback={missionId:activeMissionId,cursor:{afterSeq:0,afterIndex:0,afterId:null},seen:turn.seenActivityIds||(turn.seenActivityIds=new Set()),busy:false,classified:null,timer:null};
+ }
+ if(journalFallback.polling)return;
+ journalFallback.polling=true;
+ pollJournalProgress(turn.item,{liveSignalLost:true}).catch(()=>{}).finally(()=>{if(journalFallback)journalFallback.polling=false;});
+}
+
 const defaultCommandPlaceholder=$("#commandInput")?.placeholder||"Beskriv vad du vill skapa…";
 const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa";
 const DECISION_WAITING_PLACEHOLDER="Välj ett alternativ";
@@ -3158,10 +3266,9 @@ async function restoreChatSession({showError=false}={}){
  const generation=++chatRestoreGeneration;
  const restoringMissionId=activeMissionId;
  try{
-  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(restoringMissionId)+"/chat";
-  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
-  if(response.status===404||response.status===401||response.status===403||!response.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
-  const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages)){if(showError)toast("Historiken innehöll inget giltigt chattunderlag.");return false;}
+  const loaded=await loadAllMissionChat(restoringMissionId);
+  if(!loaded.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
+  const payload=loaded.payload;
   if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
   if(payload.budget&&typeof payload.budget==="object"){
    if(Number.isSafeInteger(payload.budget.spentMicroUsd))progress.costUsd=payload.budget.spentMicroUsd/1e6;
@@ -3849,42 +3956,46 @@ function findTurnAnswer(messages,message){
  * no longer holds it, so no tool step ever runs twice and nothing lands under a later message.
  */
 async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,history,webSearch,signal,ownerContinuation=null}){
- const RECOVERY_WINDOW_MS=4*60_000,POLL_MS=3500,RESTREAM_GAP_MS=20_000,started=Date.now();
- let lastRestream=0,restreams=0,polls=0;
+ const RECOVERY_WINDOW_MS=4*60_000,POLL_MS=2000,started=Date.now();
+ let polls=0;
  const turn=assistant._turn;
  const live=text=>setTurnLive(turn,text);
  const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});setPlainBody(body,explanation);};
- live("Anslutningen bröts · hämtar svaret");
- const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
- const restream=async()=>{
-  lastRestream=Date.now();restreams++;setPlainBody(body,"");
-  await streamChat({clientMessageId,message,history,image,webSearch,signal,ownerContinuation,
-   ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
- };
- const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.code||"")+" "+String(error?.message||"")+" "+String(error?.diagnostic||""));
+ live("Liveanslutningen bröts · servern arbetar vidare");
+ // Recovery is read-only journal and live GETs. It never starts a new model call.
+ void clientMessageId;void image;void history;void webSearch;
  try{
   while(Date.now()-started<RECOVERY_WINDOW_MS){
-   await waitUnlessAborted(polls++===0?400:POLL_MS,signal);
-   let state=null,missing=false;
+   await waitUnlessAborted(polls++===0?200:POLL_MS,signal);
+   let loaded=null,missing=false;
    try{
-    const response=await fetch(historyPath,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal});
-    if(response.status===404)missing=true;else if(response.ok)state=await response.json();
+    loaded=await loadAllMissionChat(activeMissionId,signal);
+    if(loaded.status===404)missing=true;
    }catch(fetchError){if(signal.aborted)throw fetchError;}
-   noteTurnSignal(assistant);
+   const state=loaded?.payload;
    const neverArrived=missing||(state?.ok===true&&Array.isArray(state.messages)&&findTurnAnswer(state.messages,message).userIndex<0);
    if(neverArrived){
-    // The message was never journaled, so no agent step can have run: sending it once more is safe.
-    if(restreams===0){try{await restream();return;}catch(error){if(signal.aborted)throw error;if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;}}
-    live("Anslutningen bröts · försöker igen");continue;
+    fail("warning","Meddelandet nådde inte servern","Ingen körning startades. Skicka meddelandet igen om du vill att NyaNinja gör arbetet.");
+    return;
    }
-   if(state?.ok!==true||!Array.isArray(state.messages)){live("Anslutningen bröts · når inte servern än");continue;}
+   if(state?.ok!==true||!Array.isArray(state.messages)){live("Liveanslutningen bröts · når inte servern än");continue;}
+   applyJournalActivity(assistant,state.activity);
+   const classified=journalProgress()?.classifyJournalProgress({
+    activity:state.activity,pendingRun:state.pendingRun,mission:state.mission,messages:state.messages,liveSignalLost:true
+   });
+   if(classified)renderJournalProgress(assistant,state,classified);
    const {answer}=findTurnAnswer(state.messages,message);
    if(answer&&!(ownerContinuation&&["awaiting_approval","awaiting_input"].includes(answer.status))){
+    stopJournalFallback();
     finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals,ownerDecisions:answer.ownerDecisions},{recovered:true});
     return;
    }
    if(state.pendingRun?.status==="blocked"){
     fail("error","Kunde inte återuppta säkert","Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");return;
+   }
+   if(classified?.state==="paused"){
+    showPausedRun(assistant,state.pendingRun||{status:"resume",message,runId:null,reason:classified.reason||"LIVE_RUN_PAUSED"},Object.assign(new Error(classified.reason||"LIVE_RUN_PAUSED"),{code:classified.reason||"LIVE_RUN_PAUSED"}));
+    return;
    }
    if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message){
     let liveState=null;
@@ -3899,27 +4010,17 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     }catch(liveError){if(signal.aborted)throw liveError;}
     if(liveState?.live===true){
      liveCursor={missionId:activeMissionId,epoch:"",seq:0};
-     try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
+     try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})})){stopJournalFallback();return;}}
      catch(followError){if(signal.aborted||followError?.name==="AbortError")throw followError;}
     }else if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(liveState?.error||state.pendingRun.reason)){
      const failure=new Error(liveState?.message||state.pendingRun.reason||liveState?.error||"LIVE_RUN_PAUSED");
      failure.code=liveState?.error||state.pendingRun.reason||"LIVE_RUN_PAUSED";
+     const error=failure;
      showPausedRun(assistant,state.pendingRun,failure);
-     return;
+     showPausedRun(assistant,state.pendingRun,error);return;
     }
    }
-   live("Anslutningen bröts · NyaNinja arbetar vidare");
-   if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message&&Date.now()-lastRestream>=RESTREAM_GAP_MS&&restreams<4){
-    try{await restream();return;}
-    catch(error){
-     if(signal.aborted)throw error;
-     if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED","LIVE_RUN_NOT_FOUND","LIVE_RUN_RESULT_NOT_REPLAYABLE"].includes(error?.code)){
-      showPausedRun(assistant,state.pendingRun,error);return;
-     }
-     if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;
-     live("Anslutningen bröts · NyaNinja arbetar vidare");
-    }
-   }
+   live(classified?.connectionLabel||"Liveanslutningen bröts · servern arbetar vidare");
   }
   showPausedRun(assistant,{status:"resume",message,runId:null,reason:"LIVE_RUN_NOT_FOUND"},Object.assign(new Error("LIVE_RUN_NOT_FOUND"),{code:"LIVE_RUN_NOT_FOUND"}));
  }catch(error){

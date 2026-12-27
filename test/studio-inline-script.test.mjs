@@ -13,9 +13,10 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 6, 'Studio loads Sonic, workspace sync, application, finance, Asset Library and credits scripts');
+  assert.equal(scripts.length, 7, 'Studio loads Sonic, workspace sync, journal progress, application, finance, Asset Library and credits scripts');
   assert.match(html, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.match(html, /<script src="\.\/workspace-sync\.js" defer><\/script>/);
+  assert.match(html, /<script src="\.\/studio-journal-progress\.js" defer><\/script>/);
   assert.doesNotMatch(html, /mission-replay\.js/, 'Mission Replay stays out of the visible Studio interface');
   assert.doesNotMatch(html, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(css, /\.creative-studio|\.creative-open|\.creative-workspace/);
@@ -180,8 +181,9 @@ test('approval card speaks plain Swedish, folds the JSON away and offers Avvisa'
 test('a dropped connection is recovered into the same bubble without unlocking the composer', () => {
   const recover = source.slice(source.indexOf('async function recoverDroppedTurn'), source.indexOf('$("#commandForm").addEventListener("submit"'));
   assert.match(recover, /findTurnAnswer\(state\.messages,message\)/);
-  assert.match(recover, /MISSION_RUN_ALREADY_ACTIVE/);
+  assert.match(recover, /loadAllMissionChat\(activeMissionId,signal\)/);
   assert.match(recover, /RECOVERY_WINDOW_MS=4\*60_000/);
+  assert.doesNotMatch(recover, /method:"POST"|\/api\/chat|streamChat\(/);
   assert.doesNotMatch(recover, /input\.disabled=false|classList\.remove\("busy"\)/);
 });
 

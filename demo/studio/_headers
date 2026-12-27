@@ -11,6 +11,9 @@
 /studio.js
   Cache-Control: no-cache
 
+/studio-journal-progress.js
+  Cache-Control: no-cache
+
 /workspace-sync.js
   Cache-Control: no-cache
 
