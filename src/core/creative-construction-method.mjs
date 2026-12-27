@@ -3,11 +3,16 @@
  * and authorized budget. This annotates the existing Operator path. It is not
  * a second planner and it does not execute tools.
  */
+import { createHash } from 'node:crypto';
 import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
 import { deriveCreativeRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
 import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
+import { createAlgorithmContract } from './algorithm-contract.mjs';
+import { assessAlgorithmCompositionCompatibility, planAlgorithmComposition } from './algorithm-composition.mjs';
+
+const sourceDigest = value => createHash('sha256').update(String(value)).digest('hex');
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const maturity = Object.freeze({
@@ -141,12 +146,16 @@ export function assessNativeConstructionFeasibility({
   const derived = deriveCreativeRequirements(requirements);
   const text = String(requirements ?? '');
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
+  const structural = derived.structural;
   const needs = Object.freeze({
     geometry: text.trim().length > 0,
-    materials: derived.requested.materials.length > 0 || /\b(?:material|armor|hide|metal|rust)\b/i.test(text),
-    rig: derived.requested.limbCount != null ||
-      /\b(?:articulat(?:e|ed|ion)|rig(?:ged|ging)?|joints?|limbs?|stilts?|appendages?)\b/i.test(text),
-    animation: derived.requested.motion.length > 0 || /\b(?:motion|move|moving|walk|stride|sway|scan(?:ning)?)\b/i.test(text),
+    materials: derived.requested.materials.length > 0 || structural.materials.length > 0 ||
+      /\b(?:material|armor|hide|metal|rust|iron|steel)\b/i.test(text),
+    rig: derived.requested.limbCount != null || structural.articulations.length > 0 ||
+      structural.motions.length > 0 ||
+      /\b(?:articulat(?:e|ed|ion)|rig(?:ged|ging)?|joints?|limbs?|stilts?|appendages?|hinged)\b/i.test(text),
+    animation: derived.requested.motion.length > 0 || structural.motions.length > 0 ||
+      /\b(?:motion|move|moving|walk|stride|sway|scan(?:ning)?|puls(?:e|ing))\b/i.test(text),
     cinematic: /\b(?:photoreal(?:istic)?|cinematic|neural geometry|high[- ]detail organic)\b/i.test(text)
   });
   const supported = Object.freeze({
@@ -205,6 +214,151 @@ export function assessNativeConstructionFeasibility({
     physicalValidity: 'not_run',
     prerequisites,
     assumedCapabilities: Object.freeze([]),
+    recipeUsed: false
+  });
+}
+
+function partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable }) {
+  const blob = [part.name, ...(part.modifiers ?? []), ...(part.materials ?? [])].join(' ');
+  if (blenderAvailable && /\b(?:ribbon|sail|spar|curve|cable|trail|trailing)\b/.test(blob) && ops.has('add_curve')) {
+    return 'add_curve';
+  }
+  if (blenderAvailable && /\b(?:organic|translucent|bell|soft|fused|metaball)\b/.test(blob) && ops.has('add_metaball')) {
+    return 'add_metaball';
+  }
+  if (blenderAvailable && ops.has('add_primitive')) return 'add_primitive';
+  if (graphCompilerAvailable) return 'asset_graph_sdf';
+  return null;
+}
+
+function constructionContract({ algorithmId, inputRequired, outputRequired, preconditions, postconditions }) {
+  return createAlgorithmContract({
+    algorithmId,
+    version: '1.0.0',
+    sourceDigest: sourceDigest(algorithmId + ':construction'),
+    inputSchema: {
+      type: 'object',
+      required: inputRequired,
+      properties: Object.fromEntries(inputRequired.concat(outputRequired).map(key => [key, { type: 'string' }]))
+    },
+    outputSchema: {
+      type: 'object',
+      required: outputRequired,
+      properties: Object.fromEntries(outputRequired.map(key => [key, { type: 'string' }]))
+    },
+    preconditions,
+    postconditions,
+    verificationStatus: 'not_run',
+    status: 'candidate'
+  });
+}
+
+export function selectGeometryAlgorithms({
+  requirements = '',
+  blenderAvailable = false,
+  blenderOperations = BLENDER_BRIDGE_OPS,
+  graphCompilerAvailable = true
+} = {}) {
+  const derived = deriveCreativeRequirements(requirements);
+  const structural = derived.structural;
+  const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
+  const selected = structural.parts.map(part => Object.freeze({
+    part: part.name,
+    count: part.count,
+    operation: partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable }),
+    reason: 'STRUCTURAL_PART_FORM'
+  })).filter(item => item.operation);
+  if (!selected.length && blenderAvailable && ops.has('add_primitive')) {
+    selected.push(Object.freeze({
+      part: null,
+      count: 1,
+      operation: 'add_primitive',
+      reason: 'DEFAULT_NATIVE_GEOMETRY'
+    }));
+  }
+  const stages = [];
+  const geometryOps = [...new Set(selected.map(item => item.operation))];
+  for (const operation of geometryOps) {
+    stages.push({
+      algorithmId: operation === 'asset_graph_sdf' ? 'asset_graph_sdf_v1' : 'blender_' + operation + '_v1',
+      operation,
+      contract: constructionContract({
+        algorithmId: operation === 'asset_graph_sdf' ? 'asset_graph_sdf_v1' : 'blender_' + operation + '_v1',
+        inputRequired: [],
+        outputRequired: ['mesh'],
+        preconditions: [],
+        postconditions: ['mesh_present']
+      }),
+      independentlyVerified: false,
+      effects: operation === 'asset_graph_sdf' ? ['workspace.write'] : ['process', 'workspace.write', 'application.mutate']
+    });
+  }
+  if (derived.requested.materials.length || structural.materials.length) {
+    stages.push({
+      algorithmId: 'blender_add_material_v1',
+      operation: blenderAvailable ? 'add_material' : 'asset_graph_sdf',
+      contract: constructionContract({
+        algorithmId: 'blender_add_material_v1',
+        inputRequired: ['mesh'],
+        outputRequired: ['mesh', 'material'],
+        preconditions: ['mesh_present'],
+        postconditions: ['mesh_present', 'material_present']
+      }),
+      independentlyVerified: false,
+      effects: ['process', 'workspace.write', 'application.mutate']
+    });
+  }
+  if (structural.articulations.length || derived.requested.limbCount != null) {
+    stages.push({
+      algorithmId: 'blender_add_armature_v1',
+      operation: blenderAvailable ? 'add_armature' : 'asset_graph_sdf',
+      contract: constructionContract({
+        algorithmId: 'blender_add_armature_v1',
+        inputRequired: ['mesh'],
+        outputRequired: ['mesh', 'rig'],
+        preconditions: ['mesh_present'],
+        postconditions: ['mesh_present', 'rig_present']
+      }),
+      independentlyVerified: false,
+      effects: ['process', 'workspace.write', 'application.mutate']
+    });
+  }
+  const compositionSteps = stages.slice(0, 4);
+  const allowedEffects = ['process', 'workspace.write', 'application.mutate'];
+  const compatibility = compositionSteps.length >= 2
+    ? assessAlgorithmCompositionCompatibility({
+      steps: compositionSteps,
+      resourceBudget: { timeoutMs: 180_000 },
+      allowedEffects
+    })
+    : Object.freeze({ compatible: compositionSteps.length === 1, reason: compositionSteps.length === 1 ? 'SINGLE_METHOD' : 'NO_METHOD' });
+  let composition = Object.freeze({
+    status: compatibility.compatible ? 'compatible_unverified' : 'rejected',
+    reason: compatibility.reason,
+    verification: 'not_run',
+    steps: compositionSteps.map(step => step.algorithmId)
+  });
+  if (compatibility.compatible && compositionSteps.length >= 2) {
+    try {
+      planAlgorithmComposition({
+        steps: compositionSteps,
+        resourceBudget: { timeoutMs: 180_000 },
+        allowedEffects
+      });
+    } catch (error) {
+      composition = Object.freeze({
+        ...composition,
+        status: 'compatible_unverified',
+        reason: String(error?.message ?? error).slice(0, 80),
+        verification: 'not_run'
+      });
+    }
+  }
+  return Object.freeze({
+    schema: 'nyaninja/geometry-algorithm-selection/v1',
+    parts: Object.freeze(selected),
+    operations: Object.freeze(geometryOps),
+    composition,
     recipeUsed: false
   });
 }
@@ -297,6 +451,12 @@ export function selectCreativeConstructionMethod({
     blenderOperations,
     graphCompilerAvailable
   });
+  const geometryAlgorithms = selectGeometryAlgorithms({
+    requirements: text,
+    blenderAvailable,
+    blenderOperations,
+    graphCompilerAvailable
+  });
   const candidates = candidateMethods({
     blenderAvailable,
     graphCompilerAvailable,
@@ -314,6 +474,7 @@ export function selectCreativeConstructionMethod({
     feasibility,
     structure,
     composition,
+    geometryAlgorithms,
     candidateMethods: candidates,
     selectedProvider: null,
     unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),

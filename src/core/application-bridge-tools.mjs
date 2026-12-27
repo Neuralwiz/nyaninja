@@ -28,6 +28,7 @@ import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-r
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
+import { proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
@@ -202,6 +203,27 @@ export function createApplicationBridgeTools({
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
+  const structuralFeedback = (observation, algorithms = []) => {
+    if (!String(missionRequirements ?? '').trim() || !observation) {
+      return { structuralVerification: null, structuralRepair: null };
+    }
+    const structuralVerification = verifyStructuralRequirements({
+      requirements: missionRequirements,
+      observation
+    });
+    return {
+      structuralVerification,
+      structuralRepair: proposeStructuralCorrections({
+        verification: structuralVerification,
+        observation,
+        algorithms
+      })
+    };
+  };
+  const selectedAlgorithms = () => selectCreativeConstructionMethod({
+    requirements: missionRequirements,
+    blenderAvailable: true
+  }).geometryAlgorithms?.parts ?? [];
 
   const observeComputer = async () => {
     if (typeof localBlender?.observe === 'function') return localBlender.observe();
@@ -395,10 +417,12 @@ export function createApplicationBridgeTools({
           ],
           workspaceRevision
         });
+        const structural = structuralFeedback(observation, selectedAlgorithms());
         return {
           status: 'observed',
           applicationState: state,
           observation,
+          ...structural,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
           mission: missionBinding(),
@@ -524,6 +548,7 @@ export function createApplicationBridgeTools({
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
+          ...structuralFeedback(observation, selectedAlgorithms()),
           blend,
           glb,
           packaged,
@@ -656,6 +681,16 @@ export function createApplicationBridgeTools({
           workspaceRevision
         });
         const repair = proposeTargetedRepairs({ grounded, observation });
+        const structural = structuralFeedback(observation, selectedAlgorithms());
+        const combinedRepair = Object.freeze({
+          ...repair,
+          operations: Object.freeze([
+            ...(structural.structuralRepair?.operations ?? []),
+            ...(repair.operations ?? [])
+          ].slice(0, 8)),
+          regenerateEntireAsset: false,
+          preserveUnaffected: true
+        });
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({
@@ -724,7 +759,8 @@ export function createApplicationBridgeTools({
           visual,
           identity,
           grounded,
-          repair,
+          repair: combinedRepair,
+          ...structural,
           hypotheses,
           animation,
           memory,
