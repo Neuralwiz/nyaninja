@@ -15,6 +15,10 @@ test('shell text is not a trusted test classifier', () => {
     assert.equal(workspaceCheck({command}), null);
   }
   assert.equal(workspaceCheck({command:'npm test',cwd:'/other'}), null);
+  assert.equal(workspaceCheck({command:'node --test',cwd:'/opt/nyaninja-source'}), 'node --test');
+  assert.equal(workspaceCheck({command:'node --test test/engineering-feedback.test.mjs',cwd:'/opt/nyaninja-source'}),
+    'node --test test/engineering-feedback.test.mjs');
+  assert.equal(workspaceCheck({command:'node --test ../secret.test.mjs'}), null);
   assert.notEqual(checkInputsDigest([{path:'test/regression.mjs',sha256:'a'}]), checkInputsDigest([{path:'test/regression.mjs',sha256:'b'}]));
 });
 
@@ -55,4 +59,44 @@ test('automatic retests require a failed, synced check, changed source and uncha
     [{...failed,output:{...failed.output,workspaceSync:{complete:false}}},edit]]) {
     assert.equal((await finishEngineeringStep(rows,2,snapshot))?.retest,undefined);
   }
+});
+
+test('a saved product-source patch is a mutation and cannot complete without independent verification', async () => {
+  const patch = { kind:'tool', name:'product_source_save_patch', status:'ok',
+    output:{ status:'saved', sha256:'d'.repeat(64), commitSha:'e'.repeat(40), path:'self-repair/source.patch' } };
+  const sourceCheck = (exitCode) => ({
+    kind:'tool', name:'terminal_exec', status:'ok',
+    input:{ command:'node --test test/engineering-feedback.test.mjs', cwd:'/opt/nyaninja-source' },
+    output:{
+      workspaceRevision:2, exitCode, success:exitCode===0, session:{ cwd:'/opt/nyaninja-source' },
+      workspaceSync:{ revision:2, complete:true, exportComplete:true, rejected:[], saved:[], deleted:[] },
+      checkInputsDigest:'a'.repeat(64), patchSha256:'d'.repeat(64), commitSha:'e'.repeat(40)
+    }
+  });
+  assert.equal(engineeringFeedback([patch], 2).next, 'verify');
+  assert.equal(engineeringFeedback([patch, sourceCheck(1)], 2).next, 'diagnose');
+  assert.equal(engineeringFeedback([patch, sourceCheck(0)], 2).next, 'independent_verify');
+  const verified = engineeringFeedback([patch, sourceCheck(0), {
+    kind:'tool', name:'laboratory_verify', status:'ok',
+    output:{ verification:{ status:'accepted', independent:true, patchSha256:'d'.repeat(64) } }
+  }], 2);
+  assert.equal(verified.next, 'review_diff');
+  assert.equal(verified.independentVerification, 'passed');
+});
+
+test('a failed product-source check is retested on the checkout after a saved patch', async () => {
+  const files=[{path:'self-repair/source.patch',sha256:'d'.repeat(64)}];
+  const failed={
+    kind:'tool', name:'terminal_exec', status:'ok',
+    input:{ command:'node --test', cwd:'/opt/nyaninja-source' },
+    output:{
+      workspaceRevision:1, exitCode:1, success:false, session:{ cwd:'/opt/nyaninja-source' },
+      workspaceSync:{ revision:1, complete:true, exportComplete:true, rejected:[], saved:[], deleted:[] },
+      checkInputsDigest:'a'.repeat(64), patchSha256:'c'.repeat(64)
+    }
+  };
+  const patch={ kind:'tool', name:'product_source_save_patch', status:'ok',
+    output:{ status:'saved', sha256:'d'.repeat(64), path:'self-repair/source.patch' } };
+  const retest=await finishEngineeringStep([failed, patch], 2, async()=>({revision:2, files}));
+  assert.deepEqual(retest.retest, { name:'terminal_exec', arguments:{ command:'node --test', cwd:'/opt/nyaninja-source' } });
 });

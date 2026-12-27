@@ -113,12 +113,21 @@ function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
  return openStepCount>0?averageCostUsd:0;
 }
 function currentVerificationStatus(receipts){
- const rows=(Array.isArray(receipts)?receipts:[]).filter(row=>
-  row?.kind==='verification'||(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name)));
- const last=rows.at(-1);
- if(!last)return 'not_run';
- if(last.status==='passed'||last.output?.status==='passed'||last.output?.verification==='passed')return 'passed';
- if(last.status==='failed'||last.output?.status==='failed'||last.output?.verification==='failed')return 'failed';
+ const rows=Array.isArray(receipts)?receipts:[];
+ for(let index=rows.length-1;index>=0;index--){
+  const row=rows[index];
+  if(row?.kind==='verification'||(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name))){
+   if(row.status==='passed'||row.output?.status==='passed'||row.output?.verification==='passed')return 'passed';
+   if(row.status==='failed'||row.output?.status==='failed'||row.output?.verification==='failed')return 'failed';
+   return 'not_run';
+  }
+  if(row?.kind==='tool'&&row.name==='laboratory_verify'&&row.status==='ok'&&row.output?.verification?.independent===true){
+   if(['accepted','passed'].includes(row.output.verification.status))return 'passed';
+   if(row.output.verification.status==='failed')return 'failed';
+   return 'not_run';
+  }
+  if(row?.kind==='tool'&&row.name==='mission_laboratory_verify'&&row.output?.verification==='passed')return 'passed';
+ }
  return 'not_run';
 }
 function recordedModelTelemetry(telemetry,inputBytes){
