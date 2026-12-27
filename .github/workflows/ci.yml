@@ -41,12 +41,28 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
+      - name: Classify verification from the changed files
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "container=true" >> "$GITHUB_OUTPUT"
+            echo "wrangler=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+          fi
+          node scripts/classify-verification.mjs --base "$BASE" --head "${{ github.sha }}" --github-output
       - name: Check source syntax
         run: node --experimental-vm-modules scripts/check-syntax.mjs
 
       - name: Verify pinned Laboratory container image identity
         run: node scripts/container-image-pin.mjs verify
       - name: Validate Laboratory Dockerfile
+        if: steps.scope.outputs.container == 'true'
         run: |
           set -o pipefail
           original=$(mktemp)
@@ -72,6 +88,7 @@ jobs:
           done
           exit 1
       - name: Validate Cloudflare repair Worker bundle
+        if: steps.scope.outputs.wrangler == 'true'
         run: npx --yes wrangler@4.172.1 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
       - name: Ensure Bubblewrap is available for production repair-loop integration

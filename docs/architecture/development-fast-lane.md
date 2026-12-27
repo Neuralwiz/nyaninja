@@ -2,35 +2,48 @@
 
 ## Goal
 
-Keep `development` as the shared integration branch and `main` as the production branch without weakening the release boundary. Verification should be proportional to the changed contract, stale runs should not occupy runner capacity, and Cloudflare must still deploy only an eligible main commit whose authoritative checks passed. Later documentation-only commits can legitimately leave the deployed runtime tag behind main; compare changed paths and deployment evidence before diagnosing drift.
+Deliver a verified improvement through one short-lived work branch and one pull request against `main`, without weakening the release boundary. Verification is proportional to the changed contract. Stale runs should not occupy runner capacity. Cloudflare still deploys only an eligible main commit whose authoritative checks passed. Later documentation-only commits can legitimately leave the deployed runtime tag behind main; compare changed paths and deployment evidence before diagnosing drift.
 
 ## Default integration model
 
-- `main` is the stable production branch. `development` is the shared active development branch. Temporary branches are created only when isolation is required.
-- Integrate recovered or new work on `development` first. Promote to `main` only after the relevant exact-SHA checks pass. Only `main` is deployed to production.
+- `main` is the stable production branch. Create a short-lived work branch from current `main` and open one pull request against `main`.
+- `development` is retained and is no longer a mandatory intermediate. Do not open a second promotion pull request from `development` to `main` for new work.
 - Reuse an existing active branch or PR. Do not open a competing implementation of the same capability. The full contract is in [Branch governance](branch-governance.md).
 - Never force-push `main` or `development`, rewrite published history, or push while a production migration is only partially applied.
 - Keep commits narrow enough to revert independently. Prefer one behavior change plus its tests and documentation over a broad mixed commit.
 - After every code commit, inspect the exact SHA, CI run, changed-path-triggered checks and Cloudflare deployment status. Do not infer success from a previous SHA.
+- Classify required checks with `scripts/verification-scope.mjs`. `scripts/deliver-change.mjs` produces the delivery receipt. GitHub administration stays behind that receipt; merge and production deploy still need authorization.
+
+## Progress measurement
+
+Report verified product change, not pull-request count:
+
+- time from identified problem to verified improvement;
+- number of real problems solved in the session;
+- share of time spent on code and verification versus administration;
+- cost per verified improvement.
+
+Missing timing, cost or verification evidence stays `not_run`.
 
 ## Verification tiers
 
 | Change surface | Required verification |
 |---|---|
 | Documentation only | Markdown/link review; no test or deployment run |
-| Pure module / business logic | Full `npm test`, syntax and CI integration checks |
+| Pure module / business logic | Syntax, full `npm test` and CI integration checks. Skip Docker and Chromium unless those contracts changed. |
 | Mission, Runner, journal, policy, approvals, persistence or evidence | Full CI plus focused adversarial, replay, lease and migration tests |
-| Browser, Studio, gameplay, assets or visual/runtime evidence | Full Browser Game Proof, including the relevant desktop/mobile paths |
-| Worker routing / HTTP environment boundary | Full CI and focused Worker API contract tests; run the full Browser Proof when the browser-facing contract or browser executor changes |
-| Wrangler config, DO bindings/migrations, deployment or secrets | Full CI, container image pin verification, Dockerfile validation, dry-run bundle inspection, deployment gate, then live `/health` and representative production smoke |
+| Studio UI | Studio reliability proof. Studio checks are not repeated inside Browser Game Proof. |
+| Browser, gameplay, assets or visual/runtime evidence | The matching Chromium proof, including the relevant desktop/mobile paths |
+| Worker routing / HTTP environment boundary | Full CI and focused Worker API contract tests. Run a Chromium proof only when the browser-facing contract or browser executor changes. |
+| Wrangler config, DO bindings/migrations, deployment or secrets | Full CI, container image pin verification, Dockerfile validation when container files changed, dry-run bundle inspection, deployment gate, then live `/health` and representative production smoke |
 
-The comprehensive Browser Game Proof is deliberately not a generic test for every Worker API refactor. The artifact/browser contract module (`src/runner/artifact-browser-contract.mjs`) is explicitly included in its path filters because it constructs the Browser Run probe and playable-artifact events. It is path-triggered for browser/game/Studio/runtime surfaces and remains manually runnable with `workflow_dispatch`. Worker API unit/contract tests remain in the required CI suite. If a Worker API change alters a browser-exposed contract, include the relevant browser proof explicitly before declaring it release-ready.
+The comprehensive Browser Game Proof is deliberately not a generic test for every Worker API refactor or Studio edit. The artifact/browser contract module (`src/runner/artifact-browser-contract.mjs`) remains in its path filters because it constructs the Browser Run probe and playable-artifact events. Worker API unit/contract tests remain in the required CI suite. If a Worker API change alters a browser-exposed contract, include the relevant browser proof explicitly before declaring it release-ready. Laboratory Dockerfile validation runs when `container/` or the CI workflow itself changes.
 
 ## Queue and runner efficiency
 
 - CI and Browser Proof use per-ref concurrency with `cancel-in-progress: true`: a newer commit supersedes an obsolete run on the same ref. Never cancel a run merely to hide a failure; the newer SHA must receive its own required checks.
 - Documentation-only changes are ignored by the CI workflow. Cloudflare's build policy already skips docs/test-only changes, so they normally do not enter the production build queue. If a test-only fix unblocks an earlier failed release, follow the manual exact-SHA recovery procedure in [Production Worker operations](../operations/production-worker.md).
-- Browser Proof is the expensive, end-to-end tier. It runs for relevant browser/game/Studio paths, not broad changes to the monolithic Worker API or its unit tests. Run it manually for cross-cutting changes that warrant it.
+- Browser Proof is the expensive, end-to-end tier. It runs for relevant browser/game paths. Studio reliability owns Studio browser checks. Neither proof starts from an unrelated Worker API, Operator-loop or `package.json` change. Run a proof manually for cross-cutting changes that warrant it.
 - Do not add a second full `npm test` run to Cloudflare Builds. `scripts/await-github-ci.mjs` requires the exact-SHA primary `verify` check and evaluates the latest applicable main workflows; a failed additional workflow blocks deployment. Cloudflare performs bundle/deploy work only after that gate.
 - If a main commit changes no files, GitHub starts no workflow. After a short grace period the deploy gate accepts that unchanged tree. A documentation-only main commit also starts no verify workflow; after the same grace period the gate binds to the nearest ancestor whose production-relevant files changed and still requires that ancestor's exact-SHA checks. A commit that changed runtime files still fails closed when its verify workflow never appears.
 - Do not start overlapping manual deploys or rerun a stale commit. The deploy verifier must confirm HEAD equals latest `origin/main` and production cannot move backwards.

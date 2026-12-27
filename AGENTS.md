@@ -39,19 +39,21 @@ Work in a closed evidence loop: reproduce or inspect the failing behavior, locat
 ## Production operations
 
 - The canonical Worker identity, bindings, persistent resources, and live verification checklist are owned by [Production Worker operations](docs/operations/production-worker.md). Do not duplicate its resource inventory here.
-- Use [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for CI, test tiers, the main/development branch contract and release reporting. See also [Branch governance](docs/architecture/branch-governance.md).
+- Use [Fast, safe development and verification](docs/architecture/development-fast-lane.md) for CI, test tiers, the one-PR-to-main contract and release reporting. See also [Branch governance](docs/architecture/branch-governance.md).
 - Do not rename or recreate the production Worker, Durable Object namespaces, R2 bucket or rate-limit resources as a cleanup shortcut.
 - Deploy only through the repository's guarded production path after the exact-head checks pass. Never deploy from a stale checkout or run competing manual deployments.
 - After deployment, verify the live health tag and a representative application smoke test. A successful build is not proof of a successful deployment or correct product behavior.
 
 ## Development speed and verification tiers
 
-The main/development convention below applies to authorized repository maintainers and their explicitly authorized development tooling. It does not expand NyaNinja's runtime GitHub grants: the Worker writeback path requires owner approval and creates a mission branch/PR, not a default-branch update. Never bypass that boundary through the terminal.
+The one-PR-to-main convention below applies to authorized repository maintainers and their explicitly authorized development tooling. It does not expand NyaNinja's runtime GitHub grants: the Worker writeback path requires owner approval and creates a mission branch/PR, not a default-branch update. Never bypass that boundary through the terminal.
 
-- `main` is the stable production branch. `development` is the shared active development branch. Temporary branches exist only when isolation is required, and they must have an owner, purpose and retirement condition.
+- `main` is the stable production branch. Deliver each change on a short-lived work branch with one pull request against `main`. `development` is retained and is no longer a mandatory intermediate.
 - Reuse an existing active branch or PR instead of opening a competing implementation. Check open PRs before creating a new one.
-- Promote verified work from `development` to `main` only after the relevant exact-SHA checks pass. Only `main` is deployed to production.
+- Merge to `main` only after the required exact-SHA checks for the changed files pass. Only `main` is deployed to production.
 - Never force-push `main` or `development`, rewrite published history, or push while a production migration is only partially applied.
-- Do not weaken the exact-SHA deploy gate: the primary `verify` check and applicable latest main workflows must satisfy `scripts/await-github-ci.mjs`. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
+- Do not weaken the exact-SHA deploy gate: the primary `verify` check and applicable latest main workflows must satisfy `scripts/await-github-ci.mjs`. Classify required checks with `scripts/verification-scope.mjs`. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
 - Keep artifact URL validation, browser inspection, and build-event presentation logic in `src/runner/artifact-browser-contract.mjs`; preserve the `worker-api.mjs` named exports until callers have been migrated deliberately. Changes to this module must run Browser Game Proof.
+- Measure progress by verified improvements, time from problem to verified change, and cost per verified improvement. Pull-request count is not a product metric.
+- `scripts/deliver-change.mjs` classifies the branch diff, runs the required local checks and can wait for GitHub. It never merges or deploys. The owner still authorizes merge and production deployment.
