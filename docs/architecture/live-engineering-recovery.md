@@ -85,6 +85,11 @@ the saved digest. Generic Mission or verification receipts certify a saved patch
 when they bind that patch digest. A targeted check that prints TAP `not ok` or `# fail` is a failed check even when
 the recorded exit code is 0. `product_source_save_patch` persists the current
 checkout diff and does not replace the source candidate that produced that diff.
+A failed candidate is rolled back only when an independently measured baseline
+identity matches the restored identity. Product-source receipts record checkout
+commit, patch digest and identity digest after the command. A missing baseline,
+an empty `git status`, or a rollback that exits 0 while a changed file remains
+stays `rollback_unverified`.
 Passing constructor tests still leave
 independent verification `not_run` until a digest-bound Laboratory verifier
 passes. A verified patch still cannot settle as `completed` after

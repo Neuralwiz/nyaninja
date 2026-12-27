@@ -10,6 +10,7 @@ export const FAILED_CANDIDATE_SCHEMA = 'nyaninja/failed-candidate-evidence/v1';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const SHA256 = /^[a-f0-9]{64}$/;
+const COMMIT = /^[a-f0-9]{40}$/;
 const TEST_INVOKE = /(?:^|[\n;&|])\s*(?:node --test\b|npm test\b|npm run test\b|(?:python3? -m )?pytest\b|cargo test\b|go test\b)/;
 const SOURCE_WRITE = /(?:write_text\s*\(|writeFile(?:Sync)?\s*\(|\.write_text\s*\(|\bsed\s+-i\b|\bgit\s+apply\b|\btee\s+\S+)/;
 const ROLLBACK = /(?:^|[\n;&|])\s*git\s+(?:checkout|restore)\b/;
@@ -140,33 +141,59 @@ export function candidatePatchDigest(entry) {
   return null;
 }
 
-function baselineDigest(rows, mutationIndex, paths) {
-  for (let index = mutationIndex - 1; index >= 0; index--) {
-    const row = rows[index];
-    if (row?.kind !== 'tool') continue;
-    const path = row.output?.path ?? row.input?.path;
-    if (paths.length && typeof path === 'string' && !paths.some(item => path.endsWith(item) || item.endsWith(path))) continue;
-    if (SHA256.test(row.output?.sha256 ?? '')) return row.output.sha256;
-    if (typeof row.output?.content === 'string') return sha256(row.output.content);
+function checkoutIdentityFrom(row) {
+  const output = row?.output && typeof row.output === 'object' ? row.output : {};
+  const commitSha = COMMIT.test(output.commitSha ?? '') ? output.commitSha : null;
+  if (!commitSha) return null;
+  const digest = [output.identitySha256, output.checkInputsDigest, output.patchSha256]
+    .find(value => SHA256.test(value ?? '')) ?? null;
+  return digest ? { kind: 'checkout', commitSha, digest } : null;
+}
+
+function fileIdentityFrom(row, paths) {
+  const path = row?.output?.path ?? row?.input?.path;
+  if (paths.length && typeof path === 'string' && !paths.some(item => path.endsWith(item) || item.endsWith(path))) {
+    return null;
+  }
+  const digest = [row?.output?.restoredSha256, row?.output?.sha256, row?.output?.fileDigest, row?.output?.contentSha256]
+    .find(value => SHA256.test(value ?? '')) ?? null;
+  if (digest) return { kind: 'file', commitSha: null, digest };
+  if (typeof row?.output?.content === 'string') {
+    return { kind: 'file', commitSha: null, digest: sha256(row.output.content) };
   }
   return null;
 }
 
-function restoredDigest(rows, rollbackIndex) {
-  const rollback = rows[rollbackIndex];
-  if (SHA256.test(rollback?.output?.restoredSha256 ?? '')) return rollback.output.restoredSha256;
-  if (SHA256.test(rollback?.output?.sha256 ?? '')) return rollback.output.sha256;
+function receiptIdentity(row, paths) {
+  return checkoutIdentityFrom(row) ?? fileIdentityFrom(row, paths);
+}
+
+function sameIdentity(left, right) {
+  if (!left || !right || left.kind !== right.kind || left.digest !== right.digest) return false;
+  return left.kind !== 'checkout' || left.commitSha === right.commitSha;
+}
+
+function baselineIdentity(rows, mutationIndex, paths) {
+  let file = null;
+  for (let index = mutationIndex - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row?.kind !== 'tool') continue;
+    const checkout = checkoutIdentityFrom(row);
+    if (checkout) return checkout;
+    if (!file) file = fileIdentityFrom(row, paths);
+  }
+  return file;
+}
+
+function restoredIdentity(rows, rollbackIndex, paths) {
+  const direct = receiptIdentity(rows[rollbackIndex], paths);
+  if (direct) return direct;
   for (let index = rollbackIndex + 1; index < rows.length; index++) {
     const row = rows[index];
     if (isCandidateMutation(row)) break;
-    if (SHA256.test(row?.output?.restoredSha256 ?? '')) return row.output.restoredSha256;
-    if (SHA256.test(row?.output?.sha256 ?? '') && (row.name === 'workspace_read_file' || row.name === 'terminal_exec')) {
-      return row.output.sha256;
-    }
-  }
-  const text = outputText(rollback);
-  if (rollback?.output?.exitCode === 0 && rollback.input?.command && /git\s+(?:diff --stat|status --porcelain)/.test(rollback.input.command) && text.trim() === '') {
-    return 'clean-tree';
+    if (row?.kind !== 'tool') continue;
+    const observed = receiptIdentity(row, paths);
+    if (observed) return observed;
   }
   return null;
 }
@@ -288,13 +315,15 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
   for (let index = Math.max(mutationIndex, failedIndex) + 1; index < rows.length; index++) {
     if (isCandidateRollback(rows[index])) rollbackIndex = index;
   }
-  const baselineSha256 = baselineDigest(rows, mutationIndex, paths);
-  const restoredSha256 = rollbackIndex >= 0 ? restoredDigest(rows, rollbackIndex) : null;
+  const baseline = baselineIdentity(rows, mutationIndex, paths);
+  const restored = rollbackIndex >= 0 ? restoredIdentity(rows, rollbackIndex, paths) : null;
+  const baselineSha256 = baseline?.digest ?? null;
+  const restoredSha256 = restored?.digest ?? null;
   const rollbackExit = rollbackIndex >= 0 ? rows[rollbackIndex].output?.exitCode ?? null : null;
   let rollbackStatus = 'not_run';
   if (rollbackIndex >= 0 && (rows[rollbackIndex].status !== 'ok' || (Number.isSafeInteger(rollbackExit) && rollbackExit !== 0))) {
     rollbackStatus = 'failed';
-  } else if (rollbackIndex >= 0 && restoredSha256 && (restoredSha256 === 'clean-tree' || !baselineSha256 || restoredSha256 === baselineSha256)) {
+  } else if (rollbackIndex >= 0 && sameIdentity(baseline, restored)) {
     rollbackStatus = 'verified';
   } else if (rollbackIndex >= 0) {
     rollbackStatus = 'unverified';
@@ -347,7 +376,9 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
     cause: failedTest.status === 'infrastructure' ? 'infrastructure' : causeOf(rows, mutationIndex, failedTest),
     rollbackStatus,
     baselineSha256,
-    restoredSha256: restoredSha256 === 'clean-tree' ? baselineSha256 : restoredSha256,
+    restoredSha256,
+    baselineCommitSha: baseline?.commitSha ?? null,
+    restoredCommitSha: restored?.commitSha ?? null,
     rollbackReceiptId: rollbackIndex >= 0 ? rows[rollbackIndex].id ?? null : null,
     reusable: Object.freeze({
       testReceiptId: failedTest.receiptId,
