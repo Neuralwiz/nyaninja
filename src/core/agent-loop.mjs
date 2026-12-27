@@ -147,10 +147,42 @@ function currentVerificationStatus(receipts){
  }
  return 'not_run';
 }
-function recordedModelTelemetry(telemetry,inputBytes){
+function recordedModelTelemetry(telemetry,inputBytes,prefix=null){
  const base=telemetry&&typeof telemetry==='object'&&!Array.isArray(telemetry)?{...telemetry}:{};
  if(Number.isSafeInteger(inputBytes)&&inputBytes>=0)base.inputBytes=inputBytes;
+ if(prefix&&typeof prefix==='object'){
+  if(Number.isSafeInteger(prefix.prefixSharedChars)&&prefix.prefixSharedChars>=0)base.prefixSharedChars=prefix.prefixSharedChars;
+  if(Number.isFinite(prefix.prefixStableShare)&&prefix.prefixStableShare>=0)base.prefixStableShare=prefix.prefixStableShare;
+  if(Number.isFinite(prefix.cachedShare)&&prefix.cachedShare>=0)base.cachedShare=prefix.cachedShare;
+ }
  return Object.keys(base).length?base:null;
+}
+const SELF_MODEL_PREFIX='NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):';
+const TOOL_MAP_PREFIX='CURRENT RUNTIME TOOL MAP (per-call authoritative):';
+function isVolatileRuntimeMessage(message){
+ return message?.role==='system'&&typeof message.content==='string'&&
+  (message.content.startsWith(SELF_MODEL_PREFIX)||message.content.startsWith(TOOL_MAP_PREFIX));
+}
+function stripVolatileRuntimeMessages(list){
+ if(!Array.isArray(list))return list;
+ for(let index=list.length-1;index>=0;index--)if(isVolatileRuntimeMessage(list[index]))list.splice(index,1);
+ return list;
+}
+function serializeModelRequest(messages,tools){
+ try{
+  return JSON.stringify({
+   messages:(messages??[]).map(message=>({role:message?.role??null,content:message?.content??null,toolCalls:message?.toolCalls??null,toolCallId:message?.toolCallId??null,name:message?.name??null})),
+   tools:(tools??[]).map(tool=>({name:tool?.name??null,description:tool?.description??null,parameters:tool?.inputSchema??null}))
+  });
+ }catch{return '';}
+}
+function requestPrefixStability(previousSerial,nextSerial){
+ if(typeof nextSerial!=='string'||!nextSerial)return {prefixSharedChars:0,prefixStableShare:0};
+ if(typeof previousSerial!=='string'||!previousSerial)return {prefixSharedChars:0,prefixStableShare:0};
+ const limit=Math.min(previousSerial.length,nextSerial.length);
+ let shared=0;
+ while(shared<limit&&previousSerial[shared]===nextSerial[shared])shared++;
+ return {prefixSharedChars:shared,prefixStableShare:nextSerial.length?Math.round((shared/nextSerial.length)*1000)/1000:0};
 }
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0,remainingUsd=null,compactSelfModel=false,omitUnavailableTools=false}={}) {
@@ -193,11 +225,24 @@ function compactNamedFileEvidence(message,limit) {
  if(!message.content.startsWith('DETERMINISTIC NAMED-FILE INSPECTION'))return message;
  return message.content.length>limit?{...message,content:message.content.slice(0,limit)+'…[compacted]'}:message;
 }
-function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,olderLimit}) {
+function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,olderLimit,windowTools=false,stableForms=null}) {
  return messages.map((message,index)=>{
   const latest=index>=lastStepStart;
-  const limit=latest?latestLimit:olderLimit;
+  const limit=windowTools&&!latest?olderLimit:latestLimit;
   if(index<baseLength)return compactNamedFileEvidence(message,latestLimit);
+  // Bound each tool result once. Reuse the already-sent outbound form unless
+  // a smaller stable window is required.
+  if(message?.role==='tool'&&typeof message.toolCallId==='string'&&stableForms){
+   const prior=stableForms.get(message.toolCallId);
+   if(prior&&typeof prior.content==='string'&&limit>=prior.limit){
+    return prior.content===message.content?message:{...message,content:prior.content};
+   }
+   const compacted=compactNamedFileEvidence(compactToolMessage(message,limit),limit);
+   const content=typeof compacted.content==='string'?compacted.content:message.content;
+   stableForms.set(message.toolCallId,{limit,content});
+   return compacted;
+  }
+  if(!windowTools)return compactNamedFileEvidence(compactToolMessage(message,latestLimit),latestLimit);
   return compactNamedFileEvidence(compactToolMessage(message,limit),limit);
  });
 }
@@ -283,6 +328,8 @@ export async function runAgent({
   messages=messages.filter(keepMessage);
   baseMessages=baseMessages.filter(keepMessage);
  }
+ stripVolatileRuntimeMessages(messages);
+ stripVolatileRuntimeMessages(baseMessages);
  const referencePreflightStartedAt=now();
  // A deterministic, read-only first operation needs no optional discovery
  // references before the existing authorized tool dispatcher can start.
@@ -412,26 +459,14 @@ export async function runAgent({
   capabilityGraph,systemContextFocusCapabilityIds
  });
  let systemSelfModel=observeSystem();
- const upsertSystemSelfModel=(list,systemSelfModelMessage)=>{
-  const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
-   message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
-  if(index>=0)list[index]=systemSelfModelMessage;
-  else {
-   const firstNonSystem=list.findIndex(message=>message?.role!=='system');
-   list.splice(firstNonSystem<0?list.length:firstNonSystem,0,systemSelfModelMessage);
-  }
- };
- const deliverSystemSelfModel=()=>{
-  const message={role:'system',content:formatSystemSelfModel(systemSelfModel)};
-  upsertSystemSelfModel(messages,message);
-  upsertSystemSelfModel(baseMessages,message);
- };
+ // Keep the live self-model out of durable history. Journal counts change every
+ // turn; rewriting that snapshot near the start of the request destroyed the
+ // provider prompt-cache prefix. The current snapshot is appended at the end.
  const refreshSystemSelfModel=()=>{
   const observed=observeSystem();
-  if(observed.digest!==systemSelfModel.digest){systemSelfModel=observed;deliverSystemSelfModel();}
+  if(observed.digest!==systemSelfModel.digest)systemSelfModel=observed;
   return systemSelfModel.digest;
  };
- deliverSystemSelfModel();
  // Expose the committed Mission DAG as the same Operator's execution path only when
  // both trusted commit/execute tools and independently verifiable executor bindings exist.
  // The catalog is descriptive context, never authority: the server compiler and policy
@@ -652,20 +687,17 @@ export async function runAgent({
  let lastFocusRanking=null;
  let lastFocusDigest=null;
  let runtimeToolMapDigest=null;
+ let runtimeToolMapMessage=null;
+ let previousRequestSerial=null;
+ const stableToolForms=new Map();
  const syncRuntimeToolMap=(requestTools=toolsForModel())=>{
   const snapshot={
    availableToolNames:requestTools.map(tool=>tool.name).sort(),
    suppressedTools:[...suppressedTools.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([name,reason])=>({name,reason}))
   };
   const nextDigest=digest(canonicalJson(snapshot));
-  if(nextDigest===runtimeToolMapDigest)return requestTools;
-  const message={role:'system',content:'CURRENT RUNTIME TOOL MAP (per-call authoritative): '+JSON.stringify({...snapshot,digest:nextDigest})};
-  for(const list of [messages,baseMessages]){
-   const index=list.findIndex(item=>item?.role==='system'&&typeof item.content==='string'&&item.content.startsWith('CURRENT RUNTIME TOOL MAP (per-call authoritative):'));
-   if(index>=0)list[index]=message;
-   else list.splice(Math.max(0,list.length-1),0,message);
-  }
   runtimeToolMapDigest=nextDigest;
+  runtimeToolMapMessage={role:'system',content:TOOL_MAP_PREFIX+' '+JSON.stringify({...snapshot,digest:nextDigest})};
   return requestTools;
  };
  syncRuntimeToolMap();
@@ -726,7 +758,10 @@ export async function runAgent({
     forceFinal='LAST_STEP';
     messages.push({role:'system',content:'FINAL STEP: tools are no longer available. Answer now: what was achieved (with evidence), what is still open, and the next concrete step.'});
    }
-   const size=contextChars(messages);
+   const size=contextChars(messages)+contextChars([
+    {role:'system',content:formatSystemSelfModel(systemSelfModel)},
+    ...(runtimeToolMapMessage?[runtimeToolMapMessage]:[])
+   ]);
    if(size>policy.maxContextChars&&lastStepStart>baseMessages.length) {
     const recent=messages.slice(lastStepStart).map(message=>compactToolMessage(message,policy.rebasedToolChars));
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
@@ -735,7 +770,7 @@ export async function runAgent({
     const brief=missionBrief(mission,currentReceipts(),{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
     messages.length=0;
     messages.push(...baseMessages,{role:'system',content:brief},...recent);
-    lastStepStart=baseMessages.length+1;
+    lastStepStart=Math.max(baseMessages.length+1, messages.length-recent.length);
     const after=contextChars(messages);
     await record({kind:'context',name:'rebase',status:'ok',input:{step},output:{reason:'CONTEXT_LIMIT',beforeChars:size,afterChars:after,planSteps:mission.plan.length,findings:mission.findings.length}});
     emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
@@ -781,7 +816,7 @@ export async function runAgent({
     toolsForModel().some(tool=>tool.name===call.name)
    );
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
-  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null,built=null;
+  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null,built=null,prefixStability={prefixSharedChars:0,prefixStableShare:0};
   let budgetContextRetry=false, pendingBudgetFit=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
@@ -869,8 +904,10 @@ export async function runAgent({
      // tool-call IDs stay intact; only the model-facing view is windowed.
      const latestLimit=compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
      const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
+     // Older tool output is compacted once, then kept byte-stable. Latest-step
+     // output stays at the larger bound so the model still sees the current batch.
      const outboundMessages=compactOutboundHistory(messages,{
-      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit
+      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit,windowTools:true,stableForms:stableToolForms
      });
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
@@ -883,9 +920,12 @@ export async function runAgent({
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
-     const adaptiveMessages=compactHistory?projectedMessages.map((message,index)=>
-      (pressure || (index>=baseMessages.length&&index<lastStepStart))
-       ?compactNamedFileEvidence(compactToolMessage(message,index>=lastStepStart?latestLimit:olderLimit),index>=lastStepStart?latestLimit:olderLimit):message):projectedMessages;
+     // Over the context bound, rebase already rebuilds history. Do not also
+     // rewrite older tool output on an otherwise ordinary call.
+     const adaptiveMessages=pressure?projectedMessages.map((message,index)=>
+      (index>=baseMessages.length&&index<lastStepStart)
+       ?compactNamedFileEvidence(compactToolMessage(message,olderLimit),olderLimit)
+       :compactNamedFileEvidence(compactToolMessage(message,latestLimit),latestLimit)):projectedMessages;
      if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
@@ -914,6 +954,8 @@ export async function runAgent({
       const planState=formatCurrentPlanState(mission,{verificationStatus:currentVerificationStatus(currentReceipts())});
       if(planState)callMessages.push({role:'system',content:planState});
      }
+     callMessages.push({role:'system',content:formatSystemSelfModel(systemSelfModel,{compact:compactSelfModel,omitUnavailable:omitUnavailableTools,decision:catalog.length>16||requestTools.length===0})});
+     if(runtimeToolMapMessage)callMessages.push(runtimeToolMapMessage);
      if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
      const footprint=typeof model.inputUpperBound==='function'
       ?model.inputUpperBound(callMessages,requestTools)
@@ -954,6 +996,9 @@ export async function runAgent({
     const dispatchBudget=remainingRunMs();
     if(dispatchBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     const timeoutMs=Math.min(policy.modelTimeoutMs,dispatchBudget);
+    const requestSerial=serializeModelRequest(built.callMessages,built.requestTools);
+    prefixStability=requestPrefixStability(previousRequestSerial,requestSerial);
+    previousRequestSerial=requestSerial;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
@@ -1065,7 +1110,9 @@ export async function runAgent({
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:inspectCall.name,arguments:inspectCall.arguments??{},tools:inspectCalls.map(call=>call.name),workspaceRevision}});
   }else{
-   const telemetry=recordedModelTelemetry(response?.telemetry,built?.footprint);
+   const cachedShare=Number.isSafeInteger(response?.telemetry?.inputTokens)&&response.telemetry.inputTokens>0&&Number.isSafeInteger(response?.telemetry?.cachedInputTokens)
+    ?Math.round((response.telemetry.cachedInputTokens/response.telemetry.inputTokens)*1000)/1000:null;
+   const telemetry=recordedModelTelemetry(response?.telemetry,built?.footprint,{...prefixStability,cachedShare});
    if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)budget.addCost(telemetry.costUsd);
    await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null,inputBytes:Number.isSafeInteger(built?.footprint)?built.footprint:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
    emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd:runCostUsd()});
@@ -1102,6 +1149,27 @@ export async function runAgent({
      remainingUsd<nextCallUsd+verificationReserveUsd;
     const openSummary=open.map(item=>item.id+'. '+item.title+' ('+item.status+')').join('; ');
     const verificationStatus=currentVerificationStatus(allReceipts);
+    // Mandatory work already independently verified. Do not buy another full
+    // model call for leftover optional plan steps; report them honestly.
+    if(verificationStatus==='passed'){
+     await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
+      reason:'VERIFIED_WORK_COMPLETE',openSteps:open.length,openStepSummary:openSummary,verificationStatus
+     }});
+     emit({type:'agent.plan_continuation_blocked',step,reason:'VERIFIED_WORK_COMPLETE',openSteps:open.length,verificationStatus});
+     const failure=await persistContinuation(step);
+     if(failure)return failure;
+     let safeAnswer=typeof response.text==='string'?response.text:'';
+     try{
+      const checked=await answerPolicy.validate(safeAnswer,allReceipts);
+      if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
+     }catch{safeAnswer='';}
+     const visibleAnswer=String(safeAnswer||'').trim();
+     const note='Independent verification passed. Remaining open plan steps were not continued: '+openSummary;
+     return {status:'completed_with_caveat',reason:'VERIFIED_WORK_COMPLETE',
+      answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+note),
+      receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
+      checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+    }
     const sameContextRepeat=openPlanNoProgressContinuations>0;
     if(budgetCannotCoverContinuation||sameContextRepeat){
      const reason=budgetCannotCoverContinuation?'OPEN_PLAN_BUDGET_RESERVED':'OPEN_PLAN_INCOMPLETE';
@@ -1216,7 +1284,9 @@ export async function runAgent({
     repairContextDigest=refreshSystemSelfModel();
     repair=await withTimeout(innerSignal=>model.complete({
      runId,step,messages:[...messages,...readinessMessage(),{role:'assistant',content:response.text},
-      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
+      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])},
+      {role:'system',content:formatSystemSelfModel(systemSelfModel)},
+      ...(runtimeToolMapMessage?[runtimeToolMapMessage]:[])],
      tools:[],signal:innerSignal
     }),Math.min(policy.modelTimeoutMs,repairBudget),repairBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     const repairTelemetry=repair?.telemetry&&typeof repair.telemetry==='object'?repair.telemetry:null;

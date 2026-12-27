@@ -155,7 +155,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
   assert.match(message.content, /mission_worker/);
   assert.match(message.content, /trusted authorizer/);
   assert.equal(received.find(item => item.role === 'user')?.role, 'user');
-  assert.match(String(received.at(-1)?.content ?? ''), /^MISSION INTELLIGENCE/);
+  assert.match(String(received.find(item => String(item.content ?? '').startsWith('MISSION INTELLIGENCE'))?.content ?? ''), /^MISSION INTELLIGENCE/);
 });
 
 
