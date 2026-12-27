@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { classifyVerificationScope, targetedTestsForFiles } from '../scripts/verification-scope.mjs';
+import { classifyVerificationScope, REQUIRED_WORKFLOWS, targetedTestsForFiles } from '../scripts/verification-scope.mjs';
 
 test('a model budget change requires unit CI and skips Chromium and Docker', () => {
   const scope = classifyVerificationScope(['src/core/agent-run-budget.mjs', 'test/agent-run-budget.test.mjs']);
@@ -76,6 +77,65 @@ test('delivery wait binds GitHub checks to the recorded pull request SHA', async
   assert.match(source, /pull\.headRefOid !== head/);
   assert.match(source, /confirmedHead === head/);
   assert.doesNotMatch(source, /gh', \['pr', 'checks', '--watch'/);
+});
+
+function globToRegExp(glob) {
+  let source = '';
+  for (let index = 0; index < glob.length; index += 1) {
+    const character = glob[index];
+    if (character === '*' && glob[index + 1] === '*') {
+      source += '.*';
+      index += 1;
+      if (glob[index + 1] === '/') index += 1;
+    } else if (character === '*') source += '[^/]*';
+    else if (character === '?') source += '[^/]';
+    else if ('+^${}()|.[]\\'.includes(character)) source += '\\' + character;
+    else source += character;
+  }
+  return new RegExp('^' + source + '$');
+}
+
+function pushPathFilters(workflow) {
+  const lines = workflow.split('\n');
+  let inPush = false;
+  let inPaths = false;
+  const paths = [];
+  for (const line of lines) {
+    if (/^  push:/.test(line)) {
+      inPush = true;
+      inPaths = false;
+      continue;
+    }
+    if (inPush && /^  [a-z]/.test(line)) break;
+    if (inPush && /^    paths:/.test(line)) {
+      inPaths = true;
+      continue;
+    }
+    if (inPush && inPaths) {
+      const match = line.match(/^\s+-\s+'([^']+)'/);
+      if (match) paths.push(match[1]);
+      else if (/^\s+\S/.test(line) && !/^\s+-/.test(line)) inPaths = false;
+    }
+  }
+  return paths;
+}
+
+test('classified Chromium and adapter workflows can appear on the main push that deploys them', async () => {
+  const files = execFileSync('git', ['ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  for (const workflow of REQUIRED_WORKFLOWS.filter(item => item.key !== 'verify')) {
+    const source = await readFile(new URL('../' + workflow.path, import.meta.url), 'utf8');
+    const matchers = pushPathFilters(source).map(globToRegExp);
+    assert.ok(matchers.length > 0, workflow.path + ' must declare main push path filters');
+    const missing = files.filter(file => classifyVerificationScope([file])[workflow.key] === true
+      && !matchers.some(matcher => matcher.test(file)));
+    assert.deepEqual(missing, [], workflow.path + ' would miss classified files: ' + missing.join(', '));
+  }
+});
+
+test('Godot web adapters stay on unit checks unless a browser-game contract file changed', () => {
+  const scope = classifyVerificationScope(['src/adapters/game/godot-web-runtime.mjs']);
+  assert.equal(scope.browserGame, false);
+  assert.equal(scope.verify, true);
 });
 
 test('Chromium workflows no longer start from unrelated Worker or package changes', async () => {

@@ -16,6 +16,22 @@ on:
       - 'test/game-production-guidance.test.mjs'
       - 'test/slot-asset-plan.test.mjs'
       - '.github/workflows/game-asset-readability.yml'
+  push:
+    branches: [main, development]
+    paths:
+      - 'src/core/game-runtime-kit.mjs'
+      - 'src/core/project-asset-audit.mjs'
+      - 'src/core/game-asset-set.mjs'
+      - 'src/core/game-production-guidance.mjs'
+      - 'src/adapters/game/artifact-playtest.mjs'
+      - 'src/adapters/slots/slot-asset-plan.mjs'
+      - 'scripts/run-asset-readability-proof.mjs'
+      - 'test/game-runtime-kit.test.mjs'
+      - 'test/project-asset-audit.test.mjs'
+      - 'test/game-asset-set.test.mjs'
+      - 'test/game-production-guidance.test.mjs'
+      - 'test/slot-asset-plan.test.mjs'
+      - '.github/workflows/game-asset-readability.yml'
 
 permissions:
   contents: read
