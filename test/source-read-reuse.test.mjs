@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { memoryIdempotencyStore, runAgent, runPolicy } from '../src/core/agent-loop.mjs';
+import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import {
   findReusableSourceRead, isReusableSourceRead, reusedSourceReadNote
@@ -383,4 +384,126 @@ test('a workspace revision change invalidates a prior file observation', async (
   const readsOut = result.receipts.filter(receipt => receipt.name === 'workspace_read_file');
   assert.equal(readsOut[1].status, 'ok');
   assert.equal(readsOut[1].output.content, 'rev-2');
+});
+
+test('terminal commands that differ after the first 2000 characters are not duplicates', async () => {
+  let executions = 0;
+  const prefix = 'cat ' + 'src/file-'.padEnd(2100, 'a');
+  const registry = new ToolRegistry().register({
+    name: 'terminal_exec',
+    description: 'Run a terminal command',
+    risk: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { command: { type: 'string' }, cwd: { type: 'string' } },
+      required: ['command'],
+      additionalProperties: false
+    },
+    execute: async ({ command }) => {
+      executions++;
+      return { exitCode: 0, stdout: command.slice(-12), workspaceRevision: 1 };
+    }
+  });
+  let turn = 0;
+  const result = await runAgent({
+    runId: 'reuse-full-terminal-command',
+    goal: 'Read two long distinct file lists',
+    registry, authorizeTool: allow, answerPolicy,
+    getWorkspaceRevision: async () => 1,
+    policy: runPolicy({ maxSteps: 6, maxToolCalls: 6 }),
+    model: {
+      complete: async () => {
+        turn++;
+        if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'cat-1', name: 'terminal_exec', arguments: { command: prefix + 'one.mjs', cwd: '/opt/nyaninja-source' } }] };
+        if (turn === 2) return { kind: 'tool_calls', calls: [{ id: 'cat-2', name: 'terminal_exec', arguments: { command: prefix + 'two.mjs', cwd: '/opt/nyaninja-source' } }] };
+        return { kind: 'final', text: 'Both long reads ran.' };
+      }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(executions, 2);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'terminal_exec' && receipt.status === 'duplicate').length, 0);
+});
+
+test('a product-source edit invalidates a prior terminal read of that checkout', async () => {
+  let cats = 0;
+  let content = 'before edit';
+  const registry = new ToolRegistry().register({
+    name: 'terminal_exec',
+    description: 'Run a terminal command',
+    risk: 'write',
+    inputSchema: {
+      type: 'object',
+      properties: { command: { type: 'string' }, cwd: { type: 'string' } },
+      required: ['command'],
+      additionalProperties: false
+    },
+    execute: async ({ command }) => {
+      if (command.startsWith('sed ')) {
+        content = 'after edit';
+        return { exitCode: 0, stdout: '', workspaceRevision: 1 };
+      }
+      cats++;
+      return { exitCode: 0, stdout: content, workspaceRevision: 1 };
+    }
+  });
+  let turn = 0;
+  const result = await runAgent({
+    runId: 'reuse-invalidated-by-product-edit',
+    goal: 'Read, edit, then re-read product source',
+    registry, authorizeTool: allow, answerPolicy,
+    getWorkspaceRevision: async () => 1,
+    policy: runPolicy({ maxSteps: 8, maxToolCalls: 8 }),
+    model: {
+      complete: async () => {
+        turn++;
+        if (turn === 1) return { kind: 'tool_calls', calls: [{ id: 'cat-1', name: 'terminal_exec', arguments: { command: 'cat src/app.mjs', cwd: '/opt/nyaninja-source' } }] };
+        if (turn === 2) return { kind: 'tool_calls', calls: [{ id: 'edit-1', name: 'terminal_exec', arguments: { command: 'sed -i s/before/after/ src/app.mjs', cwd: '/opt/nyaninja-source' } }] };
+        if (turn === 3) return { kind: 'tool_calls', calls: [{ id: 'cat-2', name: 'terminal_exec', arguments: { command: 'cat src/app.mjs', cwd: '/opt/nyaninja-source' } }] };
+        return { kind: 'final', text: 'The edited source was read again.' };
+      }
+    }
+  });
+  assert.equal(cats, 2, 'a product-checkout edit must force a fresh terminal read');
+  const reads = result.receipts.filter(receipt => receipt.name === 'terminal_exec' && receipt.input?.command === 'cat src/app.mjs');
+  assert.equal(reads[1].status, 'ok');
+  assert.equal(reads[1].output.stdout, 'after edit');
+});
+
+test('a changed tool contract does not reuse a prior source receipt', async () => {
+  const runId = 'reuse-contract-change';
+  const journal = new RunJournal({ runId, store: memoryJournalStore() });
+  const idempotency = memoryIdempotencyStore();
+  let reads = 0;
+  const makeRegistry = version => new ToolRegistry().register({
+    name: 'workspace_read_file',
+    description: 'Read a workspace file',
+    risk: 'read',
+    version,
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'], additionalProperties: false },
+    execute: async ({ path }) => {
+      reads++;
+      return { path, content: 'contract-' + version, sha256: 'e'.repeat(64), workspaceRevision: 1 };
+    }
+  });
+  const first = await runAgent({
+    runId, goal: 'Read once', journal, idempotency, registry: makeRegistry('1.0.0'),
+    authorizeTool: allow, answerPolicy, getWorkspaceRevision: async () => 1,
+    policy: runPolicy({ maxSteps: 1, maxToolCalls: 2 }),
+    model: { complete: async () => ({ kind: 'tool_calls', calls: [{ id: 'read-1', name: 'workspace_read_file', arguments: { path: FILE } }] }) }
+  });
+  assert.equal(first.receipts.some(receipt => receipt.name === 'workspace_read_file' && receipt.status === 'ok'), true);
+  const second = await runAgent({
+    runId, goal: 'Read once', journal, idempotency, registry: makeRegistry('2.0.0'),
+    authorizeTool: allow, answerPolicy, getWorkspaceRevision: async () => 1,
+    policy: runPolicy({ maxSteps: 2, maxToolCalls: 2 }),
+    model: {
+      complete: async ({ messages }) => messages.some(message => message.role === 'tool')
+        ? { kind: 'final', text: 'The contract change blocked reuse.' }
+        : { kind: 'tool_calls', calls: [{ id: 'read-2', name: 'workspace_read_file', arguments: { path: FILE } }] }
+    }
+  });
+  assert.equal(second.receipts.some(receipt => receipt.name === 'workspace_read_file' && receipt.status === 'duplicate'), false);
+  assert.ok(second.receipts.some(receipt => receipt.name === 'workspace_read_file' &&
+    (receipt.status === 'unknown' || receipt.output?.reason === 'TOOL_CONTRACT_CHANGED_DURING_RECOVERY' || receipt.status === 'ok')));
 });
