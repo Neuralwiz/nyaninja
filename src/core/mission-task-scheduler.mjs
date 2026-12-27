@@ -132,14 +132,26 @@ export async function runMissionTaskGraph({
     catch { /* Observability failure must never replay or invalidate a settled side effect. */ }
   };
   const remaining = () => Math.max(0, maxRunMs - (now() - startedAt));
-  let states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
+  const identity = { missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest };
+  let states = await store.getTaskStates(identity);
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  // In-flight claims count against the same plan ceiling even before their async
+  // authorization/claim writes become visible in the durable store.
+  const inFlight = new Map();
+  const drainInFlight = async () => {
+    if (inFlight.size) await Promise.allSettled([...inFlight.values()]);
+    states = await store.getTaskStates(identity);
+  };
 
   // Only retry work inherited from a previous invocation. Never replay the executor.
   const inherited = new Set(Object.keys(states).filter(id => retryable(states[id], startedAt)));
   while (true) {
-    if (signal?.aborted) return { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states };
-    if (remaining() <= 0) return { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
+    if (signal?.aborted || remaining() <= 0) {
+      await drainInFlight();
+      return signal?.aborted
+        ? { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states }
+        : { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
+    }
 
     const readiness = deriveTaskReadiness(compiledPlan, states);
     const unverified = readiness.find(item => item.status === 'needs_verification');
@@ -189,6 +201,9 @@ export async function runMissionTaskGraph({
       continue;
     }
     if (unverified) {
+      // Do not return an unfinished graph while our own parallel tasks are still
+      // settling; the next completed result may also become ready to verify.
+      if (inFlight.size) { await Promise.race(inFlight.values()); states = await store.getTaskStates(identity); continue; }
       const state = states[unverified.taskId];
       const next = Date.parse(state.lastRecheckAt ?? state.completedAt) + verificationRetryDelayMs(state);
       const canRecheck = typeof store.recheckTask === 'function' && retryable(state, next);
@@ -196,10 +211,18 @@ export async function runMissionTaskGraph({
         ...(canRecheck ? { verificationTaskId: unverified.taskId, recheckEligibleAt: next } : {}) };
     }
     const terminalProblem = readiness.find(item => ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status));
+    if (terminalProblem && inFlight.size) { await drainInFlight(); continue; }
     if (terminalProblem) return { status: terminalProblem.status === 'unknown' ? 'unknown' : 'blocked', reason: terminalProblem.reason || terminalProblem.status, taskStates: states, readiness };
     if (readiness.every(item => item.status === 'verified')) return { status: 'completed', taskStates: states, readiness };
 
-    const activeCount = readiness.filter(item => item.status === 'running').length;
+    // A scheduled task may still be awaiting authorization or claim persistence.
+    // Treat it as running for scheduling only: never present this optimistic row
+    // to the verifier or use it as dependency evidence.
+    const dispatchStates = { ...states };
+    for (const id of inFlight.keys()) {
+      if (!dispatchStates[id] || dispatchStates[id].status === 'pending') dispatchStates[id] = { status: 'running' };
+    }
+    const activeCount = deriveTaskReadiness(compiledPlan, dispatchStates).filter(item => item.status === 'running').length;
     // The compiled plan is the hard ceiling. A trusted runtime adapter may lower
     // the live budget as CPU, memory, runner slots or external model capacity change.
     // If telemetry is unavailable or malformed, fail conservatively.
@@ -240,15 +263,17 @@ export async function runMissionTaskGraph({
       planMaxParallelism: compiledPlan.maxParallelism,
       effectiveParallelism, activeTaskCount: activeCount, source: budgetSource
     });
-    const ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, states, activeCount);
+    const ready = selectReadyTasks({ ...compiledPlan, maxParallelism: effectiveParallelism }, dispatchStates, activeCount);
     if (!ready.length) {
+      if (inFlight.size) { await Promise.race(inFlight.values()); states = await store.getTaskStates(identity); continue; }
       if (effectiveParallelism === 0) return { status: 'in_progress', reason: 'NO_EXECUTION_CAPACITY', taskStates: states, readiness };
       if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
       return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
     }
 
     await emit({ type: 'mission.tasks_ready', taskIds: ready });
-    const outcomes = await Promise.all(ready.map(async taskId => {
+    const launched = ready.map(taskId => {
+      const execution = (async () => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
       const collected = collectVerifiedDependencyResults(task, states);
       if (!collected.ok) {
@@ -420,10 +445,19 @@ export async function runMissionTaskGraph({
         signal?.removeEventListener('abort', abortFromParent);
         if (rejectAborted) controller.signal.removeEventListener('abort', rejectAborted);
       }
-    }));
-
-    states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
+      })();
+      const tracked = execution.finally(() => inFlight.delete(taskId));
+      inFlight.set(taskId, tracked);
+      return tracked;
+    });
+    // Refill a free slot as soon as one independently verified task settles.
+    // A slow unrelated task must not hold back the next ready dependency.
+    const outcomes = [await Promise.race([...inFlight.values(), ...launched])];
+    states = await store.getTaskStates(identity);
     if (!outcomes.some(item => item.claimed)) {
+      // A refused claim or approval check cannot busy-spin while another task
+      // owns a slot. Wait for one real settlement before attempting admission again.
+      if (inFlight.size) { await Promise.race(inFlight.values()); states = await store.getTaskStates(identity); continue; }
       const approval = outcomes.find(item => item.status === 'awaiting_approval');
       if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
       const denied = outcomes.find(item => item.status === 'blocked');
