@@ -69,19 +69,25 @@ exit cannot supply a successful plan reference. An unchanged failed check leads
 to diagnosis. A source change calls for retesting. An ambiguous write requires
 reconciliation. The terminal adapter scopes replay for exact common test
 commands to workspace revision, and scopes product-source checkout commands to
-the inspected commit and patch digest. A saved `product_source_save_patch` is a
-source mutation. Targeted `node --test` files and checks in `/opt/nyaninja-source`
-count as command evidence only when the session cwd, sync receipt and patch
-digest are bound. Passing constructor tests still leave independent verification
-`not_run` until a digest-bound Laboratory verifier passes. Only complete,
-non-mutating exports count as command evidence. Changes to recognized test and
-configuration files make a comparison inconclusive. This does not certify test
-coverage, isolation of every possible test dependency, artifact delivery or
-independent verification.
+the checkout commit and identity digest. That identity is the tracked diff plus
+porcelain status; it does not inventory every test file. If the identity cannot
+be read, replay is disabled and the recovery command still runs. A saved
+`product_source_save_patch` is a source mutation. Targeted `node --test` files
+and checks in `/opt/nyaninja-source` count as command evidence only when the
+session cwd, sync receipt and patch digest are bound. Check history is keyed by
+command and execution directory, so a narrower passing run cannot clear a failed
+root check. Generic Mission or verification receipts certify a saved patch only
+when they bind that patch digest. Passing constructor tests still leave
+independent verification `not_run` until a digest-bound Laboratory verifier
+passes. Only complete, non-mutating exports count as command evidence. Changes
+to recognized test and configuration files make a comparison inconclusive. This
+does not certify test coverage, isolation of every possible test dependency,
+artifact delivery or independent verification.
 
-On a premature final answer, a previously failed foreground check in
+On a premature final answer, the outstanding failed or stale foreground check in
 `/workspace` or `/opt/nyaninja-source` can run again through normal dispatch after
-a confirmed edit.
+a confirmed edit. A completed retest keeps the normal terminal receipt: the
+invocation is `ok` and the command result stays in `exitCode`.
 The guard checks revision and recognized evaluator inputs before scheduling
 it. The existing limit on finish continuations, authorization, strategy
 suppression, cost and idempotency still apply. Unknown effects require
