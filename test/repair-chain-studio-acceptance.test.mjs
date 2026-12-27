@@ -8,6 +8,8 @@ import { join, relative } from 'node:path';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
 import { projectFailedCandidateEvidence } from '../src/core/failed-candidate-evidence.mjs';
 import { engineeringFeedback, independentLaboratoryVerification } from '../src/runner/engineering-proof-integration.mjs';
+import { sourceInspectionRemainsIncomplete } from '../src/core/investigation-target.mjs';
+import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
 import {
   PRODUCT_SOURCE_IDENTITY_SCRIPT,
   PRODUCT_SOURCE_INSPECT_SCRIPT,
@@ -123,7 +125,31 @@ function makeComputer({ failRollback = false, timeoutTests = false } = {}) {
         arch: 'x64',
         jobs: [],
         toolchain: [{ name: 'node', available: true, version: '22', path: '/usr/bin/node' }],
-        snapshotId: 'snap-repair-chain'
+        snapshotId: 'snap-repair-chain',
+        executionIdentity: composeExecutionIdentity({
+          workerRevision: 'b'.repeat(40),
+          containerStartedWorkerRevision: 'b'.repeat(40),
+          containerInstanceId: 'c'.repeat(64),
+          toolchainIdentity: 'd'.repeat(64),
+          previewScriptSha256: 'e'.repeat(64),
+          blenderAvailable: true
+        })
+      };
+    },
+    async getMissionConcurrencyTelemetry() {
+      return {
+        runtimeId: PROJECT_ID,
+        observedAtMs: Date.now(),
+        cpuSlots: 2,
+        activeCpuProcesses: 0,
+        availableMemoryBytes: 1024 * 1024 * 512,
+        memoryPerTaskBytes: 1024 * 1024 * 128,
+        runnerSlots: 2,
+        activeRunnerJobs: 0,
+        cpuPressure: null,
+        memoryPressure: null,
+        diskFreeBytes: 1024 * 1024 * 1024,
+        diskPerTaskBytes: 1024 * 1024 * 64
       };
     },
     async executeTerminal(input) {
@@ -215,7 +241,11 @@ function lastToolOutput(input) {
 }
 
 async function runStudioRepair(t, options = {}) {
-  const coordinator = new RepairCoordinator({ storage: projectStorage() }, {
+  const storage = projectStorage();
+  storage.setAlarm = async () => {};
+  storage.getAlarm = async () => null;
+  storage.deleteAlarm = async () => {};
+  const coordinator = new RepairCoordinator({ storage }, {
     RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64')
   });
   const computer = makeComputer(options);
@@ -228,13 +258,30 @@ async function runStudioRepair(t, options = {}) {
     const context = JSON.stringify(input);
     const latest = lastToolOutput(input);
     const output = latest?.output ?? latest;
-    if (modelCalls > 24) return answer('Stopped after the bounded repair loop.');
+    if (modelCalls > 36) return answer('Stopped after the bounded repair loop.');
+    if (options.skipSourceRead !== true && !context.includes('"id":"expiry-repair"') &&
+        !input.some(item => item?.type === 'function_call' && item.name === 'project_register_requirements')) {
+      return call('project_register_requirements', {
+        objectives: [{
+          id: 'expiry-repair',
+          sourceText: 'Repair the failing expiry test',
+          outcome: 'The expiry test passes and the corrected patch is independently verified.',
+          importance: 1
+        }]
+      }, 'register-' + modelCalls);
+    }
     if (!computer.commands.some(command => /git clone|ROOT=\/opt\/nyaninja-source/.test(command)) &&
         !context.includes('checked_out')) {
       return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-' + modelCalls);
     }
     const source = readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8');
     const tested = computer.commands.filter(command => command === 'node --test test/expiry.test.mjs').length;
+    if (options.skipSourceRead !== true && !computer.commands.includes('cat src/expiry.mjs')) {
+      return call('terminal_exec', { command: 'cat src/expiry.mjs', cwd: '/opt/nyaninja-source' }, 'read-src-' + modelCalls);
+    }
+    if (options.skipSourceRead !== true && !computer.commands.includes('cat test/expiry.test.mjs')) {
+      return call('terminal_exec', { command: 'cat test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'read-test-' + modelCalls);
+    }
     if (tested === 0) return call('terminal_exec', { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'base-test-' + modelCalls);
     if (source === BASELINE && tested === 1) {
       return call('terminal_exec', { command: writeCommand(WRONG), cwd: '/opt/nyaninja-source' }, 'bad-' + modelCalls);
@@ -266,6 +313,49 @@ async function runStudioRepair(t, options = {}) {
           candidateId: 'candidate-b',
           artifactDigest: options.wrongDigest ? '0'.repeat(64) : identity.patchSha256
         }, 'verify-' + modelCalls);
+      }
+      if (options.wrongDigest === true || options.skipSourceRead === true) {
+        return answer('node --test test/expiry.test.mjs passed with exit 0 on patch ' + identity.patchSha256 + '.');
+      }
+      if (!input.some(item => item?.type === 'function_call' && item.name === 'mission_commit_plan')) {
+        return call('mission_commit_plan', { plan: {
+          schema: 'nyaninja/mission-plan/v1',
+          projectId: PROJECT_ID,
+          missionId: MISSION_ID,
+          maxParallelism: 1,
+          tasks: [
+            {
+              id: 'checkout',
+              goal: 'Reuse the verified product-source checkout.',
+              capability: { id: 'laboratory.checkout', version: '1.0.0' },
+              risk: 'write',
+              permissions: ['process.execute', 'workspace.read'],
+              dependsOn: [],
+              context: { toolArguments: { commitSha: computer.commitSha } },
+              resultSchema: 'nyaninja/mission-task-result/v1'
+            },
+            {
+              id: 'verify',
+              goal: 'Independently verify the corrected expiry patch.',
+              capability: { id: 'laboratory.verify', version: '1.0.0' },
+              risk: 'write',
+              permissions: ['process.execute', 'workspace.read'],
+              dependsOn: ['checkout'],
+              requirementIds: ['expiry-repair'],
+              context: { toolArguments: {
+                commitSha: computer.commitSha,
+                allowedWritePaths: ['src'],
+                candidateId: 'candidate-b',
+                acceptanceTests: ['test/expiry.test.mjs'],
+                verificationScope: 'focused'
+              } },
+              resultSchema: 'nyaninja/mission-task-result/v1'
+            }
+          ]
+        } }, 'commit-' + modelCalls);
+      }
+      if (!input.some(item => item?.type === 'function_call' && item.name === 'mission_execute_committed')) {
+        return call('mission_execute_committed', {}, 'execute-' + modelCalls);
       }
       return answer('node --test test/expiry.test.mjs passed with exit 0 on patch ' + identity.patchSha256 + '.');
     }
@@ -312,7 +402,15 @@ async function runStudioRepair(t, options = {}) {
             if (applied.status !== 0) return { status: 'failed', testPassed: false, reason: 'PATCH_APPLY_FAILED' };
             const tested = runMapped('node --test test/expiry.test.mjs', isolated);
             const passed = tested.status === 0 && /# fail 0/.test(tested.stdout);
-            return { status: passed ? 'passed' : 'failed', testPassed: passed, stdout: tested.stdout };
+            return {
+              status: passed ? 'passed' : 'failed',
+              testPassed: passed,
+              independent: true,
+              evaluatorId: 'NyaNinjaRepairSandbox',
+              verificationScope: contract.verificationScope ?? 'focused',
+              claimedFullVerification: false,
+              stdout: tested.stdout
+            };
           } finally {
             rmSync(isolated, { recursive: true, force: true });
           }
@@ -350,10 +448,15 @@ test('Studio chat repairs a failed product-source candidate and delivers only th
   assert.equal(brief.status, 'verified');
   assert.equal(feedback.next, 'review_diff');
   assert.equal(feedback.independentVerification, 'passed');
-  assert.ok(['completed', 'completed_with_caveat'].includes(result.done.status));
+  assert.ok(result.rows.some(row => row.name === 'terminal_exec' && row.input?.command === 'cat src/expiry.mjs' &&
+    /export function expired/.test(row.output?.stdout ?? '')));
+  assert.equal(sourceInspectionRemainsIncomplete(result.rows), false);
+  assert.equal(result.done.status, 'completed');
+  assert.equal(result.rows.some(row => row.name === 'project_register_requirements' && row.output?.status === 'registered'), true);
+  assert.equal(result.rows.some(row => row.name === 'mission_execute_committed' && row.status === 'ok'), true);
   assert.doesNotMatch(String(result.done.answer ?? ''), /Oberoende verifiering saknas|Kontrollen misslyckades/);
-  assert.equal(result.sandboxCalls.length, 1);
-  assert.equal(result.sandboxCalls[0].patchSha256, saved.output.sha256);
+  assert.ok(result.sandboxCalls.length >= 1);
+  assert.equal(result.sandboxCalls.every(call => call.patchSha256 === saved.output.sha256), true);
   assert.equal(result.modelCalls > 0, true);
   t.diagnostic(JSON.stringify({
     modelCalls: result.modelCalls,
@@ -362,6 +465,20 @@ test('Studio chat repairs a failed product-source candidate and delivers only th
     status: result.done.status,
     patchSha256: saved.output.sha256
   }));
+});
+
+test('Studio chat keeps a verified repair incomplete when the source was not read', async t => {
+  if (process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0) {
+    return t.skip('Requires Linux and Python');
+  }
+  const result = await runStudioRepair(t, { skipSourceRead: true, clientMessageId: 'repair-chain-studio-unread' });
+  t.after(() => rmSync(result.computer.root, { recursive: true, force: true }));
+  assert.equal(readFileSync(join(result.computer.checkout, 'src/expiry.mjs'), 'utf8'), RIGHT);
+  assert.equal(independentLaboratoryVerification(result.rows, (await result.computer.inspectProductSourceIdentity()).patchSha256).status, 'passed');
+  assert.equal(result.rows.some(row => row.name === 'github_diagnose_source'), true);
+  assert.equal(result.rows.some(row => row.name === 'terminal_exec' && row.input?.command === 'cat src/expiry.mjs'), false);
+  assert.equal(sourceInspectionRemainsIncomplete(result.rows), true);
+  assert.equal(result.done.status, 'completed_with_caveat');
 });
 
 test('Studio chat refuses delivery when independent verification binds the wrong patch digest', async t => {

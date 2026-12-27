@@ -87,7 +87,12 @@ the recorded exit code is 0. `product_source_save_patch` persists the current
 checkout diff and does not replace the source candidate that produced that diff.
 Passing constructor tests still leave
 independent verification `not_run` until a digest-bound Laboratory verifier
-passes. The failed-candidate brief reads that same Laboratory receipt. Only complete, non-mutating exports count as command evidence. Changes
+passes. A verified patch still cannot settle as `completed` after
+`github_diagnose_source` unless a later GitHub inspect or checkout content read
+recorded the source. Checkout and diagnosis stay unread source. Substantial
+Studio repair also stays incomplete until the owner requirement is registered,
+mapped to a committed Laboratory verify task, and journal-bound to that task's
+`patchSha256`. The failed-candidate brief reads that same Laboratory receipt. Only complete, non-mutating exports count as command evidence. Changes
 to recognized test and configuration files make a comparison inconclusive. This
 does not certify test coverage, isolation of every possible test dependency,
 artifact delivery or independent verification.
