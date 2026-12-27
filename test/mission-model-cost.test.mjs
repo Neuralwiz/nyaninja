@@ -12,10 +12,10 @@ test('offline mission measurement uses no paid calls and keeps a stable request 
   assert.equal(report.paidProviderCalls, 0);
   assert.ok(report.modelCalls >= 7);
   assert.equal(report.githubReads, 1, 'identical GitHub source reads reuse the still-valid observation');
-  assert.ok(report.meanPrefixStableShare >= 0.30, 'mean prefix share ' + report.meanPrefixStableShare);
-  const later = report.calls.filter(call => call.turn >= 4);
-  assert.ok(later.every(call => call.prefixStableShare >= 0.20), JSON.stringify(later));
-  assert.ok(later.at(-1).prefixStableShare > 0.40, 'later turns keep a longer stable prefix');
+  assert.ok(report.meanPrefixStableShare >= 0.40, 'mean prefix share ' + report.meanPrefixStableShare);
+  const stable = report.calls.filter(call => call.turn >= 4 && call.turn <= 6);
+  assert.ok(stable.every(call => call.prefixStableShare >= 0.55), JSON.stringify(stable));
+  assert.ok(stable.at(-1).prefixStableShare > 0.70, 'turns before a context rebase keep nearly the previous request');
   assert.equal(report.continueOpenPlan.some(item => item.status === 'ok'), false);
   assert.equal(report.reason, 'VERIFIED_WORK_COMPLETE');
 });
@@ -44,17 +44,52 @@ test('a later model call keeps the previous conversation prefix and appends vola
   });
   assert.equal(result.status, 'completed');
   assert.equal(seen.length, 2);
-  const durable = messages => messages.filter(message =>
-    !(message.role === 'system' && /^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP)/.test(String(message.content ?? ''))));
-  const firstDurable = JSON.stringify(durable(seen[0].messages));
-  const secondDurable = JSON.stringify(durable(seen[1].messages));
-  assert.equal(secondDurable.startsWith(firstDurable.slice(0, -1)), true, 'durable history stays an append-only prefix');
-  const selfModelIndex = seen[1].messages.findIndex(message =>
+  const firstRequest = JSON.stringify(seen[0].messages);
+  const secondRequest = JSON.stringify(seen[1].messages);
+  assert.equal(secondRequest.startsWith(firstRequest.slice(0, -1)), true, 'the next request keeps the previous request and appends the new turn');
+  const selfModelIndex = seen[1].messages.findLastIndex(message =>
     message.role === 'system' && String(message.content).startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
-  assert.ok(selfModelIndex > seen[1].messages.findIndex(message => message.role === 'tool'), 'self-model stays after the conversation');
+  assert.ok(selfModelIndex > seen[1].messages.findLastIndex(message => message.role === 'tool'), 'the current self-model stays after the conversation');
   const receipt = result.receipts.find(item => item.kind === 'model' && item.name === 'complete' && item.input?.step === 2);
   assert.ok(Number.isSafeInteger(receipt.output.telemetry.prefixSharedChars));
   assert.ok(receipt.output.telemetry.prefixStableShare > 0);
+});
+
+test('verified work with a mandatory open plan step ends incomplete without another model call', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'laboratory_verify', description: 'Independent verification', risk: 'read',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    execute: async () => ({ verification: { independent: true, status: 'passed' } })
+  });
+  let modelCalls = 0;
+  const result = await runAgent({
+    runId: 'verified-mandatory-open-stop',
+    goal: 'Verify the repair',
+    registry, authorizeTool: allow, answerPolicy, missionMemory: true,
+    policy: runPolicy({ maxSteps: 8, maxToolCalls: 8, maxOpenPlanContinuations: 6 }),
+    model: {
+      complete: async () => {
+        modelCalls++;
+        if (modelCalls === 1) {
+          return { kind: 'tool_calls', calls: [
+            { id: 'plan-1', name: 'update_plan', arguments: { plan: [
+              { title: 'Independent verification', status: 'done' },
+              { title: 'Repair the checkout', status: 'pending' }
+            ] } },
+            { id: 'verify-1', name: 'laboratory_verify', arguments: {} }
+          ] };
+        }
+        return { kind: 'final', text: 'Laboratory verification passed, but the checkout repair is still open.' };
+      }
+    }
+  });
+  assert.equal(modelCalls, 2);
+  assert.equal(result.status, 'completed_with_caveat');
+  assert.equal(result.reason, 'OPEN_PLAN_INCOMPLETE');
+  assert.match(result.answer, /mandatory plan steps remain open/);
+  assert.match(result.answer, /Repair the checkout/);
+  assert.doesNotMatch(result.answer, /VERIFIED_WORK_COMPLETE/);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 0);
 });
 
 test('verified mandatory work does not buy another call for an optional open plan step', async () => {
@@ -75,7 +110,7 @@ test('verified mandatory work does not buy another call for an optional open pla
         if (modelCalls === 1) {
           return { kind: 'tool_calls', calls: [
             { id: 'plan-1', name: 'update_plan', arguments: { plan: [
-              { title: 'Independent verification', status: 'in_progress' },
+              { title: 'Independent verification', status: 'done' },
               { title: 'Next improvement', status: 'pending' }
             ] } },
             { id: 'verify-1', name: 'laboratory_verify', arguments: {} }

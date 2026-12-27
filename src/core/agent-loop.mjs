@@ -113,6 +113,11 @@ function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
  // run's measured average settled cost. Completed plans reserve nothing.
  return openStepCount>0?averageCostUsd:0;
 }
+function isOptionalPlanStep(step){
+ if(step?.optional===true)return true;
+ const title=String(step?.title??'');
+ return /\b(?:optional|nästa(?:\s+relevanta)?\s+förbättring|next(?:\s+relevant)?\s+improvement)\b/i.test(title);
+}
 function currentVerificationStatus(receipts){
  const rows=Array.isArray(receipts)?receipts:[];
  const saved=[...rows].reverse().find(row=>row?.kind==='tool'&&row.name==='product_source_save_patch'&&row.status==='ok'&&row.output?.status==='saved');
@@ -234,7 +239,7 @@ function compactOutboundHistory(messages,{baseLength,lastStepStart,latestLimit,o
   // a smaller stable window is required.
   if(message?.role==='tool'&&typeof message.toolCallId==='string'&&stableForms){
    const prior=stableForms.get(message.toolCallId);
-   if(prior&&typeof prior.content==='string'&&limit>=prior.limit){
+   if(prior&&typeof prior.content==='string'&&(limit>=prior.limit||windowTools!==true)){
     return prior.content===message.content?message:{...message,content:prior.content};
    }
    const compacted=compactNamedFileEvidence(compactToolMessage(message,limit),limit);
@@ -328,8 +333,10 @@ export async function runAgent({
   messages=messages.filter(keepMessage);
   baseMessages=baseMessages.filter(keepMessage);
  }
- stripVolatileRuntimeMessages(messages);
- stripVolatileRuntimeMessages(baseMessages);
+ if(checkpoint){
+  stripVolatileRuntimeMessages(messages);
+  stripVolatileRuntimeMessages(baseMessages);
+ }
  const referencePreflightStartedAt=now();
  // A deterministic, read-only first operation needs no optional discovery
  // references before the existing authorized tool dispatcher can start.
@@ -762,15 +769,33 @@ export async function runAgent({
     {role:'system',content:formatSystemSelfModel(systemSelfModel)},
     ...(runtimeToolMapMessage?[runtimeToolMapMessage]:[])
    ]);
-   if(size>policy.maxContextChars&&lastStepStart>baseMessages.length) {
-    const recent=messages.slice(lastStepStart).map(message=>compactToolMessage(message,policy.rebasedToolChars));
+   // Persisted request tails make ordinary repairs cross the context bound.
+   // Rebase before that, and keep a compact tool-call transcript so the next
+   // request still names the work already done. Volatile tails are dropped and
+   // appended fresh after the rebuilt history.
+   const contextBound=Math.min(policy.maxContextChars,100000);
+   if(size>contextBound&&lastStepStart>baseMessages.length) {
+    const volatileTail=message=>message?.role==='system'&&typeof message.content==='string'&&
+     /^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP|CURRENT MISSION READINESS|CURRENT PROJECT EVIDENCE|OWNER VOICE:)/.test(message.content);
+    const carried=[];
+    for(let index=baseMessages.length;index<messages.length;index++){
+     const message=messages[index];
+     if(volatileTail(message))continue;
+     const latest=index>=lastStepStart;
+     carried.push(message?.role==='tool'?compactToolMessage(message,latest?Math.min(policy.rebasedToolChars,2000):400):message);
+    }
+    // Keep the transcript bounded. Older tool calls stay named so a resumed
+    // step can see what already ran, while the latest batch keeps its output.
+    const boundedCarry=carried.length>36?carried.slice(-36):carried;
+    while(boundedCarry.length&&boundedCarry[0]?.role==='tool')boundedCarry.shift();
     // Preserve the latest finish guard across rebasing, even when the checkpoint cursor advanced.
     const guard=messages.slice(baseMessages.length,lastStepStart).at(-1);
-    if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))recent.unshift(guard);
+    if(guard?.role==='system'&&typeof guard.content==='string'&&guard.content.startsWith('NOT FINISHED:'))boundedCarry.unshift(guard);
     const brief=missionBrief(mission,currentReceipts(),{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started,priorReceipts:priorMissionReceipts,workspaceRevision,repository,sourceCommitSha});
+    const latestStart=Math.max(0,boundedCarry.length-messages.slice(lastStepStart).filter(message=>!volatileTail(message)).length);
     messages.length=0;
-    messages.push(...baseMessages,{role:'system',content:brief},...recent);
-    lastStepStart=Math.max(baseMessages.length+1, messages.length-recent.length);
+    messages.push(...baseMessages,{role:'system',content:brief},...boundedCarry);
+    lastStepStart=Math.max(baseMessages.length+1, baseMessages.length+1+latestStart);
     const after=contextChars(messages);
     await record({kind:'context',name:'rebase',status:'ok',input:{step},output:{reason:'CONTEXT_LIMIT',beforeChars:size,afterChars:after,planSteps:mission.plan.length,findings:mission.findings.length}});
     emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
@@ -898,25 +923,24 @@ export async function runAgent({
      const requestTools=exposeToolSchemas(focusedTools,{
       uncertainty:ranked.uncertainty??catalogUncertainty({catalogSize:catalog.length,previousFailureClass}),
       discoveredToolNames:[...discoveredToolNames]
-     });
+     }).slice().sort((left,right)=>String(left?.name??'').localeCompare(String(right?.name??'')));
      modelContextDigest=refreshSystemSelfModel();
      // Bound outbound tool history on every call. Durable messages, receipts and
      // tool-call IDs stay intact; only the model-facing view is windowed.
      const latestLimit=compactLevel>=2?2500:pressure?4000:policy.rebasedToolChars;
      const olderLimit=compactLevel>=2?600:pressure?1000:Math.max(800,Math.floor(policy.rebasedToolChars/4));
-     // Older tool output is compacted once, then kept byte-stable. Latest-step
-     // output stays at the larger bound so the model still sees the current batch.
+     // Keep an already-sent tool result byte-stable. Only budget pressure may
+     // shrink it, and that smaller form then stays stable.
      const outboundMessages=compactOutboundHistory(messages,{
-      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit,windowTools:true,stableForms:stableToolForms
+      baseLength:baseMessages.length,lastStepStart,latestLimit,olderLimit,windowTools:pressure===true||compactLevel>0,stableForms:stableToolForms
      });
      // Project only the outbound view; the full self-model and checkpoint remain intact.
      // Keep architecture detail for system inspection and explicitly focused capability missions.
      const compactSelfModel=policy.compactSelfModel===true || pressure || requestTools.length===0 || (!architectureRequired && /\b(?:undersök\w*|jämför\w*|research|compare|webbsök\w*|källor)\b/i.test(goalText));
      const omitUnavailableTools=policy.omitUnavailableTools===true || pressure;
-     const projectedMessages=compactSelfModel?outboundMessages.map(message=>
-      message.role==='system'&&typeof message.content==='string'&&
-      message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):')
-       ?{...message,content:formatSystemSelfModel(systemSelfModel,{compact:true,omitUnavailable:omitUnavailableTools,decision:catalog.length>16||requestTools.length===0})}:message):outboundMessages;
+     // Historical self-model snapshots stay byte-identical. The current snapshot
+     // is appended at the end of this request.
+     const projectedMessages=outboundMessages;
      // Account for the projected context, not the larger durable snapshot.
      // Preserve the current tool batch, user instructions and tool-call identifiers.
      const compactHistory=pressure||contextChars(projectedMessages)>policy.maxContextChars;
@@ -1116,6 +1140,12 @@ export async function runAgent({
    if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)budget.addCost(telemetry.costUsd);
    await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null,inputBytes:Number.isSafeInteger(built?.footprint)?built.footprint:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
    emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd:runCostUsd()});
+   // Keep the bytes that were actually sent. The next turn appends after this
+   // request instead of replacing its volatile tail, so the provider prefix stays intact.
+   if(Array.isArray(built?.callMessages)){
+    messages.length=0;
+    messages.push(...built.callMessages);
+   }
   }
   if(response?.kind==='final'&&typeof response.text==='string') {
    const lastTool=[...allReceipts].reverse().find(receipt=>receipt?.kind==='tool');
@@ -1152,10 +1182,12 @@ export async function runAgent({
     // Mandatory work already independently verified. Do not buy another full
     // model call for leftover optional plan steps; report them honestly.
     if(verificationStatus==='passed'){
+     const mandatoryOpen=open.filter(step=>!isOptionalPlanStep(step));
+     const reason=mandatoryOpen.length?'OPEN_PLAN_INCOMPLETE':'VERIFIED_WORK_COMPLETE';
      await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
-      reason:'VERIFIED_WORK_COMPLETE',openSteps:open.length,openStepSummary:openSummary,verificationStatus
+      reason,openSteps:open.length,mandatoryOpenSteps:mandatoryOpen.length,openStepSummary:openSummary,verificationStatus
      }});
-     emit({type:'agent.plan_continuation_blocked',step,reason:'VERIFIED_WORK_COMPLETE',openSteps:open.length,verificationStatus});
+     emit({type:'agent.plan_continuation_blocked',step,reason,openSteps:open.length,verificationStatus});
      const failure=await persistContinuation(step);
      if(failure)return failure;
      let safeAnswer=typeof response.text==='string'?response.text:'';
@@ -1164,8 +1196,10 @@ export async function runAgent({
       if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
      }catch{safeAnswer='';}
      const visibleAnswer=String(safeAnswer||'').trim();
-     const note='Independent verification passed. Remaining open plan steps were not continued: '+openSummary;
-     return {status:'completed_with_caveat',reason:'VERIFIED_WORK_COMPLETE',
+     const note=mandatoryOpen.length
+      ?'Independent verification passed, but mandatory plan steps remain open: '+mandatoryOpen.map(step=>step.id+'. '+step.title).join('; ')
+      :'Independent verification passed. Remaining open plan steps were optional and were not continued: '+openSummary;
+     return {status:'completed_with_caveat',reason,
       answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+note),
       receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
       checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};

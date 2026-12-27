@@ -223,6 +223,7 @@ export async function measureMissionModelCost() {
       inputBytes: capture.serialized.length,
       inputTokens,
       prefixSharedChars: shared,
+      firstDivergentByte: previous ? shared : 0,
       prefixStableShare: capture.serialized.length ? Math.round((shared / capture.serialized.length) * 1000) / 1000 : 0,
       cachedInputTokens,
       estimatedCostUsd: cost.costUsd

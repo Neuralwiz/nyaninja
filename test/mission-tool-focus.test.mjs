@@ -33,7 +33,7 @@ test('ordinary agent loop presents the relevant workspace tool without granting 
       presented = tools.map(tool => tool.name);
       return { kind: 'final', text: 'Underlag saknas.' };
     } }, policy: runPolicy({ maxSteps: 1 }) });
-  assert.deepEqual(presented, ['workspace_reconcile', 'game_probe']);
+  assert.deepEqual(presented, ['game_probe', 'workspace_reconcile']);
 });
 
 test('a current-news question keeps web search ahead of incidental workspace and game tools', () => {
@@ -210,7 +210,7 @@ test('agent forwards explicit capability needs to the authorized model catalog',
     answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},
     model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Observation complete.'};}},
     policy:runPolicy({maxSteps:1})});
-  assert.deepEqual(presented,['novel_solver','ordinary_probe']);
+  assert.deepEqual(presented,['novel_solver','ordinary_probe'].sort());
 });
 
 test('a prior unknown write ranks read-only reconciliation ahead of another mutation', () => {
@@ -248,7 +248,7 @@ test('agent uses current project feedback before presenting the authorized catal
  for(const name of ['ordinary_probe','novel_inspector','hidden_probe']) registry.register({name,risk:'read',description:'Observe',capabilities:[name==='hidden_probe'?'private.read':'workspace.read'],execute:async()=>({})});
  let presented;
  await runAgent({runId:'evidence-focus',goal:'Observe',registry,toolCapabilities:['workspace.read'],authorizeTool:async()=>({allowed:true}),projectFeedback:async()=>({toolHints:['novel_inspector','hidden_probe']}),answerPolicy:{validate:async()=>({ok:true}),strip:async text=>text},model:{complete:async({tools})=>{presented=tools.map(tool=>tool.name);return {kind:'final',text:'Done'};}},policy:runPolicy({maxSteps:1})});
- assert.deepEqual(presented,['novel_inspector','ordinary_probe']);
+ assert.deepEqual(presented,['novel_inspector','ordinary_probe'].sort());
 });
 
 test('semantic failure does not reset tool ranking penalty on transport success', () => {
