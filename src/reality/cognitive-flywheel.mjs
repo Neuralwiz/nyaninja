@@ -451,9 +451,14 @@ function skillPatternIds(skill) {
 }
 
 function successfulIndependentProof(entry) {
-  return entry?.kind === 'cognition' && entry.name === 'cognition.investigation_verified' &&
-    entry.status === 'completed' && entry.output?.independent === true &&
-    entry.output?.status === 'passed' && HASH.test(entry.output?.evidenceDigest ?? '');
+  if (entry?.kind !== 'cognition' || entry.status !== 'completed' ||
+      entry.output?.independent !== true || entry.output?.status !== 'passed' ||
+      !HASH.test(entry.output?.evidenceDigest ?? '')) {
+    return false;
+  }
+  if (entry.name === 'cognition.investigation_verified') return true;
+  return entry.name === 'cognition.skill_verified' &&
+    HASH.test(entry.input?.skillSha256 ?? entry.output?.skillSha256 ?? '');
 }
 
 function skillRecord(entry) {

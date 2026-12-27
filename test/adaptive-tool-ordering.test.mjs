@@ -26,7 +26,7 @@ import {
 } from '../src/core/adaptive-tool-ordering-verifier.mjs';
 import { runAdaptiveToolOrderingCycle } from '../src/core/adaptive-tool-ordering-cycle.mjs';
 import { runAgent, runPolicy } from '../src/core/agent-loop.mjs';
-import { createIndependentSkillVerifier } from '../src/reality/cognitive-flywheel.mjs';
+import { createIndependentPatternVerifier, createIndependentSkillVerifier } from '../src/reality/cognitive-flywheel.mjs';
 
 const sha = value => createHash('sha256').update(String(value)).digest('hex');
 const answerPolicy = { validate: async () => ({ ok: true }), strip: async text => text };
@@ -58,10 +58,7 @@ function runtimeFor(store, runId) {
     projectId: 'project-tool-ordering',
     missionId: 'mission-tool-ordering',
     projectMemoryStore: store,
-    verifyPatternProof: async ({ scope }) => ({
-      verified: true, independent: true, status: 'passed', scope,
-      verifierId: 'independent-investigation-verifier'
-    }),
+    verifyPatternProof: createIndependentPatternVerifier({ journal }),
     verifySkill: createIndependentSkillVerifier({ journal })
   });
 }
@@ -195,6 +192,8 @@ test('learning cycle admits, persists, restarts, discovers and reuses the verifi
   assert.equal(cycle.laboratory.productionPromoted, false);
   assert.equal(cycle.laboratory.schedulerStatus, 'completed');
   assert.equal(cycle.skill.status, 'proven_in_scope');
+  assert.equal(first.journal.entries.some(entry =>
+    entry.name === 'cognition.skill_verified' && entry.output?.independent === true), true);
   assert.equal(cycle.skill.algorithm.identity.startsWith('adaptive-tool-ordering.'), true);
   assert.equal(store.memories.some(item => item.metadata?.schema === 'nyaninja/cognitive-skill-memory/v1'), true);
 
