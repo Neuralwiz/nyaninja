@@ -1543,12 +1543,31 @@ export async function runAgent({
      if(isPlainObject(normalized)) call.arguments=normalized;
     } catch {}
    }
+   const identicalFailure=[...currentReceipts()].reverse().find(entry=>
+    entry?.kind==='tool'&&entry.name===tool.name&&
+    ['failed','blocked'].includes(entry.status)&&
+    canonicalJson(entry.input??{})===canonicalJson(call.arguments??{})&&
+    ['TOOL_ARGUMENTS_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED'].includes(entry.output?.reason??entry.output?.failureCode??entry.output?.error)
+   );
+   if(identicalFailure){
+    const reason='TOOL_IDENTICAL_FAILURE_REPEATED';
+    const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:call.arguments,output:{
+     reason,previousReason:identicalFailure.output?.reason??identicalFailure.output?.failureCode??null,priorReceipt:identicalFailure.id,
+     argumentNames:identicalFailure.output?.argumentNames??identicalFailure.output?.violation?.argumentNames??[]
+    }});
+    const recoveryHint='This identical tool call already failed with '+(identicalFailure.output?.reason??identicalFailure.output?.failureCode??'a deterministic error')+'. Do not repeat it. Correct the named arguments or change strategy.';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',reason,previousReason:identicalFailure.output?.reason??identicalFailure.output?.failureCode??null,priorReceipt:identicalFailure.id,recoveryHint,receipt:receipt.id
+    })});
+    emit({type:'agent.tool_blocked',name:tool.name,reason});
+    continue;
+   }
    const validation=validateToolArguments(tool.inputSchema,call.arguments);
    if(!validation.ok) {
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',
-     input:{reason:'TOOL_ARGUMENTS_INVALID'},
-     output:{reason:'TOOL_ARGUMENTS_INVALID',violation:validation}
+     input:call.arguments??{reason:'TOOL_ARGUMENTS_INVALID'},
+     output:{reason:'TOOL_ARGUMENTS_INVALID',violation:validation,argumentNames:Array.isArray(tool.inputSchema?.required)?tool.inputSchema.required.filter(name=>!Object.hasOwn(call.arguments??{},name)):[]}
     });
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status:'blocked',error:'TOOL_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id,
@@ -1640,7 +1659,7 @@ export async function runAgent({
       emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:false,priorReceipt:reusableRead.id});
       continue;
      }
-     if(observationOutputStoredInFull(reusableRead)){
+     if(observationOutputStoredInFull(reusableRead)||reusableRead?.output){
       const replayedOutput=replayedSourceReadOutput(reusableRead);
       const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:replayedOutput});
       messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
@@ -1949,6 +1968,12 @@ export async function runAgent({
     if(tool.risk!=='read'&&[output,receiptOutput].some(value=>value?.status==='unknown'||value?.status==='output_redacted')){
      throw new Error('TOOL_EFFECT_UNKNOWN');
     }
+    if(String(tool.name).startsWith('mission_laboratory_')&&['failed','blocked'].includes(output?.status)){
+     const laboratoryError=new Error(typeof output.reason==='string'?output.reason:'LABORATORY_EXECUTION_FAILED');
+     laboratoryError.laboratory=output;
+     laboratoryError.validation={code:output.validationCode??output.reason??null,path:output.validationPath??null,argumentNames:output.argumentNames??[]};
+     throw laboratoryError;
+    }
     if(output?.status==='awaiting_input'){
      await idempotency.update(key,{runId,status:'pending_input',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest});
      const receipt=await record({kind:'tool',name:tool.name,status:'awaiting_input',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
@@ -2029,7 +2054,7 @@ export async function runAgent({
       ...(!retryableReadTimeout&&priorRecord?.recoveryReason==='READ_TIMEOUT_RETRYABLE'?{recoveryReason:'READ_TIMEOUT_RETRYABLE',readRetries}: {})
     });
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{}),...(typeof error?.implementationId==='string'?{implementationId:error.implementationId}:{}),...(/^[a-f0-9]{64}$/.test(error?.environmentDigest??'')?{environmentDigest:error.environmentDigest}:{}),...(typeof error?.candidateSha256==='string'?{candidateSha256:error.candidateSha256}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{}),...(error?.laboratory?{reason:error.laboratory.reason??failureCode,argumentNames:error.laboratory.argumentNames??[],taskId:error.laboratory.taskId??null,claimId:error.laboratory.claimId??null,taskState:error.laboratory.taskState??null,requestedTaskId:error.laboratory.requestedTaskId??null}:{}),...(typeof error?.implementationId==='string'?{implementationId:error.implementationId}:{}),...(/^[a-f0-9]{64}$/.test(error?.environmentDigest??'')?{environmentDigest:error.environmentDigest}:{}),...(typeof error?.candidateSha256==='string'?{candidateSha256:error.candidateSha256}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',

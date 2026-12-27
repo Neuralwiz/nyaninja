@@ -3,7 +3,7 @@ import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoric
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
 import { probeGitHubCommit, resolveAuthorizedGitHubRead } from './owner-connections.mjs';
-import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat } from './chat-laboratory-dispatch.mjs';
+import { createChatLaboratoryDispatch, wrapLaboratoryToolForChat, laboratoryIdentityFromReceipts } from './chat-laboratory-dispatch.mjs';
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 import { composeChatOperatorSystemPrompt } from './chat-system-prompt.mjs';
 import { verifyLivePreviewRuntime } from './preview-live-verification.mjs';
@@ -5534,7 +5534,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         prepareWriteback,
         getMissionFence: currentMissionRunFence,
         assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
-      })) registry.register(wrapLaboratoryToolForChat(tool, () => laboratoryChatDispatch));
+      })) registry.register(wrapLaboratoryToolForChat(tool, () => laboratoryChatDispatch, () => laboratoryIdentity));
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
         projectCoordinator,
@@ -5544,6 +5544,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   }
 
   let laboratoryChatDispatch = null;
+  let laboratoryIdentity = {};
   let missionExecutionReady = false;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
@@ -6073,7 +6074,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           runId,
           ownerId: projectId,
           getMissionFence: currentMissionRunFence,
-          assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); }
+          assertMissionFence: async () => { if (missionId) await assertCurrentMissionRunFence(); },
+          getLaboratoryIdentity: () => laboratoryIdentity
         });
       }
       const commanderBridge = createCommanderMissionBridge({
@@ -6680,6 +6682,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ),
     initialInspection,
     projectFeedback: async (rows, revision) => {
+      laboratoryIdentity = laboratoryIdentityFromReceipts(rows, ownerGoal || policyMessage);
       const product = productRealityFeedback(rows, revision);
       if (product?.next === 'verify_changed_source') return product;
       const base = productTurn ? product : engineering ? engineeringFeedback(rows, revision) : isGameWorkIntent(gameGoal)
@@ -6741,6 +6744,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
       if (engineering) {
+        laboratoryIdentity = laboratoryIdentityFromReceipts(rows, ownerGoal || policyMessage);
         const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
         if (engineeringNudge) return engineeringNudge;
         const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&

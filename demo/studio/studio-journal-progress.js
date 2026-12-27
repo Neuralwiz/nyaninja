@@ -84,7 +84,7 @@
 
   function classifyJournalProgress({
     activity = [], pendingRun = null, mission = null, messages = [],
-    liveSignalLost = false, now = Date.now()
+    liveSignalLost = false, pollingLive = false, serverReachable = true, now = Date.now()
   } = {}) {
     const lastAssistant = [...(Array.isArray(messages) ? messages : [])].reverse()
       .find(item => item?.role === "assistant") ?? null;
@@ -101,8 +101,14 @@
     const toolName = typeof latest?.details?.toolName === "string" ? latest.details.toolName
       : typeof latest?.toolName === "string" ? latest.toolName : null;
     const ageMs = eventAgeMs(latest, now);
+    const freshPoll = pollingLive === true && serverReachable !== false &&
+      (ageMs == null || ageMs <= SILENCE_MS) &&
+      (pendingRun?.status === "resume" || pendingRun?.live === true || currentRunActive);
+    const connectionLost = serverReachable === false ||
+      (liveSignalLost === true && !freshPoll && (ageMs == null || ageMs > SILENCE_MS));
     let state = "model_working";
-    if (PAUSE_REASONS.has(reason) || pendingRun?.liveStatus === "paused" || status === "paused") state = "paused";
+    if (connectionLost) state = "connection_lost";
+    else if (PAUSE_REASONS.has(reason) || pendingRun?.liveStatus === "paused" || status === "paused") state = "paused";
     else if (status === "failed" || pendingRun?.liveStatus === "failed" || latest?.tone === "error" && /failed|cancelled/.test(kindName)) state = "failed";
     else if (["completed", "completed_with_caveat"].includes(status) && pendingRun?.status !== "resume") state = "completed";
     else if (status === "awaiting_approval" || status === "awaiting_input" || WAITING_KINDS.test(kindName) ||
@@ -116,8 +122,12 @@
       waiting: "Väntar · schemaläggare, lease eller godkännande",
       paused: reason === "COST_CEILING_EXCEEDED" ? "Pausad · COST_CEILING_EXCEEDED" : "Pausad" + (reason ? " · " + reason : ""),
       completed: "Klar",
-      failed: "Misslyckades"
+      failed: "Misslyckades",
+      connection_lost: "Anslutningen bröts · når inte servern"
     };
+    const connectionLabel = connectionLost
+      ? "Anslutningen bröts · når inte servern"
+      : (liveSignalLost === true && freshPoll ? "Live via journal · servern arbetar" : null);
     return {
       state,
       label: labels[state],
@@ -126,7 +136,8 @@
       latest,
       ageMs,
       liveSignalLost: liveSignalLost === true,
-      connectionLabel: liveSignalLost === true ? "Liveanslutningen bröts · servern arbetar vidare" : null
+      pollingLive: freshPoll,
+      connectionLabel
     };
   }
 

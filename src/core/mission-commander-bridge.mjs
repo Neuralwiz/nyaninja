@@ -698,7 +698,11 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             ...(event.verification ? { verificationStatus: event.verification } : {}),
             ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {}),
             ...(typeof event.observedError === 'string' && event.observedError.trim()
-              ? { observedError: event.observedError.trim().slice(0, 120) } : {})
+              ? { observedError: event.observedError.trim().slice(0, 120) } : {}),
+            ...(Array.isArray(event.argumentNames) ? { argumentNames: event.argumentNames.filter(name => typeof name === 'string').slice(0, 16) } : {}),
+            ...(typeof event.validationCode === 'string' ? { validationCode: event.validationCode.slice(0, 64) } : {}),
+            ...(typeof event.validationPath === 'string' ? { validationPath: event.validationPath.slice(0, 120) } : {}),
+            ...(typeof event.taskState === 'string' ? { taskState: event.taskState.slice(0, 48) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
           const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';

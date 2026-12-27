@@ -26,7 +26,60 @@ function savedPatchIdentity(rows) {
   const saved = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
     row?.kind === 'tool' && row.name === 'product_source_save_patch' && row.status === 'ok' &&
     row.output?.status === 'saved' && SHA256.test(row.output?.sha256 ?? ''));
-  return saved ? { patchSha256: saved.output.sha256, commitSha: saved.output.commitSha ?? null } : null;
+  return saved ? { patchSha256: saved.output.sha256, commitSha: saved.output.commitSha ?? null, path: saved.output.path ?? null } : null;
+}
+
+function parsePatchWritePaths(content) {
+  if (typeof content !== 'string' || !content.trim()) return [];
+  const paths = [];
+  for (const match of content.matchAll(/^diff --git a\/(.+?) b\/(.+)$/gm)) {
+    const path = String(match[2] || match[1] || '').trim();
+    if (path && !paths.includes(path)) paths.push(path);
+    if (paths.length >= 16) break;
+  }
+  return paths;
+}
+
+function laboratoryDeliveryCall(rows) {
+  const patch = savedPatchIdentity(rows);
+  if (!patch?.commitSha || !/^[a-f0-9]{40}$/.test(patch.commitSha)) return null;
+  const independent = independentLaboratoryVerification(rows, patch.patchSha256);
+  const verifyAttempted = (Array.isArray(rows) ? rows : []).some(row =>
+    row?.kind === 'tool' && ['laboratory_verify', 'mission_laboratory_verify'].includes(row.name));
+  if (verifyAttempted && independent.status !== 'passed') return null;
+  const exported = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'mission_laboratory_export' &&
+    (row.status === 'ok' || row.output?.verification === 'passed') &&
+    (row.output?.sha256 === patch.patchSha256 || row.output?.patchSha256 === patch.patchSha256 || row.output?.saved === true));
+  if (independent.status === 'passed') {
+    return exported ? null : { name: 'mission_laboratory_export', arguments: { commitSha: patch.commitSha } };
+  }
+  const patchRead = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
+    row?.kind === 'tool' && ['workspace_read_file', 'mission_workspace_read'].includes(row.name) &&
+    row.status === 'ok' && typeof row.output?.content === 'string' &&
+    (row.output?.path ?? row.input?.path) === patch.path);
+  const allowedWritePaths = parsePatchWritePaths(patchRead?.output?.content ?? '');
+  if (!allowedWritePaths.length && patch.path) {
+    return { name: 'workspace_read_file', arguments: { path: patch.path } };
+  }
+  const tests = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const command = typeof row?.input?.command === 'string' ? row.input.command : '';
+    for (const match of command.matchAll(/(?:^|[\s"'=])((?:test|tests)\/[A-Za-z0-9._/-]+\.test\.mjs)/g)) {
+      if (!tests.includes(match[1])) tests.push(match[1]);
+    }
+  }
+  if (!allowedWritePaths.length || !tests.length) return null;
+  return {
+    name: 'mission_laboratory_verify',
+    arguments: {
+      commitSha: patch.commitSha,
+      allowedWritePaths,
+      candidateId: 'patch-' + patch.patchSha256.slice(0, 16),
+      acceptanceTests: tests.slice(0, 8),
+      verificationScope: 'focused'
+    }
+  };
 }
 
 function boundPatchSha256(row) {
@@ -187,6 +240,15 @@ function allowedRetestCwd(cwd) {
 // mutation. Do not copy model-provided shell arguments, flags or session changes.
 export async function finishEngineeringStep(rows, revision, getSnapshot) {
   const feedback = engineeringFeedback(rows, revision);
+  const delivery = feedback?.next === 'independent_verify' || (feedback?.next === 'review_diff' && feedback?.independentVerification === 'passed')
+    ? laboratoryDeliveryCall(rows) : null;
+  if (delivery) {
+    return {
+      reason: 'ENGINEERING_INDEPENDENT_VERIFY',
+      message: 'The saved patch is bound to a committed Laboratory verification and export. Constructor tests are not independent verification.',
+      retest: delivery
+    };
+  }
   const guard = engineeringGuard(feedback, rows);
   if (!guard || feedback.next !== 'verify' || !feedback.changed || !Number.isSafeInteger(revision)) return guard;
   if (!feedback.check) return guard;

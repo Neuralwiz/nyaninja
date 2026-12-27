@@ -212,7 +212,7 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope', 'error', 'code', 'observedError']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'claimId', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope', 'error', 'code', 'observedError', 'taskState', 'argumentNames', 'validationCode', 'validationPath']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
@@ -229,7 +229,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope', 'error', 'code', 'observedError']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion', 'workerRunId', 'phase', 'planMaxParallelism', 'effectiveParallelism', 'activeTaskCount', 'source', 'posture', 'postureScore', 'scope', 'error', 'code', 'observedError', 'claimId', 'taskState', 'argumentNames', 'validationCode', 'validationPath']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') || type === 'mission.task_reverified' ? 'completed'
