@@ -12,7 +12,7 @@ const BROWSER_MUTATION_TOOLS = new Set(['browser_act', 'browser_act_sequence', '
 const FAILED_BROWSER_STATUSES = new Set(['no_effect', 'stale_ref', 'unexpected', 'incomplete', 'blocked', 'failed', 'needs_approval']);
 const LINUX_MUTATION_TOOLS = new Set([
   'terminal_exec', 'terminal_job', 'project_build', 'laboratory_wake', 'laboratory_repository',
-  'laboratory_verify', 'chat_asset_render_preview',
+  'laboratory_verify', 'chat_asset_render_preview', 'product_source_checkout',
   'mission_laboratory_checkout', 'mission_laboratory_construct', 'mission_laboratory_export'
 ]);
 const LINUX_READ_TOOLS = new Set(['computer_observe', 'mission_laboratory_inspect']);

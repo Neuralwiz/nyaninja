@@ -67,7 +67,8 @@ later source write. It uses the same projection at
 the finish guard and at settlement. A successful tool transport with a failing
 exit cannot supply a successful plan reference. An unchanged failed check leads
 to diagnosis. A source change calls for retesting. An ambiguous write requires
-reconciliation. The terminal adapter scopes replay for exact common test
+reconciliation. Product-source checkout is Mission-bound. A new Mission that finds a dirty leftover tree parks that tree and starts a clean checkout; it does not spend model turns re-reading the old diff. Resume continues the same Mission checkout. Observations are invalid after the checkout commit or identity changes.
+The terminal adapter scopes replay for exact common test
 commands to workspace revision, and scopes product-source checkout commands to
 the checkout commit, identity digest and Studio workspace revision. That identity
 is the tracked diff plus porcelain status; it does not inventory every test file.

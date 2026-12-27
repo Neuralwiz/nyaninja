@@ -50,11 +50,12 @@ function runMapped(command, cwd) {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_CHANNEL_FD;
-  return spawnSync('bash', ['-lc', command], { cwd, encoding: 'utf8', env, timeout: 20000 });
+  delete env.npm_config_prefix;
+  return spawnSync('bash', ['-c', command], { cwd, encoding: 'utf8', env, timeout: 20000 });
 }
 
 function pythonReceipt(script, checkout, workspace) {
-  const mapped = script.replaceAll('/opt/nyaninja-source', checkout).replaceAll('/workspace', workspace);
+  const mapped = script.replaceAll('/opt/nyaninja-source', checkout).replaceAll('/opt/nyaninja-missions', join(checkout, '..', 'nyaninja-missions')).replaceAll('/workspace', workspace);
   const result = spawnSync('python3', ['-c', mapped], { encoding: 'utf8', input: '{}' });
   return JSON.parse(result.stdout || '{}');
 }
@@ -76,6 +77,7 @@ function makeComputer({ failRollback = false, timeoutTests = false } = {}) {
   const treeSha = spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: checkout, encoding: 'utf8' }).stdout.trim();
   const mapPath = value => String(value ?? '')
     .replaceAll('/opt/nyaninja-source', checkout)
+    .replaceAll('/opt/nyaninja-missions', join(root, 'nyaninja-missions'))
     .replaceAll('/workspace', workspace);
   const mapCwd = cwd => {
     if (!cwd || cwd === '/workspace') return workspace;
@@ -95,7 +97,7 @@ function makeComputer({ failRollback = false, timeoutTests = false } = {}) {
     async setWorkspaceManifest() {},
     async readTerminalSessionCwd() { return '/opt/nyaninja-source'; },
     async inspectProductSourceReadiness() {
-      return { ...pythonReceipt(PRODUCT_SOURCE_READY_SCRIPT, checkout, workspace), independent: true, root: '/opt/nyaninja-source' };
+      return { ...pythonReceipt(PRODUCT_SOURCE_READY_SCRIPT, checkout, workspace), independent: true, root: '/opt/nyaninja-source', bound: true };
     },
     async inspectProductSourceIdentity() {
       return { ...pythonReceipt(PRODUCT_SOURCE_IDENTITY_SCRIPT, checkout, workspace), independent: true, root: '/opt/nyaninja-source' };
@@ -155,17 +157,26 @@ function makeComputer({ failRollback = false, timeoutTests = false } = {}) {
     async executeTerminal(input) {
       const command = String(input.command ?? '');
       commands.push(command);
-      if (/git clone/.test(command) || /dirty_checkout/.test(command)) {
+      if (/git clone/.test(command) || /dirty_checkout/.test(command) || /ISOLATED_NEW_CHECKOUT/.test(command)) {
         const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: checkout, encoding: 'utf8' }).stdout.trim();
         const stdout = [
-          dirty ? 'status=dirty_checkout' : 'reused=true',
+          'receipt=' + JSON.stringify({
+            status: 'checked_out', preflight: dirty ? 'RESUMABLE' : 'READY',
+            commit: commitSha, commitSha, shallow: false,
+            dirty: dirty ? dirty.split('\n').length : 0,
+            dirtyFiles: dirty ? dirty.split('\n').length : 0,
+            reused: true, root: '/opt/nyaninja-source'
+          }),
+          'status=checked_out',
+          'preflight=' + (dirty ? 'RESUMABLE' : 'READY'),
           'commit=' + commitSha,
           'shallow=false',
           'dirty=' + (dirty ? dirty.split('\n').length : 0),
+          'reused=true',
           'root=/opt/nyaninja-source'
         ].join('\n') + '\n';
         return {
-          success: !dirty, exitCode: dirty ? 3 : 0, stdout, stderr: '',
+          success: true, exitCode: 0, stdout, stderr: '',
           session: { cwd: '/workspace' }, workspaceFiles: walkFiles(workspace), workspaceExportComplete: true
         };
       }
@@ -270,7 +281,7 @@ async function runStudioRepair(t, options = {}) {
         }]
       }, 'register-' + modelCalls);
     }
-    if (!computer.commands.some(command => /git clone|ROOT=\/opt\/nyaninja-source/.test(command)) &&
+    if (!computer.commands.some(command => /git clone|ROOT=\/opt\/nyaninja-source|ISOLATED_NEW_CHECKOUT/.test(command)) &&
         !context.includes('checked_out')) {
       return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-' + modelCalls);
     }

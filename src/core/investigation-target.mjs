@@ -195,7 +195,8 @@ function checkoutContentPaths(command) {
         /^\d+$/.test(token) || /^-\d+$/.test(token) || /^\+\d+$/.test(token)) continue;
     if (token.startsWith('-')) return null;
     if (!/^[A-Za-z0-9_./-]+$/.test(token) || token.includes('..') || token.includes('\\')) return null;
-    if (token.startsWith('/') && token !== '/opt/nyaninja-source' && !token.startsWith('/opt/nyaninja-source/')) return null;
+    if (token.startsWith('/') && token !== '/opt/nyaninja-source' && !token.startsWith('/opt/nyaninja-source/') &&
+        !/^\/opt\/nyaninja-missions\/[A-Za-z0-9._-]+\/source(?:\/|$)/.test(token)) return null;
     if (token === '/opt/nyaninja-source' || token.endsWith('/')) return null;
     paths.push(token);
   }

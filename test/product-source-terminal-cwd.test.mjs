@@ -52,7 +52,7 @@ function localComputer() {
     async snapshotContainer() { throw new Error('no snapshots locally'); },
     async exec(argv, { cwd, stdin } = {}) {
       const mappedArgv = argv.map(arg => typeof arg === 'string'
-        ? arg.replaceAll('/workspace', workspace).replaceAll(PRODUCT_SOURCE_ROOT, checkout)
+        ? arg.replaceAll('/workspace', workspace).replaceAll(PRODUCT_SOURCE_ROOT, checkout).replaceAll('/opt/nyaninja-missions', path.join(root, 'nyaninja-missions'))
         : arg);
       const child = spawn(mappedArgv[0], mappedArgv.slice(1), { cwd: mapCwd(cwd), env });
       if (stdin) {
@@ -65,7 +65,8 @@ function localComputer() {
         }
         child.stdin.end(Buffer.concat(chunks).toString('utf8')
           .replaceAll('/workspace', workspace)
-          .replaceAll(PRODUCT_SOURCE_ROOT, checkout));
+          .replaceAll(PRODUCT_SOURCE_ROOT, checkout)
+          .replaceAll('/opt/nyaninja-missions', path.join(root, 'nyaninja-missions')));
       } else child.stdin.end();
       const exitCode = new Promise(resolve => child.on('close', code => resolve(code ?? 1)));
       const collect = stream => new Promise(resolve => {

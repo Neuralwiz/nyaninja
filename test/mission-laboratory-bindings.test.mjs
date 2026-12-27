@@ -44,10 +44,10 @@ function laboratoryFixture({ dirtyFiles = 0, fileCount = 12, evaluation = null }
     workspace,
     executionAgent: {
       async executeTerminal({ command }) {
-        if (command.includes('git clone') || command.includes('fetch --depth 50')) {
+        if (command.includes('git clone') || command.includes('ISOLATED_NEW_CHECKOUT') || command.includes('fetch --depth 50')) {
           return {
             success: true,
-            stdout: `reused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
+            stdout: `receipt=${JSON.stringify({ status: 'checked_out', preflight: state.dirtyFiles ? 'RESUMABLE' : 'READY', commit: COMMIT, commitSha: COMMIT, shallow: true, dirty: state.dirtyFiles, dirtyFiles: state.dirtyFiles, reused: true, root: '/opt/nyaninja-source' })}\nreused=true\ncommit=${COMMIT}\nshallow=true\ndirty=${state.dirtyFiles}\nroot=/opt/nyaninja-source\n`
           };
         }
         const patch = FIXTURE_PATCH;
