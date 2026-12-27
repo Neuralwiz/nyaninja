@@ -286,6 +286,16 @@ def scene_observation():
             "parent": obj.parent.name if obj.parent else None,
             "hide": bool(obj.hide_get()),
         }
+        if obj.type in {"MESH", "CURVE", "META", "SURFACE"}:
+            corners = [obj.matrix_world @ Vector(corner) for corner in obj.bound_box]
+            minimum = Vector((min(p.x for p in corners), min(p.y for p in corners), min(p.z for p in corners)))
+            maximum = Vector((max(p.x for p in corners), max(p.y for p in corners), max(p.z for p in corners)))
+            size = maximum - minimum
+            item["bounds"] = {
+                "min": [round(minimum.x, 6), round(minimum.y, 6), round(minimum.z, 6)],
+                "max": [round(maximum.x, 6), round(maximum.y, 6), round(maximum.z, 6)],
+                "size": [round(size.x, 6), round(size.y, 6), round(size.z, 6)],
+            }
         if obj.type == "MESH" and obj.data:
             mesh = obj.data
             item["vertices"] = len(mesh.vertices)
@@ -1295,6 +1305,20 @@ def op_displace(args):
     return {"name": obj.name, "modifier": modifier.name}
 
 
+def convert_active_to_mesh(name):
+    obj = bpy.context.active_object
+    select_only(obj)
+    bpy.context.view_layer.update()
+    bpy.ops.object.convert(target="MESH")
+    mesh = bpy.context.active_object
+    mesh.name = name
+    if mesh.data:
+        mesh.data.name = name
+    if mesh.type != "MESH" or not mesh.data or len(mesh.data.vertices) < 1:
+        fail("BLENDER_MESH_EMPTY")
+    return mesh
+
+
 def op_add_curve(args):
     name = args.get("name")
     if not isinstance(name, str) or not name:
@@ -1302,8 +1326,13 @@ def op_add_curve(args):
     bpy.ops.curve.primitive_bezier_curve_add(location=vec3(args.get("location")))
     obj = bpy.context.active_object
     obj.name = name
+    if obj.data:
+        obj.data.bevel_depth = 0.035
+        obj.data.bevel_resolution = 2
+        obj.data.resolution_u = 8
+    mesh = convert_active_to_mesh(name)
     ensure_object_budget()
-    return {"name": obj.name, "type": obj.type}
+    return {"name": mesh.name, "type": mesh.type}
 
 
 def op_add_metaball(args):
@@ -1314,10 +1343,17 @@ def op_add_metaball(args):
     obj = bpy.context.active_object
     obj.name = name
     radius = float(args.get("radius", 0.6))
+    radius = max(0.05, min(4.0, radius))
     if obj.data.elements:
-        obj.data.elements[0].radius = max(0.05, min(4.0, radius))
+        obj.data.elements[0].radius = radius
+    # Default metaball resolution is coarser than a small requested radius and
+    # converts to an empty mesh. Keep voxel size below the element radius.
+    resolution = max(0.01, min(0.2, radius * 0.25))
+    obj.data.resolution = resolution
+    obj.data.render_resolution = resolution
+    mesh = convert_active_to_mesh(name)
     ensure_object_budget()
-    return {"name": obj.name, "type": obj.type}
+    return {"name": mesh.name, "type": mesh.type}
 
 
 def op_import_mesh(args, workspace):

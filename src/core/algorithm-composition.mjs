@@ -27,6 +27,45 @@ function schemaCompatible(outputSchema, inputSchema) {
   });
 }
 
+export function assessAlgorithmCompositionCompatibility({
+  steps = [],
+  resourceBudget = { timeoutMs: 30_000 },
+  allowedEffects = ['workspace.read']
+} = {}) {
+  if (!Array.isArray(steps) || steps.length < 2 || steps.length > 4) {
+    return Object.freeze({ compatible: false, reason: 'ALGORITHM_COMPOSITION_STEPS_INVALID' });
+  }
+  try {
+    const contracts = steps.map(step => {
+      if (!verifyAlgorithmContract(step?.contract)) fail('ALGORITHM_COMPOSITION_CONTRACT_INVALID');
+      return step;
+    });
+    for (let index = 1; index < contracts.length; index += 1) {
+      const previous = contracts[index - 1].contract;
+      const next = contracts[index].contract;
+      if (!schemaCompatible(previous.outputSchema, next.inputSchema)) fail('ALGORITHM_COMPOSITION_IO_INCOMPATIBLE');
+      const unmet = next.preconditions.filter(item => !previous.postconditions.includes(item));
+      if (unmet.length) fail('ALGORITHM_COMPOSITION_PRECONDITION_UNMET');
+    }
+    const timeoutMs = contracts.reduce((sum, step) => sum + (step.contract.resourceLimits.timeoutMs ?? 0), 0);
+    if (timeoutMs > (resourceBudget.timeoutMs ?? 0)) fail('ALGORITHM_COMPOSITION_RESOURCE_INCOMPATIBLE');
+    const effects = [...new Set(contracts.flatMap(step => step.effects ?? ['workspace.read']))];
+    if (effects.some(effect => !allowedEffects.includes(effect))) fail('ALGORITHM_COMPOSITION_EFFECT_DENIED');
+    return Object.freeze({
+      compatible: true,
+      reason: 'ALGORITHM_COMPOSITION_COMPATIBLE',
+      timeoutMs,
+      effects: Object.freeze(effects),
+      grantsPermission: false
+    });
+  } catch (error) {
+    return Object.freeze({
+      compatible: false,
+      reason: String(error?.message ?? error).slice(0, 80)
+    });
+  }
+}
+
 export function planAlgorithmComposition({ steps = [], resourceBudget = { timeoutMs: 30_000 }, allowedEffects = ['workspace.read'] } = {}) {
   if (!Array.isArray(steps) || steps.length < 2 || steps.length > 4) fail('ALGORITHM_COMPOSITION_STEPS_INVALID');
   const verified = steps.map(step => {
