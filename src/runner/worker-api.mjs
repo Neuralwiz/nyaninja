@@ -21,8 +21,8 @@ import {
   statusFor
 } from './repair-control-http.mjs';
 import { projectChatMessagesFromEvents, buildProjectMemoryContext, selectChatHistoryActivityFilter } from './project-memory-projection.mjs';
-import { projectChatActivityFromEvents } from './chat-activity-projection.mjs';
-export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents };
+import { pageChatActivityFromEvents, projectChatActivityFromEvents } from './chat-activity-projection.mjs';
+export { projectChatMessagesFromEvents, buildProjectMemoryContext, projectChatActivityFromEvents, pageChatActivityFromEvents };
 import { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel } from './chat-policy.mjs';
 
 export { chatAgentPolicy, chatReasoningEffort, isQuickBoundedGameRequest, isQuickArcadeRequest, projectAssetScopeForGoal, shouldOfferGameAssetTools, sourcesReadFromReceipts, swedishToolLabel };
@@ -1686,9 +1686,44 @@ export async function handleRepairControlRequest(request, env) {
           }
         : recovery.status === 'blocked' ? { status: 'blocked', reason: recovery.reason } : null;
       const activityFilter = selectChatHistoryActivityFilter(events, { pendingRun, messages });
-      const activity = activityFilter
-        ? projectChatActivityFromEvents(events, 120, activityFilter)
-        : [];
+      const paging = url.searchParams.has('afterSeq') || url.searchParams.has('afterIndex') ||
+        url.searchParams.has('afterId') || url.searchParams.has('limit');
+      let activity = [];
+      let activityCursor = null;
+      if (activityFilter) {
+        if (paging) {
+          const afterSeq = url.searchParams.has('afterSeq') ? Number(url.searchParams.get('afterSeq')) : 0;
+          const afterIndex = url.searchParams.has('afterIndex') ? Number(url.searchParams.get('afterIndex')) : 0;
+          const afterId = url.searchParams.get('afterId');
+          const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : 120;
+          if (!Number.isSafeInteger(afterSeq) || afterSeq < 0 ||
+              !Number.isSafeInteger(afterIndex) || afterIndex < 0 ||
+              !Number.isSafeInteger(limit) || limit < 1 || limit > 160 ||
+              (afterId !== null && (typeof afterId !== 'string' || afterId.length > 240))) {
+            return response(400, { ok: false, error: 'CHAT_ACTIVITY_CURSOR_INVALID' });
+          }
+          const page = pageChatActivityFromEvents(events, {
+            ...activityFilter, limit, afterSeq, afterIndex, afterId
+          });
+          activity = page.items;
+          activityCursor = {
+            afterSeq, afterIndex, afterId: afterId || null,
+            nextAfterSeq: page.nextAfterSeq, nextAfterIndex: page.nextAfterIndex, nextAfterId: page.nextAfterId,
+            hasMore: page.hasMore, total: page.total
+          };
+        } else {
+          activity = projectChatActivityFromEvents(events, 120, activityFilter);
+          const last = activity.at(-1) ?? null;
+          const total = pageChatActivityFromEvents(events, { ...activityFilter, limit: 1, afterSeq: 0, afterIndex: 0 }).total;
+          activityCursor = {
+            afterSeq: 0, afterIndex: 0, afterId: null,
+            nextAfterSeq: last && Number.isSafeInteger(last.seq) ? last.seq : 0,
+            nextAfterIndex: last && Number.isSafeInteger(last.index) ? last.index : 0,
+            nextAfterId: last && typeof last.id === 'string' ? last.id : null,
+            hasMore: total > activity.length, total
+          };
+        }
+      }
       let budget = null;
       if (typeof access.project.getMissionModelCostBudget === 'function') {
         try { budget = await access.project.getMissionModelCostBudget({ missionId }); } catch { budget = null; }
@@ -1698,6 +1733,7 @@ export async function handleRepairControlRequest(request, env) {
         mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },
         messages,
         activity,
+        activityCursor,
         pendingRun,
         budget
       });

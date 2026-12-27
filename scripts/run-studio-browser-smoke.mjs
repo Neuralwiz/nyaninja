@@ -16,6 +16,7 @@ const assets = new Map([
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
+  ['/studio-journal-progress.js', ['studio-journal-progress.js', 'text/javascript; charset=utf-8']],
   ['/workspace-sync.js', ['workspace-sync.js', 'text/javascript; charset=utf-8']],
   ['/assets.js', ['assets.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],

@@ -39,6 +39,7 @@
     "runner": "node scripts/runner-agent.mjs",
     "studio:browser-smoke": "node scripts/run-studio-browser-smoke.mjs",
     "studio:chat-state-smoke": "node scripts/run-studio-chat-state-smoke.mjs",
+    "studio:journal-fallback-smoke": "node scripts/run-studio-journal-fallback-smoke.mjs",
     "studio:no-autospend-smoke": "node scripts/run-studio-no-autospend-smoke.mjs",
     "studio:build-board-smoke": "node scripts/run-studio-build-board-smoke.mjs",
     "studio:mobile-keyboard-smoke": "node scripts/run-studio-mobile-keyboard-smoke.mjs",

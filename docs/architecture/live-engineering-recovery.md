@@ -19,6 +19,7 @@ A durable chat Mission can successfully load its workspace and complete a first 
 - The original Mission and run ID remain authoritative during resume. This change does not create another journal, memory store, agent identity, or execution engine.
 - Provider progress and waiting heartbeats are activity only. They are never promoted to build, test, browser, gameplay, or deployment evidence.
 - The project memory retrieval path remains the existing per-project Mission journal and workspace manifest. An empty prior-session count is a truthful result for that retrieval window, not a reason to synthesize memory.
+- If Studio receives no live SSE signal for about 12 seconds, it polls the same Mission chat journal with an activity cursor (`afterSeq` / `afterIndex` / `afterId`). Recovery is read-only GET traffic: it never starts a new model call, never re-sends the chat, and never calls resume or continue. Journal activity is paged past the 256-item window instead of dropping later steps.
 
 ## Studio experience
 

@@ -551,7 +551,7 @@ await send('Hur hög är Mount Everest enligt Wikipedia?');
 await page.waitForTimeout(1500);
 const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: document.querySelector('#commandForm').dataset.mode === 'stop' }));
 check('composer locked during recovery', during.locked, during.status);
-check('recovery is said on the turn line', /Anslutningen bröts/.test(during.status || ''), during.status);
+check('recovery is said on the turn line', /anslutningen bröts/i.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body.markdown'), null, { timeout: 30000 });
 await page.waitForFunction(() => document.querySelector('#commandForm').dataset.mode === 'idle', null, { timeout: 10000 });
@@ -568,7 +568,7 @@ check('table and list rendered', after.table && after.list === 2);
 check('heading rendered', after.h === 'Resultat', after.h);
 check('composer unlocked after answer', !after.locked && after.cancelHidden, after.status);
 check('turn line says the answer was recovered', after.status === 'Klart men inte oberoende verifierat · hämtat efter avbrott', after.status);
-check('re-stream attempted while run active, not duplicated', chatCalls >= 2 && chatCalls <= 3, 'chat calls ' + chatCalls);
+check('recovery never re-sends the chat or starts a second paid run', chatCalls === 1, 'chat calls ' + chatCalls);
 await page.screenshot({ path: resolve(OUTPUT, 'recovered.png') });
 
 // 2. Approval: honest waiting state, Swedish card, Avvisa, done releases UI even if server keeps the stream open.
