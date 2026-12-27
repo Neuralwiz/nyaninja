@@ -65,6 +65,7 @@ No general tool catalogue, browser capability, research role or Mission executio
 
 - Budget recovery keeps up to 4,000 characters of the latest tool batch and compact older tool output more aggressively, so a smaller retry still has the evidence needed to continue. A later recovery step may keep 2,500 / 600 characters when the first compact still cannot reserve.
 - A cost-ceiling pause reports that the next model step did not fit the remaining budget. `preview.internal` and other private preview hosts are not counted as public web sources.
+- Before `continue_open_plan` spends another model call, the Operator compares remaining budget with the run's measured average settled cost per call plus one reserved verification/finalization call. If that remainder cannot cover both, the run stops blocked with `OPEN_PLAN_BUDGET_RESERVED` and names the open steps. Consecutive `continue_open_plan` nudges without new tool progress are capped at 1.
 - This is a per-Mission ceiling, not a global daily or account-wide xAI spend cap.
 - The xAI Management API integration remains read-only; it does not change account spending limits.
 - Gemini/Groq adapters are not enabled by this change. Public-data routing to another provider requires a separately reviewed provider adapter, current data-retention/training policy review, secret handling and quality benchmarks.

@@ -4054,7 +4054,7 @@ test('public chat streams the mission plan live and never hides open steps in th
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
     assert.equal(result.status, 200);
-    assert.equal(xaiCalls.length, 8, 'one plan step, six refused early answers, one stopped identical final');
+    assert.equal(xaiCalls.length, 3, 'one plan step, one refused early answer, one stopped identical final');
     assert.match(xaiCalls[2].input.map(item => JSON.stringify(item)).join('\n'), /NOT FINISHED: your plan still has 1 open step/);
     assert.match(xaiCalls[1].input.map(item => JSON.stringify(item)).join('\n'), /MISSION INTELLIGENCE/);
     assert.match(stream, /event: plan/);
@@ -4064,7 +4064,7 @@ test('public chat streams the mission plan live and never hides open steps in th
     assert.equal(done.status, 'completed_with_caveat');
     assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(arbetet är sparat i samma uppdrag och kan återupptas\):\n- Skriv jämförelse \(pågår\)$/);
     assert.equal(checkpointRows.size, 1, 'unfinished work keeps the Operator checkpoint');
-    assert.equal(done.progress.modelCalls, 8);
+    assert.equal(done.progress.modelCalls, 3);
     assert.equal(done.progress.openPlanSteps, 1);
     assert.equal(typeof done.progress.costUsd, 'number');
   } finally { globalThis.fetch = originalFetch; }
@@ -4127,7 +4127,7 @@ test('chat fortsätt resumes the same unfinished run instead of starting a new o
     assert.equal(firstDone.status, 'completed_with_caveat');
     const firstRunId = firstDone.runId;
     assert.equal(typeof firstRunId, 'string');
-    assert.equal(xaiCalls.length, 8);
+    assert.equal(xaiCalls.length, 3);
 
     const second = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST',

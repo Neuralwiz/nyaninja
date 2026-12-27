@@ -33,6 +33,7 @@ The Operator runtime exposes `getMissionReplaySnapshot({ missionId, limit })`, b
 - Each item carries run/mission/attempt identity, sequence, event name/status, timestamps, receipt hash and previous hash.
 - Event-level mission scope in the journal input takes precedence over run-level mission scope, allowing safe filtering when a run contains multiple mission tasks.
 - Prompts, tool arguments, file contents and raw input/output payloads are never copied into the projection.
+- A `kind:model` item may include a sanitized `telemetry` object: `inputTokens`, `cachedInputTokens`, `outputTokens`, `reasoningTokens`, `costUsd`, `costSource` and model id. Prompt text, secrets and stream frame types stay out of replay.
 - `chainIntegrity: verified` means the journal hash chain validates. It does **not** mean the recorded action or claimed outcome was independently verified. Snapshot `outcomeVerification` is `not_run`, `passed` or `failed` from digest-bound independent verification; each replay item still reports `not_asserted`.
 - A corrupt chain fails closed. Truncation is explicit and the snapshot reports both total matching entries and returned entries.
 - If a Mission event names a run whose journal is empty, the merged API reports `chainIntegrity: incomplete`; a valid empty chain is not presented as complete mission history.

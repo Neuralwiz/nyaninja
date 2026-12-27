@@ -29,6 +29,7 @@ import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImag
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
+import { findReusableSourceRead, reusedSourceReadOutput } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -98,6 +99,21 @@ export function memoryIdempotencyStore() {
  };
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
+// Consecutive continue_open_plan nudges without new tool progress are capped at 1.
+const MAX_CONSECUTIVE_OPEN_PLAN_NO_PROGRESS=1;
+function measuredAverageSettledCostUsd(receipts){
+ const costs=(Array.isArray(receipts)?receipts:[])
+  .filter(receipt=>receipt?.kind==='model'&&Number.isFinite(receipt.output?.telemetry?.costUsd)&&receipt.output.telemetry.costUsd>0)
+  .map(receipt=>receipt.output.telemetry.costUsd);
+ if(!costs.length)return null;
+ return costs.reduce((sum,cost)=>sum+cost,0)/costs.length;
+}
+function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
+ if(!Number.isFinite(averageCostUsd)||averageCostUsd<=0)return 0;
+ // Open work still needs a reserved verification/finalization call at the
+ // run's measured average settled cost. Completed plans reserve nothing.
+ return openStepCount>0?averageCostUsd:0;
+}
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0,remainingUsd=null,compactSelfModel=false,omitUnavailableTools=false}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
@@ -1011,7 +1027,29 @@ export async function runAgent({
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
     lastPlanProgressSignature=progressSignature;
-    if(openPlanNoProgressContinuations<policy.maxOpenPlanContinuations) {
+    const noProgressLimit=Math.min(MAX_CONSECUTIVE_OPEN_PLAN_NO_PROGRESS,policy.maxOpenPlanContinuations);
+    const remainingUsd=budget.remainingUsd();
+    const averageCostUsd=measuredAverageSettledCostUsd(allReceipts);
+    const verificationReserveUsd=remainingMandatoryVerificationUsd(averageCostUsd,open.length);
+    const nextCallUsd=Number.isFinite(averageCostUsd)?averageCostUsd:null;
+    const budgetCannotCoverContinuation=Number.isFinite(remainingUsd)&&Number.isFinite(nextCallUsd)&&
+     remainingUsd<nextCallUsd+verificationReserveUsd;
+    if(budgetCannotCoverContinuation){
+     const openSummary=open.map(item=>item.id+'. '+item.title+' ('+item.status+')').join('; ');
+     await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
+      reason:'OPEN_PLAN_BUDGET_RESERVED',openSteps:open.length,openStepSummary:openSummary,
+      remainingUsd,averageCostUsd,verificationReserveUsd,nextCallUsd
+     }});
+     emit({type:'agent.plan_continuation_blocked',step,reason:'OPEN_PLAN_BUDGET_RESERVED',openSteps:open.length,remainingUsd});
+     const failure=await persistContinuation(step);
+     if(failure)return failure;
+     return {status:'blocked',reason:'OPEN_PLAN_BUDGET_RESERVED',
+      answer:withRemainingPlan((typeof response.text==='string'?response.text:'')+
+       '\n\nPaused: remaining budget cannot cover the next model call plus the remaining mandatory verification step. Open steps: '+openSummary),
+      receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
+      checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+    }
+    if(openPlanNoProgressContinuations<noProgressLimit) {
      await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{
       openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations,progressDigest:progressSignature
      }});
@@ -1389,6 +1427,23 @@ export async function runAgent({
     }
    }
    const revisionForStrategy=Number.isSafeInteger(workspaceRevision)?workspaceRevision:observedWorkspaceRevision;
+   const reusableRead=findReusableSourceRead({
+    tool,args:call.arguments,receipts:currentReceipts(),workspaceRevision:revisionForStrategy,
+    inputDigest,sourceCommitSha
+   });
+   if(reusableRead){
+    let reuseDecision; try{reuseDecision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
+    catch{reuseDecision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
+    if(reuseDecision?.allowed&&tool.risk!=='external'&&tool.approvalPolicy!=='always'&&!reuseDecision?.requiresApproval){
+     const reusedOutput=reusedSourceReadOutput(reusableRead);
+     const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:reusedOutput});
+     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+      status:'duplicate',note:reusedOutput.note,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true
+     })});
+     emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:false,priorReceipt:reusableRead.id});
+     continue;
+    }
+   }
    const strategyEnvironment=strategyEnvironmentFromReceipts(currentReceipts());
    const negativeKnowledge=projectNegativeKnowledge({
     receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,

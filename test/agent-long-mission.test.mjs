@@ -83,9 +83,9 @@ test('the agent cannot quit early while its plan has open steps', async () => {
   assert.equal(result.status, 'completed_with_caveat');
   assert.match(transcript[2], /NOT FINISHED: your plan still has 3 open step\(s\)/);
   assert.match(result.answer, /^Compared A and B\.\n\nÅterstående plan[\s\S]*- Compare \(pågår\)$/, 'after the continuation limit the open work is stated, not hidden');
-  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 3,
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 2,
     'progress still continues the plan, but a repeated identical final stops instead of spending more calls');
-  assert.equal(result.progress.modelCalls, 6);
+  assert.equal(result.progress.modelCalls, 5);
   assert.equal(result.progress.openPlanSteps, 1);
   assert.ok(result.receipts.some(receipt => receipt.name === 'mission.intelligence'),
     'each model step receives a runtime intelligence snapshot');
@@ -119,7 +119,7 @@ test('an owner continuation resumes the saved checkpoint instead of starting ove
     registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, checkpointStore
   });
   assert.equal(first.status, 'completed_with_caveat');
-  assert.equal(first.progress.modelCalls, 4);
+  assert.equal(first.progress.modelCalls, 3);
   assert.equal(rows.has('resume-open-plan'), true);
 
   const resumedGoals = [];
@@ -199,7 +199,7 @@ test('rewriting an unchanged plan without new tool evidence cannot evade the con
     policy: runPolicy({ maxSteps: 20, maxToolCalls: 20, maxOpenPlanContinuations: 2 }) });
   assert.equal(result.status, 'completed_with_caveat');
   assert.match(result.answer, /Återstående plan/);
-  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan').length, 2);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 1);
   assert.ok(turn < 10, 'the agent does not loop on identical plan rewrites');
 });
 
@@ -354,8 +354,8 @@ test('failed checks and changing plan labels cannot buy additional continuations
       ? { kind: 'final', text: 'Still failing.' }
       : calls(step, plan(['Try ' + step, 'in_progress']), { name: 'check', arguments: {} }) }
   });
-  assert.equal(result.receipts.filter(r => r.name === 'continue_open_plan').length, 2);
-  assert.equal(result.receipts.filter(r => r.kind === 'model').length, 6);
+  assert.equal(result.receipts.filter(r => r.name === 'continue_open_plan' && r.status === 'ok').length, 1);
+  assert.equal(result.receipts.filter(r => r.kind === 'model').length, 4);
   assert.match(result.answer, /Återstående plan/);
 });
 
