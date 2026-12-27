@@ -577,6 +577,47 @@ test('transient model failure is recovered automatically without replaying tools
  assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
 });
 
+test('machine-coded safe xAI response failure retries despite a descriptive message', async () => {
+ let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  if(calls===1){
+   const error=new Error('upstream temporarily unavailable');
+   error.code='XAI_RESPONSE_FAILED';
+   error.retryable=true;
+   throw error;
+  }
+  return {kind:'final',text:'Provider recovered.'};
+ }};
+ const result=await runAgent({
+  runId:'run-machine-coded-safe-retry',goal:'Continue after a safe provider rejection',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:1,retryBaseDelayMs:1})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Provider recovered.');
+ assert.equal(calls,2);
+});
+
+test('machine-coded ambiguous xAI failure is never retried without explicit safety', async () => {
+ let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  const error=new Error('request may have been accepted');
+  error.code='XAI_RESPONSE_FAILED';
+  error.retryable=false;
+  throw error;
+ }};
+ const result=await runAgent({
+  runId:'run-machine-coded-unsafe-retry',goal:'Do not duplicate a potentially billed provider request',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:2,retryBaseDelayMs:1})
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(result.reason,'XAI_RESPONSE_FAILED');
+ assert.equal(calls,1);
+});
+
 test('provider cooldown beyond inline retry ceiling never triggers an early request', async () => {
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;const error=new Error('XAI_RATE_LIMITED');error.retryable=true;error.retryAfterMs=60000;throw error;}};
@@ -1785,6 +1826,49 @@ test('budget recovery retries a smaller repair catalog even when message text ca
   assert.equal(seen[1].includes('project_build'), true);
   assert.equal(seen[1].includes('browser_act'), true);
   assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
+});
+
+test('context budget fitting reuses project feedback for an unchanged decision', async () => {
+ let feedbackCalls=0,modelCalls=0;
+ const events=[];
+ const model={
+  budgetFit:async()=>({remainingMicroUsd:100,minimumMicroUsd:200}),
+  complete:async()=>{modelCalls++;return {kind:'final',text:'Task inspection complete.'};}
+ };
+ const result=await runAgent({
+  runId:'preparation-feedback-single-evidence',
+  goal:'Compare the current project tools',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  projectFeedback:async()=>{feedbackCalls++;return {status:'observed',next:'inspect'};},
+  onEvent:event=>events.push(event),
+  policy:runPolicy({maxSteps:2,maxModelRetries:0})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(modelCalls,1);
+ assert.equal(feedbackCalls,1,'compact budget fitting must not re-read unchanged project feedback');
+ assert.ok(events.some(event=>event.type==='agent.model_progress'&&event.phase==='context_ready'));
+});
+
+test('new evidence during context fitting invalidates cached project feedback', async () => {
+ let feedbackCalls=0,modelCalls=0;
+ const journal=new RunJournal({runId:'preparation-new-evidence',store:memoryJournalStore()});
+ const model={
+  budgetFit:async()=>{
+   await journal.append({kind:'tool',name:'external_probe',status:'ok',
+    input:{},output:{revision:'new'}});
+   return {remainingMicroUsd:100,minimumMicroUsd:200};
+  },
+  complete:async()=>{modelCalls++;return {kind:'final',text:'Latest evidence received.'};}
+ };
+ const result=await runAgent({
+  runId:'preparation-new-evidence',goal:'Compare current project evidence',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,journal,
+  projectFeedback:async()=>{feedbackCalls++;return {status:'observed',next:'inspect'};},
+  policy:runPolicy({maxSteps:2,maxModelRetries:0})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(modelCalls,1);
+ assert.equal(feedbackCalls,2,'a fresh tool receipt requires another feedback read');
 });
 
 test('a long-context request is fitted before the first paid model call', async () => {

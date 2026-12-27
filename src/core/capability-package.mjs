@@ -35,7 +35,8 @@ export function createExecutableCapabilityPackage({
   falsificationConditions = [],
   reverificationConditions = [],
   composition = null,
-  algorithm = null
+  algorithm = null,
+  algorithmContractDigest = null
 } = {}) {
   if (typeof name !== 'string' || !CAPABILITY_NAME.test(name)) fail('CAPABILITY_PACKAGE_NAME_INVALID');
   if (typeof version !== 'string' || !SEMVER.test(version)) fail('CAPABILITY_PACKAGE_VERSION_INVALID');
@@ -102,6 +103,11 @@ export function createExecutableCapabilityPackage({
       }
     } : {})
   };
+  // Optional binding keeps historical package identities stable when no algorithm contract is attached.
+  if (algorithmContractDigest != null) {
+    if (!SHA256.test(algorithmContractDigest)) fail('CAPABILITY_PACKAGE_ALGORITHM_DIGEST_INVALID');
+    body.algorithmContractDigest = algorithmContractDigest;
+  }
   return Object.freeze({
     ...body,
     identity: digestValue(body),
@@ -143,6 +149,7 @@ export function packageDescriptor(pkg) {
     revocationGeneration: pkg.revocationGeneration,
     environmentDigest: pkg.environmentDigest,
     projectId: pkg.projectId,
+    algorithmContractDigest: pkg.algorithmContractDigest ?? null,
     authority: 'descriptor_only',
     grantsPermission: false
   });

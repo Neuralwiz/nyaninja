@@ -933,7 +933,9 @@ function newTurnGroup(turn,{before=null}={}){
  const previous=turn.work;
  if(previous)settleTurnGroup(previous,"done");
  Object.assign(turn,{work,label,meta,panel,steps});turn.groups.push(work);
- if(turn.state==="working")work.open=true;
+ // Keep the live feed a single readable status line by default. The owner can
+ // expand its real steps at any time; never auto-close an actively opened group.
+ // Finished groups still fold on settlement as before.
  return work;
 }
 function settleTurnGroup(work,state){
@@ -1065,7 +1067,8 @@ const INSPECT_TOOLS=/^(workspace_(list_files|read_file|search|analyze)|game_insp
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
  const last=turn.steps.lastElementChild;
  if(last&&last._text===text&&last.dataset.state===state)return last;
- if(toolName==="terminal_exec"&&last&&last._toolName==="terminal_exec"){
+ if(toolName==="terminal_exec"&&last&&last._toolName==="terminal_exec"&&
+    state!=="failed"&&last.dataset.state!=="failed"){
   last._terminalCount=(last._terminalCount||1)+1;
   const grouped=last._terminalCount+" kommandon i den isolerade miljön";
   last.querySelector(".turn-step-label").textContent=grouped;last._text=grouped;last.dataset.state=state;
@@ -1075,6 +1078,7 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
  }
  // Same-family project inspects stack into one expandable line instead of a noisy ladder.
  if(toolName&&INSPECT_TOOLS.test(toolName)&&last&&INSPECT_TOOLS.test(last._toolName||"")&&
+    state!=="failed"&&last.dataset.state!=="failed"&&
     (last.dataset.state==="working"||last.dataset.state==="done"||last.dataset.state===state)){
   last._inspectCount=(last._inspectCount||1)+1;
   const subjects=[...new Set([last._subject,subject].filter(Boolean))].slice(0,2);
@@ -1082,7 +1086,7 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
    :"Tittar i projektet · "+last._inspectCount+" steg"+(subjects.length?" · "+subjects.join(", "):"");
   last.querySelector(".turn-step-label").textContent=grouped;
   Object.assign(last,{_text:grouped,_toolName:toolName,_subject:subject||last._subject});
-  last.dataset.state=state==="working"||last.dataset.state==="working"?"working":state;
+  last.dataset.state=state;
   if((state==="working"||state==="waiting")&&!turn.open.includes(last))turn.open.push(last);
   followChat();return last;
  }

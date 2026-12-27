@@ -87,6 +87,9 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata?.schema === 'nyaninja/executable-capability-content/v1') {
     return validateExecutableCapabilityContent({ projectId, kind, by, metadata });
   }
+  if (metadata?.schema === 'nyaninja/algorithm-version-memory/v1') {
+    return validateAlgorithmVersionMemory({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -166,6 +169,25 @@ function validateExecutableCapabilityContent({ projectId, kind, by, metadata }) 
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_EXECUTABLE_CONTENT_INVALID');
+  return clone(metadata);
+}
+
+function validateAlgorithmVersionMemory({ projectId, kind, by, metadata }) {
+  const receipt = metadata?.sourceReceipt;
+  const validReceipt = receipt?.runId != null && RUN_ID.test(receipt.runId) &&
+    /^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') &&
+    /^[a-f0-9]{64}$/.test(receipt?.receiptHash ?? '');
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const statuses = ['discovered', 'candidate', 'verified', 'admitted', 'rejected', 'revoked', 'superseded'];
+  if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+      typeof metadata.algorithmId !== 'string' || metadata.algorithmId.length < 3 || metadata.algorithmId.length > 80 ||
+      !digest(metadata.contractDigest) || !digest(metadata.sourceDigest) ||
+      !statuses.includes(metadata.status) || !validReceipt ||
+      metadata.grantsPermission !== false || metadata.productionPromoted !== false) {
+    fail('PROJECT_MEMORY_ALGORITHM_VERSION_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_ALGORITHM_VERSION_INVALID');
   return clone(metadata);
 }
 
@@ -344,7 +366,7 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
     if (record.kind === 'lesson' && record.by === 'agent' &&
         ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1',
           'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
-          'nyaninja/executable-capability-memory/v1'].includes(record.metadata?.schema)) {
+          'nyaninja/executable-capability-memory/v1', 'nyaninja/algorithm-version-memory/v1'].includes(record.metadata?.schema)) {
       return true;
     }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);
@@ -356,7 +378,8 @@ export function renderProjectMemoryRecords(records, { maxChars = 6_000, missionI
   // would leak retired or out-of-scope strategies into the generic prompt.
   const active = sortRecords(selectProjectMemoryForMission(records, { missionId }).filter(record =>
     !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
-      'nyaninja/executable-capability-memory/v1', 'nyaninja/executable-capability-content/v1'].includes(record.metadata?.schema)));
+      'nyaninja/executable-capability-memory/v1', 'nyaninja/executable-capability-content/v1',
+      'nyaninja/algorithm-version-memory/v1'].includes(record.metadata?.schema)));
   active.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.by === 'owner') - Number(a.by === 'owner'));
   const header = [
     'PROJECT MEMORY — CURATED RECORDS (' + active.length + ')',

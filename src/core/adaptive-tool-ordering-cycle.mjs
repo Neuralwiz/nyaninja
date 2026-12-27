@@ -5,11 +5,11 @@
  * Does not promote production ranking globally.
  */
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { canonicalJson } from './journal.mjs';
 import { compareCapabilityVersions } from './capability-evolution.mjs';
 import { runLaboratoryEvolution } from './laboratory-evolution.mjs';
 import {
+  ADAPTIVE_TOOL_ORDERING_SOURCE_DIGEST,
   FROZEN_TOOL_ORDERING_EVALUATION_DIGEST,
   INDEPENDENT_VERIFIER_ID
 } from './adaptive-tool-ordering-contract.mjs';
@@ -24,11 +24,9 @@ import {
 } from './adaptive-tool-ordering-verifier.mjs';
 
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
-const sha256Text = value => createHash('sha256').update(String(value)).digest('hex');
 
-export async function sourceDigestForToolOrdering(rootUrl = new URL('../../', import.meta.url)) {
-  const source = await readFile(new URL('src/core/adaptive-tool-ordering.mjs', rootUrl), 'utf8');
-  return sha256Text(source);
+export async function sourceDigestForToolOrdering() {
+  return ADAPTIVE_TOOL_ORDERING_SOURCE_DIGEST;
 }
 
 export async function runAdaptiveToolOrderingCycle({

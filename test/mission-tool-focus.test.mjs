@@ -411,3 +411,44 @@ test('construction budget pressure keeps Blender delivery on the existing asset 
   assert.equal(focused.includes('chat_asset_import_engine_manifest'), true);
   assert.equal(focused.includes('habitat_unrelated_tool'), false);
 });
+
+test('old tool history does not grow the outbound decision catalog without bound', () => {
+  const tools = [
+    { name: 'update_plan', description: 'Update the active plan.' },
+    { name: 'capability_acquire', description: 'Discover capabilities on demand.' },
+    { name: 'workspace_search', description: 'Search current workspace.' },
+    ...Array.from({ length: 42 }, (_, index) => ({
+      name: 'obsolete_' + index, description: 'Unrelated historical method ' + index
+    }))
+  ];
+  const historical = Array.from({ length: 42 }, (_, index) => ({
+    kind: 'tool', name: 'obsolete_' + index, status: 'ok', historical: true
+  }));
+  const focused = focusMissionTools(tools, {
+    goal: 'Review the current workspace evidence',
+    decisionExposure: true,
+    priorReceipts: historical,
+    evidenceToolHints: ['workspace_search']
+  }).map(tool => tool.name);
+  assert.ok(focused.includes('workspace_search'));
+  assert.ok(focused.includes('capability_acquire'));
+  assert.ok(focused.length < tools.length / 2,
+    'historic tool usage alone must not flood paid model tool schemas');
+});
+
+test('recently used specialist remains available while older catalog history is bounded', () => {
+  const tools = [
+    ...Array.from({ length: 30 }, (_, index) => ({
+      name: 'incidental_' + index, description: 'Incidental tool ' + index
+    })),
+    { name: 'recent_specialist', description: 'Currently needed specialist.' },
+    { name: 'capability_acquire', description: 'Capability discovery.' }
+  ];
+  const focused = focusMissionTools(tools, {
+    goal: 'Review the result',
+    decisionExposure: true,
+    receipts: [{ kind: 'tool', name: 'recent_specialist', status: 'ok' }]
+  }).map(tool => tool.name);
+  assert.ok(focused.includes('recent_specialist'));
+  assert.ok(focused.includes('capability_acquire'));
+});
