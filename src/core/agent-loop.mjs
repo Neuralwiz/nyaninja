@@ -25,10 +25,11 @@ import { resolveCapabilityPrerequisites } from './product-capability-prerequisit
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
 import { argumentFingerprint } from './capability-experience.mjs';
-import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
+import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,formatCurrentPlanState,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 import { createAgentRunBudget } from './agent-run-budget.mjs';
 import { createAgentCheckpointController, restoreAgentCheckpoint, checkpointMessages } from './agent-checkpoint-runtime.mjs';
 import { evidenceCompletionDecision, finishGuardDecision } from './agent-completion-guards.mjs';
+import { findReusableSourceRead, isReusableSourceRead, observationOutputStoredInFull, priorObservationVisibleInFull, replayedSourceReadOutput, reusedSourceReadOutput, sourceObservationEpoch } from './source-read-reuse.mjs';
 export { checkpointMessages };
 // RESUMED BROWSER TAKEOVER: interrupted handoffs reuse the waiting checkpoint id.
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -98,6 +99,33 @@ export function memoryIdempotencyStore() {
  };
 }
 // maxOpenPlanContinuations is a no-progress tolerance, not a total continuation cap.
+function measuredAverageSettledCostUsd(receipts){
+ const costs=(Array.isArray(receipts)?receipts:[])
+  .filter(receipt=>receipt?.kind==='model'&&Number.isFinite(receipt.output?.telemetry?.costUsd)&&receipt.output.telemetry.costUsd>0)
+  .map(receipt=>receipt.output.telemetry.costUsd);
+ if(!costs.length)return null;
+ return costs.reduce((sum,cost)=>sum+cost,0)/costs.length;
+}
+function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
+ if(!Number.isFinite(averageCostUsd)||averageCostUsd<=0)return 0;
+ // Open work still needs a reserved verification/finalization call at the
+ // run's measured average settled cost. Completed plans reserve nothing.
+ return openStepCount>0?averageCostUsd:0;
+}
+function currentVerificationStatus(receipts){
+ const rows=(Array.isArray(receipts)?receipts:[]).filter(row=>
+  row?.kind==='verification'||(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name)));
+ const last=rows.at(-1);
+ if(!last)return 'not_run';
+ if(last.status==='passed'||last.output?.status==='passed'||last.output?.verification==='passed')return 'passed';
+ if(last.status==='failed'||last.output?.status==='failed'||last.output?.verification==='failed')return 'failed';
+ return 'not_run';
+}
+function recordedModelTelemetry(telemetry,inputBytes){
+ const base=telemetry&&typeof telemetry==='object'&&!Array.isArray(telemetry)?{...telemetry}:{};
+ if(Number.isSafeInteger(inputBytes)&&inputBytes>=0)base.inputBytes=inputBytes;
+ return Object.keys(base).length?base:null;
+}
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=0,retryBaseDelayMs=250,
  stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4,maxRunCostUsd=0,remainingUsd=null,compactSelfModel=false,omitUnavailableTools=false}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
@@ -702,7 +730,7 @@ export async function runAgent({
     toolsForModel().some(tool=>tool.name===call.name)
    );
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
-  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null;
+  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null,modelContextDigest=null,built=null;
   let budgetContextRetry=false, pendingBudgetFit=false, previousRequestFootprint=0, budgetCompactLevel=runBudgetPressure?1:0, narrowTools=runNarrowTools;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
@@ -831,6 +859,10 @@ export async function runAgent({
        output:toolFocus?{...intelligence,toolFocus}:intelligence});
      }
      callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
+     if(mission){
+      const planState=formatCurrentPlanState(mission,{verificationStatus:currentVerificationStatus(currentReceipts())});
+      if(planState)callMessages.push({role:'system',content:planState});
+     }
      if(typeof voiceNote==='string'&&voiceNote&&step>1)callMessages.push({role:'system',content:voiceNote});
      const footprint=typeof model.inputUpperBound==='function'
       ?model.inputUpperBound(callMessages,requestTools)
@@ -838,7 +870,7 @@ export async function runAgent({
      return {requestTools,callMessages,footprint};
     };
     const contextStartedAt=now();
-    let built=await buildCall(budgetCompactLevel>0,budgetCompactLevel,narrowTools);
+    built=await buildCall(budgetCompactLevel>0,budgetCompactLevel,narrowTools);
     // Fit the next reservation before any paid call when the serialized request would
     // cross long-context pricing. Compact history first and keep the authorized catalog
     // until a reservation actually fails. A $1 Mission ceiling cannot reserve that doubled bound.
@@ -982,9 +1014,9 @@ export async function runAgent({
   if(inspect){
    await record({kind:'mission',name:'initial_inspection',status:'scheduled',input:{step},output:{tool:inspectCall.name,arguments:inspectCall.arguments??{},tools:inspectCalls.map(call=>call.name),workspaceRevision}});
   }else{
-   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
+   const telemetry=recordedModelTelemetry(response?.telemetry,built?.footprint);
    if(Number.isFinite(telemetry?.costUsd)&&telemetry.costUsd>0)budget.addCost(telemetry.costUsd);
-   await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
+   await record({kind:'model',name:'complete',status:'ok',input:{step,...(readiness?{readiness}:{}),selfModelDigest:modelContextDigest,toolMapDigest:modelContextDigest?runtimeToolMapDigest:null,inputBytes:Number.isSafeInteger(built?.footprint)?built.footprint:null},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
    emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[],runCostUsd:runCostUsd()});
   }
   if(response?.kind==='final'&&typeof response.text==='string') {
@@ -1011,21 +1043,52 @@ export async function runAgent({
     openPlanNoProgressContinuations=lastPlanProgressSignature===null||lastPlanProgressSignature!==progressSignature
      ?0:openPlanNoProgressContinuations+1;
     lastPlanProgressSignature=progressSignature;
+    const remainingUsd=budget.remainingUsd();
+    const averageCostUsd=measuredAverageSettledCostUsd(allReceipts);
+    const verificationReserveUsd=remainingMandatoryVerificationUsd(averageCostUsd,open.length);
+    const nextCallUsd=Number.isFinite(averageCostUsd)?averageCostUsd:null;
+    const budgetCannotCoverContinuation=Number.isFinite(remainingUsd)&&Number.isFinite(nextCallUsd)&&
+     remainingUsd<nextCallUsd+verificationReserveUsd;
+    const openSummary=open.map(item=>item.id+'. '+item.title+' ('+item.status+')').join('; ');
+    const verificationStatus=currentVerificationStatus(allReceipts);
+    const sameContextRepeat=openPlanNoProgressContinuations>0;
+    if(budgetCannotCoverContinuation||sameContextRepeat){
+     const reason=budgetCannotCoverContinuation?'OPEN_PLAN_BUDGET_RESERVED':'OPEN_PLAN_INCOMPLETE';
+     await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
+      reason,openSteps:open.length,openStepSummary:openSummary,verificationStatus,
+      remainingUsd,averageCostUsd,verificationReserveUsd,nextCallUsd,
+      noProgressContinuations:openPlanNoProgressContinuations
+     }});
+     emit({type:'agent.plan_continuation_blocked',step,reason,openSteps:open.length,remainingUsd,verificationStatus});
+     const failure=await persistContinuation(step);
+     if(failure)return failure;
+     const incompleteNote=budgetCannotCoverContinuation
+      ?'Paused: remaining budget cannot cover the next model call plus the remaining mandatory verification step. Independent verification: '+verificationStatus+'. Open steps: '+openSummary
+      :'Incomplete: the plan still has open steps and this answer added no new tool evidence. Independent verification: '+verificationStatus+'. Open steps: '+openSummary;
+     let safeAnswer=typeof response.text==='string'?response.text:'';
+     try{
+      const checked=await answerPolicy.validate(safeAnswer,allReceipts);
+      if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
+     }catch{safeAnswer='';}
+     const visibleAnswer=String(safeAnswer||'').trim();
+     return {status:budgetCannotCoverContinuation?'blocked':'completed_with_caveat',reason,
+      answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+incompleteNote),
+      receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
+      checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+    }
     if(openPlanNoProgressContinuations<policy.maxOpenPlanContinuations) {
      await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{
       openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations,progressDigest:progressSignature
      }});
      emit({type:'agent.plan_continuation',step,openSteps:open.length,noProgressContinuations:openPlanNoProgressContinuations});
      messages.push({role:'assistant',content:response.text});
-     const pivot=openPlanNoProgressContinuations>0
-      ?'No new successful tool evidence was recorded since the previous continuation. Change the method now: choose a different available tool or source, reduce the task to a testable probe, compare an independent route, or parallelize genuinely independent read-only work. Do not repeat the same action.'
-      :'Continue from the next open plan step. Reuse verified receipts; do not redo completed work. Prefer parallel execution only for independent read-only tasks.';
      const intelligence=composeMissionIntelligence({
       receipts:currentReceipts(),openPlanSteps:open,stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
       goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
      });
      messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
-      '\n'+pivot+' If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion while work remains.\n'+
+      '\nContinue from the next open plan step. Reuse verified receipts; do not redo completed work. Independent verification is '+verificationStatus+'. If a step cannot or should not be done, mark it blocked or skipped with a concrete reason using update_plan. Do not claim completion or verification while work remains.\n'+
+      (formatCurrentPlanState(mission,{verificationStatus})??'')+'\n'+
       formatMissionIntelligence(intelligence)});
      continuePlan=true;
     }
@@ -1236,7 +1299,7 @@ export async function runAgent({
      .map(item=>({id:item.id,title:item.title,reason:'NO_SUCCESSFUL_TOOL_RECEIPT'}));
     const open=openSteps(mission).length;
     const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,corrections:applied.corrections}});
-    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,corrections:applied.corrections,evidenceGaps,
+    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,openStepList:openSteps(mission).map(item=>({id:item.id,title:item.title,status:item.status})),verificationStatus:currentVerificationStatus(allReceipts),findings:mission.findings.length,corrections:applied.corrections,evidenceGaps,
      ...(evidenceGaps.length?{guidance:'Review these steps. If they claim external work, inspect the relevant results or perform a targeted verification before claiming completion. Pure reasoning steps may not require a tool.'}:{})})});
     emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
     continue;
@@ -1389,6 +1452,36 @@ export async function runAgent({
     }
    }
    const revisionForStrategy=Number.isSafeInteger(workspaceRevision)?workspaceRevision:observedWorkspaceRevision;
+   const reusableRead=findReusableSourceRead({
+    tool,args:call.arguments,receipts:currentReceipts(),workspaceRevision:revisionForStrategy,
+    inputDigest,sourceCommitSha
+   });
+   if(reusableRead){
+    let reuseDecision; try{reuseDecision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
+    catch{reuseDecision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
+    const priorContractMatches=typeof reusableRead.contractDigest==='string'&&reusableRead.contractDigest===tool.contractDigest;
+    if(priorContractMatches&&reuseDecision?.allowed&&tool.risk!=='external'&&tool.approvalPolicy!=='always'&&!reuseDecision?.requiresApproval){
+     const visible=priorObservationVisibleInFull(messages,reusableRead);
+     if(visible){
+      const reusedOutput=reusedSourceReadOutput(reusableRead);
+      const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:reusedOutput});
+      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+       status:'duplicate',note:reusedOutput.note,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true
+      })});
+      emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:false,priorReceipt:reusableRead.id});
+      continue;
+     }
+     if(observationOutputStoredInFull(reusableRead)){
+      const replayedOutput=replayedSourceReadOutput(reusableRead);
+      const receipt=await record({kind:'tool',name:tool.name,status:'duplicate',input:call.arguments,output:replayedOutput});
+      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+       output:reusableRead.output,receipt:receipt.id,priorReceipt:reusableRead.id,reused:true,replayed:true
+      })});
+      emit({type:'agent.tool_reused',name:tool.name,status:'duplicate',replayedOutput:true,priorReceipt:reusableRead.id});
+      continue;
+     }
+    }
+   }
    const strategyEnvironment=strategyEnvironmentFromReceipts(currentReceipts());
    const negativeKnowledge=projectNegativeKnowledge({
     receipts:currentReceipts(),workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
@@ -1414,7 +1507,10 @@ export async function runAgent({
     ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
     : runId + ':' + tool.name + ':' + serializedArguments;
    const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
-   const idempotencyMaterialScoped = idempotencyMaterial + callScope;
+   const observationScope = isReusableSourceRead(tool, call.arguments)
+    ? ':obs:' + sourceObservationEpoch(currentReceipts()) + ':' + (typeof sourceCommitSha === 'string' ? sourceCommitSha : '')
+    : '';
+   const idempotencyMaterialScoped = idempotencyMaterial + callScope + observationScope;
    // Resolve pre-upgrade operations before using the richer identity. An old
    // interrupted effect must never be treated as permission to run it again.
    let key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
@@ -1424,6 +1520,11 @@ export async function runAgent({
     prior=await idempotency.get(key);
    } else if (inputDigest !== null && prior?.status === 'completed') {
     prior={...prior,status:'unknown',recoveryReason:'LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'};
+   }
+   if(!prior&&observationScope){
+    const legacyKey='act_'+digest(idempotencyMaterial+callScope).slice(0,32);
+    const legacy=await idempotency.get(legacyKey);
+    if(legacy?.status==='completed'&&reusableRead){key=legacyKey;prior=legacy;}
    }
    const readTimeoutRetry=tool.risk==='read'&&prior?.status==='unknown'&&
     prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&

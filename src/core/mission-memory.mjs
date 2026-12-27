@@ -252,6 +252,33 @@ export function missionBrief(memory, receipts, {
   ].filter(Boolean).join('\n\n');
 }
 
+/**
+ * Compact, model-facing plan end-state. Injected on every mission turn so the
+ * model can see which steps and verification remain before it answers.
+ */
+export function formatCurrentPlanState(memory, { verificationStatus = 'not_run' } = {}) {
+  if (!memory || typeof memory !== 'object') return null;
+  const open = openSteps(memory);
+  const verification = ['passed', 'failed', 'not_run'].includes(verificationStatus) ? verificationStatus : 'not_run';
+  const lines = (memory.plan ?? []).map(step =>
+    (mark[step.status] ?? '[ ]') + ' ' + step.id + '. ' + step.title + ' (' + step.status + ')' +
+    (step.note ? ' — ' + step.note : '')
+  );
+  return [
+    'CURRENT PLAN STATE (working memory; not permission and not verification):',
+    'Goal: ' + (memory.goal || '(not set)'),
+    lines.length ? lines.join('\n') : '(no plan yet)',
+    open.length
+      ? 'OPEN STEPS (' + open.length + '): ' + open.map(step => step.id + '. ' + step.title + ' [' + step.status + ']').join('; ')
+      : 'OPEN STEPS: none',
+    memory.nextStep ? 'Next step: ' + memory.nextStep : 'Next step: ' + (open[0] ? open[0].title : 'none'),
+    'Independent verification: ' + verification + '. Missing verification stays not_run. Never report verified without a passed independent verifier receipt.',
+    open.length
+      ? 'You cannot finish while steps are pending or in_progress. Complete the open steps, or mark them blocked or skipped with a concrete reason using update_plan.'
+      : 'All plan steps are closed. Independent verification is still required before claiming the goal is verified.'
+  ].join('\n');
+}
+
 /** Visible summary of unfinished work, appended to an answer that ends with open steps. */
 export function remainingPlanText(memory) {
   const open = openSteps(memory);

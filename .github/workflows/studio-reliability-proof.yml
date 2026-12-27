@@ -7,6 +7,8 @@ on:
       - 'src/core/web-design-audit.mjs'
       - 'src/runner/worker-api.mjs'
       - 'src/runner/chat-run-host.mjs'
+      - 'src/runner/chat-activity-projection.mjs'
+      - 'src/runner/chat-runtime.mjs'
       - 'src/core/chat-live-run.mjs'
       - 'src/core/chat-mission-recovery.mjs'
       - 'src/core/mission-replay-projection.mjs'
@@ -21,6 +23,8 @@ on:
       - 'src/core/web-design-audit.mjs'
       - 'src/runner/worker-api.mjs'
       - 'src/runner/chat-run-host.mjs'
+      - 'src/runner/chat-activity-projection.mjs'
+      - 'src/runner/chat-runtime.mjs'
       - 'src/core/chat-live-run.mjs'
       - 'src/core/chat-mission-recovery.mjs'
       - 'src/core/mission-replay-projection.mjs'
@@ -73,6 +77,8 @@ jobs:
         run: node scripts/run-studio-obsidian-visual-smoke.mjs
       - name: Verify chat state, reconnect and approval lifecycle
         run: node scripts/run-studio-chat-state-smoke.mjs
+      - name: Verify journal fallback after a cut SSE stream
+        run: node scripts/run-studio-journal-fallback-smoke.mjs
       - name: Verify explicit-only execution and credit spending
         run: node scripts/run-studio-no-autospend-smoke.mjs
       - name: Verify iOS-style mobile keyboard behavior

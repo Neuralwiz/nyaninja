@@ -75,7 +75,7 @@ test("standalone pages keep the Studio palette even when packaged without the sh
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 6, 'Sonic, workspace sync, application, finance, Asset Library and credits scripts are loaded');
+  assert.equal(scripts.length, 7, 'Sonic, workspace sync, journal progress, application, finance, Asset Library and credits scripts are loaded');
   assert.match(markup, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(markup, /mission-replay\.js/, 'Replay is not loaded into the visible Studio interface');
   assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
@@ -83,6 +83,7 @@ test("Studio loads its deferred application script as a separate asset", () => {
   assert.doesNotMatch(markup, /class="studio-panel-title"|>Arbetsyta</, "the preview has no redundant workspace heading");
   assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(markup, /<script src="\.\/workspace-sync\.js" defer><\/script>/);
+  assert.match(markup, /<script src="\.\/studio-journal-progress\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/finance\.js" defer><\/script>/);
   assert.match(markup, /id="financeToggle"/);
@@ -244,7 +245,7 @@ test("Studio opens by itself for a game, a build or a plan, and stays closed onc
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
   assert.match(html, /function createTurn\(item,\{live=true\}=\{\}\)/);
-  assert.match(html, /function turnEvent\(item,payload,\{replay=false\}=\{\}\)/);
+  assert.match(html, /function turnEvent\(item,payload,\{replay=false,journal=false\}=\{\}\)/);
   assert.match(html, /function newTurnGroup\(turn/);
   assert.match(html, /function freezeNarration\(turn\)/);
   assert.match(html, /function groupSummary\(work\)/);

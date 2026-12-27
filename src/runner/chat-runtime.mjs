@@ -802,6 +802,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ? setInterval(renewMissionLease, 30_000) : null;
   try {
   if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId, generation: missionLeaseGeneration });
+  // 256 is the journal activity page size, not a drop cap. Later pages keep
+  // appending so Studio can continue from the last persisted index.
   const MAX_CHAT_AGENT_ACTIVITY = 256;
   const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
   let activityIndex = 0;
@@ -886,9 +888,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
     const requirementRegistration = typeof activity.activityType === 'string' &&
       activity.activityType.endsWith('requirements_contract_registered');
-    if (activityPersistError || (!requirementRegistration && activityIndex >= MAX_CHAT_AGENT_ACTIVITY)) {
+    if (activityPersistError) {
       activityDropped += 1;
       return;
+    }
+    if (!requirementRegistration && activityIndex > 0 && activityIndex % MAX_CHAT_AGENT_ACTIVITY === 0) {
+      void flushAgentActivity();
     }
     activityIndex += 1;
     activityBuffer.push({ index: activityIndex, ...activity });
