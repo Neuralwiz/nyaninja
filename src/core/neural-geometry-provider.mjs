@@ -97,19 +97,33 @@ export function discoverNeuralGeometryProviders({
       ? (paidBudgetAuthorized === true ? null : 'PAID_BUDGET_UNAUTHORIZED')
       : 'IMAGE_PROVIDER_UNCONFIGURED'
   }));
-  providers.push(hostedProvider({
-    id: 'fal-ai/trellis-2',
-    available: falConfigured === true,
-    reservationUsd: FAL_TRELLIS2_COSTS_USD[512],
-    remainingUsd,
-    paidBudgetAuthorized
+  // Historical hosted geometry adapters remain discoverable as evidence of past
+  // integration. They are not authorized for active selection.
+  providers.push(Object.freeze({
+    ...hostedProvider({
+      id: 'fal-ai/trellis-2',
+      available: false,
+      reservationUsd: FAL_TRELLIS2_COSTS_USD[512],
+      remainingUsd,
+      paidBudgetAuthorized
+    }),
+    historicalConfigured: falConfigured === true,
+    authorized: false,
+    available: false,
+    reason: 'PROVIDER_NOT_AUTHORIZED'
   }));
-  providers.push(hostedProvider({
-    id: 'trellis-turbo',
-    available: voyagerConfigured === true,
-    reservationUsd: VOYAGER_TRELLIS_TURBO_RESERVATION_USD,
-    remainingUsd,
-    paidBudgetAuthorized
+  providers.push(Object.freeze({
+    ...hostedProvider({
+      id: 'trellis-turbo',
+      available: false,
+      reservationUsd: VOYAGER_TRELLIS_TURBO_RESERVATION_USD,
+      remainingUsd,
+      paidBudgetAuthorized
+    }),
+    historicalConfigured: voyagerConfigured === true,
+    authorized: false,
+    available: false,
+    reason: 'PROVIDER_NOT_AUTHORIZED'
   }));
   const models = Array.isArray(localGeometryModels) ? localGeometryModels.slice(0, 8) : [];
   for (const model of models) {

@@ -8,7 +8,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
-import { bindStoredGlbDna } from '../asset3d/stored-glb-dna.mjs';
+import { bindStoredGlbDna, boundMotionSummary } from '../asset3d/stored-glb-dna.mjs';
 import { compactConstructionCapabilityNote, normalizeCompileGraphArguments, voxelBudgetSuggestion } from '../asset3d/asset-graph-repair.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
@@ -220,35 +220,32 @@ export function createChatAssetTools({
             const parsed = blendManifest ? JSON.parse(blendManifest) : null;
             if (!blendSha256 && typeof parsed?.blendSha256 === 'string') blendSha256 = parsed.blendSha256;
           } catch { /* Blend persistence is optional for non-Blender imports. */ }
-        }
-        let bound = null;
-        if (typeof projectCoordinator.readWorkspaceFile === 'function') {
           try {
             const pointerText = await readWorkspaceText(projectCoordinator, 'assets/construction/dna/by-asset/' + assetId + '.json');
             const pointer = pointerText ? JSON.parse(pointerText) : null;
             if (pointer?.glbSha256 === sha256 && typeof pointer.versionId === 'string') {
               const sidecarText = await readWorkspaceText(projectCoordinator, 'assets/construction/dna/' + pointer.versionId + '.json');
               const sidecar = sidecarText ? JSON.parse(sidecarText) : null;
-              if (sidecar?.revision?.glbSha256 === sha256 && sidecar?.dna?.schema === 'nyaninja.asset-dna/v1') {
-                bound = {
-                  revision: sidecar.revision,
-                  dna: sidecar.dna,
-                  provenance: sidecar.provenance,
-                  motion: sidecar.motion ?? { status: 'not_run' },
-                  format: sidecar.formatVerification ?? { status: 'not_run', reason: 'validator_unavailable' },
-                  independentVerification: sidecar.independentVerification === 'passed' ? 'passed'
-                    : sidecar.independentVerification === 'failed' ? 'failed' : 'not_run'
-                };
+              if (sidecar?.revision?.glbSha256 === sha256) {
+                if (!parentVersionId && typeof sidecar.revision.parentVersionId === 'string') {
+                  parentVersionId = sidecar.revision.parentVersionId;
+                }
+                if (!sceneDigest && typeof sidecar.provenance?.sceneDigest === 'string') {
+                  sceneDigest = sidecar.provenance.sceneDigest;
+                }
+                if (!blendSha256 && typeof sidecar.provenance?.blendSha256 === 'string') {
+                  blendSha256 = sidecar.provenance.blendSha256;
+                }
               }
             }
           } catch { /* First publication has no DNA sidecar yet. */ }
         }
-        if (!bound) {
-          bound = await bindStoredGlbDna({
-            projectId, assetId, bytes: persisted, parentVersionId,
-            sceneDigest, blendSha256, graphSha256: sourceEvidence?.graphSha256 ?? null
-          });
-        }
+        // Workspace sidecars are writable observations, not trusted identity.
+        // Re-derive DNA from the persisted GLB bytes on every publication.
+        const bound = await bindStoredGlbDna({
+          projectId, assetId, bytes: persisted, parentVersionId,
+          sceneDigest, blendSha256, graphSha256: sourceEvidence?.graphSha256 ?? null
+        });
         const dnaPath = 'assets/construction/dna/' + bound.revision.versionId + '.json';
         const assetPointerPath = 'assets/construction/dna/by-asset/' + assetId + '.json';
         const dnaJson = JSON.stringify({
@@ -264,7 +261,7 @@ export function createChatAssetTools({
           glbSha256: sha256,
           independentVerification: bound.independentVerification,
           formatVerification: bound.format,
-          motion: bound.motion,
+          motion: boundMotionSummary(bound.motion),
           visualQuality: 'not_run'
         });
         if (typeof projectCoordinator.writeWorkspaceFile === 'function') {

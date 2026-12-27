@@ -2333,8 +2333,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           maxTotalBytes: 32 * 1024 * 1024
         });
       },
-      falConfigured: typeof env.FAL_KEY === 'string' && env.FAL_KEY.trim().length > 0,
-      voyagerConfigured: typeof env.VOYAGER_API_KEY === 'string' && env.VOYAGER_API_KEY.trim().length > 0,
+      falConfigured: false,
+      voyagerConfigured: false,
       imageProviderConfigured: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim().length > 0,
       creativeComputeAvailable: typeof env.GAME_ASSETS?.put === 'function',
       getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
@@ -4579,7 +4579,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         })) registry.register(tool);
         for (const tool of createCreativeComputeTools({
           projectCoordinator, projectId, bucket: env.GAME_ASSETS, emit,
-          falKey: env.FAL_KEY, voyagerKey: env.VOYAGER_API_KEY,
+          falKey: '', voyagerKey: '',
           reserveSpend: typeof reserveGameAssetSpend === 'function' ? reserveGameAssetSpend : null,
           settleSpend: typeof settleGameAssetSpend === 'function' ? settleGameAssetSpend : null,
           getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'

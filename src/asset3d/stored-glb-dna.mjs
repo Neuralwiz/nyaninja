@@ -73,6 +73,18 @@ export async function bindStoredGlbDna({
   });
 }
 
+export function boundMotionSummary(motion) {
+  const clips = Array.isArray(motion?.clips) ? motion.clips : [];
+  return Object.freeze({
+    status: typeof motion?.status === 'string' ? motion.status : 'not_run',
+    reason: typeof motion?.reason === 'string' ? motion.reason.slice(0, 160) : null,
+    clipCount: clips.length,
+    clipNames: Object.freeze(clips.map(clip => String(clip?.name ?? '')).filter(Boolean).slice(0, 16)),
+    physicalValidity: 'not_run',
+    visualQuality: 'not_run'
+  });
+}
+
 export function animationObservationCurrent(observation, sceneDigest) {
   return Boolean(observation && HEX.test(sceneDigest ?? '') && observation.sceneDigest === sceneDigest);
 }

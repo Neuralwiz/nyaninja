@@ -323,11 +323,12 @@ export function createApplicationBridgeTools({
           blenderAvailable: blender?.available === true,
           observation,
           creativeComputeAvailable: creativeComputeAvailable === true,
-          falConfigured: falConfigured === true,
-          voyagerConfigured: voyagerConfigured === true,
+          falConfigured: false,
+          voyagerConfigured: false,
           imageProviderConfigured: imageProviderConfigured === true,
           paidBudgetAuthorized: Number.isFinite(remainingUsd) && remainingUsd > 0,
-          remainingUsd
+          remainingUsd,
+          blenderOperations: BLENDER_BRIDGE_OPS
         });
         return {
           ...discovery,
@@ -511,7 +512,8 @@ export function createApplicationBridgeTools({
             supportDiscovery: output.supportDiscovery ?? null,
             plantTrial: output.plantTrial ?? null,
             ...measureAnimationObservation({ sampled: output, contacts: output.contacts, samples: output.samples,
-              clipPresent: output.clipPresent === true, sceneDigest: observation.sceneDigest }),
+              clipPresent: output.clipPresent === true,
+              sceneDigest: typeof output.sceneDigest === 'string' ? output.sceneDigest : observation.sceneDigest }),
             ...(output.reason ? { reason: output.reason } : {})
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
@@ -634,7 +636,7 @@ export function createApplicationBridgeTools({
           samples: sampled?.samples ?? [],
           contacts: sampled?.contacts ?? [],
           clipPresent: sampled?.clipPresent === true,
-          sceneDigest: observation.sceneDigest
+          sceneDigest: typeof sampled?.sceneDigest === 'string' ? sampled.sceneDigest : observation.sceneDigest
         });
         const trial = sampled?.plantTrial;
         const plantTrial = trial ? { ...trial, sceneDigest: observation.sceneDigest, workspaceRevision } : null;

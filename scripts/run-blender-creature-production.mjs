@@ -237,7 +237,7 @@ async function runBrief(brief, artifactRoot) {
     sceneDigest: exported.sceneDigest,
     blendSha256: blendHash,
     resumeBlendSha256: resumed.blendSha256 ?? null,
-    resumeSceneDigest: resumed.observation?.sceneDigest ?? null,
+    resumeSceneDigest: resumed.sceneDigest ?? resumed.observation?.sceneDigest ?? null,
     glbSha256: exported.glb.sha256,
     doctor: doctor.status,
     dna: { versionId: dna.revision.versionId, clips: dna.dna.clips, joints: dna.dna.joints, materials: dna.dna.materials },
@@ -281,7 +281,9 @@ const receipt = {
   status: armored.doctor === 'passed' && lantern.doctor === 'passed' &&
     armored.studio.status === 'candidate_stored' && lantern.studio.status === 'candidate_stored' &&
     armored.reimport.status === 'ok' && lantern.reimport.status === 'ok' &&
-    armored.motionMoved && lantern.motionMoved ? 'passed' : 'failed',
+    armored.motionMoved && lantern.motionMoved &&
+    armored.resumeBlendSha256 === armored.blendSha256 && lantern.resumeBlendSha256 === lantern.blendSha256 &&
+    armored.resumeSceneDigest === armored.sceneDigest && lantern.resumeSceneDigest === lantern.sceneDigest ? 'passed' : 'failed',
   briefs: { armored, lantern },
   failures: {
     interruptedExportOrInvoke: interrupted,

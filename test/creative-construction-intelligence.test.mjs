@@ -93,10 +93,10 @@ test('construction method prefers targeted repair and never selects a recipe', (
     paidBudgetAuthorized: false,
     remainingUsd: 5
   });
-  assert.equal(unauthorized.method, null);
-  assert.equal(unauthorized.status, 'not_run');
+  assert.equal(unauthorized.method, 'structured_blender');
   assert.equal(unauthorized.primitiveFallback, false);
-  assert.equal(unauthorized.reason, 'PAID_BUDGET_UNAUTHORIZED');
+  assert.equal(unauthorized.selectedProvider, null);
+  assert.equal(unauthorized.candidateMethods.some(item => item.method === 'hybrid_creative_compute_then_blender' && item.feasible === false), true);
   const hybrid = selectCreativeConstructionMethod({
     requirements: 'original organic dark fantasy boss',
     blenderAvailable: true,
@@ -106,13 +106,12 @@ test('construction method prefers targeted repair and never selects a recipe', (
     paidBudgetAuthorized: true,
     remainingUsd: 5
   });
-  assert.equal(hybrid.method, 'hybrid_creative_compute_then_blender');
-  assert.equal(hybrid.creativeComputeMode, 'neural');
+  assert.equal(hybrid.method, 'structured_blender');
   assert.equal(hybrid.recipeFallback, false);
   assert.equal(hybrid.primitiveFallback, false);
-  assert.equal(hybrid.operatorPath.includes('game_asset_generate'), true);
+  assert.equal(hybrid.operatorPath.includes('application_invoke'), true);
   assert.equal(constructionMethodUsesRecipe(hybrid), false);
-  assert.equal(hybrid.selectedProvider, 'fal-ai/trellis-2');
+  assert.equal(hybrid.selectedProvider, null);
   const voyagerOnly = selectCreativeConstructionMethod({
     requirements: 'original organic dark fantasy boss',
     blenderAvailable: true,
@@ -122,8 +121,8 @@ test('construction method prefers targeted repair and never selects a recipe', (
     paidBudgetAuthorized: true,
     remainingUsd: 2
   });
-  assert.equal(voyagerOnly.method, 'hybrid_creative_compute_then_blender');
-  assert.equal(voyagerOnly.selectedProvider, 'trellis-turbo');
+  assert.equal(voyagerOnly.method, 'structured_blender');
+  assert.equal(voyagerOnly.selectedProvider, null);
   const tight = selectNeuralGeometryProvider({
     providers: discoverNeuralGeometryProviders({
       observation: { toolchain: [] },
@@ -135,7 +134,7 @@ test('construction method prefers targeted repair and never selects a recipe', (
     remainingUsd: 0.1,
     qualityRequirements: 'high'
   });
-  assert.equal(tight.id, 'trellis-turbo');
+  assert.equal(tight, null);
   const bothHigh = selectNeuralGeometryProvider({
     providers: discoverNeuralGeometryProviders({
       observation: { toolchain: [] },
@@ -147,7 +146,7 @@ test('construction method prefers targeted repair and never selects a recipe', (
     remainingUsd: 2,
     qualityRequirements: 'high'
   });
-  assert.equal(bothHigh.id, 'fal-ai/trellis-2');
+  assert.equal(bothHigh, null);
   const voyagerHigh = selectCreativeConstructionMethod({
     requirements: 'Create an original nonhumanoid dark-fantasy final boss with layered cinematic materials.',
     blenderAvailable: true,
@@ -157,8 +156,9 @@ test('construction method prefers targeted repair and never selects a recipe', (
     paidBudgetAuthorized: true,
     remainingUsd: 2
   });
-  assert.equal(voyagerHigh.method, 'hybrid_creative_compute_then_blender');
-  assert.equal(voyagerHigh.selectedProvider, 'trellis-turbo');
+  assert.equal(voyagerHigh.method, 'structured_blender');
+  assert.equal(voyagerHigh.selectedProvider, null);
+  assert.equal(voyagerHigh.feasibility.cinematicRequirement, 'unmet');
   const none = selectNeuralGeometryProvider({
     providers: discoverNeuralGeometryProviders({
       observation: { toolchain: [] },
@@ -181,9 +181,9 @@ test('construction method prefers targeted repair and never selects a recipe', (
     falPricingVerified: true,
     trellisLicenseVerified: true
   });
-  assert.equal(preflight.oneNeuralProviderSufficient, true);
+  assert.equal(preflight.oneNeuralProviderSufficient, false);
   assert.equal(preflight.secretValuesExposed, false);
-  assert.equal(preflight.selectedProvider, 'fal-ai/trellis-2');
+  assert.equal(preflight.selectedProvider, null);
   assert.equal(preflight.status, 'needs_human');
   assert.equal(JSON.stringify(preflight).includes('sk-'), false);
   assert.equal(JSON.stringify(preflight).includes('fal-test'), false);

@@ -27,7 +27,11 @@ function presence(value) {
 }
 
 function neuralPresence(falConfigured, voyagerConfigured) {
-  if (falConfigured === true || voyagerConfigured === true) return 'available';
+  if (falConfigured === null || voyagerConfigured === null ||
+      falConfigured === undefined || voyagerConfigured === undefined) {
+    if (falConfigured == null && voyagerConfigured == null) return 'unobserved';
+  }
+  if (falConfigured === true || voyagerConfigured === true) return 'unauthorized_historical';
   if (falConfigured === false && voyagerConfigured === false) return 'missing';
   return 'unobserved';
 }
@@ -69,8 +73,8 @@ export function composeCreativeProductionPreflight({
   const pricingStatus = flag(falPricingVerified) && flag(trellisLicenseVerified) ? 'observed' : 'unverified';
   const checks = [
     check('xai_api_key', presence(xaiConfigured), 'Ordinary chat, concept images and the independent critic'),
-    check('neural_provider', neuralPresence(falConfigured, voyagerConfigured), 'One compatible provider is sufficient: FAL_KEY or VOYAGER_API_KEY'),
-    check('provider_compatibility', 'observed', 'fal-ai/trellis-2 and trellis-turbo accept a concept image and return GLB. Hunyuan3D stays forbidden.'),
+    check('neural_provider', neuralPresence(falConfigured, voyagerConfigured) === 'unauthorized_historical' ? 'missing' : neuralPresence(falConfigured, voyagerConfigured), 'xAI is the only authorized external AI provider. Fal and Voyager stay historical and are not selected.'),
+    check('provider_compatibility', 'observed', 'Hosted Fal/Voyager geometry is retained as historical evidence only. Native Blender construction is the permitted geometry path. Hunyuan3D stays forbidden.'),
     check('pricing_and_licensing', pricingStatus, 'Fal TRELLIS.2 reservations USD ' + FAL_TRELLIS2_COSTS_USD[512] + '/' + FAL_TRELLIS2_COSTS_USD[1024] + '/' + FAL_TRELLIS2_COSTS_USD[1536] + '. TRELLIS.2 license ' + TRELLIS2_LICENSE.license + ' worldwide. Voyager TRELLIS Turbo is 1 credit; USD settlement stays conservative at ' + VOYAGER_TRELLIS_TURBO_RESERVATION_USD + ' until a job credit mapping is observed. Hunyuan3D stays forbidden in the EU, UK and South Korea.'),
     check('game_assets', gameAssetsStatus, 'GAME_ASSETS project asset store'),
     check('blender_runtime', flag(blenderAvailable) ? 'available' : 'missing', blenderVersion ? 'Blender ' + String(blenderVersion).slice(0, 32) : 'Headless Blender'),
@@ -85,8 +89,9 @@ export function composeCreativeProductionPreflight({
     status: blockers.length ? 'needs_human' : 'ready',
     unauthorizedSpend: false,
     secretValuesExposed: false,
-    oneNeuralProviderSufficient: true,
+    oneNeuralProviderSufficient: false,
     selectedProvider: selected?.id ?? null,
+    unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo']),
     hunyuan: Object.freeze({ allowed: HUNYUAN3D_21_LICENSE.allowed, reason: 'CREATIVE_MODEL_LICENSE_FORBIDDEN' }),
     pricing: Object.freeze({
       falUsd: FAL_TRELLIS2_COSTS_USD,

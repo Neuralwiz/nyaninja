@@ -1746,6 +1746,7 @@ def plant_trial(args, baseline):
 def op_sample_motion(args):
     scene = bpy.context.scene
     saved = scene.frame_current, scene.frame_subframe
+    result = None
     try:
         result = sample_motion(args)
         if args.get("discoverContacts") is True and result.get("coverage"):
@@ -1753,9 +1754,11 @@ def op_sample_motion(args):
             result["supportDiscovery"] = discover_support(args, object_by_name(result["armature"]), coverage["start"], coverage["end"])
         if args.get("plantTrial") is True:
             result["plantTrial"] = plant_trial(args, result)
-        return result
     finally:
         scene.frame_set(saved[0], subframe=saved[1])
+    if isinstance(result, dict):
+        result["sceneDigest"] = scene_observation()["sceneDigest"]
+    return result
 
 
 def sample_motion(args):
