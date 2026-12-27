@@ -8,6 +8,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
+import { bindStoredGlbDna } from '../asset3d/stored-glb-dna.mjs';
 import { compactConstructionCapabilityNote, normalizeCompileGraphArguments, voxelBudgetSuggestion } from '../asset3d/asset-graph-repair.mjs';
 
 const ACTIONS = new Set(['create', 'modify', 'save', 'compare']);
@@ -72,6 +73,22 @@ async function readWorkspaceFiles(projectCoordinator) {
     return Array.isArray(snapshot?.files) ? snapshot.files : [];
   }
   return [];
+}
+
+async function readWorkspaceText(projectCoordinator, path) {
+  if (typeof projectCoordinator?.readWorkspaceFile !== 'function') return null;
+  let offset = 0;
+  let content = '';
+  let sha256 = null;
+  for (;;) {
+    const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
+    if (!file || typeof file.content !== 'string') return content.length ? content : null;
+    if (sha256 && file.sha256 !== sha256) return null;
+    sha256 = file.sha256;
+    content += file.content;
+    if (file.nextOffset == null) return content;
+    offset = file.nextOffset;
+  }
 }
 
 export function readProjectAssetBytes(projectCoordinator, projectId, bucket) {
@@ -180,11 +197,111 @@ export function createChatAssetTools({
         if (!stored || stored.sha256 !== sha256 || !read) fail('CHAT_ASSET_STORED_REVISION_UNAVAILABLE');
         const persisted = await read(stored);
         if (createHash('sha256').update(persisted).digest('hex') !== sha256) fail('CHAT_ASSET_HASH_MISMATCH');
+        let parentVersionId = typeof baseline?.versionId === 'string' && /^[a-f0-9]{64}$/.test(baseline.versionId)
+          ? baseline.versionId : null;
+        if (!parentVersionId && baselineId && typeof projectCoordinator.readWorkspaceFile === 'function') {
+          try {
+            const prior = await readWorkspaceText(projectCoordinator, 'assets/construction/dna/by-asset/' + baselineId + '.json');
+            const parsed = prior ? JSON.parse(prior) : null;
+            if (typeof parsed?.versionId === 'string' && /^[a-f0-9]{64}$/.test(parsed.versionId)) {
+              parentVersionId = parsed.versionId;
+            } else if (typeof parsed?.revision?.versionId === 'string' && /^[a-f0-9]{64}$/.test(parsed.revision.versionId)) {
+              parentVersionId = parsed.revision.versionId;
+            }
+          } catch {
+            parentVersionId = null;
+          }
+        }
+        let blendSha256 = sourceEvidence?.blendSha256 ?? null;
+        let sceneDigest = sourceEvidence?.sceneDigest ?? null;
+        if (typeof projectCoordinator.readWorkspaceFile === 'function') {
+          try {
+            const blendManifest = await readWorkspaceText(projectCoordinator, 'assets/application/persist/blend-manifest.json');
+            const parsed = blendManifest ? JSON.parse(blendManifest) : null;
+            if (!blendSha256 && typeof parsed?.blendSha256 === 'string') blendSha256 = parsed.blendSha256;
+          } catch { /* Blend persistence is optional for non-Blender imports. */ }
+        }
+        let bound = null;
+        if (typeof projectCoordinator.readWorkspaceFile === 'function') {
+          try {
+            const pointerText = await readWorkspaceText(projectCoordinator, 'assets/construction/dna/by-asset/' + assetId + '.json');
+            const pointer = pointerText ? JSON.parse(pointerText) : null;
+            if (pointer?.glbSha256 === sha256 && typeof pointer.versionId === 'string') {
+              const sidecarText = await readWorkspaceText(projectCoordinator, 'assets/construction/dna/' + pointer.versionId + '.json');
+              const sidecar = sidecarText ? JSON.parse(sidecarText) : null;
+              if (sidecar?.revision?.glbSha256 === sha256 && sidecar?.dna?.schema === 'nyaninja.asset-dna/v1') {
+                bound = {
+                  revision: sidecar.revision,
+                  dna: sidecar.dna,
+                  provenance: sidecar.provenance,
+                  motion: sidecar.motion ?? { status: 'not_run' },
+                  format: sidecar.formatVerification ?? { status: 'not_run', reason: 'validator_unavailable' },
+                  independentVerification: sidecar.independentVerification === 'passed' ? 'passed'
+                    : sidecar.independentVerification === 'failed' ? 'failed' : 'not_run'
+                };
+              }
+            }
+          } catch { /* First publication has no DNA sidecar yet. */ }
+        }
+        if (!bound) {
+          bound = await bindStoredGlbDna({
+            projectId, assetId, bytes: persisted, parentVersionId,
+            sceneDigest, blendSha256, graphSha256: sourceEvidence?.graphSha256 ?? null
+          });
+        }
+        const dnaPath = 'assets/construction/dna/' + bound.revision.versionId + '.json';
+        const assetPointerPath = 'assets/construction/dna/by-asset/' + assetId + '.json';
+        const dnaJson = JSON.stringify({
+          schema: 'nyaninja/stored-glb-dna/v1',
+          projectId,
+          missionId: typeof getMissionRunFence === 'function' ? getMissionRunFence()?.missionId ?? null : null,
+          assetId,
+          revision: bound.revision,
+          dna: bound.dna,
+          provenance: bound.provenance,
+          sceneDigest: bound.provenance.sceneDigest,
+          blendSha256: bound.provenance.blendSha256,
+          glbSha256: sha256,
+          independentVerification: bound.independentVerification,
+          formatVerification: bound.format,
+          motion: bound.motion,
+          visualQuality: 'not_run'
+        });
+        if (typeof projectCoordinator.writeWorkspaceFile === 'function') {
+          const files = await readWorkspaceFiles(projectCoordinator);
+          const writeSidecar = async (sidecarPath, content) => {
+            const existing = files.find(file => file.path === sidecarPath || file.path === '/workspace/' + sidecarPath);
+            const contentSha = createHash('sha256').update(content).digest('hex');
+            if (existing?.sha256 === contentSha) return;
+            try {
+              await projectCoordinator.writeWorkspaceFile({
+                path: sidecarPath, content,
+                mode: existing ? 'replace' : 'create',
+                expectedSha256: existing?.sha256 ?? null,
+                ...(typeof getMissionRunFence === 'function' ? { missionRunFence: getMissionRunFence() } : {})
+              });
+            } catch (error) {
+              if (!['PROJECT_WORKSPACE_FILE_ALREADY_EXISTS', 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION'].includes(error?.message)) throw error;
+            }
+          };
+          if (!files.some(file => file.path === dnaPath || file.path === '/workspace/' + dnaPath)) {
+            await writeSidecar(dnaPath, dnaJson);
+          }
+          await writeSidecar(assetPointerPath, JSON.stringify({
+            schema: 'nyaninja/stored-glb-dna-pointer/v1',
+            assetId, versionId: bound.revision.versionId, glbSha256: sha256
+          }));
+        }
         const chatAsset = { assetId, path, sha256, name: candidateName, version: stored.version ?? 1,
-          parentId: baselineId ?? null, graphSha256: sourceEvidence?.graphSha256 ?? null, clips: report.clips, triangles: report.triangles, joints: report.joints, doctor: report.status, visualQuality: 'not_run', generationProof };
+          parentId: baselineId ?? null, graphSha256: sourceEvidence?.graphSha256 ?? bound.revision.graphSha256,
+          versionId: bound.revision.versionId, parentVersionId: bound.revision.parentVersionId,
+          clips: report.clips, triangles: report.triangles, joints: report.joints, doctor: report.status, visualQuality: 'not_run', generationProof };
         if (typeof emit === 'function') emit({ type: 'chat.asset_ready', assetId, sha256, doctor: report.status, visualQuality: 'not_run', generationProof });
         return { status: 'candidate_stored', assetId, path, sha256, baselineId: baselineId ?? null,
           chatAsset, continueMission: true, ...sourceEvidence, structuralEvidence: report,
+          assetDna: bound.dna, assetRevision: bound.revision, dnaPath,
+          motionEvidence: bound.motion, formatVerification: bound.format,
+          independentVerification: bound.independentVerification,
           ...(baselineStructural ? { revisionObservation: { baselineSha256: baseline.sha256, candidateSha256: sha256,
             baselineStatus: baselineStructural.status, candidateStatus: report.status,
             removedClips: (baselineStructural.clips ?? []).filter(clip => !(report.clips ?? []).includes(clip)),
@@ -706,9 +823,11 @@ export function createChatAssetTools({
       inputSchema: { type: 'object', properties: {
         manifestPath: { type: 'string', minLength: 1, maxLength: 240 },
         manifestSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-        baselineId: { type: 'string', minLength: 1, maxLength: 64 }
+        baselineId: { type: 'string', minLength: 1, maxLength: 64 },
+        sceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        blendSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
       }, required: ['manifestPath','manifestSha256'], additionalProperties: false },
-      execute: async ({ manifestPath, manifestSha256, baselineId }) => {
+      execute: async ({ manifestPath, manifestSha256, baselineId, sceneDigest, blendSha256 }) => {
         if (typeof manifestPath !== 'string' || !/^[a-f0-9]{64}$/.test(manifestSha256)) fail('ENGINE_MANIFEST_INVALID');
         const part = await projectCoordinator.readWorkspaceFile({ path: manifestPath, offset: 0, maxChars: 24000 });
         if (part?.sha256 !== manifestSha256 || typeof part.content !== 'string' ||
@@ -716,7 +835,7 @@ export function createChatAssetTools({
         const manifest = JSON.parse(part.content);
         if (manifest?.schema !== 'nyaninja/engine-glb-export/v1') fail('ENGINE_MANIFEST_INVALID');
         const importer = createChatAssetTools({ projectCoordinator, projectId, ownerGoal, bucket, emit, getMissionRunFence }).find(tool => tool.name === 'chat_asset_import_chunks');
-        return importer.execute({ chunks: manifest.chunks, glbSha256: manifest.glbSha256, baselineId });
+        return importer.execute({ chunks: manifest.chunks, glbSha256: manifest.glbSha256, baselineId, sceneDigest, blendSha256 });
       }
     },
     {
@@ -728,9 +847,11 @@ export function createChatAssetTools({
           path: { type: 'string', minLength: 1, maxLength: 240 }, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
         }, required: ['path','sha256'], additionalProperties: false } },
         glbSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-        baselineId: { type: 'string', minLength: 1, maxLength: 64 }
+        baselineId: { type: 'string', minLength: 1, maxLength: 64 },
+        sceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        blendSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
       }, required: ['chunks','glbSha256'], additionalProperties: false },
-      execute: async ({ chunks, glbSha256, baselineId }) => {
+      execute: async ({ chunks, glbSha256, baselineId, sceneDigest, blendSha256 }) => {
         if (!Array.isArray(chunks) || !chunks.length || chunks.length > 64 || !/^[a-f0-9]{64}$/.test(glbSha256)) fail('CHAT_ASSET_CHUNKS_INVALID');
         if (typeof projectCoordinator.readWorkspaceFile !== 'function') fail('CHAT_ASSET_SOURCE_READ_UNAVAILABLE');
         const decoded = [];
@@ -756,7 +877,7 @@ export function createChatAssetTools({
         }
         const bytes = Buffer.concat(decoded, total);
         if (createHash('sha256').update(bytes).digest('hex') !== glbSha256) fail('CHAT_ASSET_HASH_MISMATCH');
-        return storeCandidate({ bytes, baselineId, sourceEvidence: { chunkCount: chunks.length, glbSha256 } });
+        return storeCandidate({ bytes, baselineId, sourceEvidence: { chunkCount: chunks.length, glbSha256, sceneDigest: sceneDigest ?? null, blendSha256: blendSha256 ?? null } });
       }
     },
     {

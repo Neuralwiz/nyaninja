@@ -25,12 +25,13 @@ import { isolateApplicationWorkspaceFiles } from './application-workspace.mjs';
 import { deriveCreativeIdentity } from './creative-identity.mjs';
 import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
-import { measureAnimationObservation } from './creative-animation-observation.mjs';
+import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
 import { projectCreativeMemory } from './creative-memory.mjs';
+import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
@@ -187,6 +188,15 @@ export function createApplicationBridgeTools({
   assessVisuals = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
+  const missionBinding = () => {
+    const current = fence();
+    return current ? {
+      projectId: current.projectId ?? projectId ?? null,
+      missionId: current.missionId ?? null,
+      runId: current.runId ?? null,
+      attemptId: current.attemptId ?? null
+    } : { projectId: projectId ?? null, missionId: null, runId: null, attemptId: null };
+  };
 
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
@@ -389,6 +399,10 @@ export function createApplicationBridgeTools({
           observation,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
+          mission: missionBinding(),
+          sceneDigest: observation.sceneDigest,
+          blendSha256,
+          glbSha256,
           visualQuality: 'not_run'
         };
       }
@@ -475,17 +489,29 @@ export function createApplicationBridgeTools({
           }
           if (bytes) doctor = inspectChatAssetGlb(bytes, { profile: 'generic' });
         }
+        let motionEvidence = null;
+        if (glb?.path) {
+          let bytes = null;
+          if (typeof localBlender?.readBytes === 'function') bytes = await localBlender.readBytes(glb.path);
+          if (bytes) {
+            try { motionEvidence = { ...inspectMotion(bytes), glbSha256: glb.sha256, physicalValidity: 'not_run' }; }
+            catch (error) { motionEvidence = { status: 'not_run', reason: String(error?.message || error).slice(0, 160), glbSha256: glb.sha256, physicalValidity: 'not_run' }; }
+          }
+        }
         return {
           status: 'ok',
           applicationState: state,
           environment,
+          mission: missionBinding(),
+          sceneDigest: observation.sceneDigest,
+          blendSha256: blend?.sha256 ?? null,
           motionSamples: ran.result.receipts.filter(item => item.op === 'sample_motion').map(({ output }) => ({
             armature: output.armature ?? null,
             frames: output.adaptiveFrames ?? [],
             supportDiscovery: output.supportDiscovery ?? null,
             plantTrial: output.plantTrial ?? null,
             ...measureAnimationObservation({ sampled: output, contacts: output.contacts, samples: output.samples,
-              clipPresent: output.clipPresent === true }),
+              clipPresent: output.clipPresent === true, sceneDigest: observation.sceneDigest }),
             ...(output.reason ? { reason: output.reason } : {})
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
@@ -497,10 +523,13 @@ export function createApplicationBridgeTools({
             manifestPath: packaged.manifestPath ?? null,
             manifestSha256: packaged.manifestSha256 ?? null,
             glbSha256: packaged.glbSha256 ?? glb?.sha256 ?? null,
+            sceneDigest: observation.sceneDigest,
+            blendSha256: blend?.sha256 ?? null,
             next: 'chat_asset_import_engine_manifest'
           } : null,
           renders,
           doctor,
+          motionEvidence,
           workspaceRevision,
           visualQuality: 'not_run',
           independentVerification: 'not_run',
@@ -550,11 +579,12 @@ export function createApplicationBridgeTools({
                 endpoint: { type: 'string', enum: ['head', 'tail'] }
               }
             }
-          }
+          },
+          expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }
         },
         additionalProperties: false
       },
-      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow, discoverContacts = false } = {}, context = {}) => {
+      execute: async ({ views, requirements = '', frame, armature, groundObject, contactPoints, plantWindow, discoverContacts = false, expectedSceneDigest } = {}, context = {}) => {
         if (discoverContacts && (!armature || !groundObject || plantWindow)) {
           throw new Error('BLENDER_DISCOVERY_SCOPE_INVALID');
         }
@@ -575,6 +605,7 @@ export function createApplicationBridgeTools({
           const ran = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1',
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
+            ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
               { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
@@ -602,7 +633,8 @@ export function createApplicationBridgeTools({
           sampled,
           samples: sampled?.samples ?? [],
           contacts: sampled?.contacts ?? [],
-          clipPresent: sampled?.clipPresent === true
+          clipPresent: sampled?.clipPresent === true,
+          sceneDigest: observation.sceneDigest
         });
         const trial = sampled?.plantTrial;
         const plantTrial = trial ? { ...trial, sceneDigest: observation.sceneDigest, workspaceRevision } : null;
@@ -673,6 +705,9 @@ export function createApplicationBridgeTools({
           applicationState: state,
           observation,
           workspaceRevision,
+          mission: missionBinding(),
+          sceneDigest: observation.sceneDigest,
+          animationCurrent: animationObservationCurrent(animation, observation.sceneDigest),
           renders,
           visual,
           identity,
