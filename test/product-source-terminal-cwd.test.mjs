@@ -149,7 +149,9 @@ test('verified product-source inspect is required before treating the checkout c
   assert.match(PRODUCT_SOURCE_READY_SCRIPT, /rev-parse/);
   assert.doesNotMatch(PRODUCT_SOURCE_READY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest|ls-files/);
   assert.match(PRODUCT_SOURCE_IDENTITY_SCRIPT, /diff.*--binary/);
-  assert.doesNotMatch(PRODUCT_SOURCE_IDENTITY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest|ls-files|read_bytes/);
+  assert.match(PRODUCT_SOURCE_IDENTITY_SCRIPT, /ls-files.*--others/);
+  assert.match(PRODUCT_SOURCE_IDENTITY_SCRIPT, /read_bytes/);
+  assert.doesNotMatch(PRODUCT_SOURCE_IDENTITY_SCRIPT, /PRODUCT_SOURCE_TEST_LIMIT|acceptanceTestDigest/);
 });
 
 test('terminal_exec can run inside a mapped product-source checkout and still rejects /etc', { skip: !usable }, async () => {

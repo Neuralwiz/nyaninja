@@ -151,6 +151,7 @@ function checkoutIdentityFrom(row) {
 }
 
 function fileIdentityFrom(row, paths) {
+  if (row?.name === 'workspace_read_file_version') return null;
   const path = row?.output?.path ?? row?.input?.path;
   if (paths.length && typeof path === 'string' && !paths.some(item => path.endsWith(item) || item.endsWith(path))) {
     return null;
@@ -164,7 +165,33 @@ function fileIdentityFrom(row, paths) {
   return null;
 }
 
-function receiptIdentity(row, paths) {
+function receiptCwd(row) {
+  const cwd = row?.input?.cwd ?? row?.output?.session?.cwd ?? row?.output?.cwd;
+  return typeof cwd === 'string' ? cwd : null;
+}
+
+function isWorkspacePath(value) {
+  return typeof value === 'string' && (value === '/workspace' || value.startsWith('/workspace/'));
+}
+
+function isProductSourcePath(value) {
+  return typeof value === 'string' && (value === '/opt/nyaninja-source' || value.startsWith('/opt/nyaninja-source/'));
+}
+
+function mutationWorkspace(mutation, rollback, failedTest) {
+  if (MUTATION_TOOLS.has(mutation?.name)) return 'workspace';
+  const path = mutation?.input?.path ?? mutation?.output?.path;
+  if (isWorkspacePath(path) || isWorkspacePath(receiptCwd(mutation))) return 'workspace';
+  if (isProductSourcePath(path) || isProductSourcePath(receiptCwd(mutation))) return 'product';
+  if (rollback?.name === 'workspace_restore_file' || isWorkspacePath(receiptCwd(rollback))) return 'workspace';
+  if (isProductSourcePath(receiptCwd(rollback))) return 'product';
+  if (isWorkspacePath(failedTest?.cwd)) return 'workspace';
+  if (isProductSourcePath(failedTest?.cwd)) return 'product';
+  return 'unknown';
+}
+
+function receiptIdentity(row, paths, workspace) {
+  if (workspace === 'workspace') return fileIdentityFrom(row, paths);
   return checkoutIdentityFrom(row) ?? fileIdentityFrom(row, paths);
 }
 
@@ -173,26 +200,28 @@ function sameIdentity(left, right) {
   return left.kind !== 'checkout' || left.commitSha === right.commitSha;
 }
 
-function baselineIdentity(rows, mutationIndex, paths) {
+function baselineIdentity(rows, mutationIndex, paths, workspace) {
   let file = null;
   for (let index = mutationIndex - 1; index >= 0; index--) {
     const row = rows[index];
-    if (row?.kind !== 'tool') continue;
-    const checkout = checkoutIdentityFrom(row);
-    if (checkout) return checkout;
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    if (workspace !== 'workspace') {
+      const checkout = checkoutIdentityFrom(row);
+      if (checkout) return checkout;
+    }
     if (!file) file = fileIdentityFrom(row, paths);
   }
   return file;
 }
 
-function restoredIdentity(rows, rollbackIndex, paths) {
-  const direct = receiptIdentity(rows[rollbackIndex], paths);
+function restoredIdentity(rows, rollbackIndex, paths, workspace) {
+  const direct = receiptIdentity(rows[rollbackIndex], paths, workspace);
   if (direct) return direct;
   for (let index = rollbackIndex + 1; index < rows.length; index++) {
     const row = rows[index];
     if (isCandidateMutation(row)) break;
-    if (row?.kind !== 'tool') continue;
-    const observed = receiptIdentity(row, paths);
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const observed = receiptIdentity(row, paths, workspace);
     if (observed) return observed;
   }
   return null;
@@ -315,8 +344,9 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
   for (let index = Math.max(mutationIndex, failedIndex) + 1; index < rows.length; index++) {
     if (isCandidateRollback(rows[index])) rollbackIndex = index;
   }
-  const baseline = baselineIdentity(rows, mutationIndex, paths);
-  const restored = rollbackIndex >= 0 ? restoredIdentity(rows, rollbackIndex, paths) : null;
+  const workspace = mutationWorkspace(mutation, rollbackIndex >= 0 ? rows[rollbackIndex] : null, failedTest);
+  const baseline = baselineIdentity(rows, mutationIndex, paths, workspace);
+  const restored = rollbackIndex >= 0 ? restoredIdentity(rows, rollbackIndex, paths, workspace) : null;
   const baselineSha256 = baseline?.digest ?? null;
   const restoredSha256 = restored?.digest ?? null;
   const rollbackExit = rollbackIndex >= 0 ? rows[rollbackIndex].output?.exitCode ?? null : null;

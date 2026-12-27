@@ -195,6 +195,30 @@ test('rollback stays unverified without a baseline or when exit 0 leaves a chang
   assert.equal(checkoutRestored.rollbackStatus, 'verified');
   assert.equal(checkoutRestored.baselineCommitSha, 'd'.repeat(40));
   assert.equal(checkoutRestored.restoredSha256, checkoutBaseline);
+
+  const workspaceBaseline = sha256(BASELINE);
+  const mixedWorkspace = projectFailedCandidateEvidence([
+    { id: 'checkout', kind: 'tool', name: 'product_source_checkout', status: 'ok', output: { status: 'checked_out', commitSha: 'd'.repeat(40), patchSha256: 'e'.repeat(64), identitySha256: checkoutBaseline } },
+    { id: 'rd', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, content: BASELINE } },
+    { id: 'wr', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/expiry.mjs', content: WRONG }, output: { path: 'src/expiry.mjs', sha256: sha256(WRONG) } },
+    { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/workspace' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n' } },
+    { id: 'undo', kind: 'tool', name: 'workspace_restore_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, restoredSha256: workspaceBaseline } }
+  ]);
+  assert.equal(mixedWorkspace.rollbackStatus, 'verified');
+  assert.equal(mixedWorkspace.baselineSha256, workspaceBaseline);
+  assert.equal(mixedWorkspace.restoredSha256, workspaceBaseline);
+  assert.equal(mixedWorkspace.baselineCommitSha, null);
+
+  const historical = projectFailedCandidateEvidence([
+    { id: 'rd', kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline } },
+    { id: 'wr', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'src/expiry.mjs', content: WRONG }, output: { path: 'src/expiry.mjs', sha256: sha256(WRONG) } },
+    { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/workspace' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n' } },
+    { id: 'undo', kind: 'tool', name: 'workspace_restore_file', status: 'ok', input: { path: 'src/expiry.mjs' }, output: { exitCode: 0 } },
+    { id: 'hist', kind: 'tool', name: 'workspace_read_file_version', status: 'ok', input: { path: 'src/expiry.mjs', version: 1 }, output: { path: 'src/expiry.mjs', sha256: workspaceBaseline, content: BASELINE } }
+  ]);
+  assert.equal(historical.rollbackStatus, 'unverified');
+  assert.equal(historical.status, 'rollback_unverified');
+  assert.equal(historical.restoredSha256, null);
 });
 
 test('a later untested patch invalidates an earlier pass, and verification contradictions stay failed', () => {
