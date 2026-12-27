@@ -32,11 +32,26 @@ function extentOf(object) {
 }
 
 function axis(object, index) {
+  if (Array.isArray(object?.worldLocation)) return Number(object.worldLocation[index] ?? 0);
   return Array.isArray(object?.location) ? Number(object.location[index] ?? 0) : 0;
 }
 
-function bindPart(part, objects) {
-  const matches = objects.filter(object => matchesPart(object, part.name));
+function boneObjects(observation) {
+  return (Array.isArray(observation?.objects) ? observation.objects : [])
+    .filter(item => item?.type === 'ARMATURE')
+    .flatMap(armature => (Array.isArray(armature.bones) ? armature.bones : []).map(bone => ({
+      name: bone.name,
+      type: 'BONE',
+      parent: armature.name,
+      location: Array.isArray(bone.worldTail) ? bone.worldTail : bone.tail,
+      worldLocation: Array.isArray(bone.worldTail) ? bone.worldTail : bone.worldHead,
+      scale: [1, 1, 1]
+    })));
+}
+
+function bindPart(part, objects, bones = []) {
+  const meshMatches = objects.filter(object => matchesPart(object, part.name));
+  const matches = meshMatches.length ? meshMatches : bones.filter(bone => matchesPart(bone, part.name));
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   return Object.freeze({
     part: part.name,
@@ -79,7 +94,8 @@ export function verifyStructuralRequirements({
     });
   }
   const objects = geometryObjects(observation);
-  const bindings = structural.parts.map(part => bindPart(part, objects));
+  const bones = boneObjects(observation);
+  const bindings = structural.parts.map(part => bindPart(part, objects, bones));
   const byPart = new Map(bindings.map(item => [item.part, item]));
   const missing = bindings.filter(item => item.observed === 0).map(item => item.part);
   const unsatisfied = [];
@@ -95,8 +111,10 @@ export function verifyStructuralRequirements({
   }
   const objectsFor = name => {
     const binding = byPart.get(name);
-    const bound = objects.filter(object => binding?.objects.includes(object.name));
-    return bound.length ? bound : objects.filter(object => matchesPart(object, name));
+    const bound = [...objects, ...bones].filter(object => binding?.objects.includes(object.name));
+    if (bound.length) return bound;
+    const meshes = objects.filter(object => matchesPart(object, name));
+    return meshes.length ? meshes : bones.filter(bone => matchesPart(bone, name));
   };
   for (const constraint of structural.constraints) {
     const subjects = objectsFor(constraint.subject);
@@ -178,7 +196,7 @@ export function verifyStructuralRequirements({
       ])];
       for (const subject of subjects) {
         const matches = objectsFor(subject);
-        if (!matches.length || matches.some(object => !boundToRig(object))) {
+        if (!matches.length || matches.some(object => object.type !== 'BONE' && !boundToRig(object))) {
           unsatisfied.push(Object.freeze({
             kind: 'articulation',
             subject,

@@ -204,7 +204,7 @@ export function createApplicationBridgeTools({
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
   const structuralFeedback = (observation, requirements = missionRequirements) => {
-    const bound = String(requirements || missionRequirements || '').trim();
+    const bound = String(missionRequirements || requirements || '').trim();
     if (!bound || !observation) {
       return { structuralVerification: null, structuralRepair: null };
     }

@@ -181,6 +181,47 @@ test('spatial, rig and motion checks cover every bound instance and subject', ()
   assert.equal(appliedScale.unsatisfied.some(item => item.kind === 'extent'), false);
 });
 
+test('armature bones satisfy named structures and world location drives spatial checks', () => {
+  const tide = 'Build an original asymmetric tide-crawler: a low mechanical hull offset to the left, three uneven articulated stilts, a translucent organic sail on the right, rusted metal on the hull, wet hide on the sail, the sail must stay above the hull, and a slow scanning motion of the sail spar.';
+  const observation = {
+    objects: [
+      { name: 'Hull', type: 'MESH', location: [-0.25, 0, 0.35], parent: 'Rig' },
+      { name: 'StiltA', type: 'MESH', location: [-0.55, -0.18, 0.18], parent: 'Rig' },
+      { name: 'StiltB', type: 'MESH', location: [-0.1, 0.22, 0.16], parent: 'Rig' },
+      { name: 'StiltC', type: 'MESH', location: [0.18, -0.12, 0.15], parent: 'Rig' },
+      { name: 'Sail', type: 'MESH', location: [0.42, 0.08, 0.95], parent: 'Rig' },
+      { name: 'Rig', type: 'ARMATURE', bones: [
+        { name: 'hull', worldTail: [-0.25, 0, 0.5] },
+        { name: 'spar', worldTail: [0.42, 0.08, 1.15] }
+      ] }
+    ],
+    actions: [{ name: 'Scan', channels: [{ dataPath: 'pose.bones["spar"].rotation_euler' }] }]
+  };
+  const verified = verifyStructuralRequirements({ requirements: tide, observation });
+  assert.equal(verified.bindings.find(item => item.part === 'spar')?.objects[0], 'spar');
+  assert.equal(verified.missing.includes('spar'), false);
+  assert.equal(verified.status, 'passed');
+  const repair = proposeStructuralCorrections({ verification: verified, observation });
+  assert.equal(repair.operations.some(item => item.op === 'add_curve' && item.args?.name === 'Spar'), false);
+
+  const worldAxis = verifyStructuralRequirements({
+    requirements: JELLY,
+    observation: {
+      objects: [
+        { name: 'Bell', type: 'MESH', location: [0, 0, 0], worldLocation: [0, 0, 0.95], parent: 'Rig' },
+        { name: 'RibbonA', type: 'MESH', location: [0.2, 0, 0], worldLocation: [0.2, 0, 0.42], parent: 'Rig' },
+        { name: 'RibbonB', type: 'MESH', location: [-0.2, 0, 0], worldLocation: [-0.2, 0, 0.42], parent: 'Rig' },
+        { name: 'RibbonC', type: 'MESH', location: [0, 0.2, 0], worldLocation: [0, 0.2, 0.42], parent: 'Rig' },
+        { name: 'RibbonD', type: 'MESH', location: [0, -0.2, 0], worldLocation: [0, -0.2, 0.42], parent: 'Rig' },
+        { name: 'Core', type: 'MESH', location: [0, 0, 0], worldLocation: [0, 0, 0.95], parent: 'Rig' },
+        { name: 'Rig', type: 'ARMATURE' }
+      ],
+      actions: [{ name: 'Pulse', channels: [{ dataPath: 'pose.bones["bell"].rotation_euler' }] }]
+    }
+  });
+  assert.equal(worldAxis.status, 'passed');
+});
+
 test('Blender scenes are verified against two unseen structural briefs', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-geometry-'));
   try {
