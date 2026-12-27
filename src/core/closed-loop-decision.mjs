@@ -12,6 +12,7 @@ import { composeCognitiveDeltaFromReceipts, formatCognitiveDelta, applyCognitive
 import { projectCapabilityExperience } from './capability-experience.mjs';
 import { constructionProductUnderstanding, formatConstructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest } from './construction-finish-guard.mjs';
 import { composeChatCapabilityView, formatChatCapabilityView } from './mission-capability-compile.mjs';
+import { projectFailedCandidateEvidence, formatFailedCandidateEvidence } from './failed-candidate-evidence.mjs';
 
 export const CLOSED_LOOP_DECISION_SCHEMA = 'nyaninja/closed-loop-decision/v1';
 
@@ -357,10 +358,14 @@ export function composeMissionIntelligence({
   const capabilityView = composeChatCapabilityView({
     receipts: evidence, projectId, missionId, goal
   });
+  const failedCandidate = projectFailedCandidateEvidence(evidence, { workspaceRevision });
   let nextAction = 'observe';
   if (unknownWrite) nextAction = 'reconcile';
   else if (engineeringNext === 'reconcile') nextAction = 'reconcile';
+  else if (failedCandidate && ['rollback_failed', 'rollback_unverified', 'infrastructure', 'failed_unrestored'].includes(failedCandidate.status)) nextAction = 'reconcile';
   else if (engineeringNext === 'diagnose') nextAction = 'diagnose';
+  else if (failedCandidate && ['awaiting_correction', 'correction_untested'].includes(failedCandidate.status)) nextAction = 'diagnose';
+  else if (failedCandidate && failedCandidate.status === 'awaiting_verification') nextAction = 'verify';
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
   else if (stalled >= 3 || repeatedToolFailure) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
@@ -373,6 +378,9 @@ export function composeMissionIntelligence({
   else if (observationFeedback.changeStrategy) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('check_failed')) nextAction = 'diagnose';
   else if (observations.knowledgeGaps.includes('terminal_command_failed')) nextAction = 'diagnose';
+  else if (failedCandidate && ['awaiting_correction', 'correction_untested', 'failed_unrestored'].includes(failedCandidate.status)) nextAction = 'diagnose';
+  else if (failedCandidate && ['rollback_failed', 'rollback_unverified', 'infrastructure'].includes(failedCandidate.status)) nextAction = 'reconcile';
+  else if (failedCandidate && failedCandidate.status === 'awaiting_verification') nextAction = 'verify';
   else if (observations.knowledgeGaps.includes('browser_handoff_declined')) nextAction = 'report_known_blocker';
   else if (observations.knowledgeGaps.includes('browser_auth_loop')) nextAction = 'change_strategy';
   else if (observations.knowledgeGaps.includes('browser_tab_lost')) nextAction = 'observe';
@@ -461,6 +469,7 @@ export function composeMissionIntelligence({
     observationEfficiency,
     hypotheses,
     negativeKnowledge,
+    failedCandidate,
     capabilityExperience,
     cognitiveDelta,
     product,
@@ -563,6 +572,7 @@ export function formatMissionIntelligence(snapshot) {
     formatObservationFeedback(snapshot.observationFeedback),
     formatCausalHypothesisSet(snapshot.hypotheses),
     formatNegativeKnowledge(snapshot.negativeKnowledge),
+    formatFailedCandidateEvidence(snapshot.failedCandidate),
     formatCognitiveDelta(snapshot.cognitiveDelta),
     formatConstructionProductUnderstanding(snapshot.product),
     formatChatCapabilityView(snapshot.capabilityView),

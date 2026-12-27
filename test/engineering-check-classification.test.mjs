@@ -16,6 +16,10 @@ test('a successful terminal observation is not a passed engineering check', () =
   assert.equal(classifyEngineeringCheck(ls), null);
   assert.equal(classifyEngineeringCheck(npmTest), 'passed');
   assert.equal(classifyEngineeringCheck({
+    ...npmTest,
+    input: { command: 'node --test test/engineering-check-classification.test.mjs', cwd: '/opt/nyaninja-source' }
+  }), 'passed');
+  assert.equal(classifyEngineeringCheck({
     ...npmTest, output: { exitCode: 1, checkInputsDigest: 'a'.repeat(64) }
   }), 'failed');
 });

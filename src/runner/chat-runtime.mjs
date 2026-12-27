@@ -123,7 +123,8 @@ import {
 } from '../core/owner-decision.mjs';
 import { ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission } from '../core/project-memory.mjs';
-import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep } from './engineering-proof-integration.mjs';
+import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep, needsClosingEngineeringRetest, independentLaboratoryVerification } from './engineering-proof-integration.mjs';
+import { isProductSourceCheckCwd } from '../core/engineering-check.mjs';
 import { createMissionRepositoryObserveTool, createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
 import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools } from './mission-laboratory-bindings.mjs';
 import { createRevisionVerificationContract, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
@@ -2546,8 +2547,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           workspacePersistence: result.workspacePersistence
         });
         const { workspaceFiles, workspaceRejectedPaths, capturedFiles, captureError, ...publicResult } = result;
-        const finalResult = { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision,
-          ...(workspaceCheck(input) ? { checkInputsDigest: checkInputsDigest(snapshot.files) } : {}) };
+        const checkArgs = { command: input.command, cwd: typeof input.cwd === 'string' ? input.cwd : effectiveCwd };
+        let checkIdentity = {};
+        if (workspaceCheck(checkArgs)) {
+          if (isProductSourceCheckCwd(checkArgs.cwd) &&
+              (typeof executionAgent.inspectProductSourceIdentity === 'function' ||
+               typeof executionAgent.inspectProductSource === 'function')) {
+            try {
+              const inspected = typeof executionAgent.inspectProductSourceIdentity === 'function'
+                ? await executionAgent.inspectProductSourceIdentity(currentMissionRunFence())
+                : await executionAgent.inspectProductSource(currentMissionRunFence());
+              if (inspected?.status === 'ok' && /^[a-f0-9]{64}$/.test(inspected.patchSha256 ?? '') &&
+                  /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '')) {
+                checkIdentity = {
+                  commitSha: inspected.commitSha,
+                  patchSha256: inspected.patchSha256,
+                  checkInputsDigest: inspected.identitySha256 ?? inspected.acceptanceTestDigest ?? inspected.patchSha256
+                };
+              }
+            } catch { checkIdentity = {}; }
+          } else {
+            checkIdentity = { checkInputsDigest: checkInputsDigest(snapshot.files) };
+          }
+        }
+        const finalResult = { ...publicResult, workspaceSync: sync, workspaceRevision: snapshot.revision, ...checkIdentity };
         return injectedSecretValues.length > 0 ? scrubSecretPayload(finalResult, injectedSecretValues) : finalResult;
       }
     });
@@ -6146,7 +6169,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ? projectCoordinator.getWorkspaceRevision() : (await projectCoordinator.getWorkspaceSnapshot())?.revision;
   let observationSnapshot = null;
   const engineering = Boolean(projectCoordinator && executionAgent && missionId && !isGameWorkIntent(gameGoal) &&
-    (isRepositoryEngineeringRequest(policyMessage) ||
+    (isRepositoryEngineeringRequest(policyMessage) || isOwnProductSourceRequest(policyMessage) ||
      /\b(?:fix|repair|diagnose|investigate|fixa|reparera|felsök)\b[^.!?\n]{0,80}\b(?:tests?|build|compiler|code|bug|tester(?:na)?|bygget|koden|buggen)\b/i.test(policyMessage) ||
      /\b(?:refactor|debug|felsök\w*|omstrukturera|kodförbättring\w*)\b/i.test(policyMessage)));
   const inspectExisting = missionId && projectOwned && chatWorkspaceFileCount > 0 &&
@@ -6476,14 +6499,41 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
     getToolInputDigest: async ({ tool, arguments: args }) => {
-      if (tool === 'terminal_exec' && workspaceCheck(args)) {
-        const previous = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.name === tool &&
-          workspaceCheck(row.input) === args.command && row.status !== 'duplicate');
-        if (previous && (previous.status !== 'ok' || previous.output?.workspaceSync?.complete !== true ||
-            projectMutation(previous))) throw new Error('CHECK_RECONCILIATION_REQUIRED');
-        const revision = await readRevision();
-        if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
-        return createHash('sha256').update('workspace-check:' + revision).digest('hex');
+      if (tool === 'terminal_exec') {
+        let cwd = typeof args?.cwd === 'string' ? args.cwd : null;
+        if (!cwd && typeof executionAgent?.readTerminalSessionCwd === 'function') {
+          try { cwd = await executionAgent.readTerminalSessionCwd(currentMissionRunFence()); }
+          catch { cwd = null; }
+        }
+        if (isProductSourceTerminalCwd(cwd) || isProductSourceCheckCwd(cwd)) {
+          try {
+            const inspect = typeof executionAgent?.inspectProductSourceIdentity === 'function'
+              ? executionAgent.inspectProductSourceIdentity.bind(executionAgent)
+              : typeof executionAgent?.inspectProductSource === 'function'
+                ? executionAgent.inspectProductSource.bind(executionAgent)
+                : null;
+            const inspected = inspect ? await inspect(currentMissionRunFence()) : null;
+            if (inspected?.status === 'ok' && /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') &&
+                /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? inspected.patchSha256 ?? '')) {
+              const revision = await readRevision();
+              return createHash('sha256').update('product-source:' + inspected.commitSha + ':' +
+                (inspected.identitySha256 ?? inspected.patchSha256) + ':' +
+                (Number.isSafeInteger(revision) ? revision : 'none')).digest('hex');
+            }
+          } catch { /* Recovery commands must still run when checkout inventory is incomplete. */ }
+          // Disable replay without denying the command. A later identical call must re-execute.
+          return createHash('sha256').update('product-source-unbound:' + runId + ':' + Date.now() + ':' +
+            JSON.stringify(args ?? {})).digest('hex');
+        }
+        if (workspaceCheck({ ...args, cwd: cwd ?? args?.cwd })) {
+          const previous = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.name === tool &&
+            workspaceCheck(row.input) === args.command && row.status !== 'duplicate');
+          if (previous && (previous.status !== 'ok' || previous.output?.workspaceSync?.complete !== true ||
+              projectMutation(previous))) throw new Error('CHECK_RECONCILIATION_REQUIRED');
+          const revision = await readRevision();
+          if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('CHECK_REVISION_UNKNOWN');
+          return createHash('sha256').update('workspace-check:' + revision).digest('hex');
+        }
       }
       if (tool === 'gameplay_probe_artifact' || tool === 'explore_signed_artifact') {
         return activeGameArtifact && activeGameArtifact.expiresAt > Date.now()
@@ -6687,6 +6737,32 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         emit({ type: 'build.closing_retest_failed', reason });
       } finally { closingRetestRequested = false; }
     }
+    const engineeringRetest = engineering ? needsClosingEngineeringRetest(result.receipts) : null;
+    const terminalTool = engineeringRetest ? registry.get('terminal_exec') : null;
+    if (engineeringRetest && terminalTool && !result?.dispatchPaused && !missionLeaseLost && !signal?.aborted &&
+        ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status)) {
+      emit({ type: 'engineering.closing_retest_started', command: engineeringRetest.arguments.command });
+      try {
+        const decision = await authorizeChatTool({ tool: terminalTool, arguments: engineeringRetest.arguments });
+        if (!decision.allowed || signal?.aborted) throw new Error('CLOSING_RETEST_NOT_AUTHORIZED');
+        const output = await terminalTool.execute(engineeringRetest.arguments);
+        const completed = Number.isSafeInteger(output?.exitCode);
+        const saved = await runtime.journal.append({
+          kind: 'tool', name: 'terminal_exec', status: completed ? 'ok' : 'failed',
+          input: engineeringRetest.arguments,
+          output: { ...(typeof terminalTool.toReceiptOutput === 'function' ? terminalTool.toReceiptOutput({ output }) : output), closingRetest: true },
+          contractDigest: terminalTool.contractDigest
+        });
+        result = { ...result, receipts: [...(result.receipts ?? []), { ...saved, closingRetest: true }] };
+        emit({ type: 'engineering.closing_retest_completed', exitCode: output?.exitCode ?? null, patchSha256: output?.patchSha256 ?? null });
+      } catch (error) {
+        result = { ...result, receipts: [...(result.receipts ?? []), {
+          kind: 'tool', name: 'terminal_exec', status: 'failed', closingRetest: true,
+          input: engineeringRetest.arguments, output: { reason: 'CLOSING_RETEST_FAILED' }
+        }] };
+        emit({ type: 'engineering.closing_retest_failed', reason: String(error?.message ?? 'CLOSING_RETEST_FAILED').slice(0, 120) });
+      }
+    }
     const producedChatAsset = chatAssetFromToolReceipts(result.receipts);
     if (producedChatAsset) result = { ...result, chatAsset: producedChatAsset };
   } finally {
@@ -6755,7 +6831,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     if (feedback) {
       projectOutcome.engineering = feedback;
       if (feedback.next !== 'review_diff' && ['completed', 'completed_with_caveat'].includes(result.status)) {
-        const reason = feedback.next === 'diagnose' ? 'Kontrollen misslyckades' : 'Verifieringen är ofullständig';
+        const independent = independentLaboratoryVerification(receipts, feedback.patchSha256);
+        const reason = feedback.next === 'diagnose' ? 'Kontrollen misslyckades'
+          : independent.status !== 'passed' && feedback.next === 'independent_verify'
+            ? 'Oberoende verifiering saknas'
+            : 'Verifieringen är ofullständig';
         result = { ...result, status: 'completed_with_caveat',
           answer: reason + (feedback.check ? ' (' + feedback.check + ')' : '') + '.\n\n' + (result.answer ?? '') };
       }

@@ -16,6 +16,15 @@ const SEMANTIC_UNKNOWN = new Set([
 const SEMANTIC_SUCCESS = new Set(['ok', 'passed', 'completed', 'succeeded', 'commands_passed']);
 
 const SOURCE_TOOLS = new Set(['github_inspect_source', 'github_inspect_public_source']);
+const TEST_INVOKE = /(?:^|[\n;&|])\s*(?:node --test\b|npm test\b|npm run test\b|(?:python3? -m )?pytest\b|cargo test\b|go test\b)/;
+
+function terminalTapFailed(entry) {
+  const command = entry?.input?.command;
+  if (typeof command !== 'string' || !TEST_INVOKE.test(command)) return false;
+  const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
+  const text = [output.stdout, output.stderr].filter(value => typeof value === 'string').join('\n');
+  return /(?:^|\n)not ok \d+/.test(text) || /(?:^|\n)# fail [1-9]\d*/.test(text);
+}
 
 function normalize(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : null;
@@ -30,6 +39,9 @@ function semanticStatus(entry) {
   if (output.ok === false) return 'failed';
   if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'failed';
   if (output.success === false) return 'failed';
+  // A compound or product-source test can print TAP failures while the recorded
+  // exit code is still 0. The assertion text is the failure evidence.
+  if (entry?.name === 'terminal_exec' && terminalTapFailed(entry)) return 'failed';
   if (entry?.name === 'terminal_exec' && output.workspaceSync?.complete === false) return 'incomplete';
   return normalize(output.status);
 }
