@@ -325,48 +325,24 @@ export function createLaboratoryMissionTools({
           throw new Error('LABORATORY_COMMIT_UNCONFIRMED');
         }
       }
-      const inspectedExisting = await inspectCheckout(executionAgent, getMissionFence());
-      if (inspectedExisting?.status === 'ok' && inspectedExisting.commitSha === commitSha &&
-          remoteMatches(inspectedExisting.remote)) {
-        // Same revision is already present. Preserve a dirty tree from earlier
-        // product_source_checkout / local edits / save_patch instead of clobbering it.
-        const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
-          commitSha: inspectedExisting.commitSha,
-          taskId: committed.taskId,
-          claimId: committed.claimId
-        });
-        return {
-          status: 'checked_out',
-          repository: PRODUCT_REPOSITORY,
-          commitSha: inspectedExisting.commitSha,
-          root: PRODUCT_SOURCE_ROOT,
-          reused: true,
-          dirtyFiles: Number.isSafeInteger(inspectedExisting.dirtyFiles) ? inspectedExisting.dirtyFiles : null,
-          fileCount: inspectedExisting.fileCount ?? null,
-          acceptanceTestDigest: acceptanceDigest(inspectedExisting),
-          workspaceImported: false,
-          studioProjection: true,
-          executionIdentity: bound.executionIdentity,
-          boundExecutionIdentity: bound.boundExecutionIdentity,
-          environmentDigest: bound.environmentDigest
-        };
-      }
+      const fence = getMissionFence();
       const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
       const result = await executionAgent.executeTerminal({
-        command: productSourceCheckoutCommand({ repository: PRODUCT_REPOSITORY, ref: commitSha }),
+        command: productSourceCheckoutCommand({
+          repository: PRODUCT_REPOSITORY, ref: commitSha,
+          missionId: fence?.missionId, projectId: fence?.projectId
+        }),
         cwd: '/workspace', timeoutSeconds: 120, session: true
-      }, workspace, [], getMissionFence());
-      if (result?.success !== true) {
-        try { parseProductSourceCheckoutOutput(result?.stdout ?? ''); }
-        catch (error) {
-          if (String(error?.message ?? '') === 'PRODUCT_SOURCE_CHECKOUT_DIRTY') throw error;
-        }
+      }, workspace, [], fence);
+      let parsed;
+      try { parsed = parseProductSourceCheckoutOutput(result?.stdout ?? ''); }
+      catch (error) {
+        if (error?.preflight === 'BLOCKED' || String(error?.message ?? '') === 'PRODUCT_SOURCE_CHECKOUT_DIRTY') throw error;
         throw new Error('PRODUCT_SOURCE_CHECKOUT_FAILED');
       }
-      const parsed = parseProductSourceCheckoutOutput(result.stdout);
       if (parsed.commitSha !== commitSha) throw new Error('PRODUCT_SOURCE_COMMIT_MISMATCH');
-      const inspected = await inspectCheckout(executionAgent, getMissionFence());
-      const bound = await bindLaboratoryExecution(executionAgent, getMissionFence(), {
+      const inspected = await inspectCheckout(executionAgent, fence);
+      const bound = await bindLaboratoryExecution(executionAgent, fence, {
         commitSha: parsed.commitSha,
         executionIdentity: result?.executionIdentity ?? null,
         taskId: committed.taskId,
@@ -376,9 +352,10 @@ export function createLaboratoryMissionTools({
         status: 'checked_out',
         repository: PRODUCT_REPOSITORY,
         commitSha: parsed.commitSha,
-        root: PRODUCT_SOURCE_ROOT,
+        root: parsed.root,
         reused: parsed.reused === true,
         dirtyFiles: parsed.dirtyFiles,
+        preflight: parsed.preflight,
         fileCount: inspected?.fileCount ?? null,
         acceptanceTestDigest: acceptanceDigest(inspected),
         workspaceImported: false,
@@ -603,8 +580,11 @@ export function createLaboratoryMissionTools({
       const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       const workspace = await projectCoordinator.getWorkspaceExecutionSnapshot();
       const capturePath = laboratoryPatchCapturePath(commitSha);
+      const boundRoot = typeof executionAgent.resolveProductSourceRoot === 'function'
+        ? await executionAgent.resolveProductSourceRoot(getMissionFence())
+        : { root: PRODUCT_SOURCE_ROOT };
       const result = await executionAgent.executeTerminal({
-        command: productSourcePatchCommand(), cwd: '/workspace', timeoutSeconds: 60, session: true,
+        command: productSourcePatchCommand(boundRoot?.root ?? PRODUCT_SOURCE_ROOT), cwd: '/workspace', timeoutSeconds: 60, session: true,
         capturePaths: [capturePath]
       }, workspace, [], getMissionFence());
       if (result?.exitCode === 2) throw new Error('PRODUCT_SOURCE_PATCH_TOO_LARGE');

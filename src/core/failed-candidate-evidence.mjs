@@ -175,7 +175,9 @@ function isWorkspacePath(value) {
 }
 
 function isProductSourcePath(value) {
-  return typeof value === 'string' && (value === '/opt/nyaninja-source' || value.startsWith('/opt/nyaninja-source/'));
+  if (typeof value !== 'string') return false;
+  if (value === '/opt/nyaninja-source' || value.startsWith('/opt/nyaninja-source/')) return true;
+  return /^\/opt\/nyaninja-missions\/[A-Za-z0-9._-]+\/source(?:\/|$)/.test(value);
 }
 
 function mutationWorkspace(mutation, rollback, failedTest) {
@@ -487,7 +489,9 @@ export function failedCandidateFinishGuard(brief, { verificationRequired = false
 }
 
 function productSourceCwd(cwd) {
-  return typeof cwd === 'string' && (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/'));
+  if (typeof cwd !== 'string') return false;
+  if (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/')) return true;
+  return /^\/opt\/nyaninja-missions\/[A-Za-z0-9._-]+\/source(?:\/|$)/.test(cwd);
 }
 
 export function findReusableTerminalTest({ receipts = [], command = null, cwd = null, fileDigest = null, patchSha256 = null } = {}) {

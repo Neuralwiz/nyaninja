@@ -1171,7 +1171,7 @@ export async function runAgent({
     }
    }
    if(response.kind==='final'&&!continuePlan&&!forceFinal&&step<policy.maxSteps){
-    const productSourceRepair=currentReceipts().some(row=>row?.name==='product_source_save_patch'||(row?.name==='terminal_exec'&&typeof (row.input?.cwd??row.output?.session?.cwd)==='string'&&String(row.input?.cwd??row.output?.session?.cwd).startsWith('/opt/nyaninja-source')));
+    const productSourceRepair=currentReceipts().some(row=>row?.name==='product_source_save_patch'||(row?.name==='terminal_exec'&&typeof (row.input?.cwd??row.output?.session?.cwd)==='string'&&(/^\/opt\/nyaninja-source(?:\/|$)/.test(String(row.input?.cwd??row.output?.session?.cwd))||/^\/opt\/nyaninja-missions\/[A-Za-z0-9._-]+\/source(?:\/|$)/.test(String(row.input?.cwd??row.output?.session?.cwd)))));
     const verificationRequired=Boolean(registry.get('independent_verify')||(productSourceRepair&&(registry.get('laboratory_verify')||registry.get('mission_laboratory_verify'))));
     const failedGuard=failedCandidateFinishGuard(projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision}),{verificationRequired});
     if(failedGuard){
