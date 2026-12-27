@@ -206,6 +206,44 @@ try {
     const p = await browser.newPage({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
     await p.goto(base, { waitUntil: 'load' }); await p.waitForTimeout(500);
     audits.push({ profile, design: JSON.parse(await p.evaluate(WEB_DESIGN_AUDIT_EXPRESSION)) });
+    // Exercise actual Studio CSS against representative work-log and workspace
+    // controls: they are normally shown only after a Mission has progressed.
+    const polish = await p.evaluate(() => {
+      const fixture = document.createElement('div');
+      fixture.style.cssText = 'position:fixed;left:-2000px;top:0;width:180px';
+      fixture.innerHTML = '<details class="turn-work"><summary>Arbete</summary></details>' +
+        '<div class="turn-step"><button class="turn-step-thumb" aria-label="Visa bild"></button></div>' +
+        '<div class="workspace-tabs"><button class="workspace-tab">Översikt</button><button class="workspace-tab">Filer</button><button class="workspace-tab">Terminal</button></div>' +
+        '<div class="workspace-file-list"><button><span class="workspace-file-name">a-very-long-workspace-file-name-that-cannot-fit.mjs</span><span class="workspace-file-meta">23 KB</span></button></div>' +
+        '<button class="jump-latest" aria-label="Till senaste">Senaste</button>' +
+        '<button class="turn-live-preview">Öppna förhandsvisning</button>';
+      document.body.append(fixture);
+      const style = selector => getComputedStyle(fixture.querySelector(selector));
+      const box = selector => fixture.querySelector(selector).getBoundingClientRect();
+      const data = {
+        summaryHeight: box('.turn-work > summary').height,
+        thumbnailHeight: box('.turn-step-thumb').height,
+        tabHeight: box('.workspace-tab').height,
+        jumpHeight: box('.jump-latest').height,
+        previewHeight: box('.turn-live-preview').height,
+        tabSnap: style('.workspace-tabs').scrollSnapType,
+        tabOverscroll: style('.workspace-tabs').overscrollBehaviorX,
+        filenameMinWidth: style('.workspace-file-name').minWidth,
+        metaFlex: style('.workspace-file-meta').flexShrink
+      };
+      fixture.remove();
+      return data;
+    });
+    if (profile === 'mobile') {
+      check('mobile work, evidence, tabs, jump and preview have 44px touch targets',
+        polish.summaryHeight >= 44 && polish.thumbnailHeight >= 44 && polish.tabHeight >= 44 &&
+          polish.jumpHeight >= 44 && polish.previewHeight >= 44,
+        JSON.stringify(polish));
+    }
+    check(profile + ': workspace tabs stay scrollable without hijacking the page',
+      ['x', 'x proximity'].includes(polish.tabSnap) && polish.tabOverscroll === 'contain', JSON.stringify(polish));
+    check(profile + ': long workspace file names yield space to stable file metadata',
+      polish.filenameMinWidth === '0px' && polish.metaFlex === '0', JSON.stringify(polish));
     await p.close();
   }
   const findings = webDesignFindings(audits);

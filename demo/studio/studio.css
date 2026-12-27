@@ -1035,6 +1035,8 @@ svg { display: block; }
 .turn-step-time { grid-column: 3; color: var(--text-4); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .turn-step-thumb { grid-column: 2; grid-row: 1; width: 40px; height: 26px; padding: 0; overflow: hidden; border: 0; border-radius: 5px; background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; }
 .turn-step-thumb img { width: 100%; height: 100%; object-fit: cover; }
+/* Image evidence is a real interactive control, not a decorative thumbnail. */
+.turn-step-thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .turn-step[data-state="working"] { color: var(--text-1); }
 .turn-step[data-state="working"]::before { background: var(--accent); box-shadow: 0 0 0 3px var(--ink-0); animation: pulse 1.4s var(--ease) infinite; }
 .turn-step[data-state="done"] { color: var(--text-3); }
@@ -2250,8 +2252,11 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   container: workspace / inline-size;
 }
 .workspace-panel[hidden] { display: none; }
-.workspace-tabs { display: flex; flex: 0 0 48px; margin: -48px 56px 0 8px; overflow-x: auto; scrollbar-width: none; }
-.workspace-tab { flex: none; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
+.workspace-tabs { display: flex; flex: 0 0 48px; margin: -48px 56px 0 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 8px; scroll-snap-type: x proximity; }
+.workspace-tabs:focus-within { scrollbar-width: thin; }
+.workspace-tabs::-webkit-scrollbar { height: 3px; }
+.workspace-tabs::-webkit-scrollbar-thumb { background: var(--line-3); border-radius: var(--radius-pill); }
+.workspace-tab { flex: none; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; scroll-snap-align: start; transition: color var(--fast) var(--ease), background var(--fast) var(--ease); }
 .workspace-tab:hover { background: var(--ink-2); color: var(--text-1); }
 .workspace-tab[aria-selected="true"] { color: var(--text-1); box-shadow: inset 0 -2px var(--accent); background: rgb(224 138 79 / 6%); }
 .workspace-tab:focus-visible, .workspace-file-list button:focus-visible { outline-offset: -3px; }
@@ -2267,8 +2272,8 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 .workspace-file-list button.in-folder { padding-left: 22px; }
 .workspace-file-list button:hover { background: var(--ink-3); color: var(--text-1); }
 .workspace-file-list button[aria-current="true"] { background: var(--accent-soft); color: var(--accent-strong); }
-.workspace-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-file-meta { color: var(--text-3); font-size: var(--fs-xs); }
+.workspace-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-file-meta { flex: 0 0 auto; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .workspace-file-head, .workspace-pane-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; color: var(--text-3); font: 600 12px/1.4 var(--font-mono); }
 .workspace-file-head[hidden], .workspace-file-view[hidden], .workspace-copy[hidden] { display: none; }
 .workspace-file-head span, .workspace-pane-head span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -2309,6 +2314,13 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
 }
 @media (max-width: 700px), (pointer: coarse) {
   .workspace-tab, .workspace-file-list button, .workspace-file-search input, .workspace-copy { min-height: var(--control-touch); }
+  /* Keep evidence actions and work log controls comfortably tappable without shifting the chat column. */
+  .turn-work > summary { min-height: var(--control-touch); padding-block: 6px; }
+  .turn-step { min-height: var(--control-touch); }
+  .turn-step-thumb { width: var(--control-touch); height: var(--control-touch); border-radius: var(--radius-sm); }
+  .turn-step-thumb img { display: block; }
+  .jump-latest { width: var(--control-touch); height: var(--control-touch); margin-top: -54px; }
+  .turn-live-preview { min-height: var(--control-touch); }
   .studio-panel-close { width: var(--control-touch); height: var(--control-touch); }
 }
 
