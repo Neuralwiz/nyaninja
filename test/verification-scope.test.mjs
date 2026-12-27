@@ -70,6 +70,14 @@ test('CI splits fast feedback from the verify release job', async () => {
   assert.match(workflow, /node scripts\/run-fast-check\.mjs/);
 });
 
+test('delivery wait binds GitHub checks to the recorded pull request SHA', async () => {
+  const source = await readFile(new URL('../scripts/deliver-change.mjs', import.meta.url), 'utf8');
+  assert.match(source, /gh', \['pr', 'view', '--json', 'headRefOid,number'\]/);
+  assert.match(source, /pull\.headRefOid !== head/);
+  assert.match(source, /confirmedHead === head/);
+  assert.doesNotMatch(source, /gh', \['pr', 'checks', '--watch'/);
+});
+
 test('Chromium workflows no longer start from unrelated Worker or package changes', async () => {
   const files = await Promise.all([
     'web-agent-proof.yml',

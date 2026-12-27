@@ -79,15 +79,31 @@ if (!fastOnly && !scope.documentationOnly) {
 }
 
 if (wait) {
-  const view = spawnSync('gh', ['pr', 'checks', '--watch', '--fail-fast'], { encoding: 'utf8' });
+  const viewPr = spawnSync('gh', ['pr', 'view', '--json', 'headRefOid,number'], { encoding: 'utf8' });
+  let pull = null;
+  try { pull = JSON.parse(viewPr.stdout || ''); } catch { pull = null; }
+  if (viewPr.status !== 0 || !pull || pull.headRefOid !== head || !Number.isSafeInteger(pull.number)) {
+    receipt.github = { status: 'failed', reason: 'GITHUB_PR_HEAD_MISMATCH', headSha: head, pullHeadSha: pull?.headRefOid ?? null };
+    receipt.steps.github = { status: 'failed' };
+    writeReceipt(receipt);
+    fail('GitHub pull request head does not match recorded SHA ' + head.slice(0, 12));
+  }
+  const view = spawnSync('gh', ['pr', 'checks', String(pull.number), '--watch', '--fail-fast'], { encoding: 'utf8' });
+  const confirmed = spawnSync('gh', ['pr', 'view', String(pull.number), '--json', 'headRefOid'], { encoding: 'utf8' });
+  let confirmedHead = null;
+  try { confirmedHead = JSON.parse(confirmed.stdout || '')?.headRefOid ?? null; } catch { confirmedHead = null; }
+  const bound = confirmedHead === head;
   receipt.github = {
-    status: view.status === 0 ? 'passed' : 'failed',
+    status: view.status === 0 && bound ? 'passed' : 'failed',
+    pullRequestNumber: pull.number,
+    headSha: head,
+    pullHeadSha: confirmedHead,
     output: (view.stdout || view.stderr || '').trim().slice(0, 4000)
   };
   receipt.steps.github = { status: receipt.github.status };
-  if (view.status !== 0) {
+  if (receipt.github.status !== 'passed') {
     writeReceipt(receipt);
-    fail('required GitHub checks are not green for ' + head.slice(0, 12));
+    fail('required GitHub checks are not bound and green for ' + head.slice(0, 12));
   }
 }
 
