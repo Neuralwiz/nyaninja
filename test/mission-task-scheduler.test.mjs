@@ -29,6 +29,44 @@ test('scheduler executes independent tasks concurrently and releases dependents 
   assert.equal(Object.values(result.taskStates).filter(state => state.verification?.status === 'passed').length, 4);
 });
 
+test('scheduler releases a verified dependent without waiting for an unrelated slow task', async () => {
+  const compiled = plan([task('inspect'), task('unrelated'), task('repair', ['inspect'])]);
+  const store = createMemoryMissionTaskStore();
+  const started = [];
+  let releaseUnrelated;
+  const unrelatedGate = new Promise(resolve => { releaseUnrelated = resolve; });
+  let signalRepair;
+  const repairStarted = new Promise(resolve => { signalRepair = resolve; });
+  let active = 0, peak = 0;
+  const run = runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async ({ task }) => {
+      active++;
+      peak = Math.max(peak, active);
+      started.push(task.id);
+      try {
+        if (task.id === 'unrelated') await unrelatedGate;
+        if (task.id === 'repair') signalRepair();
+        return { taskId: task.id, ok: true };
+      } finally { active--; }
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  let reachedRepair = false;
+  try {
+    reachedRepair = await Promise.race([
+      repairStarted.then(() => true),
+      new Promise(resolve => setTimeout(() => resolve(false), 2000))
+    ]);
+  } finally { releaseUnrelated(); }
+  const outcome = await run;
+  assert.equal(reachedRepair, true, 'verified inspect must release repair while unrelated task is still blocked');
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(started.sort(), ['inspect', 'repair', 'unrelated']);
+  assert.ok(peak <= 2, 'respect immutable plan parallelism ceiling');
+  assert.equal(Object.values(outcome.taskStates).filter(s => s.verification?.status === 'passed').length, 3);
+});
+
 test('scheduler dispatches only the remaining parallelism slots when durable task leases are already active', async () => {
   const compiled = plan([task('active'), task('one'), task('two')]);
   const events = [];
