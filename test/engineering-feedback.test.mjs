@@ -107,6 +107,22 @@ test('a narrower checkout check cannot clear a failed root check', () => {
   assert.equal(engineeringFeedback([failed, nestedPass], 2).next, 'diagnose');
 });
 
+test('a TAP failure with exit 0 is a failed product-source check', () => {
+  const patch = { kind:'tool', name:'product_source_save_patch', status:'ok',
+    output:{ status:'saved', sha256:'d'.repeat(64), commitSha:'e'.repeat(40), path:'self-repair/source.patch' } };
+  const tapFail = {
+    kind:'tool', name:'terminal_exec', status:'ok',
+    input:{ command:'node --test test/engineering-feedback.test.mjs', cwd:'/opt/nyaninja-source' },
+    output:{
+      workspaceRevision:2, exitCode:0, success:true, session:{ cwd:'/opt/nyaninja-source' },
+      stdout:'not ok 1 - expiry includes the boundary\n# fail 1\n',
+      workspaceSync:{ revision:2, complete:true, exportComplete:true, rejected:[], saved:[], deleted:[] },
+      checkInputsDigest:'a'.repeat(64), patchSha256:'d'.repeat(64), commitSha:'e'.repeat(40)
+    }
+  };
+  assert.equal(engineeringFeedback([patch, tapFail], 2).next, 'diagnose');
+});
+
 test('a failed product-source check is retested on the checkout after a saved patch', async () => {
   const files=[{path:'self-repair/source.patch',sha256:'d'.repeat(64)}];
   const failed={

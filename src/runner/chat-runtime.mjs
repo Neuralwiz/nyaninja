@@ -6515,8 +6515,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             const inspected = inspect ? await inspect(currentMissionRunFence()) : null;
             if (inspected?.status === 'ok' && /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') &&
                 /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? inspected.patchSha256 ?? '')) {
+              const revision = await readRevision();
               return createHash('sha256').update('product-source:' + inspected.commitSha + ':' +
-                (inspected.identitySha256 ?? inspected.patchSha256)).digest('hex');
+                (inspected.identitySha256 ?? inspected.patchSha256) + ':' +
+                (Number.isSafeInteger(revision) ? revision : 'none')).digest('hex');
             }
           } catch { /* Recovery commands must still run when checkout inventory is incomplete. */ }
           // Disable replay without denying the command. A later identical call must re-execute.

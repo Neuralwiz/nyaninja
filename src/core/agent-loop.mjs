@@ -118,16 +118,23 @@ function currentVerificationStatus(receipts){
  const saved=[...rows].reverse().find(row=>row?.kind==='tool'&&row.name==='product_source_save_patch'&&row.status==='ok'&&row.output?.status==='saved');
  const patchSha256=typeof saved?.output?.sha256==='string'&&/^[a-f0-9]{64}$/.test(saved.output.sha256)?saved.output.sha256:null;
  const bound=row=>{
-  const value=row?.output?.patchSha256??row?.input?.patchSha256??row?.output?.verification?.patchSha256??row?.output?.evaluation?.patchSha256;
+  const value=row?.output?.patchSha256??row?.input?.patchSha256??row?.output?.verification?.patchSha256??row?.output?.evaluation?.patchSha256??row?.output?.patchDigest;
   return typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)?value:null;
  };
  const matches=row=>!patchSha256||bound(row)===patchSha256;
  for(let index=rows.length-1;index>=0;index--){
   const row=rows[index];
-  if(row?.kind==='verification'||(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name))){
+  if(row?.kind==='verification'){
    if(!matches(row))continue;
+   const statuses=[row.status,row.output?.status].filter(value=>value!=null);
+   if(statuses.includes('failed'))return 'failed';
+   if(statuses.length&&statuses.every(value=>value==='passed'))return 'passed';
+   return 'not_run';
+  }
+  if(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name)){
+   if(!matches(row))continue;
+   if(row.status==='failed'||row.output?.verification==='failed'||row.output?.status==='failed')return 'failed';
    if(row.status==='passed'||row.output?.status==='passed'||row.output?.verification==='passed')return 'passed';
-   if(row.status==='failed'||row.output?.status==='failed'||row.output?.verification==='failed')return 'failed';
    return 'not_run';
   }
   if(row?.kind==='tool'&&row.name==='laboratory_verify'&&row.status==='ok'&&row.output?.verification?.independent===true){
@@ -1164,7 +1171,8 @@ export async function runAgent({
     }
    }
    if(response.kind==='final'&&!continuePlan&&!forceFinal&&step<policy.maxSteps){
-    const verificationRequired=Boolean(registry.get('independent_verify'));
+    const productSourceRepair=currentReceipts().some(row=>row?.name==='product_source_save_patch'||(row?.name==='terminal_exec'&&typeof (row.input?.cwd??row.output?.session?.cwd)==='string'&&String(row.input?.cwd??row.output?.session?.cwd).startsWith('/opt/nyaninja-source')));
+    const verificationRequired=Boolean(registry.get('independent_verify')||(productSourceRepair&&(registry.get('laboratory_verify')||registry.get('mission_laboratory_verify'))));
     const failedGuard=failedCandidateFinishGuard(projectFailedCandidateEvidence(currentReceipts(),{workspaceRevision}),{verificationRequired});
     if(failedGuard){
      const lastGuard=[...currentReceipts()].reverse().find(receipt=>receipt.kind==='mission'&&receipt.name==='finish_guard');

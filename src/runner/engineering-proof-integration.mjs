@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { projectMutation } from './project-outcome.mjs';
 import { workspaceCheck, isTestCommand, isProductSourceCheckCwd } from '../core/engineering-check.mjs';
+import { tapFailureObserved } from '../core/failed-candidate-evidence.mjs';
 
 export { workspaceCheck, isTestCommand };
 
@@ -31,7 +32,8 @@ function savedPatchIdentity(rows) {
 function boundPatchSha256(row) {
   const candidates = [
     row?.output?.patchSha256, row?.input?.patchSha256,
-    row?.output?.verification?.patchSha256, row?.output?.evaluation?.patchSha256
+    row?.output?.verification?.patchSha256, row?.output?.evaluation?.patchSha256,
+    row?.output?.patchDigest
   ];
   return candidates.find(value => SHA256.test(value ?? '')) ?? null;
 }
@@ -46,8 +48,11 @@ export function independentLaboratoryVerification(rows, patchSha256 = null) {
   for (let index = list.length - 1; index >= 0; index--) {
     const row = list[index];
     const bound = boundPatchSha256(row);
-    if (row?.kind === 'verification' && ['passed', 'failed'].includes(row.status) && patchBound(bound, patchSha256)) {
-      return { status: row.status, patchSha256: bound };
+    if (row?.kind === 'verification' && patchBound(bound, patchSha256)) {
+      const statuses = [row.status, row.output?.status].filter(value => value != null);
+      const status = statuses.includes('failed') ? 'failed'
+        : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
+      if (status !== 'not_run') return { status, patchSha256: bound };
     }
     if (row?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)) {
       const status = row.output?.verification === 'passed' || row.status === 'passed' ? 'passed'
@@ -96,10 +101,11 @@ function checkResult(row) {
     sync?.complete === true && sync.exportComplete === true && sync.rejected?.length === 0 &&
     sync.saved?.length === 0 && sync.deleted?.length === 0 && sync.revision === out.workspaceRevision &&
     cwdOk && identityOk;
+  const tapFailed = tapFailureObserved([out.stdout, out.stderr].filter(value => typeof value === 'string').join('\n'));
   return { check, cwd: sessionCwd(row) ?? row.input?.cwd ?? null, revision: out.workspaceRevision,
     inputs: out.checkInputsDigest, receipt: row.id,
     patchSha256: SHA256.test(out.patchSha256 ?? '') ? out.patchSha256 : null, productSource: sourceCheck,
-    status: !observed ? 'inconclusive' : out.exitCode !== 0 ? 'failed' : out.success === true ? 'passed' : 'inconclusive' };
+    status: !observed ? 'inconclusive' : (out.exitCode !== 0 || tapFailed) ? 'failed' : out.success === true ? 'passed' : 'inconclusive' };
 }
 
 function checkKey(result) {
@@ -128,7 +134,11 @@ export function engineeringFeedback(rows, revision) {
     const result = checkResult(row);
     if (!result) continue;
     const prior = checks.get(checkKey(result));
-    if (result.inputs && prior?.inputs && prior.inputs !== result.inputs) result.status = 'inputs_changed';
+    // Product-source checkInputsDigest currently carries checkout identity, which
+    // changes when the patch changes. That is patch binding, not a changed evaluator.
+    if (!result.productSource && result.inputs && prior?.inputs && prior.inputs !== result.inputs) {
+      result.status = 'inputs_changed';
+    }
     if (result.check === 'project_build' && row.input?.includeTests === false) result.status = 'inconclusive';
     const stale = result.productSource
       ? Boolean(result.patchSha256 && savedPatchIdentity(rows)?.patchSha256 &&

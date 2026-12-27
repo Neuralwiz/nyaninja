@@ -69,17 +69,25 @@ exit cannot supply a successful plan reference. An unchanged failed check leads
 to diagnosis. A source change calls for retesting. An ambiguous write requires
 reconciliation. The terminal adapter scopes replay for exact common test
 commands to workspace revision, and scopes product-source checkout commands to
-the checkout commit and identity digest. That identity is the tracked diff plus
-porcelain status; it does not inventory every test file. If the identity cannot
+the checkout commit, identity digest and Studio workspace revision. That identity
+is the tracked diff plus porcelain status; it does not inventory every test file.
+Saving the patch advances the Studio revision, so the same checkout check cannot
+replay a pre-save result as fresh evidence. If the identity cannot
 be read, replay is disabled and the recovery command still runs. A saved
 `product_source_save_patch` is a source mutation. Targeted `node --test` files
 and checks in `/opt/nyaninja-source` count as command evidence only when the
 session cwd, sync receipt and patch digest are bound. Check history is keyed by
 command and execution directory, so a narrower passing run cannot clear a failed
-root check. Generic Mission or verification receipts certify a saved patch only
-when they bind that patch digest. Passing constructor tests still leave
+root check. Product-source `checkInputsDigest` may carry checkout identity for
+replay; a changed patch is bound by `patchSha256` and is not treated as a changed
+evaluator. After `product_source_save_patch`, the same check must run again on
+the saved digest. Generic Mission or verification receipts certify a saved patch only
+when they bind that patch digest. A targeted check that prints TAP `not ok` or `# fail` is a failed check even when
+the recorded exit code is 0. `product_source_save_patch` persists the current
+checkout diff and does not replace the source candidate that produced that diff.
+Passing constructor tests still leave
 independent verification `not_run` until a digest-bound Laboratory verifier
-passes. Only complete, non-mutating exports count as command evidence. Changes
+passes. The failed-candidate brief reads that same Laboratory receipt. Only complete, non-mutating exports count as command evidence. Changes
 to recognized test and configuration files make a comparison inconclusive. This
 does not certify test coverage, isolation of every possible test dependency,
 artifact delivery or independent verification.

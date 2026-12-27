@@ -15,9 +15,10 @@ const SOURCE_WRITE = /(?:write_text\s*\(|writeFile(?:Sync)?\s*\(|\.write_text\s*
 const ROLLBACK = /(?:^|[\n;&|])\s*git\s+(?:checkout|restore)\b/;
 const MUTATION_TOOLS = new Set([
   'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
-  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
-  'product_source_save_patch'
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file'
 ]);
+// product_source_save_patch persists the current checkout diff. It is a delivery
+// mutation for engineering feedback, not a new source candidate.
 
 const clip = (value, max = 240) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 
@@ -182,19 +183,56 @@ function documentedHypothesis(rows) {
   return null;
 }
 
+function boundDigest(row) {
+  const candidates = [
+    row?.output?.patchSha256, row?.input?.patchSha256,
+    row?.output?.verification?.patchSha256, row?.output?.evaluation?.patchSha256,
+    row?.output?.patchDigest
+  ];
+  return candidates.find(value => SHA256.test(value ?? '')) ?? null;
+}
+
+function savedPatchDigest(rows) {
+  const saved = [...rows].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'product_source_save_patch' && row.status === 'ok' &&
+    row.output?.status === 'saved' && SHA256.test(row.output?.sha256 ?? ''));
+  return saved?.output.sha256 ?? null;
+}
+
 function latestVerification(rows) {
+  const saved = savedPatchDigest(rows);
   for (let index = rows.length - 1; index >= 0; index--) {
     const row = rows[index];
-    if (row?.kind !== 'verification') continue;
-    const statuses = [row.status, row.output?.status].filter(value => value != null);
-    const status = statuses.includes('failed') ? 'failed'
-      : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
-    return {
-      status,
-      receiptId: row.id ?? null,
-      resultDigest: SHA256.test(row.output?.resultDigest ?? '') ? row.output.resultDigest : null,
-      patchDigest: SHA256.test(row.output?.patchDigest ?? '') ? row.output.patchDigest : null
-    };
+    if (row?.kind === 'verification') {
+      const statuses = [row.status, row.output?.status].filter(value => value != null);
+      const status = statuses.includes('failed') ? 'failed'
+        : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
+      const patchDigest = boundDigest(row);
+      if (saved && patchDigest !== saved) continue;
+      return {
+        status,
+        receiptId: row.id ?? null,
+        resultDigest: SHA256.test(row.output?.resultDigest ?? '') ? row.output.resultDigest : patchDigest,
+        patchDigest
+      };
+    }
+    if (row?.kind === 'tool' && row.name === 'laboratory_verify' && row.status === 'ok' &&
+        row.output?.verification?.independent === true) {
+      const verification = row.output.verification;
+      const patchDigest = boundDigest(row);
+      if (saved && patchDigest !== saved) continue;
+      const status = ['accepted', 'passed'].includes(verification.status) ? 'passed'
+        : verification.status === 'failed' ? 'failed' : 'not_run';
+      return { status, receiptId: row.id ?? null, resultDigest: patchDigest, patchDigest };
+    }
+    if (row?.kind === 'tool' && row.name === 'mission_laboratory_verify') {
+      const patchDigest = boundDigest(row);
+      if (saved && patchDigest !== saved) continue;
+      const status = row.output?.verification === 'passed' || row.status === 'passed' ? 'passed'
+        : row.output?.verification === 'failed' || row.status === 'failed' ? 'failed' : 'not_run';
+      if (status === 'not_run') continue;
+      return { status, receiptId: row.id ?? null, resultDigest: patchDigest, patchDigest };
+    }
   }
   return { status: 'not_run', receiptId: null, resultDigest: null, patchDigest: null };
 }
@@ -269,9 +307,10 @@ export function projectFailedCandidateEvidence(receipts = [], { workspaceRevisio
   else if (rollbackStatus === 'failed' || rollbackStatus === 'unverified') status = rollbackStatus === 'failed' ? 'rollback_failed' : 'rollback_unverified';
   else if (rollbackStatus === 'verified' && !laterMutation) status = 'awaiting_correction';
   else if (laterMutation && passedAfter && verification.status === 'passed' &&
-      verification.patchDigest && verification.resultDigest &&
-      verification.patchDigest === (rows.findLast(isCandidateMutation)?.output?.sha256 ?? candidatePatchDigest(rows.findLast(isCandidateMutation)))) {
-    status = 'verified';
+      verification.patchDigest && verification.resultDigest) {
+    const latest = rows.findLast(isCandidateMutation);
+    const expected = savedPatchDigest(rows) ?? latest?.output?.sha256 ?? candidatePatchDigest(latest);
+    status = verification.patchDigest === expected ? 'verified' : 'awaiting_verification';
   } else if (laterMutation && passedAfter) status = 'awaiting_verification';
   else if (laterMutation) status = 'correction_untested';
   else if (rollbackStatus === 'not_run') status = 'failed_unrestored';
@@ -386,13 +425,22 @@ export function failedCandidateFinishGuard(brief, { verificationRequired = false
   return null;
 }
 
-export function findReusableTerminalTest({ receipts = [], command = null, cwd = null, fileDigest = null } = {}) {
+function productSourceCwd(cwd) {
+  return typeof cwd === 'string' && (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/'));
+}
+
+export function findReusableTerminalTest({ receipts = [], command = null, cwd = null, fileDigest = null, patchSha256 = null } = {}) {
   if (!invokesTestRunner(command)) return null;
   const rows = Array.isArray(receipts) ? receipts : [];
-  let currentDigest = SHA256.test(fileDigest ?? '') ? fileDigest : null;
+  const productSource = productSourceCwd(cwd);
+  let currentDigest = productSource
+    ? (SHA256.test(patchSha256 ?? '') ? patchSha256 : null)
+    : (SHA256.test(fileDigest ?? '') ? fileDigest : null);
   if (!currentDigest) {
     for (let index = rows.length - 1; index >= 0; index--) {
-      const digest = rows[index]?.output?.fileDigest ?? rows[index]?.output?.sha256 ?? null;
+      const digest = productSource
+        ? rows[index]?.output?.patchSha256
+        : (rows[index]?.output?.fileDigest ?? rows[index]?.output?.sha256 ?? null);
       if (SHA256.test(digest ?? '')) { currentDigest = digest; break; }
     }
   }
@@ -403,8 +451,11 @@ export function findReusableTerminalTest({ receipts = [], command = null, cwd = 
     if (!observed || !['failed', 'passed'].includes(observed.status)) continue;
     if (row.input?.command !== command) continue;
     if (cwd != null && (row.input?.cwd ?? null) !== cwd) continue;
-    if (rows.slice(index + 1).some(entry => isCandidateMutation(entry) || isCandidateRollback(entry))) return null;
-    const recorded = row.output?.fileDigest ?? row.output?.sha256 ?? null;
+    if (rows.slice(index + 1).some(entry => isCandidateMutation(entry) || isCandidateRollback(entry) ||
+        (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' && entry.status === 'ok'))) return null;
+    const recorded = productSource
+      ? row.output?.patchSha256
+      : (row.output?.fileDigest ?? row.output?.sha256 ?? null);
     if (!SHA256.test(recorded ?? '') || recorded !== currentDigest) return null;
     return row;
   }

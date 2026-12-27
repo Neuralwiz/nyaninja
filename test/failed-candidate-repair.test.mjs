@@ -426,3 +426,29 @@ test('compaction, stale reuse, budget hold, resume and unverified completion sta
   rmSync(root, { recursive: true, force: true });
   rmSync(staleRoot, { recursive: true, force: true });
 });
+
+test('a saved patch plus digest-bound laboratory verification marks the replacement verified', () => {
+  const write = (id, source) => ({
+    id, kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 -c \'from pathlib import Path\nnew = ' + JSON.stringify(source) + '\nPath("src/expiry.mjs").write_text(new)\'', cwd: '/opt/nyaninja-source' },
+    output: { exitCode: 0, sha256: sha256(source), stdout: 'written\n' }
+  });
+  const patchB = sha256('saved-b');
+  const rows = [
+    write('bad', WRONG),
+    { id: 'fail', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 1, stdout: 'not ok 1 - expiry includes the boundary\n# fail 1\n', sha256: sha256(WRONG), patchSha256: sha256('saved-a') } },
+    { id: 'undo', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'git checkout -- src/expiry.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 0, restoredSha256: sha256(BASELINE), sha256: sha256(BASELINE) } },
+    write('good', RIGHT),
+    { id: 'pass', kind: 'tool', name: 'terminal_exec', status: 'ok', input: { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, output: { exitCode: 0, stdout: '# fail 0\n', sha256: sha256(RIGHT), patchSha256: patchB } },
+    { id: 'save', kind: 'tool', name: 'product_source_save_patch', status: 'ok', output: { status: 'saved', sha256: patchB, commitSha: 'c'.repeat(40) } },
+    { id: 'lab', kind: 'tool', name: 'laboratory_verify', status: 'ok', output: { verification: { status: 'accepted', independent: true, patchSha256: patchB, commitSha: 'c'.repeat(40) } } }
+  ];
+  const brief = projectFailedCandidateEvidence(rows);
+  assert.equal(brief.status, 'verified');
+  assert.equal(brief.verification.patchDigest, patchB);
+  const wrong = projectFailedCandidateEvidence([...rows.slice(0, -1), {
+    id: 'lab-wrong', kind: 'tool', name: 'laboratory_verify', status: 'ok',
+    output: { verification: { status: 'accepted', independent: true, patchSha256: sha256('saved-a') } }
+  }]);
+  assert.equal(wrong.status, 'awaiting_verification');
+});
