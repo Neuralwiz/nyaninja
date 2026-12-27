@@ -22,7 +22,8 @@ export function measureAnimationObservation({
   samples = [],
   contacts = [],
   sampled = null,
-  clipPresent = false
+  clipPresent = false,
+  sceneDigest = null
 } = {}) {
   if (!(Array.isArray(samples) && samples.length) && motion?.status !== 'measured') {
     return Object.freeze({
@@ -30,7 +31,8 @@ export function measureAnimationObservation({
       status: 'not_run',
       reason: clipPresent ? 'MOTION_SAMPLES_MISSING' : 'ANIMATION_CLIP_MISSING',
       animationQuality: 'not_run',
-      clipExists: clipPresent === true
+      clipExists: clipPresent === true,
+      sceneDigest: typeof sceneDigest === 'string' ? sceneDigest : null
     });
   }
   const frames = Array.isArray(samples) ? samples : [];
@@ -135,9 +137,15 @@ export function measureAnimationObservation({
     interpenetration: isRecord(motion) ? (motion.interpenetration ?? 'not_run') : 'not_run',
     transitions: frames.length > 2 ? 'sampled' : 'not_run',
     physics: 'not_run',
+    physicalValidity: 'not_run',
     animationQuality: 'not_run',
+    sceneDigest: typeof sceneDigest === 'string' ? sceneDigest : (sampled?.sceneDigest ?? null),
     reason: frozen && frames.length > 1 ? 'FROZEN_MOTION' : null
   });
+}
+
+export function animationObservationCurrent(observation, sceneDigest) {
+  return Boolean(observation && typeof sceneDigest === 'string' && observation.sceneDigest === sceneDigest);
 }
 
 export function selectAdaptiveMotionFrames({ frameStart = 1, frameEnd = 24, suspicious = [] } = {}) {

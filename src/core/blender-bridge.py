@@ -428,6 +428,64 @@ def restore_blend_from_chunks(workspace, blend_rel):
     return target
 
 
+
+def persist_glb_chunks(workspace, glb_path):
+    data = glb_path.read_bytes()
+    persist = workspace / BLEND_PERSIST_DIR
+    persist.mkdir(parents=True, exist_ok=True)
+    for stale in persist.glob("glb-chunk-*.txt"):
+        stale.unlink()
+    chunks = []
+    for index, offset in enumerate(range(0, len(data), BLEND_CHUNK_BYTES)):
+        encoded = base64.b64encode(data[offset:offset + BLEND_CHUNK_BYTES])
+        name = "glb-chunk-%03d.txt" % index
+        (persist / name).write_bytes(encoded)
+        chunks.append({
+            "path": (BLEND_PERSIST_DIR + "/" + name),
+            "sha256": digest_bytes(encoded),
+        })
+    manifest = {
+        "schema": "nyaninja/application-glb-persist/v1",
+        "glbPath": glb_path.relative_to(workspace).as_posix(),
+        "glbSha256": digest_bytes(data),
+        "chunks": chunks,
+    }
+    encoded_manifest = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    (persist / "glb-manifest.json").write_bytes(encoded_manifest)
+    return {
+        "manifestPath": BLEND_PERSIST_DIR + "/glb-manifest.json",
+        "manifestSha256": digest_bytes(encoded_manifest),
+        "chunkCount": len(chunks),
+        "glbSha256": manifest["glbSha256"],
+        "glbPath": manifest["glbPath"],
+    }
+
+
+def restore_glb_from_chunks(workspace, glb_rel):
+    manifest_path = workspace / BLEND_PERSIST_DIR / "glb-manifest.json"
+    if not manifest_path.is_file():
+        fail("BLENDER_FILE_MISSING")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != "nyaninja/application-glb-persist/v1":
+        fail("BLENDER_PERSIST_INVALID")
+    if manifest.get("glbPath") != glb_rel:
+        fail("BLENDER_GLB_PATH_MISMATCH")
+    parts = []
+    for chunk in manifest.get("chunks") or []:
+        chunk_path = workspace_path(workspace, chunk.get("path"), must_exist=True)
+        encoded = chunk_path.read_bytes()
+        if digest_bytes(encoded) != chunk.get("sha256"):
+            fail("BLENDER_PERSIST_HASH_MISMATCH")
+        parts.append(base64.b64decode(encoded, validate=True))
+    data = b"".join(parts)
+    if digest_bytes(data) != manifest.get("glbSha256"):
+        fail("BLENDER_PERSIST_HASH_MISMATCH")
+    target = workspace_path(workspace, glb_rel, suffix=".glb")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
 def op_open_blend(args, workspace):
     rel = args.get("path") or "assets/application/scene.blend"
     path = workspace_path(workspace, rel, suffix=".blend")
@@ -714,6 +772,64 @@ def ensure_preview_stage():
     return center, radius
 
 
+def capture_inspection_presentation():
+    scene = bpy.context.scene
+    camera = scene.camera
+    return {
+        "engine": scene.render.engine,
+        "resolution_x": int(scene.render.resolution_x),
+        "resolution_y": int(scene.render.resolution_y),
+        "resolution_percentage": int(scene.render.resolution_percentage),
+        "file_format": scene.render.image_settings.file_format,
+        "filepath": scene.render.filepath,
+        "film_transparent": bool(scene.render.film_transparent),
+        "frame": int(scene.frame_current),
+        "samples": int(scene.cycles.samples) if hasattr(scene, "cycles") else None,
+        "camera_name": camera.name if camera else None,
+        "camera_location": [float(v) for v in camera.location] if camera else None,
+        "camera_rotation": [float(v) for v in camera.rotation_euler] if camera else None,
+        "camera_lens": float(camera.data.lens) if camera and camera.data else None,
+        "object_names": [obj.name for obj in scene.objects],
+        "had_world": scene.world is not None,
+        "world_name": scene.world.name if scene.world else None,
+    }
+
+
+def restore_inspection_presentation(state):
+    if not isinstance(state, dict):
+        return
+    scene = bpy.context.scene
+    scene.render.engine = state.get("engine") or scene.render.engine
+    scene.render.resolution_x = int(state.get("resolution_x") or scene.render.resolution_x)
+    scene.render.resolution_y = int(state.get("resolution_y") or scene.render.resolution_y)
+    scene.render.resolution_percentage = int(state.get("resolution_percentage") or scene.render.resolution_percentage)
+    scene.render.image_settings.file_format = state.get("file_format") or scene.render.image_settings.file_format
+    if isinstance(state.get("filepath"), str):
+        scene.render.filepath = state["filepath"]
+    scene.render.film_transparent = bool(state.get("film_transparent"))
+    if state.get("samples") is not None and hasattr(scene, "cycles"):
+        scene.cycles.samples = int(state["samples"])
+    scene.frame_set(int(state.get("frame") or scene.frame_current))
+    prior = set(state.get("object_names") or [])
+    for obj in list(scene.objects):
+        if obj.name not in prior and obj.name in {"PreviewCamera", "PreviewSun"}:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    camera_name = state.get("camera_name")
+    camera = bpy.data.objects.get(camera_name) if isinstance(camera_name, str) else None
+    if camera and camera.type == "CAMERA":
+        scene.camera = camera
+        if isinstance(state.get("camera_location"), list):
+            camera.location = Vector(state["camera_location"])
+        if isinstance(state.get("camera_rotation"), list):
+            camera.rotation_euler = Euler(state["camera_rotation"])
+        if state.get("camera_lens") is not None and camera.data:
+            camera.data.lens = float(state["camera_lens"])
+    elif not state.get("camera_name"):
+        scene.camera = None
+    if not state.get("had_world") and scene.world and scene.world.name == "PreviewWorld":
+        scene.world = None
+
+
 def op_render_views(args, workspace):
     output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
@@ -727,6 +843,7 @@ def op_render_views(args, workspace):
         fail("BLENDER_RESOLUTION_INVALID")
     frame = int(args.get("frame", bpy.context.scene.frame_start))
     scene = bpy.context.scene
+    presentation = capture_inspection_presentation()
     scene.frame_set(frame)
     center, radius = ensure_preview_stage()
     camera = scene.camera
@@ -807,6 +924,7 @@ def op_render_views(args, workspace):
     finally:
         clear_skeleton_overlays(overlays)
         restore_render_mode(previous)
+        restore_inspection_presentation(presentation)
     return {"renders": renders, "visualQuality": "not_run"}
 
 
@@ -1092,7 +1210,8 @@ def op_export_glb(args, workspace):
     data = path.read_bytes()
     if data[:4] != b"glTF":
         fail("BLENDER_GLB_INVALID")
-    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data)}
+    persist = persist_glb_chunks(workspace, path)
+    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data), "persist": persist}
 
 
 def mesh_required(name):
@@ -1203,7 +1322,12 @@ def op_import_mesh(args, workspace):
     suffix = Path(rel).suffix.lower() if isinstance(rel, str) else ""
     if suffix not in {".glb", ".gltf", ".obj"}:
         fail("BLENDER_IMPORT_INVALID")
-    path = workspace_path(workspace, rel, must_exist=True, suffix=suffix)
+    path = workspace_path(workspace, rel, suffix=suffix)
+    if not path.is_file():
+        if suffix == ".glb":
+            path = restore_glb_from_chunks(workspace, rel)
+        else:
+            fail("BLENDER_FILE_MISSING")
     if suffix == ".obj":
         bpy.ops.wm.obj_import(filepath=str(path))
     else:
@@ -1622,6 +1746,7 @@ def plant_trial(args, baseline):
 def op_sample_motion(args):
     scene = bpy.context.scene
     saved = scene.frame_current, scene.frame_subframe
+    result = None
     try:
         result = sample_motion(args)
         if args.get("discoverContacts") is True and result.get("coverage"):
@@ -1629,9 +1754,11 @@ def op_sample_motion(args):
             result["supportDiscovery"] = discover_support(args, object_by_name(result["armature"]), coverage["start"], coverage["end"])
         if args.get("plantTrial") is True:
             result["plantTrial"] = plant_trial(args, result)
-        return result
     finally:
         scene.frame_set(saved[0], subframe=saved[1])
+    if isinstance(result, dict):
+        result["sceneDigest"] = scene_observation()["sceneDigest"]
+    return result
 
 
 def sample_motion(args):
