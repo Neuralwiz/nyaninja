@@ -314,7 +314,9 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       r.output?.status !== 'candidate_stored' &&
       String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
   const hasSuppliedViews = suppliedVisualInputs(state);
-  const prerequisiteHints = productPrerequisiteToolHints(rows, availableTools);
+  const prerequisiteHints = productPrerequisiteToolHints(rows, availableTools, {
+    physicalProof: structureRequiresObservation(goal)
+  });
   const preferred = failure
     ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
       : failure.reason === 'ASSET_GRAPH_INVALID' || /ASSET_GRAPH_INVALID/.test(failure.diagnostic)

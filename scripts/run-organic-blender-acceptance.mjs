@@ -51,7 +51,7 @@ async function runCandidate({ label, operations }) {
     resetScene: true,
     operations: [
       { op: 'reset_scene', args: {} },
-      ...operations.filter(item => item.op !== 'inspect' && item.op !== 'measure_geometry'),
+      ...operations.filter(item => !['reset_scene', 'inspect', 'measure_geometry', 'add_camera', 'add_light', 'export_glb'].includes(item.op)),
       { op: 'add_camera', args: { name: 'Camera', location: [3.1, -3.1, 1.9], lookAt: [0, 0, 0.7] } },
       { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } },
       { op: 'measure_geometry', args: {} },

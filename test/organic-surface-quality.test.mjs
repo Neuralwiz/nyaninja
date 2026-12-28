@@ -16,16 +16,19 @@ test('organic briefs compile fused surfaces, branching curves and PBR instead of
   assert.equal(structure.parts.some(part => part.organic), true);
   const primitive = compilePrimitiveConstructionOperations({ requirements: BRIEF, structure });
   const structured = compileConstructionOperations({ requirements: BRIEF, structure });
+  const operations = structured.batches.flat();
   assert.equal(primitive.operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), true);
-  assert.equal(structured.operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), false);
-  assert.equal(structured.operations.some(item => item.op === 'add_metaball' && Array.isArray(item.args.elements)), true);
-  assert.equal(structured.operations.some(item => item.op === 'add_curve' && Array.isArray(item.args.points)), true);
-  assert.equal(structured.operations.some(item => item.op === 'remesh'), true);
-  assert.equal(structured.operations.some(item => item.op === 'subdivision_surface'), true);
-  assert.equal(structured.operations.some(item => item.op === 'add_material' && item.args.subsurface > 0), true);
+  assert.equal(operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), false);
+  assert.equal(operations.some(item => item.op === 'add_metaball' && Array.isArray(item.args.elements)), true);
+  assert.equal(operations.some(item => item.op === 'add_curve' && Array.isArray(item.args.points)), true);
+  assert.equal(operations.some(item => item.op === 'remesh'), true);
+  assert.equal(operations.some(item => item.op === 'subdivision_surface'), true);
+  assert.equal(operations.some(item => item.op === 'add_material' && item.args.subsurface > 0), true);
   assert.equal(structured.recipeUsed, false);
-  assert.equal(structured.status, 'ready');
-  assert.equal(structured.operations.length <= 64, true);
+  assert.equal(structured.batches.every(batch => batch.length <= 60), true);
+  assert.equal(operations.filter(item => item.op === 'reset_scene').length, 1);
+  assert.equal(structured.batches.slice(0, -1).flat().some(item => item.op === 'export_glb'), false);
+  assert.equal(structured.batches.at(-1).some(item => item.op === 'export_glb'), true);
 });
 
 test('explicit wheel selections stay primitives and over-budget plans are batched', () => {
@@ -87,4 +90,22 @@ test('a smaller framing of the same square is not treated as visual improvement'
     candidate: { status: 'measured', views: [small], defects: [] }
   });
   assert.equal(comparison.improved, false);
+});
+
+test('discovered composition stops at an unsuccessful intermediate batch without exporting', async () => {
+  const { createApplicationBridgeTools } = await import('../src/core/application-bridge-tools.mjs');
+  const requests = [];
+  const localBlender = {
+    async run(request) {
+      requests.push(request);
+      return { status: 'failed', reason: 'INJECTED_BATCH_FAILURE' };
+    }
+  };
+  const invoke = createApplicationBridgeTools({ missionRequirements: BRIEF, localBlender })
+    .find(tool => tool.name === 'application_invoke');
+  const result = await invoke.execute({ applicationId: 'blender', useDiscoveredComposition: true });
+  assert.equal(result.status, 'failed');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].resetScene, true);
+  assert.equal(requests[0].operations.some(item => item.op === 'export_glb'), false);
 });

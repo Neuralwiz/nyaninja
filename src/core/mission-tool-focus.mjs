@@ -76,7 +76,7 @@ const isConstructionGoal = goal => {
     !/\b(?:repair|fix|reparera|productfel|produktfel|website|webbplats)\b/i.test(value);
 };
 const CONSTRUCTION_KEEP = new Set([
-  'update_plan', 'mission_requirement_status', 'computer_observe', 'engine_runtime_probe', 'terminal_exec',
+  'update_plan', 'capability_acquire', 'mission_requirement_status', 'computer_observe', 'engine_runtime_probe', 'terminal_exec',
   'workspace_list_files', 'workspace_read_file',
   'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_read_graph',
   'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
@@ -405,7 +405,8 @@ function rankMissionToolsBaseline(tools, {
   const assetGoal = previewGoal || /\b(?:asset|modell(?:en|er)?|model(?:s)?|bind(?:er|ing)?|bunden|boss(?:en)?|mesh|glb|gltf)\b/i.test(goalText);
   const assetFamily = assetGoal && ranked.some(item => String(item.tool.name).startsWith('chat_asset_'));
   const decisionSet = assetFamily
-    ? ranked.filter(item => decisionSeed.includes(item) || String(item.tool.name).startsWith('chat_asset_'))
+    ? ranked.filter(item => decisionSeed.includes(item) || String(item.tool.name).startsWith('chat_asset_') ||
+      (construction && CONSTRUCTION_KEEP.has(item.tool.name)))
     : decisionSeed;
   const exposed = decisionExposure && ranked.length > catalogLimit
     ? (decisionSet.length ? decisionSet : ranked.slice(0, 8))
@@ -438,19 +439,19 @@ function rankMissionToolsBaseline(tools, {
     reasons: item.reasons,
     exposed: visible.includes(item)
   }));
+  if (construction) {
+    const kept = visible.filter(item =>
+      item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
+    );
+    const selected = kept.length ? kept : visible.slice(0, 8);
+    return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  }
   if (!budgetPressure) {
     return { tools: visible.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
   }
   const rankedForPressure = visible;
   const repair = isRepairGoal(goal);
   const gameCreate = isGameCreationGoal(goal);
-  if (construction) {
-    const kept = rankedForPressure.filter(item =>
-      item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
-    );
-    const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
-    return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
-  }
   const kept = rankedForPressure.filter((item, index) =>
     // Generic terms often match the entire catalog. Keep a bounded ranked
     // prefix plus the tools needed to plan, inspect, edit and verify.

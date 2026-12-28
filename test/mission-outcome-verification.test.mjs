@@ -89,4 +89,7 @@ test('substantial engineering without passed verification is completed_unverifie
   assert.equal(composeMissionDeliveryStatus({
     executionStatus: 'awaiting_approval', outcomeVerification: 'not_run'
   }), 'awaiting_approval');
+  assert.equal(composeMissionDeliveryStatus({
+    executionStatus: 'completed', outcomeVerification: 'not_run', constructionIncomplete: true
+  }), 'blocked');
 });

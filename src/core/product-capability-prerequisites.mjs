@@ -33,6 +33,22 @@ export function createProductCapabilityGraph() {
         [{ kind: 'source', ref: 'src/core/chat-asset-tools.mjs' }]
       ),
       capability(
+        'application_invoke',
+        'Construct native geometry',
+        'Builds measurable geometry on the existing Blender computer and can export a workspace GLB.',
+        [{ id: 'requirements', type: 'nyaninja.product.construction-brief.v1' }],
+        [{ id: 'workspace-glb', type: 'nyaninja.product.workspace-glb.v1' }],
+        [{ kind: 'source', ref: 'src/core/application-bridge-tools.mjs' }]
+      ),
+      capability(
+        'chat_asset_import_engine_manifest',
+        'Import constructed GLB',
+        'Stores a Blender-exported GLB in the existing project inventory.',
+        [{ id: 'workspace-glb', type: 'nyaninja.product.workspace-glb.v1' }],
+        [{ id: 'candidate', type: 'nyaninja.product.candidate-glb.v1' }],
+        [{ kind: 'source', ref: 'src/core/chat-asset-tools.mjs' }]
+      ),
+      capability(
         'chat_asset_inspect',
         'Inspect stored candidate',
         'Reads the exact stored GLB revision and records structural evidence.',
@@ -72,6 +88,10 @@ export function createProductCapabilityGraph() {
       { from: { capability: 'chat_asset_compile_graph', port: 'candidate' }, to: { capability: 'chat_asset_inspect', port: 'candidate' }, evidence: 'inspect reads the stored candidate identity' },
       { from: { capability: 'chat_asset_compile_graph', port: 'candidate' }, to: { capability: 'chat_asset_render_preview', port: 'candidate' }, evidence: 'preview hydrates the stored candidate' },
       { from: { capability: 'chat_asset_compile_graph', port: 'candidate' }, to: { capability: 'chat_asset_render_evidence', port: 'candidate' }, evidence: 'evidence binds the stored candidate hash' },
+      { from: { capability: 'application_invoke', port: 'workspace-glb' }, to: { capability: 'chat_asset_import_engine_manifest', port: 'workspace-glb' }, evidence: 'import stores the constructed GLB' },
+      { from: { capability: 'chat_asset_import_engine_manifest', port: 'candidate' }, to: { capability: 'chat_asset_inspect', port: 'candidate' }, evidence: 'inspect reads the imported candidate identity' },
+      { from: { capability: 'chat_asset_import_engine_manifest', port: 'candidate' }, to: { capability: 'chat_asset_render_preview', port: 'candidate' }, evidence: 'preview hydrates the imported candidate' },
+      { from: { capability: 'chat_asset_import_engine_manifest', port: 'candidate' }, to: { capability: 'chat_asset_render_evidence', port: 'candidate' }, evidence: 'evidence binds the imported candidate hash' },
       { from: { capability: 'chat_asset_render_preview', port: 'raster' }, to: { capability: 'chat_asset_render_evidence', port: 'raster' }, evidence: 'evidence requires already published raster asset IDs' },
       { from: { capability: 'chat_asset_import_render', port: 'raster' }, to: { capability: 'chat_asset_render_evidence', port: 'raster' }, evidence: 'imported rasters can satisfy the same published-view input' }
     ]
@@ -97,11 +117,20 @@ const DELIVERY_TOOLS = new Set([
 ]);
 
 export function productPrerequisiteState(rows = []) {
-  let candidate = null, inspection = null, render = null;
+  let candidate = null, inspection = null, render = null, workspaceGlb = null;
   const publishedViews = [];
   for (const row of Array.isArray(rows) ? rows : []) {
     if (row?.kind !== 'tool' || row.status !== 'ok') continue;
     const output = row.output ?? {};
+    if (row.name === 'application_invoke' && output.isolateVerification !== true &&
+        SHA256.test(output.glb?.sha256 ?? output.delivery?.glbSha256 ?? '')) {
+      workspaceGlb = Object.freeze({
+        sha256: output.glb?.sha256 ?? output.delivery.glbSha256,
+        path: output.glb?.path ?? null,
+        manifestPath: output.delivery?.manifestPath ?? output.packaged?.manifestPath ?? null,
+        manifestSha256: output.delivery?.manifestSha256 ?? output.packaged?.manifestSha256 ?? null
+      });
+    }
     if (DELIVERY_TOOLS.has(row.name) && output.status === 'candidate_stored' &&
         output.chatAsset?.assetId && SHA256.test(output.chatAsset.sha256 ?? '')) {
       if (candidate?.assetId !== output.chatAsset.assetId || candidate?.sha256 !== output.chatAsset.sha256) {
@@ -135,7 +164,7 @@ export function productPrerequisiteState(rows = []) {
     }
   }
   return Object.freeze({
-    candidate, inspection, render,
+    candidate, inspection, render, workspaceGlb,
     publishedViews: Object.freeze(publishedViews),
     publishedRaster: publishedViews.length > 0,
     visualQuality: 'not_verified',
@@ -151,6 +180,9 @@ function suppliedPorts(state, graph = PRODUCT_GRAPH) {
     for (const capability of ['chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence']) {
       if (hasPort(capability, 'candidate')) supplied.push({ capability, port: 'candidate' });
     }
+  }
+  if (state.workspaceGlb && hasPort('chat_asset_import_engine_manifest', 'workspace-glb')) {
+    supplied.push({ capability: 'chat_asset_import_engine_manifest', port: 'workspace-glb' });
   }
   if ((state.publishedRaster || (Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0) ||
       state.render?.inputEvidence === 'verified') && hasPort('chat_asset_render_evidence', 'raster')) {
@@ -305,9 +337,15 @@ export function resolveCapabilityPrerequisites({
   });
 }
 
-export function productPrerequisiteToolHints(rows = [], availableTools = []) {
+export function productPrerequisiteToolHints(rows = [], availableTools = [], { physicalProof = false } = {}) {
   const state = productPrerequisiteState(rows);
   const available = new Set(availableTools);
+  if (!state.candidate && state.workspaceGlb) {
+    return ['chat_asset_import_engine_manifest'].filter(name => available.has(name));
+  }
+  if (!state.candidate && physicalProof && available.has('application_invoke')) {
+    return ['application_discover', 'application_invoke', 'chat_asset_import_engine_manifest'].filter(name => available.has(name));
+  }
   if (!state.candidate) return ['chat_asset_compile_graph'].filter(name => available.has(name));
   if (!state.inspection) return ['chat_asset_inspect'].filter(name => available.has(name));
   if (!state.publishedRaster && state.render?.inputEvidence !== 'verified') {

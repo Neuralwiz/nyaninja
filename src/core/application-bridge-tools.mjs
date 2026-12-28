@@ -27,7 +27,7 @@ import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
-import { evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
+import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
@@ -519,13 +519,41 @@ export function createApplicationBridgeTools({
           expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           saveBlend: { type: 'boolean' },
           isolateVerification: { type: 'boolean' },
-          expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
+          expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          useDiscoveredComposition: { type: 'boolean' }
         },
-        required: ['applicationId', 'operations'],
+        required: ['applicationId'],
         additionalProperties: false
       },
-      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend, isolateVerification, expectedCandidateSha256 }) => {
+      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend, isolateVerification, expectedCandidateSha256, useDiscoveredComposition }) => {
         if (applicationId !== 'blender') throw new Error('APPLICATION_UNSUPPORTED');
+        let constructionBatches = null;
+        if (useDiscoveredComposition === true) {
+          if (isolateVerification === true || resumeBlend || expectedSceneDigest) {
+            throw new Error('BLENDER_SCENE_STATE_CONFLICT');
+          }
+          const compiled = compileConstructionOperations({
+            requirements: missionRequirements,
+            algorithms: selectCreativeConstructionMethod({
+              requirements: missionRequirements,
+              blenderAvailable: true
+            }).geometryAlgorithms?.parts ?? []
+          });
+          constructionBatches = compiled.batches ?? [compiled.operations];
+          if (constructionBatches.length > 1 && saveBlend === false) {
+            return { status: 'blocked', reason: 'BLENDER_BATCH_PERSISTENCE_REQUIRED' };
+          }
+          if (constructionBatches.length > 4) {
+            return { status: 'blocked', reason: 'BLENDER_CONSTRUCTION_BATCH_LIMIT' };
+          }
+          // Validate every batch before the first scene mutation.
+          for (const batch of constructionBatches) {
+            if (validateBlenderOperations(batch).length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
+          }
+          operations = constructionBatches.at(-1);
+          resetScene = true;
+        }
+        if (!Array.isArray(operations) || operations.length < 1) throw new Error('BLENDER_OPERATIONS_INVALID');
         if (isolateVerification === true) {
           if (resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
           resetScene = true;
@@ -555,6 +583,28 @@ export function createApplicationBridgeTools({
         const preservedBlendSha256 = isolateVerification === true
           ? await workspaceFileSha256(projectCoordinator, BLEND_PATH, localBlender)
           : null;
+        if (constructionBatches?.length > 1) {
+          for (const [index, batch] of constructionBatches.slice(0, -1).entries()) {
+            const intermediate = await runBlender({
+              schema: 'nyaninja/blender-bridge-request/v1',
+              resetScene: index === 0,
+              ...(index > 0 ? { resumeBlend: BLEND_PATH, expectedSceneDigest } : {}),
+              operations: [
+                ...batch,
+                { op: 'save_blend', args: { path: BLEND_PATH } },
+                { op: 'inspect', args: {} }
+              ]
+            });
+            if (intermediate.status !== 'ok') return intermediate;
+            expectedSceneDigest = intermediate.result?.observation?.sceneDigest;
+            if (!/^[a-f0-9]{64}$/.test(expectedSceneDigest ?? '') ||
+                !intermediate.result?.receipts?.some(item => item.op === 'save_blend' && item.status === 'ok' && item.output?.sha256)) {
+              return { status: 'unknown', reason: 'BLENDER_BATCH_STATE_UNBOUND' };
+            }
+          }
+          resetScene = false;
+          resumeBlend = BLEND_PATH;
+        }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         const ran = await runBlender({

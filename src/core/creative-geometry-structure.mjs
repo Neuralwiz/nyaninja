@@ -130,6 +130,27 @@ function candidatePhases(structure, operations) {
   return phases;
 }
 
+function partTouchesRelation(part, relations, kind) {
+  const keys = [part.role, part.id, ...(part.aliases ?? [])].map(value => String(value ?? '').toLowerCase()).filter(Boolean);
+  return (Array.isArray(relations) ? relations : []).some(relation => {
+    if (relation?.kind !== kind) return false;
+    const ends = [relation.subject, relation.object].map(value => String(value ?? '').toLowerCase());
+    return ends.some(end => keys.some(key => end.includes(key) || key.includes(end)));
+  });
+}
+
+function layoutConstructedPart(part, index, count, relations) {
+  const ground = partTouchesRelation(part, relations, 'ground_contact');
+  const suspended = partTouchesRelation(part, relations, 'suspended');
+  const angle = count > 1 ? (index / count) * Math.PI * 2 : 0;
+  const radius = count > 1 ? 0.42 : 0;
+  const z = ground ? 0.22 : suspended ? 0.78 : 1.15;
+  return {
+    location: [Number((Math.cos(angle) * radius).toFixed(3)), Number((Math.sin(angle) * radius).toFixed(3)), z],
+    scale: ground ? [0.08, 0.08, 0.22] : suspended ? [0.08, 0.08, 0.08] : [0.16, 0.16, 0.28]
+  };
+}
+
 function instanceName(role, index, count) {
   return count > 1 ? role + String.fromCharCode(65 + index) : role;
 }
@@ -199,7 +220,7 @@ export function compileConstructionOperations({
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
-  const operations = [];
+  const operations = [{ op: 'reset_scene', args: {} }];
   const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
   for (const part of geometry.parts) {
     const explicit = selected.find(item => item.part === part.role)?.operation ?? null;
@@ -208,7 +229,10 @@ export function compileConstructionOperations({
     const count = Math.max(1, part.count);
     for (let index = 0; index < count; index += 1) {
       const name = instanceName(part.role, index, count);
-      const location = layoutPoint(part, index, count);
+      const physical = partTouchesRelation(part, geometry.relations, 'ground_contact')
+        || partTouchesRelation(part, geometry.relations, 'suspended');
+      const layout = layoutConstructedPart(part, index, count, geometry.relations);
+      const location = physical || !part.organic ? layout.location : layoutPoint(part, index, count);
       if (choice === 'add_curve') {
         const outward = [
           Number((location[0] === 0 && location[1] === 0 ? 0.34 : location[0] * 2.1).toFixed(4)),
@@ -220,7 +244,7 @@ export function compileConstructionOperations({
           args: {
             name,
             semanticId: part.id,
-            location: [0, 0, 0.5],
+            location: physical || !part.organic ? location : [0, 0, 0.5],
             bevelDepth: 0.085,
             taper: 0.34,
             points: [
@@ -251,37 +275,48 @@ export function compileConstructionOperations({
         operations.push({
           op: 'add_primitive',
           args: {
-            kind: elongated ? 'cylinder' : 'uv_sphere',
+            kind: !part.organic || elongated ? 'cylinder' : 'uv_sphere',
             name,
             semanticId: part.id,
             location,
-            scale: elongated ? [0.12, 0.12, 0.42] : [0.32, 0.28, 0.26]
+            scale: physical || !part.organic ? layout.scale : elongated ? [0.12, 0.12, 0.42] : [0.32, 0.28, 0.26]
           }
         });
       }
-      if (choice === 'add_curve' || choice === 'add_metaball' || part.organic) {
+      if (!physical && (choice === 'add_curve' || choice === 'add_metaball' || part.organic)) {
         operations.push({ op: 'remesh', args: { name, voxelSize: detail === 2 ? 0.045 : 0.07 } });
         if (detail > 0) operations.push({ op: 'subdivision_surface', args: { name, levels: detail } });
         operations.push({ op: 'displace', args: { name, strength: 0.035 } });
         operations.push({ op: 'shade_smooth', args: { name } });
       } else {
-        operations.push({ op: 'bevel', args: { name, width: 0.018, segments: 2 } });
+        if (!physical) operations.push({ op: 'bevel', args: { name, width: 0.018, segments: 2 } });
         operations.push({ op: 'shade_smooth', args: { name } });
       }
       operations.push({ op: 'uv_unwrap', args: { name } });
       operations.push({ op: 'add_material', args: materialArgs(part, name) });
     }
   }
+  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 1] } });
+  operations.push({ op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } });
+  operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
-  const overBudget = operations.length > 64;
+  // Leave room for the Operator's save, motion sample and inspection receipts.
+  const batchSize = 60;
+  const overBudget = operations.length > batchSize;
+  // Export and measure only the final scene. Never publish an intermediate batch.
+  const body = operations.slice(0, -5);
+  const tail = operations.slice(-5);
+  const batches = [];
+  for (let offset = 0; offset < body.length; offset += batchSize) {
+    batches.push(body.slice(offset, offset + batchSize));
+  }
+  if (batches.length && batches.at(-1).length + tail.length <= batchSize) batches.at(-1).push(...tail);
+  else batches.push(tail);
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
     operations: Object.freeze(overBudget ? [] : operations),
-    batches: Object.freeze(overBudget
-      ? Array.from({ length: Math.ceil(operations.length / 64) }, (_, index) =>
-        Object.freeze(operations.slice(index * 64, index * 64 + 64)))
-      : [Object.freeze(operations)]),
+    batches: Object.freeze(batches.map(batch => Object.freeze(batch))),
     status: overBudget ? 'needs_batches' : 'ready',
     executed: false,
     verification: 'not_run',
@@ -295,7 +330,8 @@ export function planCreativeConstructionComposition({
   requirements = '',
   structure = null,
   blenderOperations = BLENDER_BRIDGE_OPS,
-  algorithmSteps = []
+  algorithmSteps = [],
+  geometryAlgorithms = []
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const phases = candidatePhases(geometry, blenderOperations);
@@ -327,7 +363,7 @@ export function planCreativeConstructionComposition({
     executableOperations: compileConstructionOperations({
       requirements,
       structure: geometry,
-      algorithms: Array.isArray(algorithmSteps) ? [] : []
+      algorithms: geometryAlgorithms
     }),
     composition,
     status,
