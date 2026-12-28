@@ -53,6 +53,8 @@ Blender inspection renders restore the authored camera and presentation before `
 
 Production readiness requires technical validity and independently assessed visual quality in addition to requirement and animation checks. Independent improvement requires comparable measured views, matching scene and image evidence for both versions, a change from failed to passed, and no increase in measured defect count.
 
+Requirement-derived construction compiles named parts into fused organic masses, branching curves, remeshed continuous surfaces, subdivision, displacement, smooth shading and Principled PBR values. The primitive cube baseline remains available only as a measurement fixture. Structural scores and visual scores stay separate. A valid GLB export is not visual quality and is never reported as AAA. Run `npm run blender:organic-acceptance` for the deterministic before/after Blender measurement.
+
 ### Blender revision evidence
 
 A resumed operation compares its final scene with the native scene opened before that batch. The observation includes separate digests for source mesh geometry, UVs, materials, rig, animation curves, object placement and presentation. The comparison is scoped to the batch. A reset has no baseline. Missing hashes and external or dirty image data prevent preservation of the corresponding domain. The bridge reads embedded image data without opening external texture paths. This is a change detector for the fields inspected, not a certificate of rendered equivalence or complete support for every Blender feature. A later scene change invalidates earlier visual feedback.

@@ -144,6 +144,13 @@ test('saved export identity survives the first blend save and expires after a sc
       { kind: 'tool', name: 'application_visual_observe', status: 'ok', output: visual }
     ]);
     assert.equal(bound?.candidateSha256, visual.glbSha256);
+    const glbPath = path.join(workspace, 'assets/application/export.glb');
+    const originalGlb = await readFile(glbPath);
+    await writeFile(glbPath, Buffer.concat([originalGlb, Buffer.from([0])]));
+    const tampered = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(tampered.contentDigest, tampered.exportContentDigest);
+    assert.equal(tampered.glbSha256, null);
+    await writeFile(glbPath, originalGlb);
     const moved = await tools.application_invoke.execute({
       applicationId: 'blender',
       operations: [{ op: 'transform', args: { name: 'Marker', location: [0.4, 0, 0.5] } }]

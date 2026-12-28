@@ -625,6 +625,22 @@ def op_add_material(args):
             principled.inputs["Metallic"].default_value = max(0.0, min(1.0, float(metallic)))
         if isinstance(roughness, (int, float)) and "Roughness" in principled.inputs:
             principled.inputs["Roughness"].default_value = max(0.0, min(1.0, float(roughness)))
+        extras = (
+            ("specular", ("Specular IOR Level", "Specular"), 0.0, 1.0),
+            ("subsurface", ("Subsurface Weight", "Subsurface"), 0.0, 1.0),
+            ("transmission", ("Transmission Weight", "Transmission"), 0.0, 1.0),
+            ("coat", ("Coat Weight", "Clearcoat"), 0.0, 1.0),
+            ("ior", ("IOR",), 1.0, 3.0),
+        )
+        for key, names, low, high in extras:
+            value = args.get(key)
+            if not isinstance(value, (int, float)):
+                continue
+            clamped = max(low, min(high, float(value)))
+            for socket in names:
+                if socket in principled.inputs:
+                    principled.inputs[socket].default_value = clamped
+                    break
     target = args.get("object")
     if target:
         obj = object_by_name(target)
@@ -1361,28 +1377,59 @@ def op_add_curve(args):
     bpy.ops.curve.primitive_bezier_curve_add(location=vec3(args.get("location")))
     obj = bpy.context.active_object
     obj.name = name
+    points = args.get("points")
     if obj.data:
-        obj.data.bevel_depth = 0.035
-        obj.data.bevel_resolution = 2
-        obj.data.resolution_u = 8
+        bevel = float(args.get("bevelDepth", 0.035))
+        obj.data.bevel_depth = max(0.004, min(0.25, bevel))
+        obj.data.bevel_resolution = int(args.get("bevelResolution", 3))
+        obj.data.resolution_u = int(args.get("resolution", 12))
+        if isinstance(points, list) and 2 <= len(points) <= 16:
+            spline = obj.data.splines[0]
+            spline.bezier_points.add(len(points) - 2)
+            for index, point in enumerate(points):
+                coord = vec3(point)
+                spline.bezier_points[index].co = coord
+                spline.bezier_points[index].handle_left_type = "AUTO"
+                spline.bezier_points[index].handle_right_type = "AUTO"
+            taper = args.get("taper")
+            if isinstance(taper, (int, float)):
+                radius = max(0.15, min(1.0, float(taper)))
+                spline.bezier_points[0].radius = 1.0
+                spline.bezier_points[-1].radius = radius
     mesh = convert_active_to_mesh(name)
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         mesh["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
-    return {"name": mesh.name, "type": mesh.type}
+    return {"name": mesh.name, "type": mesh.type, "points": len(points) if isinstance(points, list) else 2}
 
 
 def op_add_metaball(args):
     name = args.get("name")
     if not isinstance(name, str) or not name:
         fail("BLENDER_NAME_INVALID")
-    bpy.ops.object.metaball_add(type="BALL", location=vec3(args.get("location")))
+    origin = vec3(args.get("location"))
+    bpy.ops.object.metaball_add(type="BALL", location=origin)
     obj = bpy.context.active_object
     obj.name = name
     radius = float(args.get("radius", 0.6))
     radius = max(0.05, min(4.0, radius))
     if obj.data.elements:
         obj.data.elements[0].radius = radius
+        obj.data.elements[0].co = (0.0, 0.0, 0.0)
+    elements = args.get("elements")
+    if isinstance(elements, list):
+        if len(elements) > 12:
+            fail("BLENDER_METABALL_INVALID")
+        for spec in elements:
+            if not isinstance(spec, dict):
+                fail("BLENDER_METABALL_INVALID")
+            element = obj.data.elements.new()
+            element.co = vec3(spec.get("location"), (0.0, 0.0, 0.0))
+            element.radius = max(0.04, min(4.0, float(spec.get("radius", radius * 0.55))))
+            kind = spec.get("kind") or "BALL"
+            if kind not in {"BALL", "CAPSULE", "ELLIPSOID"}:
+                fail("BLENDER_METABALL_INVALID")
+            element.type = kind
     # Default metaball resolution is coarser than a small requested radius and
     # converts to an empty mesh. Keep voxel size below the element radius.
     resolution = max(0.01, min(0.2, radius * 0.25))
@@ -1392,7 +1439,7 @@ def op_add_metaball(args):
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         mesh["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
-    return {"name": mesh.name, "type": mesh.type}
+    return {"name": mesh.name, "type": mesh.type, "elements": 1 + (len(elements) if isinstance(elements, list) else 0)}
 
 
 def evaluated_bvh(obj):
@@ -2186,6 +2233,18 @@ def main():
         "visualQuality": "not_run",
         "independentVerification": "not_run",
     }
+    if any(receipt["op"] == "render_views" for receipt in receipts):
+        # Bind the render to actual export bytes, not a mutable identity sidecar.
+        # The existing persistence scheme may restore a missing binary from verified chunks.
+        result["exportArtifactSha256"] = None
+        try:
+            export_path = workspace_path(workspace, "assets/application/export.glb", suffix=".glb")
+            if not export_path.is_file():
+                export_path = restore_glb_from_chunks(workspace, "assets/application/export.glb")
+            if export_path.is_file():
+                result["exportArtifactSha256"] = digest_path(export_path)
+        except (ValueError, OSError, TypeError, KeyError):
+            pass
     result_path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(result, sort_keys=True).encode("utf-8")
     result_path.write_bytes(encoded)
