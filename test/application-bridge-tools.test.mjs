@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
+import { CREATIVE_CRITIC_DIMENSIONS } from '../src/core/creative-visual-critic.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,7 +15,7 @@ const blenderAvailable = await createLocalBlenderRunner({
   scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
-function toolsFor(workspace) {
+function toolsFor(workspace, assessVisuals) {
   const localBlender = createLocalBlenderRunner({
     workspace,
     scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
@@ -23,6 +24,7 @@ function toolsFor(workspace) {
     localBlender,
     tools: Object.fromEntries(createApplicationBridgeTools({
       localBlender,
+      assessVisuals,
       projectId: 'bridge-tools',
       getMissionRunFence: () => ({ projectId: 'bridge-tools', missionId: 'mission-bridge', runId: 'run-bridge', attemptId: 'attempt-1' })
     }).map(tool => [tool.name, tool]))
@@ -89,7 +91,14 @@ test('render then save keeps the authored camera and restores a missing GLB from
 test('stale visual observation is refused and a faceted mesh can be repaired', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-repair-'));
   try {
-    const { tools } = toolsFor(workspace);
+    const { tools } = toolsFor(workspace, async ({ images, sceneDigest, workspaceRevision }) => ({
+      assessment: { visualQuality: 'passed', dimensions: Object.fromEntries(CREATIVE_CRITIC_DIMENSIONS.map(name => [name, 'passed'])) },
+      assessorId: 'mock-independent', generatorId: 'operator',
+      // Simulate incomplete assessment coverage for the two-view baseline;
+      // the one-view follow-up exercises the correctly bound path.
+      assessedRenders: images.slice(0, 1).map(({ view, sha256 }) => ({ view, sha256 })),
+      sceneDigest, workspaceRevision
+    }));
     const constructed = await tools.application_invoke.execute({
       applicationId: 'blender',
       resetScene: true,
@@ -107,6 +116,10 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     });
     assert.equal(baseline.visual.defects.some(item => item.kind === 'faceted_surface' && item.object === 'Shell'), true);
     assert.equal(baseline.independentVisualAssessment, 'not_run');
+    assert.equal(baseline.critic.reason, 'ASSESSMENT_RENDER_COVERAGE_INCOMPLETE');
+    assert.equal(baseline.renderConfig.samples, 16);
+    assert.equal(baseline.renderConfig.width, 512);
+    assert.deepEqual(baseline.renderArtifactHashes, baseline.visual.views.filter(view => view.status === 'measured').map(view => view.sha256));
     assert.equal(baseline.grounded.defects[0].sceneDigest, constructed.applicationState.sceneDigest);
     assert.equal(typeof baseline.grounded.defects.find(item => item.kind === 'faceted_surface')?.renderSha256, 'string');
 
@@ -123,6 +136,7 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     });
     assert.equal(repaired.status, 'ok');
     const after = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(after.independentVisualAssessment, 'passed');
     assert.equal(after.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
     assert.equal(after.visual.defects.some(item => item.kind === 'faceted_surface'), false);
 

@@ -4,8 +4,8 @@
  * budget or unbound images stay not_run. The generator cannot attest aesthetics.
  */
 import { Buffer } from 'node:buffer';
-import { randomUUID } from 'node:crypto';
-import { CREATIVE_CRITIC_DIMENSIONS } from '../core/creative-visual-critic.mjs';
+import { createHash, randomUUID } from 'node:crypto';
+import { CREATIVE_CRITIC_DIMENSIONS, creativeRenderCoverage } from '../core/creative-visual-critic.mjs';
 
 export const CREATIVE_VISUAL_ASSESSOR_ID = 'xai.visual-critic';
 const MAX_IMAGES = 4;
@@ -40,11 +40,22 @@ export function createCreativeVisualAssessor({
     if (typeof costBudget?.reserve !== 'function' || typeof costBudget?.settle !== 'function') {
       return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'MISSION_COST_BUDGET_UNAVAILABLE' };
     }
-    const bound = (Array.isArray(images) ? images : [])
-      .filter(item => item?.sha256 && typeof item.dataUrl === 'string' && item.dataUrl.startsWith('data:image/'))
-      .slice(0, MAX_IMAGES);
-    if (!bound.length) {
-      return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'RENDER_IMAGE_UNBOUND' };
+    if (!creativeRenderCoverage(renders, images) || images.length > MAX_IMAGES ||
+        !/^[a-f0-9]{64}$/.test(sceneDigest ?? '')) {
+      return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'RENDER_IMAGE_COVERAGE_INCOMPLETE' };
+    }
+    const bound = [];
+    for (const item of images) {
+      const match = typeof item.dataUrl === 'string' && /^data:image\/(?:png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(item.dataUrl);
+      const bytes = match ? Buffer.from(match[1], 'base64') : null;
+      if (!bytes?.length || bytes.toString('base64') !== match[1] ||
+          createHash('sha256').update(bytes).digest('hex') !== item.sha256) {
+        return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'RENDER_IMAGE_UNBOUND' };
+      }
+      bound.push({ view: item.view, sha256: item.sha256, dataUrl: item.dataUrl });
+    }
+    if (String(requirements ?? '').length > 4000) {
+      return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'ASSESSMENT_REQUIREMENTS_TOO_LONG' };
     }
     const reservationId = randomUUID();
     const reserved = await costBudget.reserve({
@@ -60,8 +71,8 @@ export function createCreativeVisualAssessor({
           type: 'text',
           text: 'Independently assess these bound Blender renders. Do not invent unseen detail. Return JSON only with keys visualQuality (passed|failed|not_run), dimensions (each passed|failed|not_run) for ' +
             CREATIVE_CRITIC_DIMENSIONS.join(', ') +
-            ', and findings [{dimension, renderSha256, view, object, observation}]. Bind every finding to a supplied renderSha256. Requirements: ' +
-            String(requirements ?? '').slice(0, 1200) +
+            ', and findings [{dimension, renderSha256, view, object, observation}]. Bind every finding to both a supplied view and its matching renderSha256. Requirements: ' +
+            String(requirements ?? '') +
             '. Scene ' + String(sceneDigest ?? '') + ' revision ' + String(workspaceRevision ?? '') +
             '. Renders: ' + bound.map(item => item.view + '=' + item.sha256).join(', ')
         },
@@ -97,6 +108,9 @@ export function createCreativeVisualAssessor({
       }
       return {
         assessment: parsed,
+        assessedRenders: bound.map(({ view, sha256 }) => ({ view, sha256 })),
+        sceneDigest,
+        workspaceRevision,
         assessorId: CREATIVE_VISUAL_ASSESSOR_ID,
         generatorId: 'operator',
         reason: null
