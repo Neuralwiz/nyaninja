@@ -19,7 +19,7 @@ import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, resolveBuildHtmlEntrypoint } from './artifact-browser-contract.mjs';
 import { createAssetPackTool } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
-import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest, requiresVisualReview } from '../core/construction-finish-guard.mjs';
+import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest, requiresVisualReview, sanitizeOwnerFacingAnswer, userFacingConstructionBlocker } from '../core/construction-finish-guard.mjs';
 import { creativeRealityFeedback } from '../core/creative-reality-feedback.mjs';
 import { PREVIEW_IMPLEMENTATION_ID, inspectExecutionCompatibility } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
@@ -7120,7 +7120,21 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       ...result,
       status: 'blocked',
       reason: constructionGuard.reason,
-      answer: constructionGuard.message
+      answer: userFacingConstructionBlocker({
+        reason: constructionGuard.reason,
+        goal: constructionGoal || body.message,
+        receipts: result.receipts ?? []
+      })
+    };
+  } else if (typeof result?.answer === 'string') {
+    result = {
+      ...result,
+      answer: sanitizeOwnerFacingAnswer(result.answer, {
+        status: result.status,
+        reason: result.reason,
+        goal: constructionGoal || body.message,
+        receipts: result.receipts ?? []
+      })
     };
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({

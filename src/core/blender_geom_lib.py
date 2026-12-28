@@ -329,6 +329,40 @@ def build_tube_object(name, points, radii, **kwargs):
     return obj
 
 
+def build_loft_object(name, profiles, close_caps=True):
+    rings_in = []
+    for profile in profiles:
+        rings_in.append([Vector(point) for point in profile])
+    if len(rings_in) < 2:
+        raise ValueError("BLENDER_LOFT_INVALID")
+    width = len(rings_in[0])
+    if width < 3 or any(len(ring) != width for ring in rings_in):
+        raise ValueError("BLENDER_LOFT_INVALID")
+    bm = bmesh.new()
+    rings = [[bm.verts.new(point) for point in ring] for ring in rings_in]
+    for index in range(len(rings) - 1):
+        lower, upper = rings[index], rings[index + 1]
+        for cursor in range(width):
+            nxt = (cursor + 1) % width
+            try:
+                bm.faces.new((lower[cursor], lower[nxt], upper[nxt], upper[cursor]))
+            except ValueError:
+                pass
+    if close_caps:
+        try:
+            bm.faces.new(list(reversed(rings[0])))
+        except ValueError:
+            pass
+        try:
+            bm.faces.new(rings[-1])
+        except ValueError:
+            pass
+    obj = _mesh_from_bmesh(name, bm)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj
+
+
 def build_skeleton_object(name, segments, voxel_size=0.045, clamp_ground_z=0.0,
                           surface_displace_strength=0.012):
     bm = bmesh.new()

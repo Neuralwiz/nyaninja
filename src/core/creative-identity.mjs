@@ -40,7 +40,10 @@ const STOP_WORDS = new Set([
   'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting',
   'originaldesignat', 'sammanhängande', 'sammanhangande', 'upphängda', 'upphangda', 'tydlig',
   'fantasysilhuett', 'uppfyll', 'uppfylls', 'naturlig', 'avancerat', 'geometriska', 'that',
-  'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended'
+  'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended',
+  'eller', 'ell', 'centrerat', 'centrerad', 'mitten', 'mitt', 'tydliga', 'tydligt',
+  'bilder', 'bilderna', 'stadigt', 'fritt', 'ihop', 'smälta', 'smalta', 'gotiskt',
+  'gothic', 'firmly', 'freely', 'clearly', 'visible', 'stå', 'sta'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
 const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;
@@ -80,6 +83,10 @@ function singular(noun, swedish = false) {
   if (!swedish) return value;
   if (/ben$/.test(value) && value.length > 4) return value;
   if (/(?:arna|erna|orna)$/.test(value) && value.length > 5) return value.replace(/(?:arna|erna|orna)$/, '');
+  if (/(?:aren|eren|oren)$/.test(value) && value.length > 6) {
+    const plural = value.slice(0, -2);
+    return /(?:ar|er|or)$/.test(plural) && plural.length > 4 ? plural.slice(0, -2) : plural;
+  }
   if (/(?:ar|er|or)$/.test(value) && value.length > 4) return value.slice(0, -2);
   if (/(?:en|et)$/.test(value) && value.length > 4) return value.slice(0, -2);
   return value;
@@ -231,6 +238,10 @@ function extractConstraints(text, parts) {
       kind: 'ground_contact'
     },
     {
+      re: /\b((?:four|three|two|fyra|tre|två|tva)\s+)?([\p{L}][\p{L}-]{2,})\s+(?:ska\s+|must\s+|skall\s+)?(?:stå|sta|stand|stands)\s+(?:stadigt\s+|firmly\s+)?(?:på|on)\s+(?:the\s+)?(marken|ground|golvet|floor)\b/giu,
+      kind: 'ground_contact'
+    },
+    {
       re: /\b([\p{L}][\p{L}-]{2,}s?)\s+(?:hänger|hanger|hang|hanging)\s+(?:fritt\s+|freely\s+)?(?:i|on|from|på)\s+(?:tunna\s+|thin\s+)?([\p{L}][\p{L}-]{2,}s?)\s+(?:under|below|från|from)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
       kind: 'suspended'
     },
@@ -239,11 +250,19 @@ function extractConstraints(text, parts) {
       kind: 'suspended'
     },
     {
-      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:får inte|far inte|must not|ska inte)\s+(?:gå in i|ga in i|intersect|penetrate|overlap)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
+      re: /\b(?:(?:two|three|four|två|tva|tre|fyra)\s+)?(?:hängande|hangande|hanging|suspended)\s+([\p{L}][\p{L}-]{2,}s?)\s+(?:i|on|from|på)\s+(?:tunna\s+|thin\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
+      kind: 'suspended'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:får inte|far inte|must not|ska inte)\s+(?:gå in i|ga in i|skära in i|skara in i|intersect|penetrate|overlap)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
       kind: 'non_penetration'
     },
     {
-      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected to|ska sitta ihop med)\b/giu,
+      re: /\b(?:hänga|hanga|hang|hanging)\s+(?:fritt|freely)\s+(?:utan att\s+)?(?:skära in i|skara in i|gå in i|ga in i|intersect(?:ing)?)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
+      kind: 'non_penetration'
+    },
+    {
+      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected to|ska sitta ihop med|smälta ihop|smalta ihop|sammanhängande|sammanhangande)\b/giu,
       kind: 'connected'
     },
     {
@@ -311,11 +330,14 @@ function extractConstraints(text, parts) {
         continue;
       }
       if (pattern.kind === 'non_penetration') {
+        const subject = singular(match[1], swedishText(text));
+        const object = match[2] ? singular(match[2], swedishText(text)) : null;
+        if (!subject || !object) continue;
         constraints.push(Object.freeze({
           kind: 'non_penetration',
-          subject: singular(match[1], swedishText(text)),
+          subject,
           relation: 'separated_from',
-          object: singular(match[2], swedishText(text))
+          object
         }));
         continue;
       }
@@ -446,14 +468,19 @@ export function deriveStructuralRequirements(requirements = '') {
   const text = String(requirements ?? '').slice(0, 4000);
   const body = structuralBody(text);
   const prefix = body === text ? '' : text.slice(0, text.length - body.length);
-  const extracted = [
+  const extractedRaw = [
     ...extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source))),
     ...extractPartsFromText(body)
   ].filter((part, index, rows) => rows.findIndex(item => item.name === part.name) === index);
+  const extracted = extractedRaw.filter(part => !extractedRaw.some(other =>
+    other.name !== part.name && other.name.length >= part.name.length + 1 &&
+    (other.name.endsWith(part.name) || other.name.startsWith(part.name) || part.name.startsWith(other.name))
+  ));
   const constraints = extractConstraints(text.toLowerCase(), extracted);
-  if (/\b(?:walk|walking|gående|gaende)\b/i.test(text)) {
+  if (/\b(?:walk|walking|gående|gaende)\b/i.test(text) ||
+      /\b(?:marken|ground|golvet|floor)\b/i.test(text)) {
     for (const part of extracted) {
-      if (/(?:leg|limb|root|rot|stilt|support|ben|rotben)/i.test(part.name) &&
+      if (/(?:leg|limb|root|rot|stilt|support|ben|rotben|pelare|pillar|column|post)/i.test(part.name) &&
           !constraints.some(item => item.kind === 'ground_contact' && item.subject === part.name)) {
         constraints.push(Object.freeze({
           kind: 'ground_contact',
@@ -464,11 +491,53 @@ export function deriveStructuralRequirements(requirements = '') {
       }
     }
   }
+  if (/\b(?:hängande|hangande|hanging|suspended|upphängda|upphangda)\b/i.test(text)) {
+    const connectors = extracted.filter(part => /(?:chain|kedj|cable)/i.test(part.name));
+    const payloads = extracted.filter(part => !/(?:chain|kedj|cable|valv|vault|arch|pelare|pillar)/i.test(part.name));
+    for (const payload of payloads) {
+      if (constraints.some(item => item.kind === 'suspended' && item.subject === payload.name)) continue;
+      if (!/(?:kar|censer|lantern|lykt|payload|lampa|lamp)/i.test(payload.name) &&
+          !/\b(?:hängande|hangande|hanging)\b/i.test(payload.source ?? '')) continue;
+      const via = connectors[0]?.name;
+      const object = extracted.find(part => /(?:valv|vault|arch|body|deck|branch|gren)/i.test(part.name))?.name;
+      if (!via || !object) continue;
+      constraints.push(Object.freeze({
+        kind: 'suspended',
+        subject: payload.name,
+        relation: 'hangs_from',
+        object,
+        via
+      }));
+    }
+  }
+  const canonicalPartName = name => {
+    if (!name || name === 'ground') return name;
+    const exact = extracted.find(part => part.name === name);
+    if (exact) return exact.name;
+    const compound = extracted.find(part =>
+      part.name.length >= name.length + 1 &&
+      (part.name.endsWith(name) || part.name.startsWith(name) || name.startsWith(part.name))
+    );
+    return compound?.name ?? name;
+  };
+  for (let index = 0; index < constraints.length; index += 1) {
+    const constraint = constraints[index];
+    constraints[index] = Object.freeze({
+      ...constraint,
+      subject: canonicalPartName(constraint.subject),
+      object: constraint.object == null ? constraint.object : canonicalPartName(constraint.object),
+      ...(constraint.via ? { via: canonicalPartName(constraint.via) } : {})
+    });
+  }
   const parts = [...extracted];
   const seen = new Set(parts.map(part => part.name));
+  const containedByExisting = name => parts.some(part =>
+    part.name !== name && part.name.length >= name.length + 1 &&
+    (part.name.endsWith(name) || part.name.startsWith(name) || name.startsWith(part.name))
+  );
   for (const constraint of constraints) {
     for (const name of [constraint.subject, constraint.object, constraint.via]) {
-      if (!name || name === 'ground' || seen.has(name) || !isPartNoun(name)) continue;
+      if (!name || name === 'ground' || seen.has(name) || !isPartNoun(name) || containedByExisting(name)) continue;
       seen.add(name);
       parts.push(Object.freeze({
         id: name,

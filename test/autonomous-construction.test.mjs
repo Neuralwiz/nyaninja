@@ -10,16 +10,17 @@ import { verifyStructuralRequirements } from '../src/core/creative-structural-ve
 
 const TREE = 'Bygg ett originaldesignat gående träd med fyra sammanhängande rotben, tre lyktor upphängda i kedjor, naturlig förgrening, avancerat barkmaterial och en tydlig fantasysilhuett. Skapa och rendera modellen och verifiera att alla geometriska krav uppfylls.';
 const GANTRY = 'Build an original articulated multi-legged mechanical gantry: a steel deck, four support legs that must reach the ground, two hanging payloads suspended on chains under the arch, the payloads must not intersect the arch, and all parts must stay connected. Render and verify.';
+const GOTHIC = 'Bygg en 3D-modell av ett gotiskt fyrbent stensvalv med två hängande rökelsekar i tunna smideskedjor under valvet och ett glödande runaltare centrerat i mitten på marken. Alla fyra stenspelare ska stå stadigt på marken och smälta ihop i ett sammanhängande gotiskt valv. Rökelsekaren och kedjorna ska hänga fritt utan att skära in i stensvalvet eller altaret, och runaltaret ska stå tydligt centrerat under valvet. Skapa modellen, rendera tydliga bilder av resultatet och verifiera att alla geometriska krav uppfylls.';
 
 test('geom library source matches the Worker embed', async () => {
   assert.equal(BLENDER_GEOM_LIB_SCRIPT, await readFile(new URL('../src/core/blender_geom_lib.py', import.meta.url), 'utf8'));
 });
 
 test('domain-agnostic operators are discoverable and the compiler stays recipe-free', () => {
-  for (const op of ['build_skeleton', 'add_tube', 'add_chain', 'add_suspended_payload', 'unify_manifold', 'solve_ground_contact', 'apply_surface_material', 'verify_structure']) {
+  for (const op of ['build_skeleton', 'add_tube', 'add_loft', 'add_chain', 'add_suspended_payload', 'unify_manifold', 'solve_ground_contact', 'apply_surface_material', 'verify_structure']) {
     assert.equal(BLENDER_BRIDGE_OPS.includes(op), true, op);
   }
-  for (const brief of [TREE, GANTRY]) {
+  for (const brief of [TREE, GANTRY, GOTHIC]) {
     const structure = deriveCreativeGeometryStructure(brief);
     const method = selectCreativeConstructionMethod({ requirements: brief, blenderAvailable: true });
     const compiled = compileConstructionOperations({ requirements: brief, algorithms: method.geometryAlgorithms?.parts ?? [] });
@@ -37,6 +38,12 @@ test('domain-agnostic operators are discoverable and the compiler stays recipe-f
   const gantry = deriveCreativeGeometryStructure(GANTRY);
   assert.equal(gantry.parts.some(part => part.role === 'leg' && part.count === 4), true);
   assert.equal(gantry.relations.some(item => item.kind === 'ground_contact'), true);
+  const gothic = deriveCreativeGeometryStructure(GOTHIC);
+  assert.equal(gothic.recipeUsed, false);
+  assert.equal(gothic.parts.some(part => part.role === 'stenspelare' && part.count === 4), true);
+  assert.equal(gothic.relations.some(item => item.kind === 'ground_contact'), true);
+  assert.equal(gothic.relations.some(item => item.kind === 'suspended'), true);
+  assert.equal(gothic.acceptance.nonPenetration, true);
 });
 
 test('support remains a structural noun and fused counts need surviving geometry', () => {

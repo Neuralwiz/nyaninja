@@ -19,7 +19,7 @@ import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionInte
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
-import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
+import { constructionState, isModelDeliveryRequest, requiresVisualReview, userFacingConstructionBlocker } from './construction-finish-guard.mjs';
 import { structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
@@ -1259,9 +1259,10 @@ export async function runAgent({
     if(decision.action==='block'||(constructionIncomplete&&!canNudge)) {
       const reason=decision.action==='block'?decision.reason:String(nudge.reason||'FINISH_GUARD').slice(0,80);
       const message=decision.action==='block'?decision.message:String(nudge.message||'').slice(0,2000);
-      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason,blocked:true,repeatedWithoutEvidence:decision.repeatedWithoutEvidence===true}});
+      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason,blocked:true,repeatedWithoutEvidence:decision.repeatedWithoutEvidence===true,internalMessage:message}});
       emit({type:'agent.finish_guard',step,reason,blocked:true});
-      return {status:'blocked',reason,answer:message,receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
+      const ownerAnswer=/^MODEL_/.test(reason)?userFacingConstructionBlocker({reason,goal,receipts:deliveredReceipts()}):message;
+      return {status:'blocked',reason,answer:ownerAnswer,receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
     }
     if(canNudge&&(decision.action==='continue'||decision.action==='retest')) {
      finishGuardContinuations++;
@@ -1562,7 +1563,7 @@ export async function runAgent({
     entry?.kind==='tool'&&entry.name===tool.name&&
     ['failed','blocked'].includes(entry.status)&&
     canonicalJson(entry.input??{})===canonicalJson(call.arguments??{})&&
-    ['TOOL_ARGUMENTS_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED'].includes(entry.output?.reason??entry.output?.failureCode??entry.output?.error)
+    ['TOOL_ARGUMENTS_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','LABORATORY_COMMITTED_TASK_IDENTITY_REQUIRED','BLENDER_OPERATION_UNKNOWN','BLENDER_OPERATIONS_INVALID','BLENDER_OPERATION_ARGS_INVALID'].includes(entry.output?.reason??entry.output?.failureCode??entry.output?.error)
    );
    if(identicalFailure){
     const reason='TOOL_IDENTICAL_FAILURE_REPEATED';
@@ -2063,8 +2064,9 @@ export async function runAgent({
     // Writes and external effects remain unknown because aborting the caller cannot prove rollback.
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
-    const causal=classifyCausalOutcome({code:failureCode,toolRisk:tool.risk,outcomeStatus:error?.laboratory?.status??null,sideEffect:error?.sideEffect??(['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode)?'none':null)});
-    const preSideEffect=['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID'].includes(failureCode)||causal.state==='rejected'&&['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode);
+    const blenderValidation=/^(?:BLENDER_(?:OPERATION_UNKNOWN|OPERATIONS_INVALID|OPERATION_ARGS_INVALID|OPERATION_ARGS_TOO_LARGE|VIEW_INVALID|SCRIPT_PATH_INVALID|SCRIPT_FORBIDDEN|SCRIPT_TOO_LARGE|SCENE_STATE_CONFLICT|EXPECTED_SCENE_INVALID|VERIFICATION_SAVE_FORBIDDEN)|APPLICATION_ARGUMENTS_INVALID|APPLICATION_UNSUPPORTED)/.test(failureCode);
+    const causal=classifyCausalOutcome({code:failureCode,toolRisk:tool.risk,outcomeStatus:error?.laboratory?.status??null,sideEffect:error?.sideEffect??(['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode)||blenderValidation?'none':null)});
+    const preSideEffect=['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID'].includes(failureCode)||blenderValidation||causal.state==='rejected'&&['PROTECTED_PATH','OUTSIDE_ALLOWED_WRITE_PATHS','WRITE_SCOPE_EMPTY','LABORATORY_WRITE_SCOPE_DENIED','LABORATORY_CONSTRUCT_INPUT_INVALID','MISSION_TOOL_ARGUMENTS_INVALID','TOOL_ARGUMENTS_INVALID'].includes(failureCode);
     const initialStatus=interrupted&&tool.risk==='read'?'cancelled':preSideEffect?'blocked':(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_EFFECT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID'||interrupted)?'unknown':'failed';
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:preSideEffect?'none':(error?.sideEffect??null)});
     const status=preSideEffect?'blocked':diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
@@ -2078,18 +2080,25 @@ export async function runAgent({
       ...(!retryableReadTimeout&&priorRecord?.recoveryReason==='READ_TIMEOUT_RETRYABLE'?{recoveryReason:'READ_TIMEOUT_RETRYABLE',readRetries}: {})
     });
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{}),...(error?.laboratory?{reason:error.laboratory.reason??failureCode,argumentNames:error.laboratory.argumentNames??[],taskId:error.laboratory.taskId??null,claimId:error.laboratory.claimId??null,taskState:error.laboratory.taskState??null,requestedTaskId:error.laboratory.requestedTaskId??null}:{}),...(typeof error?.implementationId==='string'?{implementationId:error.implementationId}:{}),...(/^[a-f0-9]{64}$/.test(error?.environmentDigest??'')?{environmentDigest:error.environmentDigest}:{}),...(typeof error?.candidateSha256==='string'?{candidateSha256:error.candidateSha256}:{})},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,failureCode,classification:diagnosis.category,idempotencyKey:key,operationId:key,effectRisk:tool.risk,effectState:status==='unknown'?'reconciliation_required':'failed',...(error?.validation?{validation:error.validation}:{}),...(error?.recovery&&typeof error.recovery==='object'?{recovery:error.recovery}:{}),...(error?.laboratory?{reason:error.laboratory.reason??failureCode,argumentNames:error.laboratory.argumentNames??[],taskId:error.laboratory.taskId??null,claimId:error.laboratory.claimId??null,taskState:error.laboratory.taskState??null,requestedTaskId:error.laboratory.requestedTaskId??null}:{}),...(typeof error?.implementationId==='string'?{implementationId:error.implementationId}:{}),...(/^[a-f0-9]{64}$/.test(error?.environmentDigest??'')?{environmentDigest:error.environmentDigest}:{}),...(typeof error?.candidateSha256==='string'?{candidateSha256:error.candidateSha256}:{})},startedAt:toolStartedAt});
     if(diagnosis.category==='capability_unavailable')suppressedTools.set(tool.name,failureCode);
     const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:status,failureCode});
-    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
+    const recoverableValidation=diagnosis.category==='invalid_arguments'||adaptive.reason==='correct_arguments_before_changing_strategy';
+    const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected||recoverableValidation?'ok':'blocked',
      input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:adaptive.environmentDigest},output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
+    const blenderRecovery=error?.recovery&&typeof error.recovery==='object'?error.recovery:null;
     const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
      '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
-     await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:status,adaptive});
+     await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:status,adaptive})+
+     (blenderRecovery?'\nBLENDER INVOKE RECOVERY: retry application_invoke with op from validOperations. Valid operations: '+
+       (Array.isArray(blenderRecovery.validOperations)?blenderRecovery.validOperations.join(', '):'')+
+       '. Example: '+JSON.stringify(blenderRecovery.example??{}).slice(0,1200)+
+       '. Do not abandon Blender for chat_asset_compile_graph after a recoverable validation error.':'');
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
-     availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction
+     availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction,
+     ...(blenderRecovery?{recovery:blenderRecovery}:{})
     })});
     emit({type:status==='unknown'?'agent.tool_outcome_unknown':status==='cancelled'?'agent.tool_cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic,...(status==='unknown'?{operationId:key,reconciliationRequired:true}:{})});
     messages.push({role:'system',content:recoveryInstruction});

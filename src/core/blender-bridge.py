@@ -2173,8 +2173,11 @@ def op_run_isolated_script(args, workspace):
     for token in BLOCKED_SCRIPT:
         if token.replace(" ", "") in lowered:
             fail("BLENDER_SCRIPT_FORBIDDEN")
-    allowed = {"bpy": bpy, "math": math, "Vector": Vector, "Euler": Euler}
-    exec(compile(source, str(path), "exec"), {"__builtins__": {"range": range, "len": len, "min": min, "max": max, "float": float, "int": int, "str": str, "list": list, "dict": dict}}, allowed)
+    allowed = {
+        "bpy": bpy, "math": math, "Vector": Vector, "Euler": Euler,
+        "geom": geom, "blender_geom_lib": geom,
+    }
+    exec(compile(source, str(path), "exec"), {"__builtins__": {"range": range, "len": len, "min": min, "max": max, "float": float, "int": int, "str": str, "list": list, "dict": dict, "tuple": tuple, "zip": zip, "enumerate": enumerate, "abs": abs}}, allowed)
     ensure_object_budget()
     return {"path": rel, "isolated": True}
 
@@ -2198,6 +2201,30 @@ def _radii(value, count):
     while len(numbers) < count:
         numbers.append(numbers[-1])
     return numbers
+
+
+def op_add_loft(args):
+    name = args.get("name")
+    profiles = args.get("profiles")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    if not isinstance(profiles, list) or len(profiles) < 2 or len(profiles) > 24:
+        fail("BLENDER_LOFT_INVALID")
+    rings = []
+    width = None
+    for profile in profiles:
+        if not isinstance(profile, list) or len(profile) < 3 or len(profile) > 32:
+            fail("BLENDER_LOFT_INVALID")
+        if width is None:
+            width = len(profile)
+        if len(profile) != width:
+            fail("BLENDER_LOFT_INVALID")
+        rings.append([list(vec3(point)) for point in profile])
+    obj = geom.build_loft_object(name, rings, close_caps=args.get("closeCaps") is not False)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    ensure_object_budget()
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "profiles": len(rings)}
 
 
 def op_add_tube(args):
@@ -2470,6 +2497,7 @@ OPS = {
     "analyze_curvature": lambda args, workspace: op_analyze_curvature(args),
     "measure_geometry": lambda args, workspace: op_measure_geometry(args),
     "add_tube": lambda args, workspace: op_add_tube(args),
+    "add_loft": lambda args, workspace: op_add_loft(args),
     "build_skeleton": lambda args, workspace: op_build_skeleton(args),
     "unify_manifold": lambda args, workspace: op_unify_manifold(args),
     "solve_ground_contact": lambda args, workspace: op_solve_ground_contact(args),

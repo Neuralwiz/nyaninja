@@ -164,8 +164,8 @@ function partRole(part, relations) {
   });
   if (suspendedSubject) return 'suspended_payload';
   if (partTouchesRelation(part, relations, 'ground_contact')
-      || (part.branching && /(?:leg|limb|root|rött|rot|stilt|support|ben)/i.test(part.role))
-      || ((relations ?? []).some(item => item.kind === 'ground_contact') && /(?:root|rött|rot|leg|ben)/i.test(part.role))) {
+      || (part.branching && /(?:leg|limb|root|rött|rot|stilt|support|ben|pelare|pillar|column)/i.test(part.role))
+      || ((relations ?? []).some(item => item.kind === 'ground_contact') && /(?:root|rött|rot|leg|ben|pelare|pillar|column|support)/i.test(part.role))) {
     return 'support_limb';
   }
   if (/(?:chain|kedj|cable)/i.test(part.role)) return 'connector';
@@ -207,6 +207,15 @@ function supportSegments(part, relations, attachZ = 0.62) {
 }
 
 function coreSegments(part) {
+  if (/(?:altar|altare|plinth|pedestal)/i.test(part.role)) {
+    return [{
+      name: part.role,
+      semanticId: part.id,
+      role: 'core',
+      points: [[0, 0, 0.08], [0, 0, 0.28]],
+      radii: [0.22, 0.18]
+    }];
+  }
   if (/(?:deck|platform|base|hull)/i.test(part.role)) {
     return [{
       name: part.role,
@@ -216,7 +225,7 @@ function coreSegments(part) {
       radii: [0.1, 0.13, 0.1]
     }];
   }
-  if (/(?:arch|span)/i.test(part.role)) {
+  if (/(?:arch|span|valv|vault)/i.test(part.role)) {
     return [{
       name: part.role,
       semanticId: part.id,
@@ -258,7 +267,7 @@ function branchSegments(part) {
 
 function suspensionAnchor(segments, index, count) {
   const tips = segments
-    .filter(segment => segment.role === 'branch' || /(?:arch|span|branch)/i.test(segment.name ?? ''))
+    .filter(segment => segment.role === 'branch' || /(?:arch|span|branch|valv|vault)/i.test(segment.name ?? ''))
     .flatMap(segment => {
       const points = Array.isArray(segment.points) ? segment.points : [];
       return points.filter(point => Math.hypot(point[0] ?? 0, point[1] ?? 0) >= 0.45);

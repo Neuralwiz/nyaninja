@@ -15,7 +15,8 @@ const SEMANTIC_UNKNOWN = new Set([
 ]);
 const SEMANTIC_SUCCESS = new Set([
   'ok', 'passed', 'completed', 'succeeded', 'commands_passed',
-  'applied', 'saved', 'inspected', 'checked_out', 'dirty', 'clean', 'registered'
+  'applied', 'saved', 'inspected', 'checked_out', 'dirty', 'clean', 'registered',
+  'observed', 'produced', 'candidate_stored', 'measured', 'packaged'
 ]);
 
 const SOURCE_TOOLS = new Set(['github_inspect_source', 'github_inspect_public_source']);
