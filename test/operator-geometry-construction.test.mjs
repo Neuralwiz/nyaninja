@@ -46,6 +46,29 @@ function catalogTools() {
   }));
 }
 
+test('composition compiler refuses to invent missing supports or a generic body', () => {
+  const base = {
+    parts: [{ role: 'core', id: 'core', count: 1, branching: false, organic: false, modifiers: [] }],
+    relations: [{ kind: 'ground_contact', subject: 'unknown support', object: 'ground' }],
+    acceptance: { groundContact: true, suspended: false, connected: false },
+    needs: { rig: false, animation: false },
+    limbCount: null,
+    materials: []
+  };
+  const unsupported = compileConstructionOperations({ structure: base });
+  assert.equal(unsupported.status, 'not_run');
+  assert.equal(unsupported.reason, 'MODEL_AUTHORED_STRUCTURE_REQUIRED');
+  assert.ok(unsupported.unresolved.includes('GROUND_SUPPORTS_NOT_AUTHORED'));
+  assert.deepEqual(unsupported.operations, []);
+  assert.deepEqual(unsupported.batches, []);
+
+  const empty = compileConstructionOperations({
+    structure: { ...base, parts: [], relations: [], acceptance: { groundContact: false } }
+  });
+  assert.ok(empty.unresolved.includes('NO_AUTHORED_SEGMENTS'));
+  assert.deepEqual(empty.operations, []);
+});
+
 test('construction ranking keeps general Blender tools for tree and gantry briefs', () => {
   for (const goal of [TREE_SV, GANTRY]) {
     const ranked = rankMissionTools(catalogTools(), { goal, decisionExposure: true }).tools.map(tool => tool.name);
