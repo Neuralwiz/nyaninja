@@ -268,8 +268,16 @@ export function createApplicationBridgeTools({
   };
 
   const measurementExtras = (ran, observation, extras = {}) => {
-    const geometry = ran?.result?.receipts?.find(item => item.op === 'measure_geometry')?.output ?? null;
-    const structure = ran?.result?.receipts?.find(item => item.op === 'verify_structure')?.output ?? null;
+    const receipts = ran?.result?.receipts ?? [];
+    const currentMeasurement = op => receipts.findLast(item => item.op === op && item.status === 'ok' &&
+      observation?.sceneDigest && item.output?.sceneDigest === observation.sceneDigest)?.output ?? null;
+    const geometry = currentMeasurement('measure_geometry');
+    // verify_structure does not emit a digest; only use it if no subsequent
+    // scene-changing operation could have invalidated its measurements.
+    const structureIndex = receipts.findLastIndex(item => item.op === 'verify_structure' && item.status === 'ok');
+    const structure = structureIndex >= 0 && receipts.slice(structureIndex + 1).every(item =>
+      ['measure_geometry', 'sample_motion', 'inspect', 'save_blend', 'export_glb'].includes(item.op) &&
+      (item.op !== 'sample_motion' || !item.output?.plantTrial)) ? receipts[structureIndex].output : null;
     if (geometry && structure?.support_limbs) {
       geometry.pairs = [
         ...(Array.isArray(geometry.pairs) ? geometry.pairs : []),
@@ -284,7 +292,7 @@ export function createApplicationBridgeTools({
       ];
       geometry.structureVerification = structure;
     }
-    const motion = ran?.result?.receipts?.find(item => item.op === 'sample_motion')?.output ?? null;
+    const motion = currentMeasurement('sample_motion');
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
     const displaced = samples.length >= 2 && samples.some((sample, index) => {
       if (index === 0) return false;
@@ -489,7 +497,13 @@ export function createApplicationBridgeTools({
           const blendBytes = await localBlender.readBytes(BLEND_PATH);
           if (blendBytes) blendSha256 = sha256(blendBytes);
           const glbBytes = await localBlender.readBytes(GLB_PATH);
-          if (glbBytes) glbSha256 = sha256(glbBytes);
+          const rawIdentity = await localBlender.readBytes('assets/application/export.identity.json');
+          let identity = null;
+          try { if (rawIdentity) identity = JSON.parse(rawIdentity.toString('utf8')); } catch { /* unbound */ }
+          if (glbBytes && identity?.path === GLB_PATH &&
+              /^[a-f0-9]{64}$/.test(observation.contentDigest ?? '') &&
+              identity.contentDigest === observation.contentDigest &&
+              identity.sha256 === sha256(glbBytes)) glbSha256 = identity.sha256;
         }
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
         const state = projectApplicationState({
@@ -595,7 +609,13 @@ export function createApplicationBridgeTools({
         if (!Array.isArray(operations) || operations.length < 1) {
           throw attachBlenderRecovery(new Error('BLENDER_OPERATIONS_INVALID'), { operations });
         }
+        if (expectedCandidateSha256 !== undefined && isolateVerification !== true) {
+          throw new Error('BLENDER_VERIFICATION_ISOLATION_REQUIRED');
+        }
         if (isolateVerification === true) {
+          if (!/^[a-f0-9]{64}$/.test(expectedCandidateSha256 ?? '')) {
+            throw new Error('BLENDER_VERIFICATION_CANDIDATE_REQUIRED');
+          }
           if (resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
           resetScene = true;
           saveBlend = false;
@@ -615,15 +635,27 @@ export function createApplicationBridgeTools({
         const validated = validateBlenderOperations(operations);
         if (validated.length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
         const requestOps = validated.map(item => ({ op: item.op, args: item.args }));
+        const readOnlyMeasurement = item => ['measure_geometry', 'sample_motion', 'inspect'].includes(item.op) &&
+          !(item.op === 'sample_motion' && item.args?.plantTrial === true);
         if (isolateVerification !== true && saveBlend !== false && !requestOps.some(item => item.op === 'save_blend')) {
-          requestOps.push({ op: 'save_blend', args: { path: BLEND_PATH } });
+          const lastMutation = requestOps.findLastIndex(item => !readOnlyMeasurement(item));
+          requestOps.splice(lastMutation + 1, 0, { op: 'save_blend', args: { path: BLEND_PATH } });
         }
-        if (isolateVerification === true && requestOps.some(item => item.op === 'save_blend')) {
-          throw new Error('BLENDER_VERIFICATION_SAVE_FORBIDDEN');
+        if (isolateVerification === true) {
+          if (requestOps.some(item => item.op === 'save_blend')) throw new Error('BLENDER_VERIFICATION_SAVE_FORBIDDEN');
+          if (requestOps[0]?.op !== 'import_mesh' || !/\.glb$/i.test(requestOps[0]?.args?.path ?? '') ||
+              requestOps.slice(1).some(item => !['measure_geometry', 'sample_motion', 'inspect'].includes(item.op) ||
+                (item.op === 'sample_motion' && item.args?.plantTrial === true))) {
+            throw new Error('BLENDER_VERIFICATION_OPERATION_FORBIDDEN');
+          }
         }
-        if (!requestOps.some(item => item.op === 'measure_geometry')) requestOps.push({ op: 'measure_geometry', args: {} });
-        if (!requestOps.some(item => item.op === 'sample_motion')) requestOps.push({ op: 'sample_motion', args: {} });
-        if (!requestOps.some(item => item.op === 'inspect')) requestOps.push({ op: 'inspect', args: {} });
+        const finalMeasurements = requestOps.slice(requestOps.findLastIndex(item => !readOnlyMeasurement(item)) + 1);
+        for (const op of ['measure_geometry', 'sample_motion', 'inspect']) {
+          if (!finalMeasurements.some(item => item.op === op)) {
+            const previous = requestOps.findLast(item => item.op === op && readOnlyMeasurement(item));
+            requestOps.push({ op, args: previous?.args ?? {} });
+          }
+        }
         if (requestOps.length > 64) throw new Error('BLENDER_OPERATIONS_INVALID');
         const preservedBlendSha256 = isolateVerification === true
           ? await workspaceFileSha256(projectCoordinator, BLEND_PATH, localBlender)
@@ -661,19 +693,27 @@ export function createApplicationBridgeTools({
         });
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
-        const imported = ran.result.receipts.find(item => item.op === 'import_mesh')?.output ?? null;
-        if (isolateVerification === true && expectedCandidateSha256 && imported?.sha256 && imported.sha256 !== expectedCandidateSha256) {
-          return { status: 'failed', reason: 'CANDIDATE_IDENTITY_MISMATCH', importedSha256: imported.sha256, expectedCandidateSha256 };
-        }
-        if (isolateVerification === true && preservedBlendSha256) {
+        const importReceipts = ran.result.receipts.filter(item => item.op === 'import_mesh');
+        const imported = importReceipts.find(item => item.status === 'ok')?.output ?? null;
+        if (isolateVerification === true) {
           const after = await workspaceFileSha256(projectCoordinator, BLEND_PATH, localBlender);
-          if (after && after !== preservedBlendSha256) {
+          if (after !== preservedBlendSha256) {
             return { status: 'failed', reason: 'VERIFICATION_MUTATED_SAVED_SCENE', preservedBlendSha256, after };
+          }
+          if (importReceipts.length !== 1 || imported?.path !== requestOps[0].args.path ||
+              !/^[a-f0-9]{64}$/.test(imported?.sha256 ?? '')) {
+            return { status: 'failed', reason: 'CANDIDATE_IDENTITY_UNBOUND', expectedCandidateSha256 };
+          }
+          if (imported.sha256 !== expectedCandidateSha256) {
+            return { status: 'failed', reason: 'CANDIDATE_IDENTITY_MISMATCH', importedSha256: imported.sha256, expectedCandidateSha256 };
           }
         }
         const blend = ran.result.receipts.find(item => item.op === 'save_blend')?.output ?? null;
-        const glb = ran.result.receipts.find(item => item.op === 'export_glb')?.output ?? null;
-        const boundGlbSha256 = glb?.sha256 ?? imported?.sha256 ?? expectedCandidateSha256 ?? null;
+        const glb = ran.result.receipts.findLast(item => item.op === 'export_glb' && item.status === 'ok')?.output ?? null;
+        const boundGlbSha256 = isolateVerification === true ? imported.sha256 :
+          (/^[a-f0-9]{64}$/.test(glb?.sha256 ?? '') &&
+            /^[a-f0-9]{64}$/.test(observation.contentDigest ?? '') &&
+            glb.contentDigest === observation.contentDigest ? glb.sha256 : null);
         const renders = ran.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
         const packaged = glb ? await packageGlb(glb) : null;
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
@@ -734,6 +774,7 @@ export function createApplicationBridgeTools({
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
           ...structuralFeedback(observation, missionRequirements, measurementExtras(ran, observation, { glbSha256: boundGlbSha256, workspaceRevision })),
+          glbSha256: boundGlbSha256,
           isolateVerification: isolateVerification === true,
           importedSha256: imported?.sha256 ?? null,
           preservedBlendSha256,
