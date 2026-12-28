@@ -23,8 +23,8 @@ test('domain-agnostic operators are discoverable and the compiler stays recipe-f
     const compiled = compileConstructionOperations({ requirements: brief, algorithms: method.geometryAlgorithms?.parts ?? [] });
     assert.equal(structure.recipeUsed, false);
     assert.equal(compiled.recipeUsed, false);
-    assert.equal(compiled.operations.some(item => item.op === 'build_skeleton'), true);
-    assert.equal(compiled.operations.some(item => item.op === 'build_skeleton' && /tree.?generator|gantry.?recipe/i.test(JSON.stringify(item))), false);
+    assert.equal(compiled.batches.flat().some(item => item.op === 'build_skeleton'), true);
+    assert.equal(compiled.batches.flat().some(item => item.op === 'build_skeleton' && /tree.?generator|gantry.?recipe/i.test(JSON.stringify(item))), false);
     assert.equal(structure.parts.some(part => part.role === 'originaldesignat' || part.role === 'sammanhängande' || part.role === 'that'), false);
   }
   const tree = deriveCreativeGeometryStructure(TREE);

@@ -2491,6 +2491,18 @@ def main():
         "visualQuality": "not_run",
         "independentVerification": "not_run",
     }
+    if any(receipt["op"] == "render_views" for receipt in receipts):
+        # Bind the render to actual export bytes, not a mutable identity sidecar.
+        # The existing persistence scheme may restore a missing binary from verified chunks.
+        result["exportArtifactSha256"] = None
+        try:
+            export_path = workspace_path(workspace, "assets/application/export.glb", suffix=".glb")
+            if not export_path.is_file():
+                export_path = restore_glb_from_chunks(workspace, "assets/application/export.glb")
+            if export_path.is_file():
+                result["exportArtifactSha256"] = digest_path(export_path)
+        except (ValueError, OSError, TypeError, KeyError):
+            pass
     result_path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(result, sort_keys=True).encode("utf-8")
     result_path.write_bytes(encoded)

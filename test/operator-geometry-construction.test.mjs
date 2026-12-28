@@ -116,7 +116,7 @@ test('the same general compiler builds and measures a tree brief and a gantry br
       algorithms: method.geometryAlgorithms?.parts ?? []
     });
     assert.equal(compiled.recipeUsed, false);
-    assert.equal(compiled.operations.some(item => item.op === 'build_skeleton' || item.op === 'add_tube' || item.op === 'add_primitive' || item.op === 'add_curve' || item.op === 'add_metaball'), true);
+    assert.equal(compiled.batches.flat().some(item => item.op === 'build_skeleton' || item.op === 'add_tube' || item.op === 'add_primitive' || item.op === 'add_curve' || item.op === 'add_metaball'), true);
     const tools = Object.fromEntries(createApplicationBridgeTools({
       localBlender: createLocalBlenderRunner({
         workspace,
@@ -127,12 +127,15 @@ test('the same general compiler builds and measures a tree brief and a gantry br
     }).map(tool => [tool.name, tool]));
     const discovered = await tools.application_discover.execute({});
     assert.equal(discovered.construction.geometryAlgorithms.recipeUsed, false);
-    assert.equal(Array.isArray(discovered.construction.composition.executableOperations.operations), true);
+    assert.deepEqual(discovered.construction.composition.executableOperations.batches, compiled.batches);
+    assert.equal(compiled.batches.every(batch => batch.length <= 60), true);
     const invoked = await tools.application_invoke.execute({
       applicationId: 'blender',
       useDiscoveredComposition: true
     });
     assert.equal(invoked.status, 'ok', JSON.stringify(invoked).slice(0, 500));
+    assert.match(invoked.glb?.sha256 ?? '', /^[a-f0-9]{64}$/);
+    assert.equal(invoked.delivery?.glbSha256, invoked.glb.sha256);
     const observed = await tools.application_observe.execute({});
     assert.equal(observed.status, 'observed');
     const verification = verifyStructuralRequirements({

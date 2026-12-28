@@ -256,13 +256,129 @@ function branchSegments(part) {
   return segments;
 }
 
+function layoutPoint(part, index, count) {
+  if (part.branching) {
+    const angle = (index / Math.max(count, 1)) * Math.PI * 2;
+    return [
+      Number((Math.cos(angle) * 0.2).toFixed(4)),
+      Number((Math.sin(angle) * 0.2).toFixed(4)),
+      0.48
+    ];
+  }
+  if (/canopy|sail|crown/i.test(part.role)) return [0, 0, 0.92];
+  if (/swollen|surface/i.test(part.role)) return [0.06, -0.04, 0.62];
+  return [0, 0, 0.52];
+}
+
+function materialArgs(part, objectName) {
+  const material = String(part.material ?? '').toLowerCase();
+  const organic = part.organic === true;
+  const metal = /metal|iron|steel|rust|copper|bronze|gold/.test(material);
+  const glass = /glass|crystal|translucent/.test(material) || (part.modifiers ?? []).includes('translucent');
+  return {
+    name: (part.material || (organic ? 'OrganicSurface' : 'Surface')) + '_' + objectName,
+    object: objectName,
+    color: metal ? [0.42, 0.28, 0.18] : glass ? [0.55, 0.72, 0.68] : organic ? [0.46, 0.38, 0.28] : [0.62, 0.58, 0.52],
+    metallic: metal ? 0.78 : 0.04,
+    roughness: metal ? 0.38 : glass ? 0.12 : organic ? 0.56 : 0.48,
+    specular: glass ? 0.7 : 0.45,
+    subsurface: organic && !metal ? 0.18 : 0,
+    transmission: glass ? 0.55 : 0,
+    coat: glass ? 0.2 : 0.04,
+    ior: glass ? 1.45 : 1.33
+  };
+}
+
+export function compilePrimitiveConstructionOperations({
+  requirements = '',
+  structure = null
+} = {}) {
+  const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
+  const operations = [];
+  for (const part of geometry.parts) {
+    const count = Math.max(1, part.count);
+    for (let index = 0; index < count; index += 1) {
+      const name = instanceName(part.role, index, count);
+      operations.push({ op: 'add_primitive', args: { kind: 'cube', name, semanticId: part.id } });
+    }
+  }
+  operations.push({ op: 'add_material', args: { name: 'Surface' } });
+  operations.push({ op: 'inspect', args: {} });
+  return Object.freeze({
+    schema: 'nyaninja/construction-operations/v1',
+    operations: Object.freeze(operations.slice(0, 64)),
+    executed: false,
+    verification: 'not_run',
+    qualityPath: 'primitive_baseline'
+  });
+}
+
 export function compileConstructionOperations({
   requirements = '',
   structure = null,
-  algorithms = []
+  algorithms = [],
+  lod = 1
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
+  const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
+  const primitiveOnly = selected.length > 0
+    && selected.every(item => item.operation === 'add_primitive')
+    && geometry.parts.every(part => part.organic !== true && part.branching !== true)
+    && geometry.acceptance?.groundContact !== true
+    && geometry.acceptance?.suspended !== true
+    && geometry.acceptance?.connected !== true;
+  if (primitiveOnly) {
+    for (const part of geometry.parts) {
+      const count = Math.max(1, part.count);
+      for (let index = 0; index < count; index += 1) {
+        const name = instanceName(part.role, index, count);
+        const location = layoutPoint(part, index, count);
+        operations.push({
+          op: 'add_primitive',
+          args: {
+            kind: 'cylinder',
+            name,
+            semanticId: part.id,
+            location,
+            scale: [0.12, 0.12, 0.18]
+          }
+        });
+        operations.push({ op: 'uv_unwrap', args: { name } });
+        operations.push({ op: 'add_material', args: materialArgs(part, name) });
+      }
+    }
+    operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.6, -3.6, 1.9], lookAt: [0, 0, 1.1] } });
+    operations.push({ op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.2, -2.4, 3.4], energy: 850 } });
+    operations.push({ op: 'add_light', args: { name: 'Fill', kind: 'AREA', location: [-2.8, 2.4, 2.6], energy: 420 } });
+    operations.push({ op: 'add_light', args: { name: 'Rim', kind: 'SUN', location: [-1.5, -2.8, 3.4] } });
+    operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
+    operations.push({ op: 'measure_geometry', args: {} });
+    operations.push({ op: 'inspect', args: {} });
+    const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
+    const batchSize = 60;
+    const overBudget = operations.length > batchSize;
+    const body = operations.slice(0, -5);
+    const tail = operations.slice(-5);
+    const batches = [];
+    for (let offset = 0; offset < body.length; offset += batchSize) {
+      batches.push(body.slice(offset, offset + batchSize));
+    }
+    if (batches.length && batches.at(-1).length + tail.length <= batchSize) batches.at(-1).push(...tail);
+    else batches.push(tail);
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      operations: Object.freeze(overBudget ? [] : operations),
+      batches: Object.freeze(batches.map(batch => Object.freeze(batch))),
+      status: overBudget ? 'needs_batches' : 'ready',
+      executed: false,
+      verification: 'not_run',
+      qualityPath: 'primitive_selection',
+      lod: detail,
+      recipeUsed: false,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
   const segments = [];
   const supports = [];
   const suspended = [];
@@ -364,15 +480,30 @@ export function compileConstructionOperations({
   operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
-  const overBudget = operations.length > 60;
+  const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
+  // Leave room for the Operator's save, motion sample and inspection receipts.
+  const batchSize = 60;
+  const overBudget = operations.length > batchSize;
+  // Export and measure only the final scene. Never publish an intermediate batch.
+  const body = operations.slice(0, -5);
+  const tail = operations.slice(-5);
+  const batches = [];
+  for (let offset = 0; offset < body.length; offset += batchSize) {
+    batches.push(body.slice(offset, offset + batchSize));
+  }
+  if (batches.length && batches.at(-1).length + tail.length <= batchSize) batches.at(-1).push(...tail);
+  else batches.push(tail);
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
-    operations: Object.freeze(overBudget ? operations.slice(0, 60) : operations),
+    operations: Object.freeze(overBudget ? [] : operations),
+    batches: Object.freeze(batches.map(batch => Object.freeze(batch))),
+    status: overBudget ? 'needs_batches' : 'ready',
     executed: false,
     verification: 'not_run',
-    recipeUsed: false,
     qualityPath: 'skeleton_manifold',
-    algorithms: Object.freeze((Array.isArray(algorithms) ? algorithms : []).map(item => item.operation).filter(Boolean))
+    lod: detail,
+    recipeUsed: false,
+    algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
   });
 }
 
@@ -380,7 +511,8 @@ export function planCreativeConstructionComposition({
   requirements = '',
   structure = null,
   blenderOperations = BLENDER_BRIDGE_OPS,
-  algorithmSteps = []
+  algorithmSteps = [],
+  geometryAlgorithms = []
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const phases = candidatePhases(geometry, blenderOperations);
@@ -409,7 +541,11 @@ export function planCreativeConstructionComposition({
     schema: 'nyaninja/creative-construction-composition/v1',
     structure: geometry,
     phases: Object.freeze(phases),
-    executableOperations: compileConstructionOperations({ structure: geometry }),
+    executableOperations: compileConstructionOperations({
+      requirements,
+      structure: geometry,
+      algorithms: geometryAlgorithms
+    }),
     composition,
     status,
     reason,

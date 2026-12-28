@@ -220,15 +220,15 @@ export function assessNativeConstructionFeasibility({
   });
 }
 
-function partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable }) {
+function partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart }) {
   const modifiers = [...(part.modifiers ?? []), ...(part.materials ?? [])];
   const thinOrTrailing = modifiers.some(item => /^(?:trailing|thin|tunna|tunn|cable|chain)$/.test(item));
   const fusedVolume = modifiers.some(item => /^(?:organic|translucent|soft|fused)$/.test(item));
-  if (blenderAvailable && thinOrTrailing && ops.has('add_curve')) {
+  if (blenderAvailable && (thinOrTrailing || (geometryPart?.organic && geometryPart?.branching)) && ops.has('add_curve')) {
     return 'add_curve';
   }
   if (blenderAvailable && thinOrTrailing && ops.has('add_tube')) return 'add_tube';
-  if (blenderAvailable && fusedVolume && ops.has('add_metaball')) {
+  if (blenderAvailable && (fusedVolume || geometryPart?.organic) && ops.has('add_metaball')) {
     return 'add_metaball';
   }
   if (blenderAvailable && ops.has('add_primitive')) return 'add_primitive';
@@ -267,10 +267,11 @@ export function selectGeometryAlgorithms({
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
+  const geometry = deriveCreativeGeometryStructure(requirements);
   const selected = structural.parts.map(part => Object.freeze({
     part: part.name,
     count: part.count,
-    operation: partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable }),
+    operation: partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) }),
     reason: 'STRUCTURAL_PART_FORM'
   })).filter(item => item.operation);
   if (!selected.length && blenderAvailable && ops.has('add_primitive')) {
@@ -434,12 +435,6 @@ export function selectCreativeConstructionMethod({
   const intent = projectCreativeProductionIntent({ requirements: text });
   const derived = deriveCreativeRequirements(text);
   const structure = deriveCreativeGeometryStructure(text);
-  const composition = planCreativeConstructionComposition({
-    requirements: text,
-    structure,
-    blenderOperations,
-    algorithmSteps
-  });
   const neuralRequired = requiresNeuralCreativeProduction(text);
   const neural = discoverNeuralGeometryProviders({
     observation,
@@ -462,6 +457,13 @@ export function selectCreativeConstructionMethod({
     blenderAvailable,
     blenderOperations,
     graphCompilerAvailable
+  });
+  const composition = planCreativeConstructionComposition({
+    requirements: text,
+    structure,
+    blenderOperations,
+    algorithmSteps,
+    geometryAlgorithms: geometryAlgorithms.parts
   });
   const candidates = candidateMethods({
     blenderAvailable,
