@@ -130,9 +130,10 @@ export function judgeCreativeRevision({
   if (measuredImproved) {
     return Object.freeze({
       schema: 'nyaninja/creative-revision-judgment/v1',
-      decision: 'accept_measured_only',
+      decision: 'measured_only',
       reason: 'MEASURED_DEFECTS_REDUCED_VISUAL_QUALITY_NOT_RUN',
-      accepted: true,
+      accepted: false,
+      status: 'needs_human',
       visualQuality: 'not_run',
       measuredDefectsAreNotVisualQuality: true
     });

@@ -196,8 +196,9 @@ export function constructionStructuralEvidence(rows = [], goal = '', state = con
     if (row?.kind !== 'tool' || row.status !== 'ok') continue;
     const satisfaction = row.output?.requirementSatisfaction;
     if (['application_observe', 'application_visual_observe', 'application_invoke'].includes(row.name) &&
-        satisfaction?.glbSha256 === sha && satisfaction.structureDigest === digest &&
-        ['passed', 'failed'].includes(satisfaction.status)) return satisfaction;
+        satisfaction?.glbSha256 === sha &&
+        ['passed', 'failed', 'not_run', 'unsupported'].includes(satisfaction.status) &&
+        (!digest || !satisfaction.structureDigest || satisfaction.structureDigest === digest)) return satisfaction;
     // A changed construction scene invalidates earlier scene evidence, but an
     // isolated observation of a different brief is not a construction mutation.
     if (row.name === 'application_invoke' && row.output?.isolateVerification !== true &&
@@ -227,8 +228,11 @@ export function constructionCompletionLevels(rows = [], { goal = '' } = {}) {
 }
 
 export function constructionFinishGuard(rows = [], {goal = '', available = false, implementationId = PREVIEW_IMPLEMENTATION_ID, environmentDigest = null, workspaceRevision = null, missionId = null} = {}) {
-  if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !requiresVisualReview(goal) && !/\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? ''))) return null;
   const state = constructionState(rows);
+  const packaged = packagedApplicationDelivery(rows);
+  const requested = isModelDeliveryRequest(goal) || isCreativeRevisionRequest(goal) || requiresVisualReview(goal) ||
+    /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? ''));
+  if (!requested && !state.candidate && !packaged) return null;
   if (state.candidate) {
     if (isCreativeRevisionRequest(goal)) {
       const visual = rows.filter(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok').at(-1);
@@ -243,10 +247,11 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'A candidate is stored. Inspect its exact asset ID with chat_asset_inspect before concluding; prior revision evidence does not apply. Report any remaining visual or physical verification gaps.'};
     if (requiresVisualReview(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
-    if (structureRequiresObservation(goal)) {
-      const satisfaction = constructionStructuralEvidence(rows, goal, state);
+    const satisfaction = constructionStructuralEvidence(rows, goal, state);
+    const needsStructure = structureRequiresObservation(goal) || Boolean(satisfaction);
+    if (needsStructure) {
       if (!satisfaction) {
-        return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'The brief names parts or spatial relations. Observe the current scene and compare those structures with the description. A stored or valid GLB is not requirement satisfaction.'};
+        return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'The stored candidate still needs measured structural observation. Observe the current scene and compare those structures with the description. A stored or valid GLB is not requirement satisfaction.'};
       }
       if (satisfaction.status === 'failed') {
         return {reason:'MODEL_REQUIREMENT_UNSATISFIED',blocked:false,message:'The observed geometry does not yet match the requested parts or relations (' +
@@ -254,7 +259,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
           '). Repair the existing asset. Do not treat a valid GLB as the finished brief.'};
       }
       if (satisfaction.status !== 'passed') {
-        return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'Structural requirements are not verified. A stored GLB is not mission completion.'};
+        return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'Structural requirements are unchecked or unverified. Missing measurements stay not_run. A stored GLB is not mission completion.'};
       }
     }
     const renderRequested = requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? ''));
@@ -274,7 +279,6 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     }
     return null;
   }
-  const packaged = packagedApplicationDelivery(rows);
   if (packaged) {
     return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'A Blender GLB is packaged at ' + packaged.manifestPath + '. Import that exact manifest with chat_asset_import_engine_manifest so Studio can inspect, rotate and play the stored asset. Packaging is not Studio delivery.'};
   }

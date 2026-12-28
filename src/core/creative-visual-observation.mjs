@@ -20,7 +20,7 @@ export async function measureRenderedView({
   sha256 = null,
   sceneDigest = null,
   camera = null,
-  background = [10, 12, 16]
+  background = null
 } = {}) {
   if (!bytes) {
     return Object.freeze({ view, status: 'not_run', reason: 'RENDER_BYTES_MISSING', visualQuality: 'not_run' });
@@ -42,7 +42,7 @@ export async function measureRenderedView({
   let subjectLumaSq = 0;
   const corners = [0, (width - 1) * 4, (height - 1) * width * 4, ((height * width) - 1) * 4];
   const bg = [0, 1, 2].map(channel => Math.round(corners.reduce((sum, index) => sum + data[index + channel], 0) / corners.length));
-  if (background && background.length === 3 && bg.every((value, index) => Math.abs(value - background[index]) < 8)) {
+  if (Array.isArray(background) && background.length === 3 && bg.every((value, index) => Math.abs(value - background[index]) < 8)) {
     bg[0] = background[0]; bg[1] = background[1]; bg[2] = background[2];
   }
   for (let y = 0; y < height; y++) {
@@ -201,8 +201,7 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
   const baseDefects = (Array.isArray(baseline.defects) ? baseline.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
   const candDefects = (Array.isArray(candidate.defects) ? candidate.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
   const comparableFraming = Math.abs(candOcc - baseOcc) <= 0.2;
-  const improved = candDefects < baseDefects
-    || (comparableFraming && candComplexity > baseComplexity + 0.05 && candFacet <= baseFacet + 0.02);
+  const measuredDefectsReduced = candDefects < baseDefects;
   return Object.freeze({
     status: 'measured',
     baselineDefects: baseDefects,
@@ -210,7 +209,11 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
     occupancyDelta: Number((candOcc - baseOcc).toFixed(4)),
     silhouetteComplexityDelta: Number((candComplexity - baseComplexity).toFixed(4)),
     facetScoreDelta: Number((candFacet - baseFacet).toFixed(4)),
-    improved,
+    comparableFraming,
+    measuredDefectsReduced,
+    improved: measuredDefectsReduced,
+    telemetryOnly: true,
+    improvedIsNotVisualQuality: true,
     visualQuality: 'not_run',
     independentVisualAssessment: 'not_run',
     aaaClaim: false
