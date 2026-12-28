@@ -19,6 +19,7 @@
     "blender:creature-production": "node scripts/run-blender-creature-production.mjs",
     "blender:adaptive-construction": "node scripts/run-adaptive-construction-experiment.mjs",
     "blender:adaptive-geometry": "node scripts/run-adaptive-geometry-experiment.mjs",
+    "blender:organic-acceptance": "node scripts/run-organic-blender-acceptance.mjs",
     "reliability:laboratory": "node scripts/run-reliability-laboratory.mjs",
     "mission:working-set": "node scripts/run-observation-working-set-mission.mjs",
     "mission:hypothesis": "node scripts/run-causal-hypothesis-mission.mjs",

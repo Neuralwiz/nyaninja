@@ -14,6 +14,8 @@ const REPAIRABLE = Object.freeze({
   surface_discontinuity: 'mesh_region',
   faceted_surface: 'mesh_region',
   material_region: 'material',
+  low_silhouette_complexity: 'silhouette',
+  flat_surface_response: 'material',
   joint_deformation: 'weights_or_bones',
   foot_sliding: 'animation',
   frozen_motion: 'animation'
@@ -119,6 +121,18 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
         operations.push({ op: 'subdivision_surface', args: { name: defect.object, levels: 1 } });
       }
       operations.push({ op: 'shade_smooth', args: { name: defect.object } });
+      continue;
+    }
+    if (defect.kind === 'low_silhouette_complexity' && defect.object) {
+      operations.push({ op: 'displace', args: { name: defect.object, strength: 0.04 } });
+      operations.push({ op: 'subdivision_surface', args: { name: defect.object, levels: 1 } });
+      continue;
+    }
+    if (defect.kind === 'flat_surface_response' && defect.object) {
+      operations.push({
+        op: 'add_material',
+        args: { name: defect.material || 'RepairSurface', object: defect.object, roughness: 0.42, metallic: 0.08, subsurface: 0.16, specular: 0.5 }
+      });
       continue;
     }
     if (defect.kind === 'material_region' && defect.object) {
