@@ -221,7 +221,8 @@ test('a persisted cost-ceiling pause remains continuable on the original run',()
  ];
  assert.deepEqual(resolveChatMissionRecovery(rows,'Build a model'),{status:'resume',runId:'run-stable'});
  assert.deepEqual(resolveChatMissionRecovery(rows,'fortsätt',{continuation:true}),{status:'resume',runId:'run-stable',continuation:true});
- assert.deepEqual(resolveChatMissionRecovery(rows,'New task'),{status:'blocked',reason:'MISSION_RECOVERY_REQUIRED'});
+ assert.equal(resolveChatMissionRecovery(rows,'New task').status,'fresh');
+ assert.equal(resolveChatMissionRecovery(rows,'New task').runId,null);
 });
 test('a persisted zero-credit pause remains continuable on the original run',()=>{
  const rows=[
