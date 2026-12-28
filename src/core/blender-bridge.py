@@ -1238,7 +1238,21 @@ def op_export_glb(args, workspace):
     if data[:4] != b"glTF":
         fail("BLENDER_GLB_INVALID")
     persist = persist_glb_chunks(workspace, path)
-    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data), "persist": persist}
+    observation = scene_observation()
+    identity = workspace / "assets/application/export.identity.json"
+    identity.parent.mkdir(parents=True, exist_ok=True)
+    identity.write_text(json.dumps({
+        "sha256": digest_bytes(data),
+        "sceneDigest": observation["sceneDigest"],
+        "path": path.relative_to(workspace).as_posix(),
+    }, sort_keys=True), encoding="utf-8")
+    return {
+        "path": path.relative_to(workspace).as_posix(),
+        "sha256": digest_bytes(data),
+        "bytes": len(data),
+        "persist": persist,
+        "sceneDigest": observation["sceneDigest"],
+    }
 
 
 def mesh_required(name):
@@ -1425,12 +1439,20 @@ def mesh_island_count(obj, merge_distance=0.0001):
                     if neighbor is not None:
                         union(index, neighbor)
         buckets[key] = index
-    # Spatial buckets merge coincident glTF splits. Remaining components are
-    # still one solid when the evaluated surface is a single connected mesh.
-    welded = len({find(index) for index in range(len(verts))})
-    if welded <= 1:
-        return 1
-    return welded
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        if len(mesh.vertices) == len(verts):
+            for edge in mesh.edges:
+                union(edge.vertices[0], edge.vertices[1])
+            for poly in mesh.polygons:
+                face = list(poly.vertices)
+                for offset in range(1, len(face)):
+                    union(face[0], face[offset])
+    finally:
+        evaluated.to_mesh_clear()
+    return len({find(index) for index in range(len(verts))})
 
 
 def lowest_evaluated_z(verts, obj):
