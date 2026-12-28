@@ -12,7 +12,7 @@ Deliver a verified improvement through one short-lived work branch and one pull 
 - Never force-push `main` or `development`, rewrite published history, or push while a production migration is only partially applied.
 - Keep commits narrow enough to revert independently. Prefer one behavior change plus its tests and documentation over a broad mixed commit.
 - After every code commit, inspect the exact SHA, CI run, changed-path-triggered checks and Cloudflare deployment status. Do not infer success from a previous SHA.
-- Classify required checks with `scripts/verification-scope.mjs`. `scripts/deliver-change.mjs` produces the delivery receipt. GitHub administration stays behind that receipt; merge and production deploy still need authorization.
+- Classify required checks with `scripts/verification-scope.mjs`. `scripts/deliver-change.mjs` produces the delivery receipt. Ordinary pull requests may auto-merge after those exact-head checks. High-risk changes stay `needs_human`. Production deploy stays on Cloudflare Workers Builds for the merged `main` SHA.
 
 ## Progress measurement
 
@@ -29,7 +29,7 @@ Missing timing, cost or verification evidence stays `not_run`.
 
 1. **Fast check after every patch.** `scripts/run-fast-check.mjs` and the CI `fast` job run diff hygiene, syntax and tests bound to the changed files. This is feedback, not a merge or production claim.
 2. **Integration check before merge.** The CI `verify` job runs the full unit suite and Bubblewrap. Docker, Worker bundle, repair acceptance, mission acceptance and Chromium proofs run only when the classified files require them.
-3. **Production gate.** `scripts/await-github-ci.mjs` waits for the exact `main` commit and the required workflows for that change. `scripts/deploy.mjs` keeps the existing safety checks, then verifies Cloudflare `/health` for that same SHA.
+3. **Production gate.** After exact-head pull-request checks, ordinary changes may merge to `main`. `scripts/await-github-ci.mjs` then waits for the exact `main` commit and the required workflows for that change. `scripts/deploy.mjs` keeps the existing safety checks, then verifies Cloudflare `/health` for that same SHA.
 
 A slow CI or deploy is reported as a pending delivery, never as finished.
 

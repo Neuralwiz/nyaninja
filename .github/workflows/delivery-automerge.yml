@@ -1,0 +1,140 @@
+name: Delivery auto-merge
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  check_suite:
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: nyaninja-delivery-${{ github.event.pull_request.number || github.event.check_suite.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    name: automerge
+    if: github.event_name == 'pull_request' || github.event.check_suite.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.event.check_suite.head_sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Resolve the pull request bound to this event
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            NUMBER="${{ github.event.pull_request.number }}"
+          else
+            NUMBER=$(gh pr list --state open --base main --json number,headRefOid \
+              --jq '.[] | select(.headRefOid=="${{ github.event.check_suite.head_sha }}") | .number' | head -n 1)
+          fi
+          if [ -z "${NUMBER}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "No open main pull request is bound to this event."
+            exit 0
+          fi
+          gh pr view "$NUMBER" --json number,baseRefName,headRefOid,isDraft,mergeable,url > /tmp/delivery-pr.json
+          node -e '
+            const pr = JSON.parse(require("node:fs").readFileSync("/tmp/delivery-pr.json","utf8"));
+            if (pr.baseRefName !== "main") {
+              require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");
+              process.exit(0);
+            }
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, [
+              "skip=false",
+              "number=" + pr.number,
+              "head=" + pr.headRefOid,
+              "draft=" + (pr.isDraft ? "true" : "false")
+            ].join("\n") + "\n");
+          '
+      - name: Classify merge risk from the exact changed files
+        id: risk
+        if: steps.pull.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ steps.pull.outputs.draft }}
+        run: |
+          git fetch --quiet origin main
+          BASE=$(gh pr view "${{ steps.pull.outputs.number }}" --json baseRefOid --jq .baseRefOid)
+          git diff --name-only "$BASE" "${{ steps.pull.outputs.head }}" > /tmp/delivery-files.txt
+          node --input-type=module -e '
+            import { readFileSync, appendFileSync } from "node:fs";
+            import { classifyDeliveryRisk } from "./scripts/delivery-risk.mjs";
+            const files = readFileSync("/tmp/delivery-files.txt","utf8").split("\n");
+            const risk = classifyDeliveryRisk(files, { baseRef: "main", draft: process.env.DRAFT === "true" });
+            console.log(JSON.stringify(risk, null, 2));
+            appendFileSync(process.env.GITHUB_OUTPUT, "eligible=" + (risk.autoMergeEligible ? "true" : "false") + "\n");
+            appendFileSync(process.env.GITHUB_OUTPUT, "required=" + risk.requiredChecks.join("|") + "\n");
+          '
+      - name: Merge only after exact-head required checks pass
+        if: steps.pull.outputs.skip != 'true' && steps.risk.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED: ${{ steps.risk.outputs.required }}
+        run: |
+          set -euo pipefail
+          NUMBER="${{ steps.pull.outputs.number }}"
+          HEAD="${{ steps.pull.outputs.head }}"
+          CURRENT=$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid)
+          if [ "$CURRENT" != "$HEAD" ]; then
+            echo "Pull request head moved; refusing merge."
+            exit 0
+          fi
+          if [ -n "$REQUIRED" ]; then
+            for attempt in $(seq 1 40); do
+              gh pr checks "$NUMBER" --json name,state,bucket,workflow > /tmp/delivery-checks.json || true
+              RESULT=$(node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                const required = process.env.REQUIRED.split("|").filter(Boolean);
+                const checks = JSON.parse(readFileSync("/tmp/delivery-checks.json","utf8") || "[]");
+                const aliases = name => {
+                  const short = name.includes(" / ") ? name.split(" / ").at(-1) : name;
+                  return new Set([name, short]);
+                };
+                let pending = false;
+                for (const need of required) {
+                  const names = aliases(need);
+                  const match = checks.find(item => names.has(item.name) || names.has((item.workflow || "") + " / " + item.name));
+                  if (!match || match.bucket === "pending") pending = true;
+                  else if (match.bucket === "fail" || match.state === "FAILURE") {
+                    console.log("failed");
+                    process.exit(0);
+                  }
+                }
+                console.log(pending ? "pending" : "passed");
+              ')
+              if [ "$RESULT" = "failed" ]; then
+                echo "Required checks failed for $HEAD; not merging."
+                exit 0
+              fi
+              if [ "$RESULT" = "passed" ]; then
+                break
+              fi
+              if [ "$attempt" -eq 40 ]; then
+                echo "Required checks still pending for $HEAD; leaving the pull request open."
+                exit 0
+              fi
+              sleep 20
+            done
+          fi
+          CURRENT=$(gh pr view "$NUMBER" --json headRefOid --jq .headRefOid)
+          if [ "$CURRENT" != "$HEAD" ]; then
+            echo "Pull request head moved after checks; refusing merge."
+            exit 0
+          fi
+          # Protection decides. This job never bypasses checks or rewrites history.
+          gh pr merge "$NUMBER" --merge --match-head-commit "$HEAD"
