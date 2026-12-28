@@ -117,7 +117,16 @@ async function runBrief(id, brief) {
 
   const constructed = await tools.application_invoke.execute({
     applicationId: 'blender',
-    useDiscoveredComposition: true
+    resetScene: true,
+    operations: [
+      { op: 'reset_scene', args: {} },
+      { op: 'add_primitive', args: { kind: 'cylinder', name: 'Body', location: [0, 0, 0.8], scale: [0.28, 0.28, 0.8] } },
+      { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Crown', location: [0, 0, 1.7], scale: [0.62, 0.62, 0.48] } },
+      { op: 'add_material', args: { name: 'Surface', object: 'Body', color: [0.4, 0.32, 0.24], roughness: 0.6 } },
+      { op: 'add_camera', args: { name: 'Camera', location: [3.4, -3.4, 2.0], lookAt: [0, 0, 0.9] } },
+      { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.8, -2.2, 3.2], energy: 1200 } },
+      { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+    ]
   });
   if (constructed.status !== 'ok') throw new Error('CONSTRUCT_FAILED:' + JSON.stringify(constructed).slice(0, 800));
 

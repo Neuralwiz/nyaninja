@@ -541,7 +541,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Use build_skeleton, add_tube, add_loft, add_chain, add_suspended_payload, apply_surface_material, solve_ground_contact, verify_structure, add_camera, add_light, render_views, export_glb and save_blend to construct arbitrary original geometry. useDiscoveredComposition:true runs the general requirement-derived composition. Isolated scripts under assets/application/scripts/ may call geom primitives from blender_geom_lib. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -581,10 +581,10 @@ export function createApplicationBridgeTools({
         let operations = normalizedInput.operations;
         if (applicationId !== 'blender') throw attachBlenderRecovery(new Error('APPLICATION_UNSUPPORTED'), { operations });
         let constructionBatches = null;
-        if (useDiscoveredComposition === true) {
-          if (isolateVerification === true || resumeBlend || expectedSceneDigest) {
-            throw new Error('BLENDER_SCENE_STATE_CONFLICT');
-          }
+        const authoredOperations = Array.isArray(operations) && operations.length > 0;
+        // Operator-authored operations and isolated scripts always execute as written.
+        // The NLP skeleton compiler is optional planning metadata, never a geometry override.
+        if (!authoredOperations && useDiscoveredComposition === true) {
           const compiled = compileConstructionOperations({
             requirements: missionRequirements,
             algorithms: selectCreativeConstructionMethod({
@@ -592,19 +592,19 @@ export function createApplicationBridgeTools({
               blenderAvailable: true
             }).geometryAlgorithms?.parts ?? []
           });
-          constructionBatches = compiled.batches ?? [compiled.operations];
-          if (constructionBatches.length > 1 && saveBlend === false) {
-            return { status: 'blocked', reason: 'BLENDER_BATCH_PERSISTENCE_REQUIRED' };
-          }
-          if (constructionBatches.length > 4) {
-            return { status: 'blocked', reason: 'BLENDER_CONSTRUCTION_BATCH_LIMIT' };
-          }
-          // Validate every batch before the first scene mutation.
-          for (const batch of constructionBatches) {
-            if (validateBlenderOperations(batch).length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
-          }
-          operations = constructionBatches.at(-1);
-          resetScene = true;
+          return {
+            status: 'blocked',
+            reason: 'BLENDER_PLANNING_COMPOSITION_ONLY',
+            planning: {
+              schema: compiled.schema,
+              operations: compiled.operations,
+              batches: compiled.batches,
+              recipeUsed: false,
+              planningOnly: true,
+              geometryOverride: false
+            },
+            next: 'Author operations[] from blenderOperationCatalog or run_isolated_script. Discovered composition is editable planning metadata and is not executed as geometry.'
+          };
         }
         if (!Array.isArray(operations) || operations.length < 1) {
           throw attachBlenderRecovery(new Error('BLENDER_OPERATIONS_INVALID'), { operations });
@@ -868,7 +868,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
-              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 8, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'render_views', args: { views: requested, quality: 'preview', ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
@@ -1038,7 +1038,7 @@ export function createApplicationBridgeTools({
           }),
           requirementSatisfaction,
           candidateSha256: requirementSatisfaction.glbSha256 ?? null,
-          renderConfig: Object.freeze({ views: requested, width: 384, height: 384, samples: 4, frame: Number.isInteger(frame) ? frame : null }),
+          renderConfig: Object.freeze({ views: requested, quality: 'preview', width: 512, height: 512, samples: 16, frame: Number.isInteger(frame) ? frame : null }),
           renderArtifactHashes: Object.freeze(renders.map(item => item.sha256).filter(Boolean)),
           technique: proposeCreativeTechnique({
             kind: 'visual_defect_diagnosis',

@@ -772,7 +772,7 @@ def _principled_input(bsdf, names, value):
     return False
 
 
-def make_surface_material(name, style="organic_fissured", base_color=(0.14, 0.095, 0.062)):
+def make_surface_material(name, style="organic_fissured", base_color=(0.62, 0.62, 0.64)):
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
     mat.use_nodes = True
     nt = mat.node_tree

@@ -284,6 +284,9 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
   assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
   assert.equal(isEngineeringRepairRequest('Reparera felet i src/core/agent-loop.mjs'), true);
   assert.equal(composeAdaptiveResourcePlan({ message: 'Reparera felet i src/core/agent-loop.mjs' }).toolScope, 'full');
+  const webRead = 'Read https://example.com and summarize it. Read-only.';
+  assert.equal(isBoundedSourceInspectRequest(webRead), false);
+  assert.equal(composeAdaptiveResourcePlan({ message: webRead }).toolScope, 'full');
 });
 
 test('construction delivery stays on the full catalog when the prompt also says show it in chat', () => {

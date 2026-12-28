@@ -369,13 +369,16 @@ export function isBoundedSourceInspectRequest(message = '') {
   if (!EXPLICIT_READ_ONLY.test(value)) return false;
   if (isEngineeringRepairRequest(value) || isConstructionExecutionRequest(value) || isWorkspaceMissionWorkRequest(value)) return false;
   const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source|inspect_source)\b/.test(value);
-  const diagnosis = sourceTool ||
+  const sourceInspection = sourceTool || isSourceInspectionRequest(value) || isRepositoryEngineeringRequest(value);
+  // External URL reading is not repository inspection, even when the owner says read-only.
+  if ((mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) && !sourceInspection) return false;
+  const diagnosis = sourceInspection ||
     /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs|read)\b/i.test(value);
   const mutating = isReadOnlyDiagnosisRequest(value)
     ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
     : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
   if (mutating) return false;
-  return diagnosis || isSourceInspectionRequest(value) || isRepositoryEngineeringRequest(value);
+  return diagnosis && (sourceInspection || !mentionsPublicUrlOrHost(value));
 }
 
 export function chatModelForMessage({ message = '' } = {}) {

@@ -49,7 +49,7 @@ test('unknown Blender operations return valid names, required fields and a compa
     assert.equal(error.recovery.schema, 'nyaninja/blender-invoke-recovery/v1');
     assert.deepEqual(error.recovery.validOperations, [...BLENDER_BRIDGE_OPS]);
     assert.equal(error.recovery.example.applicationId, 'blender');
-    assert.equal(error.recovery.example.operations[0].op, 'build_skeleton');
+    assert.equal(error.recovery.example.operations[0].op, 'add_primitive');
     assert.match(error.recovery.next, /Retry application_invoke/);
   }
   const aliased = validateBlenderOperations([{ operation: 'add_primitive', parameters: { kind: 'cube', name: 'Body' } }]);
@@ -264,7 +264,22 @@ test('Operator recovers from BLENDER_OPERATION_UNKNOWN onto the real Blender con
     }
     if (step === 3) {
       called.push('application_invoke');
-      return call('application_invoke', { applicationId: 'blender', useDiscoveredComposition: true });
+      return call('application_invoke', {
+        applicationId: 'blender',
+        resetScene: true,
+        operations: [
+          { op: 'reset_scene', args: {} },
+          { op: 'add_primitive', args: { kind: 'cube', name: 'Plinth', location: [0, 0, 0.1], scale: [0.8, 0.8, 0.1] } },
+          { op: 'add_loft', args: { name: 'Vault', profiles: [
+            [[-0.5, -0.2, 0.2], [0.5, -0.2, 0.2], [0.5, 0.2, 0.2], [-0.5, 0.2, 0.2]],
+            [[-0.32, -0.14, 1.1], [0.32, -0.14, 1.1], [0.32, 0.14, 1.1], [-0.32, 0.14, 1.1]]
+          ] } },
+          { op: 'add_material', args: { name: 'Stone', object: 'Vault', color: [0.58, 0.56, 0.52], roughness: 0.7 } },
+          { op: 'add_camera', args: { name: 'Camera', location: [3.4, -3.4, 1.8], lookAt: [0, 0, 0.6] } },
+          { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.8, -2.2, 3.1], energy: 1100 } },
+          { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+        ]
+      });
     }
     if (step === 4) {
       called.push('application_observe');
