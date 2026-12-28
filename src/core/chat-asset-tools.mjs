@@ -410,7 +410,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_compile_graph',
-      description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof.',
+      description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof. Joined parts, ground contact, hanging supports and other physical relations still need Blender measurement before the brief can pass.',
       risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
       normalizeArguments: input => normalizeCompileGraphArguments(input).arguments,
       inputSchema: { type: 'object', properties: {

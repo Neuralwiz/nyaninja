@@ -20,6 +20,7 @@ import { predictCapabilityBlockers } from '../reality/predictive-capability-inte
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
 import { constructionState, isModelDeliveryRequest, requiresVisualReview } from './construction-finish-guard.mjs';
+import { structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
 import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
@@ -784,9 +785,13 @@ export async function runAgent({
   }
   emit({type:'agent.step_started',step});
   // Known stored-model preview work does not need another model round.
-  if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||/\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal??'')))){
+  if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||structureRequiresObservation(goal)||/\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal??'')))){
    const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
    const state=constructionState(constructionReceipts);
+   const structureObserved=constructionReceipts.some(row=>row?.kind==='tool'&&row.status==='ok'&&['application_observe','application_visual_observe','application_invoke'].includes(row.name)&&row.output?.requirementSatisfaction?.glbSha256===state.candidate?.sha256);
+   if(state.candidate?.path&&structureRequiresObservation(goal)&&!structureObserved&&registry.get('application_invoke')?.availability!==false&&toolsForModel().some(tool=>tool.name==='application_invoke')){
+    pendingDeterministicCalls.push({name:'application_invoke',arguments:{applicationId:'blender',resetScene:true,saveBlend:false,isolateVerification:true,expectedCandidateSha256:state.candidate.sha256,operations:[{op:'import_mesh',args:{path:state.candidate.path}},{op:'measure_geometry',args:{}},{op:'sample_motion',args:{}},{op:'inspect',args:{}}]}});
+   }
    const preview= [...constructionReceipts].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
    const previewEnvironment=strategyEnvironmentFromReceipts(constructionReceipts);
    const previewFailed=previewFailureStillApplies(constructionReceipts,{candidateSha256:state.candidate?.sha256,implementationId:PREVIEW_IMPLEMENTATION_ID,environmentDigest:previewEnvironment.environmentDigest});
@@ -818,7 +823,10 @@ export async function runAgent({
   const inspectCall=inspectCalls[0]??null;
   const inspect=!forceFinal&&inspectCalls.length>0&&toolCalls+inspectCalls.length<=policy.maxToolCalls&&
    inspectCalls.every(call=>
-    (registry.get(call.name)?.risk==='read'||(queuedDeterministic&&call.name==='chat_asset_render_preview'&&registry.get(call.name)?.risk==='write'))&&
+    (registry.get(call.name)?.risk==='read'||(queuedDeterministic&&(
+      (call.name==='chat_asset_render_preview'&&registry.get(call.name)?.risk==='write')||
+      (call.name==='application_invoke'&&call.arguments?.isolateVerification===true&&registry.get(call.name)?.risk==='write')
+    )))&&
     toolsForModel().some(tool=>tool.name===call.name)
    );
   if(!inspect)emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
@@ -1239,17 +1247,22 @@ export async function runAgent({
    }
    // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
    // receipt-based nudge back into the same loop, never a second agent.
-   if(response.kind==='final'&&!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
+   const canNudge=finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&(remainingRunMs()>60_000||finishGuardContinuations===0);
+   const constructionDelivery=isModelDeliveryRequest(goal)||requiresVisualReview(goal);
+   if(response.kind==='final'&&!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&(canNudge||constructionDelivery)) {
     let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{nudge=null;}
     const lastGuard=[...allReceipts].reverse().find(receipt=>receipt.kind==='mission'&&receipt.name==='finish_guard');
     const toolsAfterGuard=lastGuard?allReceipts.slice(allReceipts.indexOf(lastGuard)+1).filter(receipt=>receipt.kind==='tool'):[];
     const decision=finishGuardDecision({nudge,lastGuard,toolsAfterGuard});
-    if(decision.action==='block') {
-      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason:decision.reason,blocked:true,repeatedWithoutEvidence:decision.repeatedWithoutEvidence}});
-      emit({type:'agent.finish_guard',step,reason:decision.reason,blocked:true});
-      return {status:'blocked',reason:decision.reason,answer:decision.message,receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
+    const constructionIncomplete=Boolean(nudge&&/^MODEL_/.test(String(nudge.reason||'')));
+    if(decision.action==='block'||(constructionIncomplete&&!canNudge)) {
+      const reason=decision.action==='block'?decision.reason:String(nudge.reason||'FINISH_GUARD').slice(0,80);
+      const message=decision.action==='block'?decision.message:String(nudge.message||'').slice(0,2000);
+      await record({kind:'mission',name:'finish_guard',status:'blocked',input:{step},output:{reason,blocked:true,repeatedWithoutEvidence:decision.repeatedWithoutEvidence===true}});
+      emit({type:'agent.finish_guard',step,reason,blocked:true});
+      return {status:'blocked',reason,answer:message,receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
     }
-    if(decision.action==='continue'||decision.action==='retest') {
+    if(canNudge&&(decision.action==='continue'||decision.action==='retest')) {
      finishGuardContinuations++;
      await record({kind:'mission',name:'finish_guard',status:'ok',input:{step},output:{reason:decision.reason,continuation:finishGuardContinuations}});
      emit({type:'agent.finish_guard',step,reason:decision.reason});

@@ -93,7 +93,7 @@ function failureCode(row) {
 
 const DELIVERY_TOOLS = new Set([
   'chat_asset_compile_graph', 'chat_asset_import_candidate', 'chat_asset_import_chunks',
-  'chat_asset_import_engine_manifest', 'chat_asset_revise_graph'
+  'chat_asset_import_engine_manifest', 'chat_asset_revise_graph', 'chat_asset_repair_draft'
 ]);
 
 export function productPrerequisiteState(rows = []) {
@@ -255,8 +255,10 @@ export function resolveCapabilityPrerequisites({
   const availableProducers = producers
     .filter(name => (available.size === 0 || available.has(name)) && producerReady(name))
     .sort((left, right) => left.localeCompare(right));
-  const failedProducer = producers.find(name => (Array.isArray(receipts) ? receipts : []).some(row =>
-    row?.kind === 'tool' && row.name === name && row.status !== 'ok' &&
+  const producerRows = Array.isArray(receipts) ? receipts : [];
+  const failedProducer = producers.find(name => producerRows.some(row =>
+    row?.kind === 'tool' && row.status !== 'ok' &&
+    (row.name === name || (name === 'chat_asset_compile_graph' && row.name === 'chat_asset_repair_draft' && state.candidate == null)) &&
     (state.candidate == null || row.input?.candidateSha256 === state.candidate.sha256 || row.output?.candidateSha256 === state.candidate.sha256)));
   let status = currentMissing.length || walk.cyclic ? 'blocked' : 'ready';
   let classification = classifyMissing({

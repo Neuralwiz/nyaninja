@@ -101,6 +101,158 @@ export function planAlgorithmComposition({ steps = [], resourceBudget = { timeou
   return Object.freeze({ ...body, compositionDigest: digestValue(body) });
 }
 
+const APPROVED_STEP_STATUSES = new Set(['ok', 'passed']);
+const REJECTED_STEP_STATUSES = new Set([
+  'failed', 'blocked', 'not_run', 'partial', 'unsupported', 'unknown',
+  'cancelled', 'aborted', 'timeout'
+]);
+
+function compositionFailure(status, reason) {
+  return Object.freeze({ ok: false, status, reason });
+}
+
+function schemaValueMatches(value, schema) {
+  if (!isRecord(schema) || !schema.type) return true;
+  if (schema.type === 'object') return isRecord(value);
+  if (schema.type === 'array') return Array.isArray(value);
+  if (schema.type === 'string') return typeof value === 'string';
+  if (schema.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (schema.type === 'integer') return Number.isSafeInteger(value);
+  if (schema.type === 'boolean') return typeof value === 'boolean';
+  return true;
+}
+
+function outputMatchesContract(output, contract) {
+  if (!contract || !isRecord(contract.outputSchema)) return true;
+  const schema = contract.outputSchema;
+  if (schema.type && schema.type !== 'object') {
+    return schemaValueMatches(output?.value ?? output, schema);
+  }
+  if (!isRecord(output)) return false;
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  return required.every(key => Object.hasOwn(output, key) && schemaValueMatches(output[key], properties[key]));
+}
+
+function classifyCompositionStep(output, { step, carried, workspaceRevision, remainingBudgetUsd, signal } = {}) {
+  if (signal?.aborted) return compositionFailure('cancelled', 'COMPOSITION_ABORTED');
+  if (Number.isFinite(remainingBudgetUsd) && remainingBudgetUsd <= 0) {
+    return compositionFailure('blocked', 'COMPOSITION_BUDGET_EXHAUSTED');
+  }
+  if (output == null || typeof output !== 'object') {
+    return compositionFailure('failed', 'COMPOSITION_OUTPUT_MISSING');
+  }
+  if (output.timedOut === true || output.status === 'timeout' || output.reason === 'BLENDER_TIMEOUT' ||
+      output.reason === 'TIMEOUT' || output.reason === 'RUN_TIME_BUDGET') {
+    return compositionFailure('failed', 'COMPOSITION_TIMEOUT');
+  }
+  if (output.aborted === true || output.status === 'cancelled' || output.status === 'aborted') {
+    return compositionFailure('cancelled', 'COMPOSITION_ABORTED');
+  }
+  if (output.budgetExhausted === true || output.reason === 'COST_CEILING_EXCEEDED' ||
+      output.reason === 'BUDGET_EXHAUSTED' || output.reason === 'COMPOSITION_BUDGET_EXHAUSTED') {
+    return compositionFailure('blocked', 'COMPOSITION_BUDGET_EXHAUSTED');
+  }
+  const expectedRevision = Number.isSafeInteger(workspaceRevision)
+    ? workspaceRevision
+    : (Number.isSafeInteger(carried?.workspaceRevision) ? carried.workspaceRevision : null);
+  if (Number.isSafeInteger(expectedRevision) && Number.isSafeInteger(output.workspaceRevision) &&
+      output.workspaceRevision !== expectedRevision && step?.workspaceWrite !== true) {
+    return compositionFailure('blocked', 'COMPOSITION_WORKSPACE_REVISION_STALE');
+  }
+  if (typeof output.status !== 'string' || !APPROVED_STEP_STATUSES.has(output.status)) {
+    const status = REJECTED_STEP_STATUSES.has(output.status) ? output.status : 'failed';
+    return compositionFailure(status, String(output.reason ?? 'COMPOSITION_STEP_NOT_APPROVED').slice(0, 80));
+  }
+  if (!outputMatchesContract(output, step?.contract)) {
+    return compositionFailure('failed', 'COMPOSITION_OUTPUT_SCHEMA_INVALID');
+  }
+  return Object.freeze({ ok: true, status: 'ok', reason: 'COMPOSITION_STEP_APPROVED' });
+}
+
+export async function executeAlgorithmComposition({
+  steps = [],
+  runStep,
+  initialInput = {},
+  workspaceRevision = null,
+  remainingBudgetUsd = null,
+  signal = null
+} = {}) {
+  if (!Array.isArray(steps) || !steps.length || typeof runStep !== 'function') {
+    return Object.freeze({
+      status: 'not_run',
+      reason: 'COMPOSITION_EXECUTOR_MISSING',
+      receipts: Object.freeze([]),
+      carried: Object.freeze({ ...initialInput }),
+      verification: 'not_run',
+      parentVerificationInherited: false
+    });
+  }
+  if (signal?.aborted) {
+    return Object.freeze({
+      status: 'cancelled',
+      reason: 'COMPOSITION_ABORTED',
+      receipts: Object.freeze([]),
+      carried: Object.freeze({ ...initialInput }),
+      verification: 'not_run',
+      parentVerificationInherited: false,
+      requiresIndependentVerification: true
+    });
+  }
+  if (Number.isFinite(remainingBudgetUsd) && remainingBudgetUsd <= 0) {
+    return Object.freeze({
+      status: 'blocked',
+      reason: 'COMPOSITION_BUDGET_EXHAUSTED',
+      receipts: Object.freeze([]),
+      carried: Object.freeze({ ...initialInput }),
+      verification: 'not_run',
+      parentVerificationInherited: false,
+      requiresIndependentVerification: true
+    });
+  }
+  let carried = { ...initialInput };
+  const receipts = [];
+  let failure = null;
+  for (const step of steps) {
+    const input = { ...carried, ...(step.input ?? {}) };
+    let output;
+    try {
+      output = await runStep({ ...step, input, carried, workspaceRevision, remainingBudgetUsd, signal });
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      output = {
+        status: /ABORT|CANCEL/i.test(message) ? 'cancelled' : /TIMEOUT|TIME_BUDGET/i.test(message) ? 'timeout' : 'failed',
+        reason: message.slice(0, 120)
+      };
+    }
+    const classified = classifyCompositionStep(output, {
+      step, carried, workspaceRevision, remainingBudgetUsd, signal
+    });
+    receipts.push(Object.freeze({
+      algorithmId: step.algorithmId ?? step.op ?? null,
+      input,
+      output: output ?? null,
+      status: classified.ok ? 'ok' : classified.status,
+      reason: classified.reason
+    }));
+    if (!classified.ok) {
+      failure = classified;
+      break;
+    }
+    carried = { ...carried, ...output };
+  }
+  const executed = !failure && receipts.length === steps.length && receipts.every(item => item.status === 'ok');
+  return Object.freeze({
+    status: executed ? 'executed' : (failure?.status ?? 'failed'),
+    reason: executed ? 'COMPOSITION_EXECUTED' : (failure?.reason ?? 'COMPOSITION_STEP_NOT_APPROVED'),
+    receipts: Object.freeze(receipts),
+    carried: Object.freeze(carried),
+    verification: 'not_run',
+    parentVerificationInherited: false,
+    requiresIndependentVerification: true
+  });
+}
+
 export function verifyAlgorithmComposition({ plan, verification } = {}) {
   if (!plan || plan.schema !== ALGORITHM_COMPOSITION_SCHEMA) fail('ALGORITHM_COMPOSITION_PLAN_INVALID');
   if (verification?.independent !== true || verification?.status !== 'passed' ||

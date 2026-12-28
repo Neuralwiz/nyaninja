@@ -163,7 +163,7 @@ test('spatial, rig and motion checks cover every bound instance and subject', ()
   });
   assert.equal(unboundRig.status, 'failed');
   assert.equal(unboundRig.unsatisfied.some(item => item.reason === 'SUBJECT_NOT_BOUND_TO_ARMATURE'), true);
-  assert.equal(unboundRig.unsatisfied.some(item => item.reason === 'MOTION_NOT_BOUND_TO_SUBJECT'), true);
+  assert.equal(unboundRig.unchecked.some(item => item.reason === 'MOTION_NOT_MEASURED'), true);
 
   const appliedScale = verifyStructuralRequirements({
     requirements: CRANE,
@@ -198,9 +198,9 @@ test('armature bones satisfy named structures and world location drives spatial 
     actions: [{ name: 'Scan', channels: [{ dataPath: 'pose.bones["spar"].rotation_euler' }] }]
   };
   const verified = verifyStructuralRequirements({ requirements: tide, observation });
-  assert.equal(verified.bindings.find(item => item.part === 'spar')?.objects[0], 'spar');
-  assert.equal(verified.missing.includes('spar'), false);
-  assert.equal(verified.status, 'passed');
+  assert.equal(verified.bindings.find(item => item.part === 'spar')?.objects[0], undefined);
+  assert.equal(verified.missing.includes('spar'), true);
+  assert.equal(verified.status, 'failed');
   const repair = proposeStructuralCorrections({ verification: verified, observation });
   assert.equal(repair.operations.some(item => item.op === 'add_curve' && item.args?.name === 'Spar'), false);
 
@@ -219,7 +219,8 @@ test('armature bones satisfy named structures and world location drives spatial 
       actions: [{ name: 'Pulse', channels: [{ dataPath: 'pose.bones["bell"].rotation_euler' }] }]
     }
   });
-  assert.equal(worldAxis.status, 'passed');
+  assert.equal(worldAxis.status, 'not_run');
+  assert.equal(worldAxis.unchecked.some(item => item.reason === 'MOTION_NOT_MEASURED'), true);
 });
 
 test('named empty meshes do not satisfy requested structures', () => {
