@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectCreativeAcceptanceLevels } from '../src/core/creative-acceptance-levels.mjs';
 import { deriveCreativeIdentity, deriveCreativeRequirements, projectCreativeProductionIntent } from '../src/core/creative-identity.mjs';
-import { selectCreativeConstructionMethod, constructionMethodUsesRecipe } from '../src/core/creative-construction-method.mjs';
+import { selectCreativeConstructionMethod, selectGeometryAlgorithms, constructionMethodUsesRecipe } from '../src/core/creative-construction-method.mjs';
 import { discoverNeuralGeometryProviders, selectNeuralGeometryProvider } from '../src/core/neural-geometry-provider.mjs';
 import { composeCreativeProductionPreflight } from '../src/core/creative-production-preflight.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from '../src/core/creative-visual-repair.mjs';
@@ -349,4 +349,22 @@ test('creative techniques reuse evidence and never store a creative outcome', ()
   assert.equal(technique.grantsPermission, false);
   assert.equal(technique.inheritsVerification, false);
   assert.equal(technique.creativeOutcome, null);
+});
+
+test('unparsed creative briefs do not silently become default primitive geometry', () => {
+  const unknown = selectGeometryAlgorithms({
+    requirements: '',
+    blenderAvailable: true
+  });
+  assert.deepEqual(unknown.parts, []);
+  assert.deepEqual(unknown.operations, []);
+  assert.equal(unknown.composition.status, 'rejected');
+  assert.equal(unknown.composition.reason, 'NO_METHOD');
+
+  const authored = selectGeometryAlgorithms({
+    requirements: 'Create a pavilion with four columns and a roof',
+    blenderAvailable: true
+  });
+  assert.ok(authored.parts.length > 0);
+  assert.ok(authored.parts.every(part => part.part !== null));
 });

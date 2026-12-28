@@ -137,9 +137,13 @@ export function boundRenderEvidence(rows = [], state = constructionState(rows), 
         typeof output.contentDigest === 'string' &&
         output.exportContentDigest === output.contentDigest) {
       const hashes = Array.isArray(output.renderArtifactHashes)
-        ? output.renderArtifactHashes
-        : output.renders.map(item => item?.sha256).filter(sha256Of);
-      if (!hashes.length || !output.sceneDigest || !output.renderConfig) continue;
+        ? output.renderArtifactHashes.filter(hash => sha256Of(hash) &&
+          output.renders.some(render => render.sha256 === hash &&
+            output.renderConfig?.views?.includes(render.view) &&
+            output.visual?.views?.some(view => view.status === 'measured' &&
+              view.view === render.view && view.sha256 === hash && view.sceneDigest === output.sceneDigest)))
+        : [];
+      if (!hashes.length || !sha256Of(output.sceneDigest) || !output.renderConfig) continue;
       if (Number.isSafeInteger(workspaceRevision) && Number.isSafeInteger(output.workspaceRevision) &&
           output.workspaceRevision !== workspaceRevision) continue;
       const laterMutation = rows.slice(index + 1).some(later =>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { BLENDER_BRIDGE_SCRIPT } from '../src/core/blender-bridge-source.mjs';
 import { projectCreativeMemory, reuseVerifiedCreativeTechnique } from '../src/core/creative-memory.mjs';
+import { CREATIVE_CRITIC_DIMENSIONS, assessCreativeVisualsIndependently } from '../src/core/creative-visual-critic.mjs';
 import { creativeRealityFeedback } from '../src/core/creative-reality-feedback.mjs';
 
 const keys = ['geometry', 'uv', 'materials', 'rig', 'animation', 'placement', 'presentation'];
@@ -46,8 +47,14 @@ test('missing, corrupt or unhashable evidence cannot preserve material identity'
 });
 
 test('a later scene mutation invalidates visual feedback without a revision counter', () => {
+  const renders = [{ view: 'front', sha256: 'c'.repeat(64) }];
+  const critic = assessCreativeVisualsIndependently({
+    renders, assessedRenders: renders, sceneDigest: hash, assessmentSceneDigest: hash,
+    assessorId: 'independent-test', generatorId: 'operator',
+    assessment: { visualQuality: 'passed', dimensions: Object.fromEntries(CREATIVE_CRITIC_DIMENSIONS.map(name => [name, 'passed'])) }
+  });
   const visual = { kind: 'tool', name: 'application_visual_observe', status: 'ok',
-    output: { independentVisualAssessment: 'passed', observation } };
+    output: { independentVisualAssessment: 'passed', observation, renders, critic } };
   const invoke = sceneDigest => ({ kind: 'tool', name: 'application_invoke', status: 'ok',
     output: { observation: { sceneDigest } } });
   assert.equal(creativeRealityFeedback([visual, invoke(hash)]).visualQuality, 'passed');

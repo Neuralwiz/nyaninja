@@ -144,6 +144,18 @@ test('saved export identity survives the first blend save and expires after a sc
       { kind: 'tool', name: 'application_visual_observe', status: 'ok', output: visual }
     ]);
     assert.equal(bound?.candidateSha256, visual.glbSha256);
+    assert.equal(visual.renderConfig.samples, 16);
+    assert.deepEqual(visual.renderArtifactHashes, visual.visual.views.filter(view => view.status === 'measured').map(view => view.sha256));
+    const candidateRow = { kind: 'tool', name: 'chat_asset_repair_draft', status: 'ok',
+      output: { status: 'candidate_stored', chatAsset: { assetId: 'marker', sha256: visual.glbSha256 } } };
+    for (const invalid of [
+      { ...visual, renderArtifactHashes: undefined },
+      { ...visual, renderArtifactHashes: ['e'.repeat(64)] },
+      { ...visual, visual: { ...visual.visual, views: [] } }
+    ]) {
+      assert.equal(boundRenderEvidence([candidateRow, { kind: 'tool', name: 'application_visual_observe', status: 'ok', output: invalid }]), null);
+    }
+
     const glbPath = path.join(workspace, 'assets/application/export.glb');
     const originalGlb = await readFile(glbPath);
     await writeFile(glbPath, Buffer.concat([originalGlb, Buffer.from([0])]));
