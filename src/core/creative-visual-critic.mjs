@@ -19,6 +19,25 @@ export const CREATIVE_CRITIC_DIMENSIONS = Object.freeze([
   'requirementSatisfaction'
 ]);
 
+// A view is an identity, not merely a hash: two legitimate viewpoints can
+// produce identical bytes. Never count duplicates or silently drop a view.
+export function creativeRenderCoverage(renders, assessedRenders) {
+  function identities(items) {
+    if (!Array.isArray(items) || !items.length || items.length > 12) return null;
+    const map = new Map();
+    for (const item of items) {
+      if (!isRecord(item) || typeof item.view !== 'string' || !item.view.trim() ||
+          item.view.length > 32 || !SHA256.test(item.sha256 ?? '') || map.has(item.view)) return null;
+      map.set(item.view, item.sha256);
+    }
+    return map;
+  }
+  const expected = identities(renders);
+  const actual = identities(assessedRenders);
+  return !!expected && !!actual && expected.size === actual.size &&
+    [...expected].every(([view, hash]) => actual.get(view) === hash);
+}
+
 function statusOf(value) {
   return ['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(value) ? value : 'not_run';
 }
@@ -28,6 +47,10 @@ export function assessCreativeVisualsIndependently({
   sceneDigest = null,
   workspaceRevision = null,
   assessment = null,
+  assessedRenders = null,
+  assessmentSceneDigest = null,
+  assessmentWorkspaceRevision = null,
+  assessmentReason = null,
   assessorId = null,
   generatorId = null,
   technicalValidity = 'not_run'
@@ -46,14 +69,15 @@ export function assessCreativeVisualsIndependently({
       technicalValidityDoesNotImplyVisualQuality: true
     });
   }
-  if (!isRecord(assessment)) {
+  function unavailable(reason) {
     return Object.freeze({
       schema: CREATIVE_VISUAL_CRITIC_SCHEMA,
       status: 'not_run',
-      reason: 'INDEPENDENT_ASSESSOR_UNAVAILABLE',
+      reason,
       sceneDigest,
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
-      renderSha256: Object.freeze(boundRenders.map(item => item.sha256)),
+      renderSha256: Object.freeze([]),
+      requestedRenderSha256: Object.freeze(boundRenders.map(item => item.sha256)),
       dimensions: Object.freeze(Object.fromEntries(CREATIVE_CRITIC_DIMENSIONS.map(name => [name, 'not_run']))),
       visualQuality: 'not_run',
       independentVisualAssessment: 'not_run',
@@ -62,6 +86,7 @@ export function assessCreativeVisualsIndependently({
       technicalValidity
     });
   }
+  if (!isRecord(assessment)) return unavailable(assessmentReason || 'INDEPENDENT_ASSESSOR_UNAVAILABLE');
   if (typeof assessorId !== 'string' || !assessorId || assessorId === generatorId) {
     return Object.freeze({
       schema: CREATIVE_VISUAL_CRITIC_SCHEMA,
@@ -73,10 +98,16 @@ export function assessCreativeVisualsIndependently({
       technicalValidityDoesNotImplyVisualQuality: true
     });
   }
+  if (!creativeRenderCoverage(renders, assessedRenders)) return unavailable('ASSESSMENT_RENDER_COVERAGE_INCOMPLETE');
+  if (assessmentSceneDigest !== sceneDigest || assessmentWorkspaceRevision !== workspaceRevision) {
+    return unavailable('ASSESSMENT_CONTEXT_MISMATCH');
+  }
   const findings = [];
   for (const finding of Array.isArray(assessment.findings) ? assessment.findings.slice(0, 12) : []) {
-    if (!isRecord(finding) || !SHA256.test(finding.renderSha256 ?? '')) continue;
-    if (!boundRenders.some(item => item.sha256 === finding.renderSha256)) continue;
+    if (!isRecord(finding) || !assessedRenders.some(item =>
+      item.sha256 === finding.renderSha256 && item.view === finding.view)) {
+      return unavailable('ASSESSMENT_FINDING_UNBOUND');
+    }
     findings.push(Object.freeze({
       dimension: CREATIVE_CRITIC_DIMENSIONS.includes(finding.dimension) ? finding.dimension : 'requirementSatisfaction',
       renderSha256: finding.renderSha256,
@@ -98,7 +129,8 @@ export function assessCreativeVisualsIndependently({
     assessorId,
     sceneDigest,
     workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
-    renderSha256: Object.freeze(boundRenders.map(item => item.sha256)),
+    renderSha256: Object.freeze(assessedRenders.map(item => item.sha256)),
+    assessedRenders: Object.freeze(assessedRenders.map(({ view, sha256 }) => Object.freeze({ view, sha256 }))),
     dimensions: Object.freeze(dimensions),
     findings: Object.freeze(findings),
     visualQuality: passed ? 'passed' : failed ? 'failed' : 'not_run',

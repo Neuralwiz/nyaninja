@@ -38,7 +38,7 @@ import { selectCreativeConstructionMethod } from './creative-construction-method
 import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
-import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
+import { assessCreativeVisualsIndependently, creativeRenderCoverage } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
 import { projectCreativeMemory } from './creative-memory.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
@@ -858,8 +858,9 @@ export function createApplicationBridgeTools({
         }
         const boundRequirements = String(missionRequirements || requirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
-          'hero', 'three-quarter', 'ground', 'closeup', 'front', 'side'
+          'hero', 'ground', 'closeup', 'front'
         ];
+        const renderSettings = Object.freeze({ quality: 'preview', width: 512, height: 512, samples: 16 });
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
@@ -868,7 +869,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
-              { op: 'render_views', args: { views: requested, quality: 'preview', ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'render_views', args: { views: requested, ...renderSettings, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },
@@ -944,8 +945,12 @@ export function createApplicationBridgeTools({
           .map(defect => formulateCreativeRepairHypothesis({
             defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation })
           }));
+        const measuredRenders = renders.filter(render => visual.views.some(view =>
+          view.status === 'measured' && view.view === render.view && view.sha256 === render.sha256));
+        const completeRenderSet = requested.length === renders.length &&
+          new Set(requested).size === requested.length && requested.every(view => renders.some(render => render.view === view));
         const modelImages = [];
-        for (const render of renders.slice(0, 4)) {
+        for (const render of measuredRenders.slice(0, 4)) {
           const bytes = await readBytes(render.path);
           if (!bytes || sha256(bytes) !== render.sha256) continue;
           modelImages.push({
@@ -955,7 +960,9 @@ export function createApplicationBridgeTools({
           });
         }
         let assessed = { assessment: null, assessorId: null, generatorId: 'operator' };
-        if (typeof assessVisuals === 'function') {
+        if (!completeRenderSet || !creativeRenderCoverage(renders, modelImages)) {
+          assessed = { ...assessed, reason: 'RENDER_IMAGE_COVERAGE_INCOMPLETE' };
+        } else if (typeof assessVisuals === 'function') {
           assessed = await assessVisuals({
             renders,
             images: modelImages,
@@ -981,6 +988,10 @@ export function createApplicationBridgeTools({
           sceneDigest: observation.sceneDigest,
           workspaceRevision,
           assessment: assessed.assessment ?? null,
+          assessedRenders: assessed.assessedRenders ?? null,
+          assessmentSceneDigest: assessed.sceneDigest ?? null,
+          assessmentWorkspaceRevision: assessed.workspaceRevision ?? null,
+          assessmentReason: assessed.reason ?? null,
           assessorId: assessed.assessorId ?? null,
           generatorId: assessed.generatorId ?? 'operator'
         });
@@ -1038,8 +1049,8 @@ export function createApplicationBridgeTools({
           }),
           requirementSatisfaction,
           candidateSha256: requirementSatisfaction.glbSha256 ?? null,
-          renderConfig: Object.freeze({ views: requested, quality: 'preview', width: 512, height: 512, samples: 16, frame: Number.isInteger(frame) ? frame : null }),
-          renderArtifactHashes: Object.freeze(renders.map(item => item.sha256).filter(Boolean)),
+          renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
+          renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
           technique: proposeCreativeTechnique({
             kind: 'visual_defect_diagnosis',
             evidenceDigests: [state.contentDigest, ...renders.map(item => item.sha256)].filter(Boolean).slice(0, 12),
