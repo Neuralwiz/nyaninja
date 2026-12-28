@@ -22,6 +22,8 @@ function matchesPart(object, part) {
   const aliases = [part?.name, part?.id, ...(part?.aliases ?? [])].map(objectStem).filter(Boolean);
   const semantic = objectStem(object?.semanticId ?? object?.identity ?? '');
   if (semantic && aliases.includes(semantic)) return true;
+  const fused = Array.isArray(object?.fusedParts) ? object.fusedParts : [];
+  if (fused.some(item => aliases.includes(objectStem(item?.semanticId)) || aliases.includes(objectStem(item?.name)))) return true;
   const stem = objectStem(object?.name);
   return aliases.some(alias => stem === alias || (stem.startsWith(alias) && stem.length <= alias.length + 2));
 }
@@ -68,11 +70,26 @@ function islandCount(object, observation) {
 
 function bindPart(part, objects, observation) {
   const matches = objects.filter(object => matchesPart(object, part));
-  const solid = matches.filter(item => !emptyGeometry(item));
+  const collapsed = [];
+  const seen = new Set();
+  for (const item of matches) {
+    const key = String(item.name ?? '').replace(/_(Frame|Glass|Core|Light)$/i, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    collapsed.push(matches.find(candidate => candidate.name === key) ?? item);
+  }
+  const solid = collapsed.filter(item => !emptyGeometry(item));
   const requiredGuess = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
-  const observed = solid.length === 1 && requiredGuess > 1
-    ? islandCount(solid[0], observation)
-    : solid.length;
+  const fusedCount = solid.reduce((sum, object) => {
+    const fused = Array.isArray(object.fusedParts) ? object.fusedParts : [];
+    const aliases = [part?.name, part?.id, ...(part?.aliases ?? [])].map(objectStem).filter(Boolean);
+    return sum + fused.filter(item => aliases.includes(objectStem(item?.semanticId)) || aliases.includes(objectStem(item?.name))).length;
+  }, 0);
+  const observed = fusedCount > 0
+    ? fusedCount
+    : solid.length === 1 && requiredGuess > 1
+      ? islandCount(solid[0], observation)
+      : solid.length;
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   const exact = part.countMode === 'exact' && Number.isSafeInteger(part.count);
   return Object.freeze({
@@ -89,9 +106,18 @@ function bindPart(part, objects, observation) {
 
 function measurementFor(observation, kind, subject, object) {
   const rows = Array.isArray(observation?.geometryMeasurements?.pairs) ? observation.geometryMeasurements.pairs : [];
-  return rows.find(row => row?.kind === kind &&
-    (!subject || objectStem(row.subject) === objectStem(subject) || objectStem(row.a) === objectStem(subject)) &&
-    (!object || objectStem(row.object) === objectStem(object) || objectStem(row.b) === objectStem(object))) ?? null;
+  const subjectStem = subject ? objectStem(subject) : null;
+  const objectStemValue = object ? objectStem(object) : null;
+  return rows.find(row => {
+    if (row?.kind !== kind) return false;
+    const ends = [row.subject, row.object, row.a, row.b].map(objectStem).filter(Boolean);
+    if (subjectStem && objectStemValue) {
+      return ends.includes(subjectStem) && ends.includes(objectStemValue);
+    }
+    if (subjectStem) return ends.includes(subjectStem);
+    if (objectStemValue) return ends.includes(objectStemValue);
+    return true;
+  }) ?? null;
 }
 
 export function verifyStructuralRequirements({
@@ -420,12 +446,26 @@ export function verifyStructuralRequirements({
       unchecked.push(Object.freeze({ kind: 'motion', reason: 'MOTION_TIMESTAMPS_INSUFFICIENT' }));
     } else if (!(motion.displaced === true)) {
       unsatisfied.push(Object.freeze({ kind: 'motion', reason: 'MOTION_STATIC' }));
-    } else if (Array.isArray(motion.staticObjects) && motion.staticObjects.some(item => item?.moved === true)) {
-      unsatisfied.push(Object.freeze({
-        kind: 'motion',
-        reason: 'STATIC_OBJECT_MOVED',
-        objects: motion.staticObjects.filter(item => item?.moved === true).map(item => item.name)
-      }));
+    } else if (Array.isArray(structural.stationary) && structural.stationary.length) {
+      const measured = motion.staticObjects ?? [];
+      const missingStationary = structural.stationary.filter(name =>
+        !measured.some(item => objectStem(item?.name).includes(objectStem(name))));
+      if (missingStationary.length) {
+        unchecked.push(Object.freeze({
+          kind: 'motion',
+          reason: 'STATIONARY_UNMEASURED',
+          objects: missingStationary
+        }));
+      }
+      const moved = measured.filter(item =>
+        item?.moved === true && structural.stationary.some(name => objectStem(item.name).includes(objectStem(name))));
+      if (moved.length) {
+        unsatisfied.push(Object.freeze({
+          kind: 'motion',
+          reason: 'STATIC_OBJECT_MOVED',
+          objects: moved.map(item => item.name)
+        }));
+      }
     }
   }
   const satisfiedBindings = bindings.filter(item => item.satisfied);
@@ -582,12 +622,13 @@ export function proposeStructuralCorrections({
     if (defect.kind === 'ground_contact' && defect.instance) {
       const subject = objects.find(item => item.name === defect.instance);
       if (subject?.bounds?.min && Number.isFinite(defect.gap)) {
-        const current = worldPoint(subject) ?? subject.worldLocation;
+        const current = Array.isArray(subject.worldLocation) ? subject.worldLocation : subject.location;
+        if (!Array.isArray(current)) continue;
         operations.push({
           op: 'transform',
           args: {
             name: subject.name,
-            space: subject.parent ? 'world' : 'local',
+            space: 'world',
             location: [current[0], current[1], Number((current[2] - defect.gap).toFixed(3))]
           }
         });

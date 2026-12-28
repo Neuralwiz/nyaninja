@@ -116,7 +116,7 @@ test('the same general compiler builds and measures a tree brief and a gantry br
       algorithms: method.geometryAlgorithms?.parts ?? []
     });
     assert.equal(compiled.recipeUsed, false);
-    assert.equal(compiled.operations.some(item => item.op === 'add_primitive' || item.op === 'add_curve' || item.op === 'add_metaball'), true);
+    assert.equal(compiled.operations.some(item => item.op === 'build_skeleton' || item.op === 'add_tube' || item.op === 'add_primitive' || item.op === 'add_curve' || item.op === 'add_metaball'), true);
     const tools = Object.fromEntries(createApplicationBridgeTools({
       localBlender: createLocalBlenderRunner({
         workspace,
@@ -145,7 +145,9 @@ test('the same general compiler builds and measures a tree brief and a gantry br
     assert.equal(['passed', 'failed', 'not_run', 'unsupported'].includes(verification.status), true);
     assert.equal(verification.recipeUsed === true, false);
     const meshes = (observed.observation?.objects ?? []).filter(item => item.type === 'MESH');
-    assert.equal(meshes.length >= Math.min(3, structure.parts.length), true, id + ' meshes ' + meshes.length);
+    const fused = meshes.flatMap(item => Array.isArray(item.fusedParts) ? item.fusedParts : []);
+    assert.equal(meshes.length >= 1, true, id + ' meshes ' + meshes.length);
+    assert.equal(fused.length >= 1 || meshes.length >= Math.min(3, structure.parts.length), true, id + ' fused ' + fused.length);
   }
 });
 

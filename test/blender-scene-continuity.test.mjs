@@ -128,9 +128,9 @@ test('repeated Blender observations reuse unchanged bridge and request without C
   }).map(tool => [tool.name, tool]));
   const first = await tools.application_observe.execute({});
   assert.equal(first.status, 'failed');
-  assert.equal(writes, 2, 'first observation persists request and Blender bridge');
+  assert.equal(writes, 3, 'first observation persists request, Blender bridge and geometry library');
   const second = await tools.application_observe.execute({});
   assert.equal(second.status, 'failed');
-  assert.equal(writes, 2, 'identical observation should not rewrite unchanged workspace files');
+  assert.equal(writes, 3, 'identical observation should not rewrite unchanged workspace files');
   assert.equal(executions, 2, 'observations still execute; only redundant storage writes are skipped');
 });

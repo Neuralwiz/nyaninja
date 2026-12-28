@@ -37,10 +37,13 @@ const STOP_WORDS = new Set([
   'render', 'image', 'result', 'verify', 'requirement', 'requirements', 'all', 'crown',
   'interaktiv', 'interactive', 'gånganimation', 'animation', 'animering', '3d-modell',
   'skapa', 'världsklass', 'rendered', 'preview', 'förhandsbild',
-  'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting'
+  'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting',
+  'originaldesignat', 'sammanhängande', 'sammanhangande', 'upphängda', 'upphangda', 'tydlig',
+  'fantasysilhuett', 'uppfyll', 'uppfylls', 'naturlig', 'avancerat', 'geometriska', 'that',
+  'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended', 'support'
 ]);
-const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered)$/;
-const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn)$/;
+const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
+const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;
 const RELATION_NOISE = new Set([
   'hanging', 'hang', 'centered', 'centre', 'center', 'offset', 'angled', 'must',
   'stay', 'remain', 'extend', 'four', 'three', 'two', 'five', 'six'
@@ -75,6 +78,7 @@ function singular(noun, swedish = false) {
   if (/(?:ches|shes|xes|zes)$/.test(value) && value.length > 4) return value.slice(0, -2);
   if (value.endsWith('s') && !value.endsWith('ss') && value.length > 3) return value.slice(0, -1);
   if (!swedish) return value;
+  if (/ben$/.test(value) && value.length > 4) return value;
   if (/(?:arna|erna|orna)$/.test(value) && value.length > 5) return value.replace(/(?:arna|erna|orna)$/, '');
   if (/(?:ar|er|or)$/.test(value) && value.length > 4) return value.slice(0, -2);
   if (/(?:en|et)$/.test(value) && value.length > 4) return value.slice(0, -2);
@@ -116,6 +120,7 @@ function extractPartsFromText(text) {
   const tokens = String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*|,|;|\./gu) ?? [];
   const parts = [];
   const seen = new Set();
+  let pendingCount = null;
   for (let index = 0; index < tokens.length; index += 1) {
     const rawNoun = tokens[index];
     if (rawNoun === ',' || rawNoun === ';' || rawNoun === '.') continue;
@@ -151,9 +156,13 @@ function extractPartsFromText(text) {
     const definite = /(?:en|et)$/.test(rawNoun) && rawNoun.length > 4;
     const following = tokens[index + 1];
     const adjectiveChain = Boolean(following) && (isPartNoun(following) || isPartNoun(singular(following)));
-    if (adjectiveChain && !plural && !definite && !headed && parseCount(rawNoun) == null) continue;
+    if (adjectiveChain && !plural && parseCount(rawNoun) == null) {
+      pendingCount = prefix.map(parseCount).find(value => value != null) ?? pendingCount;
+      continue;
+    }
     if (!headed && !plural && !definite && clauseNouns.at(-1) !== name) continue;
-    const explicitCount = prefix.map(parseCount).find(value => value != null) ?? null;
+    const explicitCount = prefix.map(parseCount).find(value => value != null) ?? pendingCount;
+    pendingCount = null;
     const count = explicitCount ?? (plural ? null : 1);
     const local = [...prefix, rawNoun, ...suffix];
     seen.add(name);
@@ -210,7 +219,11 @@ function extractConstraints(text, parts) {
       kind: 'elevation'
     },
     {
-      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:ska|must|skall)\s+(?:faktiskt\s+)?(?:nå|na|reach|touch)\s+(?:the\s+)?(marken|ground|golvet|floor)\b/giu,
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:that\s+|som\s+)?(?:ska|must|skall)?\s*(?:faktiskt\s+)?(?:nå|na|reach|touch)\s+(?:the\s+)?(marken|ground|golvet|floor)\b/giu,
+      kind: 'ground_contact'
+    },
+    {
+      re: /\b((?:four|three|two|fyra|tre|två|tva)\s+)?([\p{L}][\p{L}-]{2,})\s+(?:that\s+)?must\s+reach\s+(?:the\s+)?ground\b/giu,
       kind: 'ground_contact'
     },
     {
@@ -219,6 +232,10 @@ function extractConstraints(text, parts) {
     },
     {
       re: /\b([\p{L}][\p{L}-]{2,}s?)\s+(?:hänger|hanger|hang|hanging)\s+(?:fritt\s+|freely\s+)?(?:i|on|from|på)\s+(?:tunna\s+|thin\s+)?([\p{L}][\p{L}-]{2,}s?)\s+(?:under|below|från|from)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
+      kind: 'suspended'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,}s?)\s+(?:upphängda|upphangda|suspended|hanging)\s+(?:i|on|from|på)\s+(?:tunna\s+|thin\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
       kind: 'suspended'
     },
     {
@@ -245,9 +262,11 @@ function extractConstraints(text, parts) {
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern.re)) {
       if (pattern.kind === 'ground_contact') {
+        const subject = singular(match[2] && !/^(?:ground|marken|golvet|floor)$/i.test(match[2]) ? match[2] : match[1], swedishText(text));
+        if (!subject || subject === 'that' || subject === 'som' || subject === 'ground' || subject === 'marken') continue;
         constraints.push(Object.freeze({
           kind: 'ground_contact',
-          subject: singular(match[1], swedishText(text)),
+          subject,
           relation: 'touches',
           object: 'ground'
         }));
@@ -256,8 +275,8 @@ function extractConstraints(text, parts) {
       if (pattern.kind === 'suspended') {
         const subject = named(match[1]);
         const via = named(match[2]);
-        const object = named(match[3]);
-        if (!isPartNoun(subject) || !isPartNoun(via) || !isPartNoun(object)) continue;
+        const object = match[3] ? named(match[3]) : (parts.find(part => part.name !== subject && part.name !== via)?.name ?? 'body');
+        if (!isPartNoun(subject) || !isPartNoun(via) || !object) continue;
         constraints.push(Object.freeze({
           kind: 'suspended',
           subject,
@@ -352,6 +371,24 @@ function extractConstraints(text, parts) {
   }).slice(0, 16);
 }
 
+function extractStationary(text) {
+  const swedish = swedishText(text);
+  const found = [];
+  const patterns = [
+    /\b(?:the\s+)?([a-z][a-z-]{2,})\s+(?:must\s+)?(?:remain|stays?|remains)\s+(?:stationary|still|fixed)\b/gi,
+    /\b(?:keep|keeping)\s+(?:the\s+)?([a-z][a-z-]{2,})\s+(?:stationary|still|fixed)\b/gi,
+    /\b([a-zåäö][a-zåäö-]{2,})\s+(?:ska|skall)\s+(?:stå|sta)\s+still\b/gi,
+    /\b([a-zåäö][a-zåäö-]{2,})\s+(?:förblir|forblir)\s+stilla\b/gi
+  ];
+  for (const pattern of patterns) {
+    for (const match of String(text ?? '').matchAll(pattern)) {
+      const name = singular(match[1], swedish);
+      if (name && !STOP_WORDS.has(name)) found.push(name);
+    }
+  }
+  return unique(found, 12);
+}
+
 function normalizeStructuredRequirements(input) {
   const sourceText = String(input.sourceText ?? input.requirements ?? '').slice(0, 4000);
   const derived = sourceText ? deriveStructuralRequirements(sourceText) : null;
@@ -394,7 +431,11 @@ function normalizeStructuredRequirements(input) {
     symmetry: derived?.symmetry ?? Object.freeze({ asymmetric: false, symmetric: false, radial: false, equalParts: Object.freeze([]) }),
     articulations: Object.freeze(Array.isArray(input.articulations) ? input.articulations.slice(0, 12) : (derived?.articulations ?? [])),
     motions: Object.freeze(Array.isArray(input.motions) ? input.motions.slice(0, 8) : (derived?.motions ?? [])),
-    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16))
+    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16)),
+    stationary: Object.freeze(unique([
+      ...(Array.isArray(input.stationary) ? input.stationary : []),
+      ...(derived?.stationary ?? [])
+    ].map(item => singular(item, swedishText(sourceText))).filter(Boolean), 12))
   });
 }
 
@@ -410,6 +451,19 @@ export function deriveStructuralRequirements(requirements = '') {
     ...extractPartsFromText(body)
   ].filter((part, index, rows) => rows.findIndex(item => item.name === part.name) === index);
   const constraints = extractConstraints(text.toLowerCase(), extracted);
+  if (/\b(?:walk|walking|gående|gaende)\b/i.test(text)) {
+    for (const part of extracted) {
+      if (/(?:leg|limb|root|rot|stilt|support|ben|rotben)/i.test(part.name) &&
+          !constraints.some(item => item.kind === 'ground_contact' && item.subject === part.name)) {
+        constraints.push(Object.freeze({
+          kind: 'ground_contact',
+          subject: part.name,
+          relation: 'touches',
+          object: 'ground'
+        }));
+      }
+    }
+  }
   const parts = [...extracted];
   const seen = new Set(parts.map(part => part.name));
   for (const constraint of constraints) {
@@ -474,7 +528,8 @@ export function deriveStructuralRequirements(requirements = '') {
     }),
     articulations: Object.freeze(articulations),
     motions: Object.freeze(motions.slice(0, 8)),
-    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16))
+    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16)),
+    stationary: Object.freeze(extractStationary(text))
   });
 }
 
@@ -497,7 +552,7 @@ export function deriveCreativeRequirements(requirements = '') {
       silhouette: unique(words.filter(word => stemMatch(word, ['silhouett', 'profile', 'outline', 'shape', 'mass']))),
       mood: unique(words.filter(word => stemMatch(word, ['dark', 'fantasy', 'ancient', 'sacred', 'brutal', 'elegant', 'ritual', 'abyss']))),
       materials: unique([
-        ...words.filter(word => stemMatch(word, ['metal', 'bone', 'stone', 'hide', 'chitin', 'cloth', 'obsidian', 'gold', 'rust', 'crystal', 'armor', 'organic', 'layer', 'iron', 'steel', 'wood', 'glass', 'translucent'])),
+        ...words.filter(word => stemMatch(word, ['metal', 'bone', 'stone', 'hide', 'chitin', 'cloth', 'obsidian', 'gold', 'rust', 'crystal', 'armor', 'organic', 'layer', 'iron', 'steel', 'wood', 'glass', 'translucent', 'bark'])),
         ...structural.materials
       ]),
       motion: unique(words.filter(word => stemMatch(word, ['walk', 'crawl', 'slither', 'fly', 'hover', 'strike', 'idle', 'attack', 'swim', 'weight', 'scan', 'sway', 'motion', 'move', 'pulse', 'rotation']))),
