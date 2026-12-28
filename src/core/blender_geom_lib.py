@@ -1,0 +1,982 @@
+"""Domain-agnostic Blender geometry operators for the existing NyaNinja bridge.
+
+Adapted from the verified Linux Blender 4.3.2 reference library general_geom.py.
+These operators construct tubes, fused manifolds, ground contact, interlocking
+chains, suspended payloads, procedural surfaces and BVH measurements. They do
+not encode a tree, creature or other object recipe.
+"""
+import json
+import math
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector, noise
+from mathutils.bvhtree import BVHTree
+
+
+def eval_catmull_rom(points, t):
+    n = len(points)
+    if n == 0:
+        return Vector((0.0, 0.0, 0.0))
+    if n == 1:
+        return points[0].copy()
+    if n == 2:
+        return points[0].lerp(points[1], max(0.0, min(1.0, t)))
+    t = max(0.0, min(1.0, t))
+    seg_count = n - 1
+    scaled = t * seg_count
+    idx = min(int(scaled), seg_count - 1)
+    u = scaled - idx
+    p0 = points[max(0, idx - 1)]
+    p1 = points[idx]
+    p2 = points[min(n - 1, idx + 1)]
+    p3 = points[min(n - 1, idx + 2)]
+    u2 = u * u
+    u3 = u2 * u
+    return 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * u
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+    )
+
+
+def eval_scalar_spline(values, t):
+    n = len(values)
+    if n == 0:
+        return 0.1
+    if n == 1:
+        return float(values[0])
+    t = max(0.0, min(1.0, t))
+    scaled = t * (n - 1)
+    idx = min(int(scaled), n - 2)
+    u = scaled - idx
+    u_s = u * u * (3.0 - 2.0 * u)
+    return float(values[idx] * (1.0 - u_s) + values[idx + 1] * u_s)
+
+
+def compute_parallel_transport_frames(positions):
+    n = len(positions)
+    tangents = []
+    for i in range(n):
+        if i == 0:
+            tan = positions[1] - positions[0]
+        elif i == n - 1:
+            tan = positions[-1] - positions[-2]
+        else:
+            tan = positions[i + 1] - positions[i - 1]
+        if tan.length < 1e-8:
+            tan = Vector((0.0, 0.0, 1.0))
+        else:
+            tan = tan.normalized()
+        tangents.append(tan)
+    ref = Vector((0.0, 0.0, 1.0))
+    if abs(tangents[0].dot(ref)) > 0.92:
+        ref = Vector((1.0, 0.0, 0.0))
+    n0 = tangents[0].cross(ref).normalized()
+    b0 = tangents[0].cross(n0).normalized()
+    normals = [n0]
+    binormals = [b0]
+    for i in range(1, n):
+        t_prev = tangents[i - 1]
+        t_curr = tangents[i]
+        axis = t_prev.cross(t_curr)
+        if axis.length < 1e-7:
+            n_curr = normals[-1].copy()
+        else:
+            axis.normalize()
+            dot = max(-1.0, min(1.0, t_prev.dot(t_curr)))
+            angle = math.acos(dot)
+            rot = Matrix.Rotation(angle, 3, axis)
+            n_curr = (rot @ normals[-1]).normalized()
+        n_curr = (n_curr - t_curr * n_curr.dot(t_curr)).normalized()
+        b_curr = t_curr.cross(n_curr).normalized()
+        normals.append(n_curr)
+        binormals.append(b_curr)
+    return tangents, normals, binormals
+
+
+def solve_ground_contact_points(points, radii, z_plane=0.0, embed_fraction=0.35):
+    pts = [Vector(p) for p in points]
+    if len(pts) < 2:
+        return [(p.x, p.y, p.z) for p in pts], None
+    end_r = float(radii[-1] if radii else 0.08)
+    tan = pts[-1] - pts[-2]
+    tz = abs(tan.z) / max(1e-6, tan.length)
+    horiz_factor = math.sqrt(max(0.0, 1.0 - tz * tz))
+    target_end_z = z_plane + end_r * horiz_factor * (1.0 - embed_fraction) - 0.015 * tz
+    pts[-1].z = target_end_z
+    if len(pts) >= 3:
+        min_penult_z = z_plane + max(0.03, float(radii[-2] if len(radii) > 1 else end_r) * 0.9)
+        if pts[-2].z < min_penult_z:
+            pts[-2].z = min_penult_z
+    target = {
+        "x": float(pts[-1].x),
+        "y": float(pts[-1].y),
+        "z": float(z_plane),
+        "radius": float(end_r),
+    }
+    return [(p.x, p.y, p.z) for p in pts], target
+
+
+def append_tube_to_bmesh(bm, points, radii, length_segments=16, radial_segments=12,
+                         flute_freq=0, flute_amp=0.0, twist_turns=0.0, noise_amp=0.0,
+                         noise_scale=1.8, eccentricity=1.0, start_flare=0.0, end_flare=0.0,
+                         cap_start=True, cap_end=True):
+    ctrl_pts = [Vector(p) for p in points]
+    steps = max(4, int(length_segments))
+    rad_segs = max(6, int(radial_segments))
+    positions = []
+    sampled_radii = []
+    ts = []
+    for i in range(steps + 1):
+        t = i / steps
+        ts.append(t)
+        positions.append(eval_catmull_rom(ctrl_pts, t))
+        r = eval_scalar_spline(radii, t)
+        if start_flare > 0.0 and t < 0.25:
+            f = (1.0 - t / 0.25) ** 2
+            r *= 1.0 + start_flare * f
+        if end_flare > 0.0 and t > 0.75:
+            f = ((t - 0.75) / 0.25) ** 2
+            r *= 1.0 + end_flare * f
+        sampled_radii.append(max(0.004, r))
+    _, normals, binormals = compute_parallel_transport_frames(positions)
+    rings = []
+    for pos, r, n_vec, b_vec, t in zip(positions, sampled_radii, normals, binormals, ts):
+        ring = []
+        twist = twist_turns * 2.0 * math.pi * t
+        for j in range(rad_segs):
+            theta = (2.0 * math.pi * j / rad_segs) + twist
+            ca = math.cos(theta)
+            sa = math.sin(theta)
+            local_r = r
+            if flute_freq > 0 and flute_amp > 0.0:
+                flute = math.sin(flute_freq * theta + 1.3 * math.sin(t * math.pi * 2.0))
+                local_r *= 1.0 + flute_amp * flute
+            dir_vec = (n_vec * (ca * eccentricity) + b_vec * sa)
+            v_pos = pos + dir_vec * local_r
+            if noise_amp > 0.0:
+                n_val = noise.noise(v_pos * noise_scale)
+                v_pos += dir_vec.normalized() * (n_val * noise_amp * r)
+            ring.append(bm.verts.new(v_pos))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        r0 = rings[i]
+        r1 = rings[i + 1]
+        for j in range(rad_segs):
+            jn = (j + 1) % rad_segs
+            try:
+                bm.faces.new((r0[j], r0[jn], r1[jn], r1[j]))
+            except ValueError:
+                pass
+    if cap_start and rings:
+        center = bm.verts.new(positions[0])
+        r0 = rings[0]
+        for j in range(rad_segs):
+            jn = (j + 1) % rad_segs
+            try:
+                bm.faces.new((center, r0[jn], r0[j]))
+            except ValueError:
+                pass
+    if cap_end and rings:
+        center = bm.verts.new(positions[-1])
+        r_end = rings[-1]
+        for j in range(rad_segs):
+            jn = (j + 1) % rad_segs
+            try:
+                bm.faces.new((center, r_end[j], r_end[jn]))
+            except ValueError:
+                pass
+
+
+def _mesh_from_bmesh(name, bm):
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def _select_only(obj):
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def apply_voxel_unify(obj, voxel_size=0.045, smooth_iterations=3, smooth_factor=0.5,
+                      clamp_ground_z=None, surface_displace_strength=0.0,
+                      surface_displace_scale=0.35, uv_unwrap=True):
+    _select_only(obj)
+    remesh = obj.modifiers.new(name="ManifoldRemesh", type="REMESH")
+    remesh.mode = "VOXEL"
+    remesh.voxel_size = max(0.012, min(0.12, float(voxel_size)))
+    remesh.adaptivity = 0.0
+    if hasattr(remesh, "use_smooth_shade"):
+        remesh.use_smooth_shade = True
+    bpy.ops.object.modifier_apply(modifier=remesh.name)
+    if smooth_iterations > 0:
+        smooth = obj.modifiers.new(name="JunctionSmooth", type="SMOOTH")
+        smooth.factor = smooth_factor
+        smooth.iterations = int(smooth_iterations)
+        bpy.ops.object.modifier_apply(modifier=smooth.name)
+    if surface_displace_strength > 0.0:
+        tex = bpy.data.textures.new(obj.name + "DispTex", type="CLOUDS")
+        tex.noise_scale = surface_displace_scale
+        tex.noise_depth = 3
+        disp = obj.modifiers.new(name="MacroSurface", type="DISPLACE")
+        disp.texture = tex
+        disp.texture_coords = "OBJECT"
+        disp.strength = float(surface_displace_strength)
+        disp.mid_level = 0.5
+        bpy.ops.object.modifier_apply(modifier=disp.name)
+    if clamp_ground_z is not None:
+        clamp_mesh_to_ground(obj, float(clamp_ground_z))
+    obj = cleanup_micro_specks(obj) or obj
+    if uv_unwrap:
+        _select_only(obj)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=66.0)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj
+
+
+def clamp_mesh_to_ground(obj, z_plane=0.0):
+    mesh = obj.data
+    matrix = obj.matrix_world
+    inverse = matrix.inverted()
+    for vertex in mesh.vertices:
+        world = matrix @ vertex.co
+        if world.z < z_plane:
+            world.z = z_plane
+            vertex.co = inverse @ world
+    mesh.update()
+
+
+def cleanup_micro_specks(obj, min_verts=12):
+    keep_name = obj.name
+    _select_only(obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.separate(type="LOOSE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    pieces = [item for item in bpy.context.selected_objects if item.type == "MESH"]
+    if len(pieces) <= 1:
+        return obj
+    pieces.sort(key=lambda item: len(item.data.vertices), reverse=True)
+    keep = pieces[0]
+    substantial = []
+    for extra in pieces[1:]:
+        if extra == keep:
+            continue
+        if len(extra.data.vertices) < min_verts:
+            bpy.data.objects.remove(extra, do_unlink=True)
+        else:
+            substantial.append(extra)
+    keep = bpy.data.objects.get(keep.name) or keep
+    if substantial:
+        bpy.ops.object.select_all(action="DESELECT")
+        keep.select_set(True)
+        for extra in substantial:
+            current = bpy.data.objects.get(extra.name)
+            if current and current.type == "MESH":
+                current.select_set(True)
+        bpy.context.view_layer.objects.active = keep
+        remaining = [item for item in bpy.context.selected_objects if item.type == "MESH"]
+        if len(remaining) > 1:
+            bpy.ops.object.join()
+            keep = bpy.context.active_object
+    if keep and keep.name != keep_name:
+        keep.name = keep_name
+    return keep
+
+
+def annotate_fused_presence(obj, fused):
+    marked = []
+    if obj is None or obj.type != "MESH" or not obj.data:
+        return [{**item, "present": False} for item in fused]
+    verts = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    for item in fused:
+        points = item.get("points") if isinstance(item, dict) else None
+        radii = item.get("radii") if isinstance(item, dict) else None
+        radius = 0.12
+        if isinstance(radii, list) and radii:
+            radius = max(0.08, max(float(value) for value in radii) * 2.2)
+        present = False
+        if isinstance(points, list) and verts:
+            for point in points:
+                if not isinstance(point, (list, tuple)) or len(point) < 3:
+                    continue
+                target = Vector((float(point[0]), float(point[1]), float(point[2])))
+                if any((vertex - target).length <= radius for vertex in verts):
+                    present = True
+                    break
+        marked.append({**item, "present": present})
+    return marked
+
+
+def build_tube_object(name, points, radii, **kwargs):
+    bm = bmesh.new()
+    append_tube_to_bmesh(bm, points, radii, **kwargs)
+    obj = _mesh_from_bmesh(name, bm)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj
+
+
+def build_skeleton_object(name, segments, voxel_size=0.045, clamp_ground_z=0.0,
+                          surface_displace_strength=0.012):
+    bm = bmesh.new()
+    fused = []
+    for spec in segments:
+        points = spec.get("points") or []
+        radii = spec.get("radii") or [0.08, 0.05]
+        if spec.get("role") == "support_limb":
+            points, _target = solve_ground_contact_points(points, radii, z_plane=clamp_ground_z or 0.0)
+        append_tube_to_bmesh(
+            bm,
+            points,
+            radii,
+            length_segments=int(spec.get("lengthSegments", 16)),
+            radial_segments=int(spec.get("radialSegments", 12)),
+            flute_freq=int(spec.get("fluteFreq", 0)),
+            flute_amp=float(spec.get("fluteAmp", 0.0)),
+            twist_turns=float(spec.get("twistTurns", 0.0)),
+            noise_amp=float(spec.get("noiseAmp", 0.0)),
+            start_flare=float(spec.get("startFlare", 0.0)),
+            end_flare=float(spec.get("endFlare", 0.0)),
+        )
+        fused.append({
+            "name": spec.get("name"),
+            "semanticId": spec.get("semanticId") or spec.get("name"),
+            "role": spec.get("role") or "structural",
+            "points": points,
+            "radii": radii,
+        })
+    obj = _mesh_from_bmesh(name, bm)
+    obj = apply_voxel_unify(
+        obj,
+        voxel_size=voxel_size,
+        clamp_ground_z=clamp_ground_z,
+        surface_displace_strength=surface_displace_strength,
+    ) or obj
+    obj["fusedParts"] = json.dumps(fused, separators=(",", ":"))
+    return obj, fused
+
+
+def _create_oval_link_bmesh(bm, center, length, width, wire_radius, rotate_z_90,
+                            ring_steps=18, tube_steps=8):
+    half_straight = max(0.001, (length - width) * 0.5)
+    arc_r = width * 0.5
+    path = []
+    for i in range(ring_steps):
+        angle = (i / ring_steps) * 2.0 * math.pi
+        ca = math.cos(angle)
+        sa = math.sin(angle)
+        x = arc_r * ca
+        z = (half_straight + arc_r) * sa
+        if abs(sa) < 0.7:
+            x *= 1.04
+        pt = Vector((x, 0.0, z))
+        if rotate_z_90:
+            pt = Vector((0.0, pt.x, pt.z))
+        path.append(center + pt)
+    n = len(path)
+    rings = []
+    for i in range(n):
+        p_prev = path[(i - 1) % n]
+        p_curr = path[i]
+        p_next = path[(i + 1) % n]
+        tan = (p_next - p_prev).normalized()
+        out_ref = Vector((0.0, 1.0, 0.0)) if not rotate_z_90 else Vector((1.0, 0.0, 0.0))
+        norm = tan.cross(out_ref)
+        if norm.length < 1e-8:
+            norm = Vector((1.0, 0.0, 0.0))
+        else:
+            norm.normalize()
+        binorm = tan.cross(norm).normalized()
+        ring = []
+        for j in range(tube_steps):
+            phi = 2.0 * math.pi * j / tube_steps
+            offset = (norm * math.cos(phi) + binorm * math.sin(phi)) * wire_radius
+            ring.append(bm.verts.new(p_curr + offset))
+        rings.append(ring)
+    for i in range(n):
+        r0 = rings[i]
+        r1 = rings[(i + 1) % n]
+        for j in range(tube_steps):
+            jn = (j + 1) % tube_steps
+            try:
+                bm.faces.new((r0[j], r0[jn], r1[jn], r1[j]))
+            except ValueError:
+                pass
+
+
+def build_chain_object(name, top_anchor, drop_length, link_length=0.068, link_width=0.036,
+                       wire_radius=0.0075, anchor_collar_radius=0.048):
+    bm = bmesh.new()
+    top_anchor = Vector(top_anchor)
+    _create_oval_link_bmesh(
+        bm,
+        center=top_anchor + Vector((0.0, 0.0, 0.005)),
+        length=anchor_collar_radius * 2.0,
+        width=anchor_collar_radius * 1.45,
+        wire_radius=wire_radius * 1.35,
+        rotate_z_90=False,
+        ring_steps=16,
+        tube_steps=8,
+    )
+    pitch = max(0.012, link_length - 2.4 * wire_radius)
+    usable_drop = max(pitch * 2.0, drop_length - anchor_collar_radius * 0.6)
+    link_count = max(3, int(round(usable_drop / pitch)))
+    actual_pitch = usable_drop / link_count
+    z_start = top_anchor.z - anchor_collar_radius * 0.55
+    for idx in range(link_count):
+        z_c = z_start - (idx + 0.5) * actual_pitch
+        _create_oval_link_bmesh(
+            bm,
+            center=Vector((top_anchor.x, top_anchor.y, z_c)),
+            length=link_length,
+            width=link_width,
+            wire_radius=wire_radius,
+            rotate_z_90=(idx % 2 == 1),
+        )
+    bottom_pt = Vector((top_anchor.x, top_anchor.y, z_start - link_count * actual_pitch))
+    obj = _mesh_from_bmesh(name, bm)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj, bottom_pt, link_count
+
+
+def attach_chain_to_parent(chain, parent, max_gap=1.6):
+    if chain is None or parent is None or chain.type != "MESH" or parent.type != "MESH":
+        return chain
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(parent, depsgraph)
+    corners = [chain.matrix_world @ Vector(corner) for corner in chain.bound_box]
+    top = Vector((
+        sum(point.x for point in corners) / 8.0,
+        sum(point.y for point in corners) / 8.0,
+        max(point.z for point in corners),
+    ))
+    inverse = parent.matrix_world.inverted()
+    top_z = max((chain.matrix_world @ vertex.co).z for vertex in chain.data.vertices)
+    nearest = 999.0
+    surface = None
+    for vertex in chain.data.vertices:
+        world = chain.matrix_world @ vertex.co
+        if world.z < top_z - 0.04:
+            continue
+        candidate = bvh.find_nearest(inverse @ world)
+        if candidate and candidate[0] is not None and candidate[3] is not None and candidate[3] < nearest:
+            nearest = candidate[3]
+            surface = parent.matrix_world @ candidate[0]
+            top = world
+    if surface is None or nearest <= 0.012 or nearest > max_gap:
+        return chain
+    direction = top - surface
+    if direction.length < 1e-5:
+        return chain
+    start = surface + direction.normalized() * 0.004
+    end = top - direction.normalized() * 0.004
+    stub = build_tube_object(
+        chain.name + "Mount",
+        [(start.x, start.y, start.z), (end.x, end.y, end.z)],
+        [0.016, 0.012],
+        length_segments=6,
+        radial_segments=8,
+    )
+    _select_only(chain)
+    stub.select_set(True)
+    bpy.context.view_layer.objects.active = chain
+    bpy.ops.object.join()
+    joined = bpy.context.active_object
+    joined.name = chain.name
+    return joined
+
+
+def _add_lathe(bm, origin, profile_rz, segs):
+    rings = []
+    for rad, z in profile_rz:
+        ring = []
+        for j in range(segs):
+            a = 2.0 * math.pi * j / segs
+            ring.append(bm.verts.new(Vector((
+                origin.x + rad * math.cos(a),
+                origin.y + rad * math.sin(a),
+                z,
+            ))))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for j in range(segs):
+            jn = (j + 1) % segs
+            try:
+                bm.faces.new((r0[j], r0[jn], r1[jn], r1[j]))
+            except ValueError:
+                pass
+    c_top = bm.verts.new(Vector((origin.x, origin.y, profile_rz[0][1])))
+    c_bot = bm.verts.new(Vector((origin.x, origin.y, profile_rz[-1][1])))
+    for j in range(segs):
+        jn = (j + 1) % segs
+        try:
+            bm.faces.new((c_top, rings[0][j], rings[0][jn]))
+            bm.faces.new((c_bot, rings[-1][jn], rings[-1][j]))
+        except ValueError:
+            pass
+
+
+def build_suspended_payload(name, hook_point, height=0.28, radius=0.11, sides=6,
+                            style="ribbed_enclosure"):
+    hook_point = Vector(hook_point)
+    h = float(height)
+    r = float(radius)
+    sides = max(4, int(sides))
+    bail_r = 0.026
+    cap_height = 0.08
+    finial_length = 0.07
+    cap_top_z = hook_point.z - bail_r * 1.15
+    body_top_z = cap_top_z - cap_height
+    body_bot_z = body_top_z - h
+    finial_bot_z = body_bot_z - finial_length
+    body_mid_z = 0.5 * (body_top_z + body_bot_z)
+    objs = {}
+
+    bm_frame = bmesh.new()
+    _create_oval_link_bmesh(
+        bm_frame,
+        center=Vector((hook_point.x, hook_point.y, hook_point.z - bail_r * 0.5)),
+        length=bail_r * 2.2,
+        width=bail_r * 1.7,
+        wire_radius=0.009,
+        rotate_z_90=False,
+        ring_steps=14,
+        tube_steps=8,
+    )
+    cap_profile = [
+        (0.012, cap_top_z + 0.012),
+        (r * 0.34, cap_top_z - cap_height * 0.12),
+        (r * 0.42, cap_top_z - cap_height * 0.28),
+        (r * 0.86, cap_top_z - cap_height * 0.65),
+        (r * 1.24, body_top_z + 0.012),
+        (r * 1.22, body_top_z - 0.008),
+        (r * 0.98, body_top_z - 0.018),
+    ]
+    _add_lathe(bm_frame, hook_point, cap_profile, sides)
+    base_profile = [
+        (r * 0.92, body_bot_z + 0.018),
+        (r * 1.06, body_bot_z + 0.005),
+        (r * 0.98, body_bot_z - 0.018),
+        (r * 0.56, body_bot_z - 0.032),
+        (r * 0.22, body_bot_z - finial_length * 0.52),
+        (r * 0.26, body_bot_z - finial_length * 0.62),
+        (0.006, finial_bot_z),
+    ]
+    _add_lathe(bm_frame, hook_point, base_profile, sides)
+    if style != "beacon_weight":
+        for j in range(sides):
+            a = 2.0 * math.pi * j / sides
+            ca, sa = math.cos(a), math.sin(a)
+            rib_pts = []
+            for k in range(7):
+                u = k / 6.0
+                z = body_top_z * (1.0 - u) + body_bot_z * u
+                bulge = 1.0 + 0.14 * math.sin(u * math.pi)
+                rad = r * (0.98 * (1.0 - u) + 0.88 * u) * bulge
+                rib_pts.append((hook_point.x + rad * ca, hook_point.y + rad * sa, z))
+            append_tube_to_bmesh(bm_frame, rib_pts, [0.01, 0.009, 0.01], length_segments=8, radial_segments=6)
+    objs["frame"] = _mesh_from_bmesh(name + "_Frame", bm_frame)
+
+    bm_glass = bmesh.new()
+    g_profile = [
+        (r * 1.04, body_top_z + 0.004),
+        (r * 1.08, body_top_z - h * 0.30),
+        (r * 1.06, body_top_z - h * 0.65),
+        (r * 0.98, body_bot_z + 0.004),
+    ]
+    g_rings = []
+    for rad, z in g_profile:
+        ring = []
+        for j in range(sides):
+            a = 2.0 * math.pi * j / sides
+            ring.append(bm_glass.verts.new(Vector((
+                hook_point.x + rad * math.cos(a),
+                hook_point.y + rad * math.sin(a),
+                z,
+            ))))
+        g_rings.append(ring)
+    for i in range(len(g_rings) - 1):
+        r0, r1 = g_rings[i], g_rings[i + 1]
+        for j in range(sides):
+            jn = (j + 1) % sides
+            try:
+                bm_glass.faces.new((r0[j], r0[jn], r1[jn], r1[j]))
+            except ValueError:
+                pass
+    objs["glass"] = _mesh_from_bmesh(name + "_Glass", bm_glass)
+
+    bm_core = bmesh.new()
+    res = bmesh.ops.create_uvsphere(bm_core, u_segments=12, v_segments=8, radius=1.0)
+    core_radius = r * 0.86
+    core_height = h * 0.82
+    for v in res["verts"]:
+        p = v.co.copy()
+        taper = 0.65 if p.z > 0 else 1.0
+        v.co = Vector((
+            hook_point.x + p.x * core_radius * (1.0 - 0.35 * max(0.0, p.z)) * taper,
+            hook_point.y + p.y * core_radius * (1.0 - 0.35 * max(0.0, p.z)) * taper,
+            body_mid_z + p.z * (core_height * 0.5),
+        ))
+    objs["core"] = _mesh_from_bmesh(name + "_Core", bm_core)
+    for poly in objs["core"].data.polygons:
+        poly.use_smooth = True
+
+    light_data = bpy.data.lights.new(name=name + "_Light", type="POINT")
+    light_data.energy = 55.0
+    light_data.color = (1.0, 0.58, 0.22)
+    light_obj = bpy.data.objects.new(name + "_Light", light_data)
+    light_obj.location = Vector((hook_point.x, hook_point.y, body_mid_z))
+    bpy.context.scene.collection.objects.link(light_obj)
+    objs["light"] = light_obj
+    objs["hook"] = [hook_point.x, hook_point.y, hook_point.z]
+    objs["height"] = h + cap_height + finial_length + bail_r
+    return objs
+
+
+def find_clear_suspension_anchor(parent_obj, desired_anchor, drop_length, payload_radius,
+                                 payload_height, min_clearance_m=0.08):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(parent_obj, depsgraph)
+    inv_mat = parent_obj.matrix_world.inverted()
+    mat = parent_obj.matrix_world
+    desired_anchor = Vector(desired_anchor)
+
+    def eval_anchor(pt_world, d_len):
+        hit = bvh.find_nearest(inv_mat @ pt_world)
+        loc = hit[0] if hit else None
+        normal = hit[1] if hit else None
+        if loc is None:
+            return Vector(pt_world), 0.0
+        nearest_w = mat @ loc
+        outward = Vector((pt_world.x, pt_world.y, 0.0))
+        if outward.length < 1e-4:
+            outward = Vector((pt_world.x - nearest_w.x, pt_world.y - nearest_w.y, 0.0))
+        if outward.length < 1e-4 and normal is not None:
+            world_normal = (mat.to_3x3() @ normal)
+            outward = Vector((world_normal.x, world_normal.y, 0.0))
+        if outward.length < 1e-4:
+            outward = Vector((1.0, 0.0, 0.0))
+        outward.normalize()
+        # Keep the requested radial station. Snapping to the nearest surface can
+        # pull a hanging assembly inward onto the trunk or deck.
+        radial = max(Vector((pt_world.x, pt_world.y, 0.0)).length, Vector((nearest_w.x, nearest_w.y, 0.0)).length + 0.04)
+        anchor_w = Vector((outward.x * radial, outward.y * radial, pt_world.z))
+        surface = bvh.find_nearest(inv_mat @ Vector((nearest_w.x, nearest_w.y, pt_world.z)))
+        if surface and surface[0] is not None:
+            surface_w = mat @ surface[0]
+            anchor_w.z = max(pt_world.z, surface_w.z + 0.01)
+        worst_clear = 999.0
+        payload_top = anchor_w.z - d_len
+        payload_bot = payload_top - payload_height - 0.14
+        for z_u in (0.0, 0.25, 0.5, 0.75, 1.0):
+            z = payload_top * (1.0 - z_u) + payload_bot * z_u
+            for a_i in range(8):
+                ang = 2.0 * math.pi * a_i / 8.0
+                sample = Vector((
+                    anchor_w.x + payload_radius * math.cos(ang),
+                    anchor_w.y + payload_radius * math.sin(ang),
+                    z,
+                ))
+                nearest = bvh.find_nearest(inv_mat @ sample)
+                dist = nearest[3] if nearest and nearest[3] is not None else 999.0
+                if dist < worst_clear:
+                    worst_clear = dist
+        for z_u in (0.35, 0.65, 0.90):
+            z = anchor_w.z - d_len * z_u
+            sample = Vector((anchor_w.x, anchor_w.y, z))
+            nearest = bvh.find_nearest(inv_mat @ sample)
+            dist = nearest[3] if nearest and nearest[3] is not None else 999.0
+            if dist - 0.025 < worst_clear:
+                worst_clear = dist - 0.025
+        return anchor_w, worst_clear
+
+    best_anchor, best_clear = eval_anchor(desired_anchor, drop_length)
+    best_drop = drop_length
+    if best_clear >= min_clearance_m:
+        return best_anchor, best_drop, best_clear
+    radial_dir = Vector((desired_anchor.x, desired_anchor.y, 0.0))
+    if radial_dir.length < 1e-4:
+        radial_dir = Vector((1.0, 0.0, 0.0))
+    else:
+        radial_dir.normalize()
+    tangent_dir = Vector((-radial_dir.y, radial_dir.x, 0.0))
+    for dr in (0.08, 0.16, 0.25, 0.35, -0.08):
+        for dt in (0.0, 0.12, -0.12, 0.22, -0.22):
+            for dd in (0.0, 0.12, -0.10, 0.22):
+                cand = desired_anchor + radial_dir * dr + tangent_dir * dt
+                d_try = max(0.32, drop_length + dd)
+                anc, clr = eval_anchor(cand, d_try)
+                if clr > best_clear:
+                    best_clear = clr
+                    best_anchor = anc
+                    best_drop = d_try
+                if best_clear >= min_clearance_m:
+                    return best_anchor, best_drop, best_clear
+    return best_anchor, best_drop, best_clear
+
+
+def _principled_input(bsdf, names, value):
+    for name in names:
+        if name in bsdf.inputs:
+            bsdf.inputs[name].default_value = value
+            return True
+    return False
+
+
+def make_surface_material(name, style="organic_fissured", base_color=(0.14, 0.095, 0.062)):
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    if style == "emissive_core":
+        em = nt.nodes.new("ShaderNodeEmission")
+        em.inputs["Color"].default_value = (*base_color, 1.0)
+        em.inputs["Strength"].default_value = 18.0
+        nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+        return mat
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+    noise_n = nt.nodes.new("ShaderNodeTexNoise")
+    noise_n.inputs["Scale"].default_value = 8.0 if style == "organic_fissured" else 22.0
+    noise_n.inputs["Detail"].default_value = 8.0
+    nt.links.new(tex_coord.outputs["Object"], noise_n.inputs["Vector"])
+    if style == "transmissive_enclosure":
+        _principled_input(bsdf, ("Base Color",), (*base_color, 1.0))
+        _principled_input(bsdf, ("Roughness",), 0.22)
+        _principled_input(bsdf, ("IOR",), 1.45)
+        _principled_input(bsdf, ("Transmission Weight", "Transmission"), 0.78)
+        _principled_input(bsdf, ("Emission Color", "Emission"), (*base_color, 1.0))
+        _principled_input(bsdf, ("Emission Strength",), 0.6)
+        return mat
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    dark = tuple(max(0.0, c * 0.35) for c in base_color)
+    light = tuple(min(1.0, c * 1.45) for c in base_color)
+    ramp.color_ramp.elements[0].color = (*dark, 1.0)
+    ramp.color_ramp.elements[1].color = (*light, 1.0)
+    nt.links.new(noise_n.outputs["Fac"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    if style == "weathered_metal":
+        _principled_input(bsdf, ("Metallic",), 0.88)
+        _principled_input(bsdf, ("Roughness",), 0.42)
+    else:
+        _principled_input(bsdf, ("Metallic",), 0.04)
+        _principled_input(bsdf, ("Roughness",), 0.78)
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.45 if style == "organic_fissured" else 0.18
+    nt.links.new(noise_n.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def assign_material(obj, material):
+    if obj.data.materials:
+        obj.data.materials[0] = material
+    else:
+        obj.data.materials.append(material)
+
+
+def bake_pbr_for_export(obj, size=256):
+    if obj.type != "MESH" or not obj.data.materials:
+        return {"baked": False, "reason": "MATERIAL_MISSING"}
+    material = obj.data.materials[0]
+    if not material or not material.use_nodes:
+        return {"baked": False, "reason": "NODES_MISSING"}
+    image_name = (obj.name + "_Bake")[:63]
+    image = bpy.data.images.get(image_name) or bpy.data.images.new(image_name, width=size, height=size)
+    nodes = material.node_tree.nodes
+    bake_node = nodes.get("NyaBakeTarget") or nodes.new("ShaderNodeTexImage")
+    bake_node.name = "NyaBakeTarget"
+    bake_node.image = image
+    nodes.active = bake_node
+    scene = bpy.context.scene
+    previous_engine = scene.render.engine
+    try:
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = 4
+        _select_only(obj)
+        if not obj.data.uv_layers:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(angle_limit=66.0)
+            bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=4)
+        principled = nodes.get("Principled BSDF")
+        if principled and "Base Color" in principled.inputs:
+            material.node_tree.links.new(bake_node.outputs["Color"], principled.inputs["Base Color"])
+        image.pack()
+        return {"baked": True, "image": image.name, "size": size}
+    except Exception as error:
+        return {"baked": False, "reason": str(error)[:120]}
+    finally:
+        scene.render.engine = previous_engine
+
+
+def count_connected_components(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    visited = set()
+    components = 0
+    for v in bm.verts:
+        if v.index in visited:
+            continue
+        components += 1
+        stack = [v]
+        visited.add(v.index)
+        while stack:
+            curr = stack.pop()
+            for e in curr.link_edges:
+                other = e.other_vert(curr)
+                if other.index not in visited:
+                    visited.add(other.index)
+                    stack.append(other)
+    bm.free()
+    return components
+
+
+def mesh_min_distance_to_bvh(obj, target_bvh, target_inv_mat, z_filter_max=None):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    eval_obj = obj.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    mat = eval_obj.matrix_world
+    min_dist = 999.0
+    try:
+        for v in mesh.vertices:
+            w = mat @ v.co
+            if z_filter_max is not None and w.z > z_filter_max:
+                continue
+            hit = target_bvh.find_nearest(target_inv_mat @ w)
+            if hit and hit[0] is not None:
+                loc, norm, _index, dist = hit
+                to_pt = (target_inv_mat @ w) - loc
+                signed = dist if to_pt.dot(norm) >= 0.0 else -dist
+                if signed < min_dist:
+                    min_dist = signed
+    finally:
+        eval_obj.to_mesh_clear()
+    return float(min_dist)
+
+
+def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0.0):
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    body_bvh = BVHTree.FromObject(body_obj, depsgraph)
+    body_inv = body_obj.matrix_world.inverted()
+    body_mat = body_obj.matrix_world
+    eval_body = body_obj.evaluated_get(depsgraph)
+    body_mesh = eval_body.to_mesh()
+    world_verts = [body_mat @ v.co for v in body_mesh.vertices]
+    xs = [p.x for p in world_verts] or [0.0]
+    ys = [p.y for p in world_verts] or [0.0]
+    zs = [p.z for p in world_verts] or [0.0]
+    bbox_min = [min(xs), min(ys), min(zs)]
+    bbox_max = [max(xs), max(ys), max(zs)]
+    size = [bbox_max[i] - bbox_min[i] for i in range(3)]
+    uv_layers = len(body_mesh.uv_layers)
+    uv_covered = 0.0
+    if uv_layers > 0:
+        uv_data = body_mesh.uv_layers.active.data
+        non_zero = sum(1 for d in uv_data if d.uv.length > 1e-6)
+        uv_covered = non_zero / max(1, len(uv_data))
+    support_reports = []
+    for t in support_targets:
+        tx, ty = t["x"], t["y"]
+        search_r = max(0.38, t.get("radius", 0.14) * 3.2)
+        near_verts = [
+            p for p in world_verts
+            if math.hypot(p.x - tx, p.y - ty) <= search_r and p.z <= ground_z + 0.35
+        ]
+        if near_verts:
+            min_z = min(p.z for p in near_verts)
+            contact_pts = [p for p in near_verts if p.z <= ground_z + 0.03]
+            if len(contact_pts) >= 3:
+                cxs = [p.x for p in contact_pts]
+                cys = [p.y for p in contact_pts]
+                footprint_area = (max(cxs) - min(cxs)) * (max(cys) - min(cys)) * 0.78
+            else:
+                footprint_area = 0.0
+            support_reports.append({
+                "name": t.get("name"),
+                "min_z_m": round(float(min_z), 4),
+                "ground_gap_m": round(float(abs(min_z - ground_z)), 4),
+                "contact_verts": len(contact_pts),
+                "footprint_area_m2": round(float(footprint_area), 4),
+                "grounded": abs(min_z - ground_z) <= 0.03 and len(contact_pts) >= 3,
+            })
+        else:
+            support_reports.append({
+                "name": t.get("name"),
+                "min_z_m": None,
+                "ground_gap_m": None,
+                "contact_verts": 0,
+                "footprint_area_m2": 0.0,
+                "grounded": False,
+            })
+    eval_body.to_mesh_clear()
+    components = count_connected_components(body_obj)
+    suspension_reports = []
+    for asm in suspended_assemblies:
+        anchor_pt = Vector(asm["anchor"])
+        chain_obj = asm.get("chain_obj")
+        payload_objs = asm.get("payload_objs") or {}
+        hit = body_bvh.find_nearest(body_inv @ anchor_pt)
+        anchor_dist = hit[3] if hit and hit[3] is not None else 999.0
+        payload_clearances = []
+        for part_key in ("frame", "glass"):
+            if part_key in payload_objs and payload_objs[part_key] is not None:
+                payload_clearances.append(mesh_min_distance_to_bvh(payload_objs[part_key], body_bvh, body_inv))
+        payload_clearance = min(payload_clearances) if payload_clearances else 999.0
+        lower_chain_clearance = 999.0
+        if chain_obj is not None:
+            lower_chain_clearance = mesh_min_distance_to_bvh(
+                chain_obj, body_bvh, body_inv, z_filter_max=anchor_pt.z - 0.16
+            )
+        suspension_reports.append({
+            "name": asm.get("name"),
+            "link_count": asm.get("link_count"),
+            "anchor_gap_m": round(float(anchor_dist), 4),
+            "payload_clearance_m": round(float(payload_clearance), 4),
+            "lower_chain_clearance_m": round(float(lower_chain_clearance), 4),
+            "anchor_attached": anchor_dist <= 0.12,
+            "zero_intersection": payload_clearance > 0.0 and lower_chain_clearance > 0.0,
+        })
+    all_grounded = all(s["grounded"] for s in support_reports) if support_reports else True
+    all_clear = all(s["zero_intersection"] and s["anchor_attached"] for s in suspension_reports) if suspension_reports else True
+    return {
+        "body": {
+            "name": body_obj.name,
+            "bbox_min_m": [round(v, 3) for v in bbox_min],
+            "bbox_max_m": [round(v, 3) for v in bbox_max],
+            "dimensions_m": [round(v, 3) for v in size],
+            "height_m": round(size[2], 3),
+            "vertices": len(world_verts),
+            "connected_components": components,
+            "single_manifold": components == 1,
+            "uv_layers": uv_layers,
+            "uv_coverage_ratio": round(uv_covered, 4),
+        },
+        "support_limbs": support_reports,
+        "suspended_assemblies": suspension_reports,
+        "summary_pass": {
+            "single_body_manifold": components == 1,
+            "all_supports_grounded": all_grounded,
+            "all_suspensions_attached_and_clear": all_clear,
+            "uv_present": uv_layers > 0 and uv_covered > 0.9,
+        },
+    }

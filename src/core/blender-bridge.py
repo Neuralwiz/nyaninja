@@ -15,6 +15,14 @@ import bpy
 from mathutils import Euler, Vector
 from mathutils.bvhtree import BVHTree
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+_WORKSPACE_LIB = Path("/workspace/assets/application")
+if _WORKSPACE_LIB.is_dir() and str(_WORKSPACE_LIB) not in sys.path:
+    sys.path.insert(0, str(_WORKSPACE_LIB))
+import blender_geom_lib as geom
+
 MAX_OPS = 64
 MAX_OBJECTS = 256
 MAX_BONES = 96
@@ -325,6 +333,12 @@ def scene_observation():
                     "meanWeight": round(total / assigned, 4) if assigned else 0.0
                 })
             item["weightSummary"] = summary
+            fused = obj.get("fusedParts")
+            if isinstance(fused, str) and fused:
+                try:
+                    item["fusedParts"] = geom.annotate_fused_presence(obj, json.loads(fused))
+                except json.JSONDecodeError:
+                    item["fusedParts"] = []
         if obj.type == "ARMATURE" and obj.data:
             item["bones"] = [
                 {
@@ -542,6 +556,33 @@ def op_add_primitive(args):
     return {"name": obj.name, "type": obj.type, "semanticId": obj.get("semanticId")}
 
 
+def attach_generated_object(obj, parent_name):
+    if obj is None or not isinstance(parent_name, str) or parent_name not in bpy.data.objects:
+        return
+    parent = object_by_name(parent_name)
+    world = obj.matrix_world.copy()
+    armature = None
+    for modifier in parent.modifiers:
+        if modifier.type == "ARMATURE" and modifier.object:
+            armature = modifier.object
+            break
+    if armature is None and parent.type == "ARMATURE":
+        armature = parent
+    if armature and armature.data and armature.data.bones:
+        origin = obj.matrix_world.translation
+        bone = min(
+            armature.data.bones,
+            key=lambda item: ((armature.matrix_world @ item.head_local) - origin).length,
+        )
+        obj.parent = armature
+        obj.parent_type = "BONE"
+        obj.parent_bone = bone.name
+    else:
+        obj.parent = parent
+        obj.parent_type = "OBJECT"
+    obj.matrix_world = world
+
+
 def op_transform(args):
     obj = object_by_name(args.get("name"))
     if "location" in args:
@@ -730,6 +771,9 @@ def op_bind_mesh(args):
     armature.select_set(True)
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    children = [obj for obj in list(bpy.data.objects) if obj.parent == mesh]
+    for child in children:
+        attach_generated_object(child, mesh.name)
     return {"mesh": mesh.name, "armature": armature.name, "vertexGroups": [group.name for group in mesh.vertex_groups]}
 
 
@@ -814,8 +858,8 @@ def ensure_preview_stage():
         world.use_nodes = True
         background = world.node_tree.nodes.get("Background")
         if background:
-            background.inputs[0].default_value = (0.04, 0.05, 0.07, 1.0)
-            background.inputs[1].default_value = 0.6
+            background.inputs[0].default_value = (0.16, 0.17, 0.19, 1.0)
+            background.inputs[1].default_value = 1.15
         scene.world = world
     return center, radius
 
@@ -895,7 +939,7 @@ def op_render_views(args, workspace):
     scene.frame_set(frame)
     center, radius = ensure_preview_stage()
     camera = scene.camera
-    distance = radius * 2.8
+    distance = radius * 2.65
     offsets = {
         "front": Vector((0.0, -distance, radius * 0.35)),
         "side": Vector((distance, 0.0, radius * 0.35)),
@@ -903,6 +947,9 @@ def op_render_views(args, workspace):
         "back": Vector((0.0, distance, radius * 0.35)),
         "rear": Vector((0.0, distance, radius * 0.35)),
         "closeup": Vector((distance * 0.62, -distance * 0.62, radius * 0.32)),
+        "hero": Vector((distance * 0.78, -distance * 0.68, radius * 0.42)),
+        "ground": Vector((distance * 0.95, -distance * 0.95, max(0.55, radius * 0.28))),
+        "support": Vector((distance * 0.95, -distance * 0.95, max(0.55, radius * 0.28))),
         "material": Vector((distance * 0.66, -distance * 0.42, radius * 0.28)),
         "neutral": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
         "inspection": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
@@ -944,7 +991,7 @@ def op_render_views(args, workspace):
                     apply_neutral_mode()
                     key = "neutral"
                 camera.location = center + offsets[key]
-                look_at(camera, center)
+                look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
                 path = output / (view + ".png")
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
@@ -1556,7 +1603,9 @@ def op_measure_geometry(args):
             nearest = None
             if tree_a and samples.get(right):
                 distances = []
-                for point in samples[right][:48]:
+                sampled = samples[right]
+                step = max(1, len(sampled) // 768)
+                for point in sampled[::step]:
                     hit = tree_a.find_nearest(point)
                     if hit and hit[3] is not None:
                         distances.append(hit[3])
@@ -2130,6 +2179,259 @@ def op_run_isolated_script(args, workspace):
     return {"path": rel, "isolated": True}
 
 
+def _points(value, minimum=2, maximum=16):
+    if not isinstance(value, list) or not minimum <= len(value) <= maximum:
+        fail("BLENDER_POINTS_INVALID")
+    return [list(vec3(item)) for item in value]
+
+
+def _radii(value, count):
+    if value is None:
+        return [0.12] + [0.06] * max(0, count - 1)
+    if not isinstance(value, list) or not value:
+        fail("BLENDER_RADII_INVALID")
+    numbers = []
+    for item in value[:count]:
+        if not isinstance(item, (int, float)) or not math.isfinite(item):
+            fail("BLENDER_RADII_INVALID")
+        numbers.append(max(0.004, min(1.5, float(item))))
+    while len(numbers) < count:
+        numbers.append(numbers[-1])
+    return numbers
+
+
+def op_add_tube(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    points = _points(args.get("points"))
+    radii = _radii(args.get("radii"), len(points))
+    if args.get("role") == "support_limb" or args.get("ground") is True:
+        points, _target = geom.solve_ground_contact_points(points, radii, z_plane=float(args.get("groundZ", 0.0)))
+    obj = geom.build_tube_object(
+        name,
+        points,
+        radii,
+        length_segments=int(args.get("lengthSegments", 16)),
+        radial_segments=int(args.get("radialSegments", 12)),
+        flute_freq=int(args.get("fluteFreq", 0)),
+        flute_amp=float(args.get("fluteAmp", 0.0)),
+        noise_amp=float(args.get("noiseAmp", 0.0)),
+        start_flare=float(args.get("startFlare", 0.0)),
+        end_flare=float(args.get("endFlare", 0.0)),
+    )
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    ensure_object_budget()
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "points": points}
+
+
+def op_build_skeleton(args):
+    name = args.get("name") or "Body"
+    segments = args.get("segments")
+    if not isinstance(name, str) or not name or not isinstance(segments, list) or not segments or len(segments) > 24:
+        fail("BLENDER_SKELETON_INVALID")
+    cleaned = []
+    for spec in segments:
+        if not isinstance(spec, dict):
+            fail("BLENDER_SKELETON_INVALID")
+        points = _points(spec.get("points"))
+        cleaned.append({
+            "name": spec.get("name"),
+            "semanticId": spec.get("semanticId") or spec.get("name"),
+            "role": spec.get("role") or "structural",
+            "points": points,
+            "radii": _radii(spec.get("radii"), len(points)),
+            "lengthSegments": spec.get("lengthSegments", 16),
+            "radialSegments": spec.get("radialSegments", 12),
+            "fluteFreq": spec.get("fluteFreq", 0),
+            "fluteAmp": spec.get("fluteAmp", 0.0),
+            "noiseAmp": spec.get("noiseAmp", 0.0),
+            "startFlare": spec.get("startFlare", 0.0),
+            "endFlare": spec.get("endFlare", 0.18 if spec.get("role") == "support_limb" else 0.0),
+        })
+    obj, fused = geom.build_skeleton_object(
+        name,
+        cleaned,
+        voxel_size=float(args.get("voxelSize", 0.045)),
+        clamp_ground_z=args.get("groundZ", 0.0),
+        surface_displace_strength=float(args.get("displace", 0.012)),
+    )
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    ensure_object_budget()
+    return {
+        "name": obj.name,
+        "vertices": len(obj.data.vertices),
+        "fusedParts": fused,
+        "components": geom.count_connected_components(obj),
+    }
+
+
+def op_unify_manifold(args):
+    obj = mesh_required(args.get("name"))
+    geom.apply_voxel_unify(
+        obj,
+        voxel_size=float(args.get("voxelSize", 0.045)),
+        clamp_ground_z=args.get("groundZ"),
+        surface_displace_strength=float(args.get("displace", 0.0)),
+        uv_unwrap=args.get("uvUnwrap") is not False,
+    )
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "components": geom.count_connected_components(obj)}
+
+
+def op_solve_ground_contact(args):
+    obj = mesh_required(args.get("name"))
+    ground_z = float(args.get("groundZ", 0.0))
+    geom.clamp_mesh_to_ground(obj, ground_z)
+    low = min((obj.matrix_world @ vertex.co).z for vertex in obj.data.vertices)
+    if low > ground_z + 0.002:
+        obj.location.z -= (low - ground_z)
+        bpy.context.view_layer.update()
+        geom.clamp_mesh_to_ground(obj, ground_z)
+    return {"name": obj.name, "groundZ": ground_z, "lowestZ": round(min((obj.matrix_world @ v.co).z for v in obj.data.vertices), 6)}
+
+
+def op_add_chain(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    anchor = vec3(args.get("anchor"), (0.0, 0.0, 1.2))
+    drop = float(args.get("dropLength", 0.55))
+    parent_name = args.get("parent") or "Body"
+    if parent_name in bpy.data.objects:
+        parent = object_by_name(parent_name)
+        solved, drop, _clear = geom.find_clear_suspension_anchor(
+            parent, anchor, drop, float(args.get("radius", 0.11)), float(args.get("height", 0.28)), 0.06
+        )
+        anchor = solved
+    obj, bottom, links = geom.build_chain_object(name, anchor, drop)
+    obj["chainBottom"] = [float(bottom.x), float(bottom.y), float(bottom.z)]
+    if parent_name in bpy.data.objects:
+        obj = geom.attach_chain_to_parent(obj, object_by_name(parent_name)) or obj
+        obj["chainBottom"] = [float(bottom.x), float(bottom.y), float(bottom.z)]
+    select_only(obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=66.0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    attach_generated_object(obj, parent_name)
+    ensure_object_budget()
+    return {
+        "name": obj.name,
+        "anchor": [round(anchor.x, 6), round(anchor.y, 6), round(anchor.z, 6)],
+        "bottom": [round(bottom.x, 6), round(bottom.y, 6), round(bottom.z, 6)],
+        "linkCount": links,
+        "dropLength": drop,
+    }
+
+
+def op_add_suspended_payload(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    hook = vec3(args.get("hook"), (0.0, 0.0, 0.8))
+    parent_name = args.get("parent")
+    clearance = None
+    if isinstance(parent_name, str) and parent_name in bpy.data.objects:
+        parent = object_by_name(parent_name)
+        anchor, drop, clearance = geom.find_clear_suspension_anchor(
+            parent,
+            vec3(args.get("anchor"), (hook.x, hook.y, hook.z + float(args.get("dropLength", 0.55)))),
+            float(args.get("dropLength", 0.55)),
+            float(args.get("radius", 0.11)),
+            float(args.get("height", 0.28)),
+        )
+        hook = Vector((anchor.x, anchor.y, anchor.z - drop))
+    chain_name = args.get("chain")
+    if isinstance(chain_name, str) and chain_name in bpy.data.objects:
+        chain = object_by_name(chain_name)
+        stored = chain.get("chainBottom")
+        if isinstance(stored, (list, tuple)) and len(stored) >= 3:
+            hook = Vector((float(stored[0]), float(stored[1]), float(stored[2]) + 0.02))
+        else:
+            verts = [chain.matrix_world @ vertex.co for vertex in chain.data.vertices]
+            lowest = min(point.z for point in verts)
+            bottom = [point for point in verts if point.z <= lowest + 0.03]
+            hook = Vector((
+                sum(point.x for point in bottom) / len(bottom),
+                sum(point.y for point in bottom) / len(bottom),
+                lowest + 0.03,
+            ))
+    objs = geom.build_suspended_payload(
+        name,
+        hook,
+        height=float(args.get("height", 0.28)),
+        radius=float(args.get("radius", 0.11)),
+        sides=int(args.get("sides", 6)),
+        style=args.get("style") or "ribbed_enclosure",
+    )
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        objs["frame"]["semanticId"] = args.get("semanticId")[:63]
+    if isinstance(parent_name, str):
+        for mesh_name in (objs["frame"].name, objs["glass"].name, objs["core"].name):
+            attach_generated_object(bpy.data.objects.get(mesh_name), parent_name)
+    for mesh_name in (objs["frame"].name, objs["glass"].name, objs["core"].name):
+        mesh = bpy.data.objects.get(mesh_name)
+        if mesh and mesh.type == "MESH":
+            select_only(mesh)
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.smart_project(angle_limit=66.0)
+            bpy.ops.object.mode_set(mode="OBJECT")
+    ensure_object_budget()
+    return {
+        "name": name,
+        "frame": objs["frame"].name,
+        "glass": objs["glass"].name,
+        "core": objs["core"].name,
+        "hook": objs["hook"],
+        "clearance": None if clearance is None else round(float(clearance), 6),
+    }
+
+
+def op_apply_surface_material(args):
+    target = args.get("object") or args.get("name")
+    obj = mesh_required(target)
+    style = args.get("style") or "organic_fissured"
+    if style not in {"organic_fissured", "weathered_metal", "transmissive_enclosure", "emissive_core", "ground"}:
+        fail("BLENDER_MATERIAL_STYLE_INVALID")
+    color = rgb(args.get("color"), (0.14, 0.095, 0.062))[:3]
+    material = geom.make_surface_material(args.get("material") or (obj.name + "Surface"), style=style, base_color=color)
+    geom.assign_material(obj, material)
+    baked = None
+    if args.get("bake") is True:
+        baked = geom.bake_pbr_for_export(obj)
+    return {"name": obj.name, "material": material.name, "style": style, "bake": baked}
+
+
+def op_verify_structure(args):
+    body = mesh_required(args.get("name") or args.get("body") or "Body")
+    supports = args.get("supports") if isinstance(args.get("supports"), list) else []
+    assemblies = []
+    for item in args.get("suspended") or []:
+        if not isinstance(item, dict):
+            continue
+        chain = bpy.data.objects.get(item.get("chain")) if item.get("chain") else None
+        payload = {}
+        if item.get("frame"):
+            payload["frame"] = bpy.data.objects.get(item.get("frame"))
+        if item.get("glass"):
+            payload["glass"] = bpy.data.objects.get(item.get("glass"))
+        assemblies.append({
+            "name": item.get("name"),
+            "anchor": item.get("anchor") or [0.0, 0.0, 1.0],
+            "chain_obj": chain,
+            "payload_objs": payload,
+            "link_count": item.get("linkCount"),
+        })
+    report = geom.verify_structure(body, supports, assemblies, ground_z=float(args.get("groundZ", 0.0)))
+    report["status"] = "measured"
+    return report
+
+
 OPS = {
     "reset_scene": lambda args, workspace: op_reset_scene(args),
     "open_blend": op_open_blend,
@@ -2167,6 +2469,14 @@ OPS = {
     "separate_loose": lambda args, workspace: op_separate_loose(args),
     "analyze_curvature": lambda args, workspace: op_analyze_curvature(args),
     "measure_geometry": lambda args, workspace: op_measure_geometry(args),
+    "add_tube": lambda args, workspace: op_add_tube(args),
+    "build_skeleton": lambda args, workspace: op_build_skeleton(args),
+    "unify_manifold": lambda args, workspace: op_unify_manifold(args),
+    "solve_ground_contact": lambda args, workspace: op_solve_ground_contact(args),
+    "add_chain": lambda args, workspace: op_add_chain(args),
+    "add_suspended_payload": lambda args, workspace: op_add_suspended_payload(args),
+    "apply_surface_material": lambda args, workspace: op_apply_surface_material(args),
+    "verify_structure": lambda args, workspace: op_verify_structure(args),
 }
 
 
@@ -2177,6 +2487,9 @@ def main():
     parser.add_argument("--workspace", default="/workspace", type=Path)
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
     workspace = args.workspace.resolve()
+    workspace_lib = workspace / "assets/application"
+    if workspace_lib.is_dir() and str(workspace_lib) not in sys.path:
+        sys.path.insert(0, str(workspace_lib))
     request_path = args.request.resolve()
     result_path = args.result.resolve()
     if not request_path.is_relative_to(workspace) or not result_path.is_relative_to(workspace):

@@ -13,6 +13,7 @@ import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
 import { validateBlenderOperations, blenderBridgeCommand, BLENDER_BRIDGE_OPS, BLENDER_OPERATION_HINTS } from './blender-operations.mjs';
 import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
+import { BLENDER_GEOM_LIB_SCRIPT } from './blender-geom-lib-source.mjs';
 import {
   projectApplicationState,
   reconcileUnknownApplicationOutcome
@@ -38,6 +39,7 @@ import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
 const BRIDGE_PATH = 'assets/application/blender-bridge.py';
+const GEOM_LIB_PATH = 'assets/application/blender_geom_lib.py';
 const BLEND_PATH = 'assets/application/scene.blend';
 const GLB_PATH = 'assets/application/export.glb';
 
@@ -260,6 +262,21 @@ export function createApplicationBridgeTools({
 
   const measurementExtras = (ran, observation, extras = {}) => {
     const geometry = ran?.result?.receipts?.find(item => item.op === 'measure_geometry')?.output ?? null;
+    const structure = ran?.result?.receipts?.find(item => item.op === 'verify_structure')?.output ?? null;
+    if (geometry && structure?.support_limbs) {
+      geometry.pairs = [
+        ...(Array.isArray(geometry.pairs) ? geometry.pairs : []),
+        ...structure.support_limbs.map(item => ({
+          kind: 'ground_contact',
+          subject: item.name,
+          object: 'ground',
+          gap: item.ground_gap_m,
+          contact: item.grounded === true,
+          measurement: 'support_footprint'
+        }))
+      ];
+      geometry.structureVerification = structure;
+    }
     const motion = ran?.result?.receipts?.find(item => item.op === 'sample_motion')?.output ?? null;
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
     const displaced = samples.length >= 2 && samples.some((sample, index) => {
@@ -304,6 +321,7 @@ export function createApplicationBridgeTools({
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
     await writeText(projectCoordinator, BRIDGE_PATH, BLENDER_BRIDGE_SCRIPT, fence());
+    await writeText(projectCoordinator, GEOM_LIB_PATH, BLENDER_GEOM_LIB_SCRIPT, fence());
     const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
     if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
     const binaryAssets = typeof loadBinaryAssets === 'function' ? await loadBinaryAssets(snapshot) : [];
@@ -489,7 +507,11 @@ export function createApplicationBridgeTools({
         return {
           status: 'observed',
           applicationState: state,
-          observation: { ...observation, geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null },
+          observation: {
+            ...observation,
+            geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null,
+            motionMeasurement: measurementExtras(ran, observation).motionMeasurement
+          },
           ...structural,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
@@ -772,8 +794,7 @@ export function createApplicationBridgeTools({
         }
         const boundRequirements = String(missionRequirements || requirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
-          'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
-          'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
+          'hero', 'three-quarter', 'ground', 'closeup', 'front', 'side'
         ];
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
@@ -783,7 +804,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
-              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 8, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },

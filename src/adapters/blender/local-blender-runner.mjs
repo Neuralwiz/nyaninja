@@ -61,6 +61,10 @@ export function createLocalBlenderRunner({
     },
     async run(request) {
       await mkdir(path.join(root, 'assets/application'), { recursive: true });
+      const geomLib = path.join(path.dirname(scriptPath), 'blender_geom_lib.py');
+      if (await exists(geomLib)) {
+        await writeFile(path.join(root, 'assets/application/blender_geom_lib.py'), await readFile(geomLib));
+      }
       const requestPath = path.join(root, 'assets/application/request.json');
       const resultPath = path.join(root, 'assets/application/result.json');
       await writeFile(requestPath, JSON.stringify(request));

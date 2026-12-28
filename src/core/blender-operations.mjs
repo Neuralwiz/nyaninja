@@ -11,12 +11,15 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'shade_smooth', 'subdivision_surface', 'remesh', 'boolean', 'bevel', 'displace',
   'add_curve', 'add_metaball', 'import_mesh', 'add_constraint', 'add_shape_key',
   'correct_weights', 'sample_motion', 'run_isolated_script',
-  'separate_loose', 'analyze_curvature', 'measure_geometry'
+  'separate_loose', 'analyze_curvature', 'measure_geometry',
+  'add_tube', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
+  'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
   'front', 'side', 'three-quarter', 'back', 'rear', 'closeup', 'material',
-  'silhouette', 'wireframe', 'skeleton', 'contact_sheet', 'neutral', 'inspection'
+  'silhouette', 'wireframe', 'skeleton', 'contact_sheet', 'neutral', 'inspection',
+  'hero', 'ground', 'support'
 ]);
 
 /** Discoverable argument hints for common bridge operations, not creative presets. */
@@ -34,7 +37,16 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   save_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
   open_blend: Object.freeze({ required: [], args: { path: 'assets/application/scene.blend' } }),
   render_views: Object.freeze({ required: [], args: { views: BLENDER_RENDER_VIEWS, width: 'integer', height: 'integer' } }),
-  export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } })
+  export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } }),
+  build_skeleton: Object.freeze({
+    required: ['name', 'segments'],
+    args: { name: 'string', segments: 'array of {name, points, radii, role, semanticId}', voxelSize: 'number', groundZ: 'number' }
+  }),
+  add_tube: Object.freeze({ required: ['name', 'points'], args: { name: 'string', points: '[[x,y,z],...]', radii: '[r0,r1,...]', role: 'support_limb|structural' } }),
+  add_chain: Object.freeze({ required: ['name', 'anchor'], args: { name: 'string', anchor: '[x,y,z]', dropLength: 'number' } }),
+  add_suspended_payload: Object.freeze({ required: ['name'], args: { name: 'string', hook: '[x,y,z]', parent: 'body object', chain: 'chain object', dropLength: 'number' } }),
+  apply_surface_material: Object.freeze({ required: ['object'], args: { object: 'mesh name', style: ['organic_fissured', 'weathered_metal', 'transmissive_enclosure', 'emissive_core'], color: '[r,g,b]', bake: 'boolean' } }),
+  verify_structure: Object.freeze({ required: ['name'], args: { name: 'body mesh', supports: 'array', suspended: 'array' } })
 });
 
 const OPS = new Set(BLENDER_BRIDGE_OPS);
