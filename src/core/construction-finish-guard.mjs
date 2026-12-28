@@ -182,12 +182,29 @@ function packagedApplicationDelivery(rows = []) {
   return null;
 }
 
+// One evidence selector for scheduling, completion projection and the finish guard.
+export function constructionStructuralEvidence(rows = [], goal = '', state = constructionState(rows)) {
+  const sha = state.candidate?.sha256;
+  if (!sha256Of(sha)) return null;
+  const digest = creativeStructureDigest(goal);
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const satisfaction = row.output?.requirementSatisfaction;
+    if (['application_observe', 'application_visual_observe', 'application_invoke'].includes(row.name) &&
+        satisfaction?.glbSha256 === sha && satisfaction.structureDigest === digest &&
+        ['passed', 'failed'].includes(satisfaction.status)) return satisfaction;
+    // A changed construction scene invalidates earlier scene evidence, but an
+    // isolated observation of a different brief is not a construction mutation.
+    if (row.name === 'application_invoke' && row.output?.isolateVerification !== true &&
+        row.input?.isolateVerification !== true) return null;
+  }
+  return null;
+}
+
 export function constructionCompletionLevels(rows = [], { goal = '' } = {}) {
   const state = constructionState(rows);
-  const satisfaction = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
-    row?.kind === 'tool' && row.status === 'ok' &&
-    ['application_observe', 'application_visual_observe', 'application_invoke'].includes(row.name) &&
-    row.output?.requirementSatisfaction)?.output?.requirementSatisfaction ?? null;
+  const satisfaction = constructionStructuralEvidence(rows, goal, state);
   const boundRender = boundRenderEvidence(rows, state);
   const rendered = Boolean(boundRender);
   return Object.freeze({
@@ -223,30 +240,8 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     if (requiresVisualReview(goal) && !state.inspection)
       return {reason:'MODEL_INSPECTION_INCOMPLETE',message:'Inspect the exact candidate before evaluating visual quality. Structural validity alone does not establish artistic quality.'};
     if (structureRequiresObservation(goal)) {
-      let evidenceIndex = -1;
-      for (let index = rows.length - 1; index >= 0; index--) {
-        const row = rows[index];
-        if (row?.kind === 'tool' && row.status === 'ok' &&
-            ['application_observe', 'application_visual_observe', 'application_invoke'].includes(row.name) &&
-            row.output?.requirementSatisfaction) {
-          evidenceIndex = index;
-          break;
-        }
-      }
-      const mutatedAfter = evidenceIndex >= 0 && rows.slice(evidenceIndex + 1).some(row =>
-        row?.kind === 'tool' && row.status === 'ok' && row.name === 'application_invoke');
-      const satisfaction = evidenceIndex >= 0 ? rows[evidenceIndex].output.requirementSatisfaction : null;
-      const boundToBrief = satisfaction?.structureDigest === creativeStructureDigest(goal);
-      const boundToCandidate = satisfaction?.glbSha256
-        ? satisfaction.glbSha256 === state.candidate.sha256
-        : rows.slice(evidenceIndex + 1).some(row =>
-          row?.kind === 'tool' && row.status === 'ok' &&
-          row.output?.status === 'candidate_stored' &&
-          row.output?.chatAsset?.sha256 === state.candidate.sha256 &&
-          typeof satisfaction?.sceneDigest === 'string' &&
-          row.output?.sceneDigest === satisfaction.sceneDigest);
-      if (!satisfaction || satisfaction.status === 'not_run' || satisfaction.status === 'not_required' ||
-          mutatedAfter || !boundToBrief || !boundToCandidate) {
+      const satisfaction = constructionStructuralEvidence(rows, goal, state);
+      if (!satisfaction) {
         return {reason:'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE',message:'The brief names parts or spatial relations. Observe the current scene and compare those structures with the description. A stored or valid GLB is not requirement satisfaction.'};
       }
       if (satisfaction.status === 'failed') {
