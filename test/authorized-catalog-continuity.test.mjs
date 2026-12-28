@@ -319,7 +319,9 @@ test('audit keep-invariants remain fail-closed after catalog continuity', async 
     registry: new ToolRegistry(),
     authorizeTool: allow,
     answerPolicy,
-    policy: runPolicy({ maxRunMs: 35, modelTimeoutMs: 1000, maxModelRetries: 2 }),
+    // Give context preparation enough time to dispatch the first model call,
+    // then prove the hanging call is cut by the remaining run deadline.
+    policy: runPolicy({ maxRunMs: 250, modelTimeoutMs: 1000, maxModelRetries: 2 }),
     model: { complete: async () => { deadlineCalls += 1; return new Promise(() => {}); } }
   });
   assert.equal(deadline.status, 'blocked');
