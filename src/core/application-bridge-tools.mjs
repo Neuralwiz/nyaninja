@@ -507,7 +507,11 @@ export function createApplicationBridgeTools({
         return {
           status: 'observed',
           applicationState: state,
-          observation: { ...observation, geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null },
+          observation: {
+            ...observation,
+            geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null,
+            motionMeasurement: measurementExtras(ran, observation).motionMeasurement
+          },
           ...structural,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
@@ -800,7 +804,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
-              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 8, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },

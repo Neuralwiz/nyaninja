@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
-import { compileConstructionOperations, deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
+import { compileConstructionOperations, compilePrimitiveConstructionOperations, deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
+import { decodeRaster, encodePng } from '../src/core/game-asset-raster-tools.mjs';
 import { selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
 import { verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
 import { compareVisualCandidates } from '../src/core/creative-visual-observation.mjs';
@@ -30,6 +31,54 @@ async function copyIfPresent(from, to) {
   } catch {
     return false;
   }
+}
+
+async function writeSideBySide(leftPath, rightPath, outPath) {
+  const left = await decodeRaster(await readFile(leftPath));
+  const right = await decodeRaster(await readFile(rightPath));
+  const width = left.width + right.width;
+  const height = Math.max(left.height, right.height);
+  const data = new Uint8ClampedArray(width * height * 4);
+  const blit = (image, offsetX) => {
+    for (let y = 0; y < image.height; y += 1) {
+      for (let x = 0; x < image.width; x += 1) {
+        const src = (y * image.width + x) * 4;
+        const dst = (y * width + offsetX + x) * 4;
+        data[dst] = image.data[src];
+        data[dst + 1] = image.data[src + 1];
+        data[dst + 2] = image.data[src + 2];
+        data[dst + 3] = image.data[src + 3];
+      }
+    }
+  };
+  blit(left, 0);
+  blit(right, left.width);
+  await writeFile(outPath, await encodePng({ width, height, data }));
+}
+
+async function renderPrimitiveBaseline(id, brief) {
+  const workspace = path.join(repoRoot, 'artifacts/autonomous-construction', id + '-before');
+  await rm(workspace, { recursive: true, force: true });
+  await mkdir(workspace, { recursive: true });
+  const localBlender = createLocalBlenderRunner({
+    workspace,
+    scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+  });
+  const compiled = compilePrimitiveConstructionOperations({ requirements: brief });
+  const constructed = await localBlender.run({
+    schema: 'nyaninja/blender-bridge-request/v1',
+    resetScene: true,
+    operations: [
+      { op: 'reset_scene', args: {} },
+      ...compiled.operations.filter(item => item.op !== 'inspect'),
+      { op: 'add_camera', args: { name: 'Camera', location: [4.2, -4.2, 2.2], lookAt: [0, 0, 1.05] } },
+      { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.4, -2.6, 3.8], energy: 1600 } },
+      { op: 'render_views', args: { views: ['hero'], width: 384, height: 384, samples: 8 } },
+      { op: 'inspect', args: {} }
+    ]
+  });
+  if (constructed.status !== 'ok') throw new Error('BASELINE_RENDER_FAILED:' + id);
+  return path.join(workspace, 'assets/application/renders/hero.png');
 }
 
 async function runBrief(id, brief) {
@@ -59,7 +108,8 @@ async function runBrief(id, brief) {
     algorithms: method.geometryAlgorithms?.parts ?? []
   });
   if (compiled.recipeUsed !== false) throw new Error('RECIPE_USED');
-  if (!compiled.operations.some(item => item.op === 'build_skeleton')) throw new Error('SKELETON_OPERATOR_MISSING');
+  const compiledOps = (compiled.batches ?? [compiled.operations]).flat();
+  if (!compiledOps.some(item => item.op === 'build_skeleton')) throw new Error('SKELETON_OPERATOR_MISSING');
 
   const constructed = await tools.application_invoke.execute({
     applicationId: 'blender',
@@ -76,8 +126,9 @@ async function runBrief(id, brief) {
   }
 
   const beforeDefects = visual.visual?.defects ?? [];
+  const beforeHero = (visual.renders ?? []).find(item => item.view === 'hero') ?? null;
   const repairOps = (visual.repair?.operations ?? [])
-    .filter(item => item?.op && item.op !== 'unify_manifold' && item.op !== 'transform')
+    .filter(item => item?.op && item.op !== 'unify_manifold' && item.op !== 'transform' && item.op !== 'add_curve')
     .slice(0, 4);
   let keptRepair = false;
   let afterVisual = visual;
@@ -94,15 +145,23 @@ async function runBrief(id, brief) {
         baseline: visual.visual,
         candidate: afterVisual.visual
       });
-      const preserved = (observed.observation?.objects ?? [])
+      const beforeNames = (observed.observation?.objects ?? [])
         .filter(item => item.type === 'MESH')
-        .every(item => (afterVisual.observation?.objects ?? []).some(next => next.name === item.name));
-      keptRepair = comparison.improved === true && preserved;
+        .map(item => item.name);
+      const afterNames = (afterVisual.observation?.objects ?? [])
+        .filter(item => item.type === 'MESH')
+        .map(item => item.name);
+      const preserved = beforeNames.every(name => afterNames.includes(name));
+      const unexpected = afterNames.filter(name => !beforeNames.includes(name));
+      keptRepair = comparison.improved === true
+        && preserved
+        && unexpected.length === 0
+        && (comparison.facetScoreDelta ?? 0) <= 0.02;
       if (!keptRepair) {
         await tools.application_invoke.execute({
           applicationId: 'blender',
           resetScene: true,
-          operations: compiled.operations
+          operations: compiledOps
         });
         afterVisual = visual;
       }
@@ -114,7 +173,8 @@ async function runBrief(id, brief) {
     operations: [
       { op: 'export_glb', args: { path: 'assets/application/export.glb' } },
       { op: 'save_blend', args: { path: 'assets/application/scene.blend' } },
-      { op: 'verify_structure', args: compiled.operations.find(item => item.op === 'verify_structure')?.args ?? { name: 'Body' } },
+      { op: 'verify_structure', args: compiledOps.find(item => item.op === 'verify_structure')?.args ?? { name: 'Body' } },
+      { op: 'sample_motion', args: {} },
       { op: 'inspect', args: {} }
     ]
   });
@@ -125,11 +185,25 @@ async function runBrief(id, brief) {
   const glbBytes = await readFile(glbPath);
   const blendBytes = await readFile(blendPath);
   const doctor = inspectChatAssetGlb(glbBytes);
+  const measured = await tools.application_observe.execute({});
+  const motion = exported.receipts?.find(item => item.op === 'sample_motion')?.output
+    ?? measured.observation?.motionMeasurement
+    ?? null;
   const verification = verifyStructuralRequirements({
     requirements: brief,
     observation: {
       ...exported.observation,
-      geometryMeasurements: exported.observation?.geometryMeasurements ?? observed.observation?.geometryMeasurements
+      ...measured.observation,
+      geometryMeasurements: measured.observation?.geometryMeasurements
+        ?? exported.observation?.geometryMeasurements
+        ?? observed.observation?.geometryMeasurements,
+      motionMeasurement: measured.observation?.motionMeasurement ?? (motion ? {
+        status: motion.status === 'not_run' ? 'not_run' : 'measured',
+        displaced: Array.isArray(motion.samples) && motion.samples.length >= 2,
+        sampleCount: Array.isArray(motion.samples) ? motion.samples.length : 0,
+        samples: motion.samples ?? [],
+        sceneDigest: motion.sceneDigest ?? exported.observation?.sceneDigest ?? null
+      } : null)
     },
     glbSha256: sha256(glbBytes)
   });
@@ -139,6 +213,12 @@ async function runBrief(id, brief) {
   for (const view of ['hero', 'three-quarter', 'ground', 'closeup']) {
     await copyIfPresent(path.join(workspace, 'assets/application/renders', view + '.png'), path.join(out, view + '.png'));
   }
+  const comparisonDir = path.join(artifactDir, 'comparison');
+  await mkdir(comparisonDir, { recursive: true });
+  await copyIfPresent(path.join(out, 'hero.png'), path.join(comparisonDir, id + '-hero.png'));
+  const baselineHero = await renderPrimitiveBaseline(id, brief);
+  await copyIfPresent(baselineHero, path.join(comparisonDir, id + '-before-hero.png'));
+  await writeSideBySide(baselineHero, path.join(out, 'hero.png'), path.join(comparisonDir, id + '-before-after.png'));
 
   const metrics = {
     id,
@@ -148,7 +228,7 @@ async function runBrief(id, brief) {
     method: method.method,
     recipeUsed: false,
     structure,
-    compiledOps: compiled.operations.map(item => item.op),
+    compiledOps: compiledOps.map(item => item.op),
     verification,
     doctor,
     visualDefectsBefore: beforeDefects,

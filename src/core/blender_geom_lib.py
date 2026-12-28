@@ -453,6 +453,53 @@ def build_chain_object(name, top_anchor, drop_length, link_length=0.068, link_wi
     return obj, bottom_pt, link_count
 
 
+def attach_chain_to_parent(chain, parent, max_gap=1.6):
+    if chain is None or parent is None or chain.type != "MESH" or parent.type != "MESH":
+        return chain
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh = BVHTree.FromObject(parent, depsgraph)
+    corners = [chain.matrix_world @ Vector(corner) for corner in chain.bound_box]
+    top = Vector((
+        sum(point.x for point in corners) / 8.0,
+        sum(point.y for point in corners) / 8.0,
+        max(point.z for point in corners),
+    ))
+    inverse = parent.matrix_world.inverted()
+    top_z = max((chain.matrix_world @ vertex.co).z for vertex in chain.data.vertices)
+    nearest = 999.0
+    surface = None
+    for vertex in chain.data.vertices:
+        world = chain.matrix_world @ vertex.co
+        if world.z < top_z - 0.04:
+            continue
+        candidate = bvh.find_nearest(inverse @ world)
+        if candidate and candidate[0] is not None and candidate[3] is not None and candidate[3] < nearest:
+            nearest = candidate[3]
+            surface = parent.matrix_world @ candidate[0]
+            top = world
+    if surface is None or nearest <= 0.012 or nearest > max_gap:
+        return chain
+    direction = top - surface
+    if direction.length < 1e-5:
+        return chain
+    start = surface + direction.normalized() * 0.004
+    end = top - direction.normalized() * 0.004
+    stub = build_tube_object(
+        chain.name + "Mount",
+        [(start.x, start.y, start.z), (end.x, end.y, end.z)],
+        [0.016, 0.012],
+        length_segments=6,
+        radial_segments=8,
+    )
+    _select_only(chain)
+    stub.select_set(True)
+    bpy.context.view_layer.objects.active = chain
+    bpy.ops.object.join()
+    joined = bpy.context.active_object
+    joined.name = chain.name
+    return joined
+
+
 def _add_lathe(bm, origin, profile_rz, segs):
     rings = []
     for rad, z in profile_rz:
@@ -547,10 +594,10 @@ def build_suspended_payload(name, hook_point, height=0.28, radius=0.11, sides=6,
 
     bm_glass = bmesh.new()
     g_profile = [
-        (r * 0.84, body_top_z - 0.015),
-        (r * 0.95, body_top_z - h * 0.30),
-        (r * 0.94, body_top_z - h * 0.65),
-        (r * 0.78, body_bot_z + 0.015),
+        (r * 1.04, body_top_z + 0.004),
+        (r * 1.08, body_top_z - h * 0.30),
+        (r * 1.06, body_top_z - h * 0.65),
+        (r * 0.98, body_bot_z + 0.004),
     ]
     g_rings = []
     for rad, z in g_profile:
@@ -575,8 +622,8 @@ def build_suspended_payload(name, hook_point, height=0.28, radius=0.11, sides=6,
 
     bm_core = bmesh.new()
     res = bmesh.ops.create_uvsphere(bm_core, u_segments=12, v_segments=8, radius=1.0)
-    core_radius = r * 0.38
-    core_height = h * 0.42
+    core_radius = r * 0.86
+    core_height = h * 0.82
     for v in res["verts"]:
         p = v.co.copy()
         taper = 0.65 if p.z > 0 else 1.0
@@ -615,15 +662,24 @@ def find_clear_suspension_anchor(parent_obj, desired_anchor, drop_length, payloa
         normal = hit[1] if hit else None
         if loc is None:
             return Vector(pt_world), 0.0
-        anchor_w = mat @ loc
-        outward = Vector((pt_world.x - anchor_w.x, pt_world.y - anchor_w.y, 0.0))
+        nearest_w = mat @ loc
+        outward = Vector((pt_world.x, pt_world.y, 0.0))
+        if outward.length < 1e-4:
+            outward = Vector((pt_world.x - nearest_w.x, pt_world.y - nearest_w.y, 0.0))
         if outward.length < 1e-4 and normal is not None:
             world_normal = (mat.to_3x3() @ normal)
             outward = Vector((world_normal.x, world_normal.y, 0.0))
         if outward.length < 1e-4:
             outward = Vector((1.0, 0.0, 0.0))
         outward.normalize()
-        anchor_w = anchor_w + outward * 0.035
+        # Keep the requested radial station. Snapping to the nearest surface can
+        # pull a hanging assembly inward onto the trunk or deck.
+        radial = max(Vector((pt_world.x, pt_world.y, 0.0)).length, Vector((nearest_w.x, nearest_w.y, 0.0)).length + 0.04)
+        anchor_w = Vector((outward.x * radial, outward.y * radial, pt_world.z))
+        surface = bvh.find_nearest(inv_mat @ Vector((nearest_w.x, nearest_w.y, pt_world.z)))
+        if surface and surface[0] is not None:
+            surface_w = mat @ surface[0]
+            anchor_w.z = max(pt_world.z, surface_w.z + 0.01)
         worst_clear = 999.0
         payload_top = anchor_w.z - d_len
         payload_bot = payload_top - payload_height - 0.14

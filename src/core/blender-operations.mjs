@@ -44,7 +44,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   }),
   add_tube: Object.freeze({ required: ['name', 'points'], args: { name: 'string', points: '[[x,y,z],...]', radii: '[r0,r1,...]', role: 'support_limb|structural' } }),
   add_chain: Object.freeze({ required: ['name', 'anchor'], args: { name: 'string', anchor: '[x,y,z]', dropLength: 'number' } }),
-  add_suspended_payload: Object.freeze({ required: ['name'], args: { name: 'string', hook: '[x,y,z]', parent: 'body object', dropLength: 'number' } }),
+  add_suspended_payload: Object.freeze({ required: ['name'], args: { name: 'string', hook: '[x,y,z]', parent: 'body object', chain: 'chain object', dropLength: 'number' } }),
   apply_surface_material: Object.freeze({ required: ['object'], args: { object: 'mesh name', style: ['organic_fissured', 'weathered_metal', 'transmissive_enclosure', 'emissive_core'], color: '[r,g,b]', bake: 'boolean' } }),
   verify_structure: Object.freeze({ required: ['name'], args: { name: 'body mesh', supports: 'array', suspended: 'array' } })
 });

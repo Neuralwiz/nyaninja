@@ -858,8 +858,8 @@ def ensure_preview_stage():
         world.use_nodes = True
         background = world.node_tree.nodes.get("Background")
         if background:
-            background.inputs[0].default_value = (0.04, 0.05, 0.07, 1.0)
-            background.inputs[1].default_value = 0.6
+            background.inputs[0].default_value = (0.16, 0.17, 0.19, 1.0)
+            background.inputs[1].default_value = 1.15
         scene.world = world
     return center, radius
 
@@ -939,7 +939,7 @@ def op_render_views(args, workspace):
     scene.frame_set(frame)
     center, radius = ensure_preview_stage()
     camera = scene.camera
-    distance = radius * 2.8
+    distance = radius * 2.65
     offsets = {
         "front": Vector((0.0, -distance, radius * 0.35)),
         "side": Vector((distance, 0.0, radius * 0.35)),
@@ -948,8 +948,8 @@ def op_render_views(args, workspace):
         "rear": Vector((0.0, distance, radius * 0.35)),
         "closeup": Vector((distance * 0.62, -distance * 0.62, radius * 0.32)),
         "hero": Vector((distance * 0.78, -distance * 0.68, radius * 0.42)),
-        "ground": Vector((distance * 0.85, -distance * 0.85, 0.22)),
-        "support": Vector((distance * 0.85, -distance * 0.85, 0.22)),
+        "ground": Vector((distance * 0.95, -distance * 0.95, max(0.55, radius * 0.28))),
+        "support": Vector((distance * 0.95, -distance * 0.95, max(0.55, radius * 0.28))),
         "material": Vector((distance * 0.66, -distance * 0.42, radius * 0.28)),
         "neutral": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
         "inspection": Vector((distance * 0.72, -distance * 0.72, radius * 0.45)),
@@ -1603,7 +1603,9 @@ def op_measure_geometry(args):
             nearest = None
             if tree_a and samples.get(right):
                 distances = []
-                for point in samples[right][:48]:
+                sampled = samples[right]
+                step = max(1, len(sampled) // 768)
+                for point in sampled[::step]:
                     hit = tree_a.find_nearest(point)
                     if hit and hit[3] is not None:
                         distances.append(hit[3])
@@ -2304,6 +2306,10 @@ def op_add_chain(args):
         )
         anchor = solved
     obj, bottom, links = geom.build_chain_object(name, anchor, drop)
+    obj["chainBottom"] = [float(bottom.x), float(bottom.y), float(bottom.z)]
+    if parent_name in bpy.data.objects:
+        obj = geom.attach_chain_to_parent(obj, object_by_name(parent_name)) or obj
+        obj["chainBottom"] = [float(bottom.x), float(bottom.y), float(bottom.z)]
     select_only(obj)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
@@ -2339,6 +2345,21 @@ def op_add_suspended_payload(args):
             float(args.get("height", 0.28)),
         )
         hook = Vector((anchor.x, anchor.y, anchor.z - drop))
+    chain_name = args.get("chain")
+    if isinstance(chain_name, str) and chain_name in bpy.data.objects:
+        chain = object_by_name(chain_name)
+        stored = chain.get("chainBottom")
+        if isinstance(stored, (list, tuple)) and len(stored) >= 3:
+            hook = Vector((float(stored[0]), float(stored[1]), float(stored[2]) + 0.02))
+        else:
+            verts = [chain.matrix_world @ vertex.co for vertex in chain.data.vertices]
+            lowest = min(point.z for point in verts)
+            bottom = [point for point in verts if point.z <= lowest + 0.03]
+            hook = Vector((
+                sum(point.x for point in bottom) / len(bottom),
+                sum(point.y for point in bottom) / len(bottom),
+                lowest + 0.03,
+            ))
     objs = geom.build_suspended_payload(
         name,
         hook,

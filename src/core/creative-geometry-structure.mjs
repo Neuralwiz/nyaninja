@@ -246,14 +246,45 @@ function branchSegments(part) {
       semanticId: part.id,
       role: 'branch',
       points: [
-        [0, 0, 1.85],
-        [Number((Math.cos(angle) * 0.42).toFixed(3)), Number((Math.sin(angle) * 0.42).toFixed(3)), 2.12],
-        [Number((Math.cos(angle) * 0.78).toFixed(3)), Number((Math.sin(angle) * 0.78).toFixed(3)), 2.28 + (index % 2) * 0.08]
+        [0, 0, 1.92],
+        [Number((Math.cos(angle) * 0.46).toFixed(3)), Number((Math.sin(angle) * 0.46).toFixed(3)), 2.18],
+        [Number((Math.cos(angle) * 1.18).toFixed(3)), Number((Math.sin(angle) * 1.18).toFixed(3)), 2.12 + (index % 2) * 0.1]
       ],
-      radii: [0.07, 0.045, 0.022]
+      radii: [0.12, 0.085, 0.055]
     });
   }
   return segments;
+}
+
+function suspensionAnchor(segments, index, count) {
+  const tips = segments
+    .filter(segment => segment.role === 'branch' || /(?:arch|span|branch)/i.test(segment.name ?? ''))
+    .flatMap(segment => {
+      const points = Array.isArray(segment.points) ? segment.points : [];
+      return points.filter(point => Math.hypot(point[0] ?? 0, point[1] ?? 0) >= 0.45);
+    });
+  const unique = [];
+  for (const tip of tips) {
+    if (!unique.some(item => Math.hypot(item[0] - tip[0], item[1] - tip[1], item[2] - tip[2]) < 0.08)) {
+      unique.push(tip);
+    }
+  }
+  if (unique.length) {
+    const tip = unique[index % unique.length];
+    const radial = Math.hypot(tip[0], tip[1]) || 1;
+    return [
+      Number((tip[0] + (tip[0] / radial) * 0.08).toFixed(3)),
+      Number((tip[1] + (tip[1] / radial) * 0.08).toFixed(3)),
+      Number(tip[2].toFixed(3))
+    ];
+  }
+  const angle = (index / Math.max(count, 1)) * Math.PI * 2 + 0.5;
+  const top = Math.max(...segments.flatMap(segment => (segment.points ?? []).map(point => point[2] ?? 0)), 1.4);
+  return [
+    Number((Math.cos(angle) * 0.92).toFixed(3)),
+    Number((Math.sin(angle) * 0.92).toFixed(3)),
+    Number((top - 0.18).toFixed(3))
+  ];
 }
 
 function layoutPoint(part, index, count) {
@@ -412,9 +443,10 @@ export function compileConstructionOperations({
   }
   operations.push({
     op: 'build_skeleton',
-    args: { name: 'Body', semanticId: 'body', segments: segments.slice(0, 24), voxelSize: 0.042, groundZ: 0.0, displace: 0.014 }
+    args: { name: 'Body', semanticId: 'body', segments: segments.slice(0, 24), voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
   });
   operations.push({ op: 'solve_ground_contact', args: { name: 'Body', groundZ: 0.0 } });
+  operations.push({ op: 'shade_smooth', args: { name: 'Body' } });
   const style = materialStyle(geometry);
   operations.push({ op: 'apply_surface_material', args: { object: 'Body', style, color: materialColor(style), bake: true } });
 
@@ -423,23 +455,22 @@ export function compileConstructionOperations({
   for (const item of payloadParts) {
     const count = Math.max(1, item.part.count ?? 1);
     for (let index = 0; index < count; index += 1) {
-      const angle = (index / count) * Math.PI * 2 + 0.5;
-      const branch = segments.filter(segment => segment.role === 'branch');
-      const tip = branch[index % Math.max(branch.length, 1)]?.points?.at(-1);
-      const anchor = tip
-        ? [tip[0], tip[1], tip[2]]
-        : [Number((Math.cos(angle) * 0.78).toFixed(3)), Number((Math.sin(angle) * 0.78).toFixed(3)), 2.12];
+      const anchor = suspensionAnchor(segments, index, count);
       const payloadName = instanceName(item.part.role, index, count);
       const chainName = instanceName(connector?.part.role ?? 'chain', index, count);
-      operations.push({ op: 'add_chain', args: { name: chainName, semanticId: connector?.part.id ?? 'chain', parent: 'Body', anchor, dropLength: 0.52 } });
+      operations.push({ op: 'add_chain', args: { name: chainName, semanticId: connector?.part.id ?? 'chain', parent: 'Body', anchor, dropLength: 0.46 } });
       operations.push({
         op: 'add_suspended_payload',
-        args: { name: payloadName, semanticId: item.part.id, parent: 'Body', anchor, dropLength: 0.52, radius: 0.1, height: 0.26 }
+        args: { name: payloadName, semanticId: item.part.id, parent: 'Body', chain: chainName, anchor, dropLength: 0.46, radius: 0.12, height: 0.28 }
       });
       operations.push({ op: 'apply_surface_material', args: { object: chainName, style: 'weathered_metal', color: [0.12, 0.12, 0.13] } });
       operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Frame', style: 'weathered_metal', color: [0.14, 0.13, 0.12] } });
       operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Glass', style: 'transmissive_enclosure', color: [1.0, 0.84, 0.56] } });
       operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Core', style: 'emissive_core', color: [1.0, 0.68, 0.25] } });
+      operations.push({ op: 'shade_smooth', args: { name: chainName } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Frame' } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Glass' } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Core' } });
       suspended.push({ name: payloadName, chain: chainName, frame: payloadName + '_Frame', glass: payloadName + '_Glass', anchor });
     }
   }
@@ -472,10 +503,10 @@ export function compileConstructionOperations({
     });
   }
 
-  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.6, -3.6, 1.9], lookAt: [0, 0, 1.1] } });
-  operations.push({ op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.2, -2.4, 3.4], energy: 850 } });
-  operations.push({ op: 'add_light', args: { name: 'Fill', kind: 'AREA', location: [-2.8, 2.4, 2.6], energy: 420 } });
-  operations.push({ op: 'add_light', args: { name: 'Rim', kind: 'SUN', location: [-1.5, -2.8, 3.4] } });
+  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [4.2, -4.2, 2.2], lookAt: [0, 0, 1.05] } });
+  operations.push({ op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.4, -2.6, 3.8], energy: 1600 } });
+  operations.push({ op: 'add_light', args: { name: 'Fill', kind: 'AREA', location: [-3.0, 2.6, 2.8], energy: 900 } });
+  operations.push({ op: 'add_light', args: { name: 'Rim', kind: 'SUN', location: [-1.5, -2.8, 3.4], energy: 4.5 } });
   operations.push({ op: 'verify_structure', args: { name: 'Body', supports, suspended } });
   operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });

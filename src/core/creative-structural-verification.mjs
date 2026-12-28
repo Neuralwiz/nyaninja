@@ -106,6 +106,26 @@ function bindPart(part, objects, observation) {
   });
 }
 
+function instanceKey(name) {
+  const match = String(name ?? '').match(/([A-Z])(?:_|$)/);
+  return match ? match[1] : null;
+}
+
+function pairedTargets(subjects, targets) {
+  if (subjects.length <= 1 || targets.length <= 1) {
+    return subjects.map(subject => ({ subject, targets }));
+  }
+  return subjects.map((subject, index) => {
+    const key = instanceKey(subject.name);
+    const matched = key ? targets.filter(target => instanceKey(target.name) === key) : [];
+    return { subject, targets: matched.length ? matched : [targets[index % targets.length]] };
+  });
+}
+
+function touches(measured, contact = 0.02) {
+  return measured?.penetrating === true || (Number.isFinite(measured?.distance) && measured.distance <= contact);
+}
+
 function measurementFor(observation, kind, subject, object) {
   const rows = Array.isArray(observation?.geometryMeasurements?.pairs) ? observation.geometryMeasurements.pairs : [];
   const subjectStem = subject ? objectStem(subject) : null;
@@ -229,7 +249,13 @@ export function verifyStructuralRequirements({
             : (Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.min)
               ? subject.bounds.max[2] < object.bounds.min[2] + 0.04
               : delta < -0.02);
-          const ok = separated || (constraint.relation === 'above' ? delta > 0.02 : delta < -0.02);
+          const hangingBelowTop = constraint.relation === 'below'
+            && Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.max)
+            && subject.bounds.max[2] <= object.bounds.max[2] + 0.02
+            && subjectZ < object.bounds.max[2] - 0.04;
+          const ok = separated
+            || (constraint.relation === 'above' ? delta > 0.02 : delta < -0.02)
+            || hangingBelowTop;
           if (!ok) {
             unsatisfied.push(Object.freeze({
               kind: 'elevation',
@@ -331,30 +357,40 @@ export function verifyStructuralRequirements({
       }
     } else if (constraint.kind === 'connected') {
       if (constraint.object) {
-        for (const subject of subjects) {
-          for (const object of targets) {
+        for (const pair of pairedTargets(subjects, targets)) {
+          const subject = pair.subject;
+          let nearest = null;
+          let measuredAny = false;
+          for (const object of pair.targets) {
             const measured = measurementFor(observation, 'non_penetration', subject.name, object.name);
-            if (!measured) {
-              unchecked.push(Object.freeze({
-                kind: 'connected',
-                instance: subject.name,
-                object: object.name,
-                reason: 'MESH_CONNECTIVITY_UNMEASURED'
-              }));
-              continue;
+            if (!measured) continue;
+            measuredAny = true;
+            if (!nearest || (Number.isFinite(measured.distance) && measured.distance < (nearest.distance ?? Infinity)) || measured.penetrating === true) {
+              nearest = { ...measured, object: object.name };
             }
-            const touching = measured.penetrating === true ||
-              (Number.isFinite(measured.distance) && measured.distance <= 0.02);
-            if (!touching) {
-              unsatisfied.push(Object.freeze({
-                kind: 'connected',
-                subject: constraint.subject,
-                instance: subject.name,
-                object: object.name,
-                reason: 'PARTS_NOT_IN_CONTACT',
-                distance: measured.distance ?? null
-              }));
+            if (touches(measured)) {
+              nearest = { ...measured, object: object.name, touching: true };
+              break;
             }
+          }
+          if (!measuredAny) {
+            unchecked.push(Object.freeze({
+              kind: 'connected',
+              instance: subject.name,
+              object: pair.targets[0]?.name ?? constraint.object,
+              reason: 'MESH_CONNECTIVITY_UNMEASURED'
+            }));
+            continue;
+          }
+          if (!nearest?.touching && !touches(nearest)) {
+            unsatisfied.push(Object.freeze({
+              kind: 'connected',
+              subject: constraint.subject,
+              instance: subject.name,
+              object: nearest?.object ?? pair.targets[0]?.name ?? constraint.object,
+              reason: 'PARTS_NOT_IN_CONTACT',
+              distance: nearest?.distance ?? null
+            }));
           }
         }
       } else {
@@ -377,24 +413,34 @@ export function verifyStructuralRequirements({
         }));
         continue;
       }
-      for (const subject of subjects) {
-        for (const via of vias) {
+      for (const pair of pairedTargets(subjects, vias)) {
+        const subject = pair.subject;
+        let attached = false;
+        let measuredAny = false;
+        let nearest = null;
+        for (const via of pair.targets) {
           const toVia = measurementFor(observation, 'non_penetration', subject.name, via.name);
-          if (!toVia) {
-            unchecked.push(Object.freeze({ kind: 'suspended', instance: subject.name, reason: 'SUSPENSION_UNMEASURED' }));
-            continue;
+          if (!toVia) continue;
+          measuredAny = true;
+          if (!nearest || (Number.isFinite(toVia.distance) && toVia.distance < (nearest.distance ?? Infinity))) {
+            nearest = { ...toVia, via: via.name };
           }
-          const attached = toVia.penetrating === true || (Number.isFinite(toVia.distance) && toVia.distance <= 0.02);
-          if (!attached) {
-            unsatisfied.push(Object.freeze({
-              kind: 'suspended',
-              subject: constraint.subject,
-              instance: subject.name,
-              via: via.name,
-              reason: 'SUSPENSION_DETACHED',
-              distance: toVia.distance ?? null
-            }));
+          if (touches(toVia)) {
+            attached = true;
+            break;
           }
+        }
+        if (!measuredAny) {
+          unchecked.push(Object.freeze({ kind: 'suspended', instance: subject.name, reason: 'SUSPENSION_UNMEASURED' }));
+        } else if (!attached) {
+          unsatisfied.push(Object.freeze({
+            kind: 'suspended',
+            subject: constraint.subject,
+            instance: subject.name,
+            via: nearest?.via ?? pair.targets[0]?.name ?? null,
+            reason: 'SUSPENSION_DETACHED',
+            distance: nearest?.distance ?? null
+          }));
         }
         for (const object of targets) {
           const toObject = measurementFor(observation, 'non_penetration', subject.name, object.name);
@@ -553,6 +599,8 @@ function connectionRepair(observation, defect) {
         Number(((from[1] + to[1]) / 2).toFixed(3)),
         Number(((from[2] + to[2]) / 2).toFixed(3))
       ],
+      points: [from, to],
+      bevelDepth: 0.018,
       semanticId: 'connector'
     },
     from: from.map(value => Number(value.toFixed(3))),
