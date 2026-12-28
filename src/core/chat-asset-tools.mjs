@@ -953,6 +953,7 @@ export function createChatAssetTools({
           error.implementationId = typeof rendered?.implementationId === 'string' ? rendered.implementationId : 'glb-preview-png-capture-v1';
           error.environmentDigest = typeof rendered?.environmentDigest === 'string' ? rendered.environmentDigest : null;
           error.candidateSha256 = candidateSha256;
+          if (Array.isArray(rendered?.missing) && rendered.missing.length) error.missing = rendered.missing.slice(0, 8);
           throw error;
         }
         const imageBytes = Buffer.from(rendered.imageBase64, 'base64');

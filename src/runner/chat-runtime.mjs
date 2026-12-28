@@ -4530,6 +4530,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               return {
                 status: 'failed',
                 reason: previewCompatibility?.reason === 'EXECUTION_CAPABILITY_MISSING' ? 'GLB_PREVIEW_CAPABILITY_MISSING' : 'GLB_PREVIEW_ENVIRONMENT_INCOMPATIBLE',
+                missing: Array.isArray(previewCompatibility?.missing) ? previewCompatibility.missing : [],
                 executionIdentity: observation?.executionIdentity ?? null,
                 implementationId: PREVIEW_IMPLEMENTATION_ID,
                 environmentDigest: observation?.digest ?? null
@@ -7100,6 +7101,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       committedDelivery = Boolean(mission?.compiledPlan);
     } catch {}
   }
+  const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ||
+    requiresVisualReview(policyMessage) || isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal)
+    ? (isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage)
+      ? policyMessage : ownerGoal)
+    : null;
+  const constructionGuard = constructionGoal
+    ? constructionFinishGuard(result.receipts ?? [], {
+      goal: constructionGoal,
+      available: true,
+      implementationId: PREVIEW_IMPLEMENTATION_ID,
+      workspaceRevision: result.workspaceRevision ?? null,
+      missionId
+    })
+    : null;
+  if (constructionGuard && ['completed', 'completed_with_caveat'].includes(result.status)) {
+    result = {
+      ...result,
+      status: 'blocked',
+      reason: constructionGuard.reason,
+      answer: constructionGuard.message
+    };
+  }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
@@ -7117,7 +7140,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const deliveryStatus = composeMissionDeliveryStatus({
     executionStatus: result.status,
     outcomeVerification: outcomeSnapshot.outcomeVerification,
-    substantialEngineering
+    substantialEngineering,
+    constructionIncomplete: Boolean(constructionGuard)
   });
   result = { ...result, deliveryStatus, outcomeVerification: outcomeSnapshot.outcomeVerification };
   let missionRunPersisted = false;
