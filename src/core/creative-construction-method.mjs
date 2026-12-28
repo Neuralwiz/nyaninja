@@ -23,7 +23,7 @@ const maturity = Object.freeze({
 });
 
 const NEED_OPS = Object.freeze({
-  geometry: Object.freeze(['add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
+  geometry: Object.freeze(['build_skeleton', 'add_tube', 'add_loft', 'add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
   materials: Object.freeze(['add_material']),
   rig: Object.freeze(['add_armature', 'bind_mesh']),
   animation: Object.freeze(['add_action', 'sample_motion']),
@@ -227,6 +227,7 @@ function partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, ge
   if (blenderAvailable && (thinOrTrailing || (geometryPart?.organic && geometryPart?.branching)) && ops.has('add_curve')) {
     return 'add_curve';
   }
+  if (blenderAvailable && thinOrTrailing && ops.has('add_tube')) return 'add_tube';
   if (blenderAvailable && (fusedVolume || geometryPart?.organic) && ops.has('add_metaball')) {
     return 'add_metaball';
   }

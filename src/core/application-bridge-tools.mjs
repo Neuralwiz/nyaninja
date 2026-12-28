@@ -11,8 +11,16 @@ import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
 import { selectApplicationMethod } from './application-method-selection.mjs';
 import { blenderApplicationCapability, validateOperationArguments } from './application-capability.mjs';
-import { validateBlenderOperations, blenderBridgeCommand, BLENDER_BRIDGE_OPS, BLENDER_OPERATION_HINTS } from './blender-operations.mjs';
+import {
+  validateBlenderOperations,
+  blenderBridgeCommand,
+  blenderOperationCatalog,
+  normalizeBlenderInvokeArguments,
+  attachBlenderRecovery,
+  BLENDER_BRIDGE_OPS
+} from './blender-operations.mjs';
 import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
+import { BLENDER_GEOM_LIB_SCRIPT } from './blender-geom-lib-source.mjs';
 import {
   projectApplicationState,
   reconcileUnknownApplicationOutcome
@@ -38,6 +46,7 @@ import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 const REQUEST_PATH = 'assets/application/request.json';
 const RESULT_PATH = 'assets/application/result.json';
 const BRIDGE_PATH = 'assets/application/blender-bridge.py';
+const GEOM_LIB_PATH = 'assets/application/blender_geom_lib.py';
 const BLEND_PATH = 'assets/application/scene.blend';
 const GLB_PATH = 'assets/application/export.glb';
 
@@ -260,6 +269,21 @@ export function createApplicationBridgeTools({
 
   const measurementExtras = (ran, observation, extras = {}) => {
     const geometry = ran?.result?.receipts?.find(item => item.op === 'measure_geometry')?.output ?? null;
+    const structure = ran?.result?.receipts?.find(item => item.op === 'verify_structure')?.output ?? null;
+    if (geometry && structure?.support_limbs) {
+      geometry.pairs = [
+        ...(Array.isArray(geometry.pairs) ? geometry.pairs : []),
+        ...structure.support_limbs.map(item => ({
+          kind: 'ground_contact',
+          subject: item.name,
+          object: 'ground',
+          gap: item.ground_gap_m,
+          contact: item.grounded === true,
+          measurement: 'support_footprint'
+        }))
+      ];
+      geometry.structureVerification = structure;
+    }
     const motion = ran?.result?.receipts?.find(item => item.op === 'sample_motion')?.output ?? null;
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
     const displaced = samples.length >= 2 && samples.some((sample, index) => {
@@ -304,6 +328,7 @@ export function createApplicationBridgeTools({
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
     await writeText(projectCoordinator, BRIDGE_PATH, BLENDER_BRIDGE_SCRIPT, fence());
+    await writeText(projectCoordinator, GEOM_LIB_PATH, BLENDER_GEOM_LIB_SCRIPT, fence());
     const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
     if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
     const binaryAssets = typeof loadBinaryAssets === 'function' ? await loadBinaryAssets(snapshot) : [];
@@ -424,12 +449,7 @@ export function createApplicationBridgeTools({
         return {
           ...discovery,
           blenderCapability: blender?.available ? blenderApplicationCapability() : null,
-          blenderOperationCatalog: blender?.available ? {
-            schema: 'nyaninja/blender-operation-catalog/v1',
-            operationNames: BLENDER_BRIDGE_OPS,
-            argumentHints: BLENDER_OPERATION_HINTS,
-            note: 'Hints cover common operations. Other operations require their specific contract. Observe persisted scene before mutation.'
-          } : null,
+          blenderOperationCatalog: blender?.available ? blenderOperationCatalog() : null,
           method: blender ? selectApplicationMethod({ application: blender }) : null,
           construction
         };
@@ -489,7 +509,11 @@ export function createApplicationBridgeTools({
         return {
           status: 'observed',
           applicationState: state,
-          observation: { ...observation, geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null },
+          observation: {
+            ...observation,
+            geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null,
+            motionMeasurement: measurementExtras(ran, observation).motionMeasurement
+          },
           ...structural,
           workspaceRevision,
           blenderVersion: ran.result.blenderVersion,
@@ -503,7 +527,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Saves native .blend state unless isolateVerification is true. Use this when the brief requires joined parts, branching geometry, contact, hanging supports, spatial constraints, animation or measurable geometry. Asset-graph compilation cannot prove those physical relations. For sample_motion specify armature, frameStart, frameEnd, groundObject and contactPoints [{bone, endpoint: head or tail}] for support measurements. discoverContacts:true scans up to 120 frames for likely support intervals. Set solver to two_bone on a plantTrial for rotational IK. isolateVerification imports a stored candidate into a temporary scene and does not overwrite the saved construction blend. Does not run free-form Python, does not open public control ports, and does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Use build_skeleton, add_tube, add_loft, add_chain, add_suspended_payload, apply_surface_material, solve_ground_contact, verify_structure, add_camera, add_light, render_views, export_glb and save_blend to construct arbitrary original geometry. useDiscoveredComposition:true runs the general requirement-derived composition. Isolated scripts under assets/application/scripts/ may call geom primitives from blender_geom_lib. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -513,7 +537,13 @@ export function createApplicationBridgeTools({
         type: 'object',
         properties: {
           applicationId: { type: 'string', enum: ['blender'] },
-          operations: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'object' } },
+          operations: { type: 'array', minItems: 1, maxItems: 64, items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', minLength: 1, maxLength: 63 },
+              args: { type: 'object' }
+            }
+          } },
           resumeBlend: { type: 'string', minLength: 1, maxLength: 240 },
           resetScene: { type: 'boolean' },
           expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
@@ -525,8 +555,17 @@ export function createApplicationBridgeTools({
         required: ['applicationId'],
         additionalProperties: false
       },
-      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend, isolateVerification, expectedCandidateSha256, useDiscoveredComposition }) => {
-        if (applicationId !== 'blender') throw new Error('APPLICATION_UNSUPPORTED');
+      normalizeArguments: normalizeBlenderInvokeArguments,
+      execute: async (rawInput) => {
+        const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
+        const {
+          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition
+        } = normalizedInput;
+        let {
+          resumeBlend, resetScene, expectedSceneDigest, saveBlend
+        } = normalizedInput;
+        let operations = normalizedInput.operations;
+        if (applicationId !== 'blender') throw attachBlenderRecovery(new Error('APPLICATION_UNSUPPORTED'), { operations });
         let constructionBatches = null;
         if (useDiscoveredComposition === true) {
           if (isolateVerification === true || resumeBlend || expectedSceneDigest) {
@@ -553,7 +592,9 @@ export function createApplicationBridgeTools({
           operations = constructionBatches.at(-1);
           resetScene = true;
         }
-        if (!Array.isArray(operations) || operations.length < 1) throw new Error('BLENDER_OPERATIONS_INVALID');
+        if (!Array.isArray(operations) || operations.length < 1) {
+          throw attachBlenderRecovery(new Error('BLENDER_OPERATIONS_INVALID'), { operations });
+        }
         if (isolateVerification === true) {
           if (resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
           resetScene = true;
@@ -564,9 +605,13 @@ export function createApplicationBridgeTools({
           throw new Error('BLENDER_EXPECTED_SCENE_INVALID');
         }
         const capability = blenderApplicationCapability();
-        validateOperationArguments(capability.operations.find(item => item.id === 'construct_batch'), {
-          operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
-        });
+        try {
+          validateOperationArguments(capability.operations.find(item => item.id === 'construct_batch'), {
+            operations, ...(resumeBlend ? { resumeBlend } : {}), ...(typeof resetScene === 'boolean' ? { resetScene } : {})
+          });
+        } catch (error) {
+          throw attachBlenderRecovery(error, { operations });
+        }
         const validated = validateBlenderOperations(operations);
         if (validated.length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
         const requestOps = validated.map(item => ({ op: item.op, args: item.args }));
@@ -772,8 +817,7 @@ export function createApplicationBridgeTools({
         }
         const boundRequirements = String(missionRequirements || requirements || '');
         const requested = Array.isArray(views) && views.length ? views : [
-          'front', 'side', 'three-quarter', 'back', 'silhouette', 'closeup',
-          'material', 'wireframe', 'skeleton', 'neutral', 'inspection', 'contact_sheet'
+          'hero', 'three-quarter', 'ground', 'closeup', 'front', 'side'
         ];
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
@@ -783,7 +827,7 @@ export function createApplicationBridgeTools({
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
             ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
             operations: [
-              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 4, ...(Number.isInteger(frame) ? { frame } : {}) } },
+              { op: 'render_views', args: { views: requested, width: 384, height: 384, samples: 8, ...(Number.isInteger(frame) ? { frame } : {}) } },
               { op: 'measure_geometry', args: {} },
               { op: 'sample_motion', args: { armature, groundObject, contactPoints, discoverContacts,
                 ...(plantWindow ? { plantTrial: true, solver: plantWindow.solver ?? 'translate', frameStart: plantWindow.frameStart, frameEnd: plantWindow.frameEnd } : {}) } },

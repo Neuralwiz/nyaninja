@@ -55,9 +55,9 @@ export function deriveCreativeGeometryStructure(requirements = '') {
     aliases: Object.freeze([...(part.aliases ?? []), part.name]),
     material: part.materials?.[0] ?? null,
     organic: (part.modifiers ?? []).some(item => item === 'organic' || item === 'translucent' || item === 'soft')
-      || /\b(?:organic|organism|creature|hide|sculpt|anatomy)\b/i.test(text),
-    branching: (part.modifiers ?? []).some(item => /^(?:tapering|trailing|thin|branching)$/.test(item))
-      || /\b(?:limb|branch|root|tentacle|appendage|leg|arm)s?\b/i.test(part.name ?? ''),
+      || /\b(?:organic|organism|creature|hide|sculpt|anatomy|bark)\b/i.test(text),
+    branching: (part.modifiers ?? []).some(item => /^(?:tapering|trailing|thin|branching|förgrening|forgrening)$/.test(item))
+      || /\b(?:limb|branch|root|tentacle|appendage|leg|arm|gren|rot|stilt|support)s?\b/i.test(part.name ?? ''),
     modifiers: Object.freeze([...(part.modifiers ?? [])]),
     source: part.source ?? null
   }));
@@ -81,6 +81,20 @@ export function deriveCreativeGeometryStructure(requirements = '') {
       animation: (derived.requested?.motion?.length ?? 0) > 0 || structural.motions.length > 0
     }),
     limbCount: derived.requested?.limbCount ?? null,
+    materials: Object.freeze([...(structural.materials ?? []), ...(derived.requested?.materials ?? [])]),
+    style: Object.freeze({
+      silhouette: derived.requested?.silhouette ?? [],
+      mood: derived.requested?.mood ?? []
+    }),
+    hierarchy: Object.freeze(relations.filter(item => item.kind === 'connected' || item.kind === 'suspended' || item.kind === 'elevation')),
+    attachments: Object.freeze(relations.filter(item => item.kind === 'suspended' || item.kind === 'connected')),
+    acceptance: Object.freeze({
+      groundContact: relations.some(item => item.kind === 'ground_contact'),
+      connected: relations.some(item => item.kind === 'connected'),
+      suspended: relations.some(item => item.kind === 'suspended'),
+      nonPenetration: relations.some(item => item.kind === 'non_penetration'),
+      motion: structural.motions.length > 0
+    }),
     structural
   });
 }
@@ -88,9 +102,7 @@ export function deriveCreativeGeometryStructure(requirements = '') {
 function candidatePhases(structure, operations) {
   const ops = new Set(Array.isArray(operations) ? operations : BLENDER_BRIDGE_OPS);
   const phases = [];
-  const geometryOps = structure.parts.some(part => part.organic)
-    ? ['add_metaball', 'add_curve', 'add_primitive'].filter(name => ops.has(name))
-    : ['add_primitive', 'add_curve', 'add_metaball'].filter(name => ops.has(name));
+  const geometryOps = ['build_skeleton', 'add_tube', 'add_curve', 'add_metaball', 'add_primitive'].filter(name => ops.has(name));
   if (structure.parts.length) {
     phases.push(Object.freeze({
       phase: 'construct_geometry',
@@ -139,20 +151,149 @@ function partTouchesRelation(part, relations, kind) {
   });
 }
 
-function layoutConstructedPart(part, index, count, relations) {
-  const ground = partTouchesRelation(part, relations, 'ground_contact');
-  const suspended = partTouchesRelation(part, relations, 'suspended');
-  const angle = count > 1 ? (index / count) * Math.PI * 2 : 0;
-  const radius = count > 1 ? 0.42 : 0;
-  const z = ground ? 0.22 : suspended ? 0.78 : 1.15;
-  return {
-    location: [Number((Math.cos(angle) * radius).toFixed(3)), Number((Math.sin(angle) * radius).toFixed(3)), z],
-    scale: ground ? [0.08, 0.08, 0.22] : suspended ? [0.08, 0.08, 0.08] : [0.16, 0.16, 0.28]
-  };
-}
-
 function instanceName(role, index, count) {
   return count > 1 ? role + String.fromCharCode(65 + index) : role;
+}
+
+function partRole(part, relations) {
+  const keys = [part.role, part.id, ...(part.aliases ?? [])].map(value => String(value ?? '').toLowerCase()).filter(Boolean);
+  const suspendedSubject = (Array.isArray(relations) ? relations : []).some(relation => {
+    if (relation?.kind !== 'suspended') return false;
+    const subject = String(relation.subject ?? '').toLowerCase();
+    return keys.some(key => subject === key || subject.includes(key) || key.includes(subject));
+  });
+  if (suspendedSubject) return 'suspended_payload';
+  if (partTouchesRelation(part, relations, 'ground_contact')
+      || (part.branching && /(?:leg|limb|root|rött|rot|stilt|support|ben|pelare|pillar|column)/i.test(part.role))
+      || ((relations ?? []).some(item => item.kind === 'ground_contact') && /(?:root|rött|rot|leg|ben|pelare|pillar|column|support)/i.test(part.role))) {
+    return 'support_limb';
+  }
+  if (/(?:chain|kedj|cable)/i.test(part.role)) return 'connector';
+  if (part.branching) return 'branch';
+  return 'core';
+}
+
+function materialStyle(geometry) {
+  const materials = [...(geometry.materials ?? []), ...geometry.parts.map(part => part.material)].filter(Boolean).join(' ').toLowerCase();
+  if (/metal|steel|iron|copper|bronze|gold|rust/.test(materials)) return 'weathered_metal';
+  return 'organic_fissured';
+}
+
+function materialColor(style) {
+  return style === 'weathered_metal' ? [0.18, 0.17, 0.16] : [0.16, 0.10, 0.07];
+}
+
+function supportSegments(part, relations, attachZ = 0.62) {
+  const count = Math.max(1, part.count ?? 1);
+  const segments = [];
+  for (let index = 0; index < count; index += 1) {
+    const angle = (index / count) * Math.PI * 2 + 0.35;
+    const reach = 0.72 + (index % 2) * 0.08;
+    const name = instanceName(part.role, index, count);
+    segments.push({
+      name,
+      semanticId: part.id,
+      role: 'support_limb',
+      points: [
+        [Number((Math.cos(angle) * 0.18).toFixed(3)), Number((Math.sin(angle) * 0.18).toFixed(3)), attachZ],
+        [Number((Math.cos(angle) * 0.42).toFixed(3)), Number((Math.sin(angle) * 0.42).toFixed(3)), attachZ * 0.45],
+        [Number((Math.cos(angle) * reach).toFixed(3)), Number((Math.sin(angle) * reach).toFixed(3)), 0.08]
+      ],
+      radii: [0.11, 0.08, 0.055],
+      endFlare: 0.22
+    });
+  }
+  return segments;
+}
+
+function coreSegments(part) {
+  if (/(?:altar|altare|plinth|pedestal)/i.test(part.role)) {
+    return [{
+      name: part.role,
+      semanticId: part.id,
+      role: 'core',
+      points: [[0, 0, 0.08], [0, 0, 0.28]],
+      radii: [0.22, 0.18]
+    }];
+  }
+  if (/(?:deck|platform|base|hull)/i.test(part.role)) {
+    return [{
+      name: part.role,
+      semanticId: part.id,
+      role: 'core',
+      points: [[-0.78, 0, 1.18], [0, 0, 1.2], [0.78, 0, 1.18]],
+      radii: [0.1, 0.13, 0.1]
+    }];
+  }
+  if (/(?:arch|span|valv|vault)/i.test(part.role)) {
+    return [{
+      name: part.role,
+      semanticId: part.id,
+      role: 'branch',
+      points: [[-0.72, 0, 1.22], [0, 0, 1.92], [0.72, 0, 1.22]],
+      radii: [0.055, 0.07, 0.055]
+    }];
+  }
+  return [{
+    name: part.role,
+    semanticId: part.id,
+    role: 'core',
+    points: [[0, 0, 0.55], [0.02, -0.01, 1.15], [-0.03, 0.02, 1.72], [0.01, 0.0, 2.15]],
+    radii: [0.22, 0.18, 0.13, 0.08],
+    noiseAmp: 0.04
+  }];
+}
+
+function branchSegments(part) {
+  const count = Math.max(2, part.count ?? 3);
+  const segments = [];
+  for (let index = 0; index < count; index += 1) {
+    const angle = (index / count) * Math.PI * 2 + 0.2;
+    const name = instanceName(part.role, index, count);
+    segments.push({
+      name,
+      semanticId: part.id,
+      role: 'branch',
+      points: [
+        [0, 0, 1.92],
+        [Number((Math.cos(angle) * 0.46).toFixed(3)), Number((Math.sin(angle) * 0.46).toFixed(3)), 2.18],
+        [Number((Math.cos(angle) * 1.18).toFixed(3)), Number((Math.sin(angle) * 1.18).toFixed(3)), 2.12 + (index % 2) * 0.1]
+      ],
+      radii: [0.12, 0.085, 0.055]
+    });
+  }
+  return segments;
+}
+
+function suspensionAnchor(segments, index, count) {
+  const tips = segments
+    .filter(segment => segment.role === 'branch' || /(?:arch|span|branch|valv|vault)/i.test(segment.name ?? ''))
+    .flatMap(segment => {
+      const points = Array.isArray(segment.points) ? segment.points : [];
+      return points.filter(point => Math.hypot(point[0] ?? 0, point[1] ?? 0) >= 0.45);
+    });
+  const unique = [];
+  for (const tip of tips) {
+    if (!unique.some(item => Math.hypot(item[0] - tip[0], item[1] - tip[1], item[2] - tip[2]) < 0.08)) {
+      unique.push(tip);
+    }
+  }
+  if (unique.length) {
+    const tip = unique[index % unique.length];
+    const radial = Math.hypot(tip[0], tip[1]) || 1;
+    return [
+      Number((tip[0] + (tip[0] / radial) * 0.08).toFixed(3)),
+      Number((tip[1] + (tip[1] / radial) * 0.08).toFixed(3)),
+      Number(tip[2].toFixed(3))
+    ];
+  }
+  const angle = (index / Math.max(count, 1)) * Math.PI * 2 + 0.5;
+  const top = Math.max(...segments.flatMap(segment => (segment.points ?? []).map(point => point[2] ?? 0)), 1.4);
+  return [
+    Number((Math.cos(angle) * 0.92).toFixed(3)),
+    Number((Math.sin(angle) * 0.92).toFixed(3)),
+    Number((top - 0.18).toFixed(3))
+  ];
 }
 
 function layoutPoint(part, index, count) {
@@ -221,86 +362,165 @@ export function compileConstructionOperations({
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
-  const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
-  for (const part of geometry.parts) {
-    const explicit = selected.find(item => item.part === part.role)?.operation ?? null;
-    const choice = explicit
-      ?? (part.branching ? 'add_curve' : part.organic ? 'add_metaball' : 'add_primitive');
-    const count = Math.max(1, part.count);
-    for (let index = 0; index < count; index += 1) {
-      const name = instanceName(part.role, index, count);
-      const physical = partTouchesRelation(part, geometry.relations, 'ground_contact')
-        || partTouchesRelation(part, geometry.relations, 'suspended');
-      const layout = layoutConstructedPart(part, index, count, geometry.relations);
-      const location = physical || !part.organic ? layout.location : layoutPoint(part, index, count);
-      if (choice === 'add_curve') {
-        const outward = [
-          Number((location[0] === 0 && location[1] === 0 ? 0.34 : location[0] * 2.1).toFixed(4)),
-          Number((location[1] === 0 && location[0] === 0 ? 0.08 : location[1] * 2.1).toFixed(4)),
-          0.58
-        ];
-        operations.push({
-          op: 'add_curve',
-          args: {
-            name,
-            semanticId: part.id,
-            location: physical || !part.organic ? location : [0, 0, 0.5],
-            bevelDepth: 0.085,
-            taper: 0.34,
-            points: [
-              [0, 0, 0],
-              [Number((outward[0] * 0.45).toFixed(4)), Number((outward[1] * 0.45).toFixed(4)), 0.22],
-              outward
-            ]
-          }
-        });
-      } else if (choice === 'add_metaball') {
-        const radius = /canopy|sail/i.test(part.role) ? 0.34 : 0.4;
-        operations.push({
-          op: 'add_metaball',
-          args: {
-            name,
-            semanticId: part.id,
-            location,
-            radius,
-            elements: [
-              { location: [0.16, 0.05, 0.1], radius: radius * 0.62 },
-              { location: [-0.14, 0.1, -0.05], radius: radius * 0.55 },
-              { location: [0.03, -0.15, 0.12], radius: radius * 0.5 }
-            ]
-          }
-        });
-      } else {
-        const elongated = /\b(?:spar|mast|pin|arm|base|hull)\b/i.test(part.role);
+  const primitiveOnly = selected.length > 0
+    && selected.every(item => item.operation === 'add_primitive')
+    && geometry.parts.every(part => part.organic !== true && part.branching !== true)
+    && geometry.acceptance?.groundContact !== true
+    && geometry.acceptance?.suspended !== true
+    && geometry.acceptance?.connected !== true;
+  if (primitiveOnly) {
+    for (const part of geometry.parts) {
+      const count = Math.max(1, part.count);
+      for (let index = 0; index < count; index += 1) {
+        const name = instanceName(part.role, index, count);
+        const location = layoutPoint(part, index, count);
         operations.push({
           op: 'add_primitive',
           args: {
-            kind: !part.organic || elongated ? 'cylinder' : 'uv_sphere',
+            kind: 'cylinder',
             name,
             semanticId: part.id,
             location,
-            scale: physical || !part.organic ? layout.scale : elongated ? [0.12, 0.12, 0.42] : [0.32, 0.28, 0.26]
+            scale: [0.12, 0.12, 0.18]
           }
         });
+        operations.push({ op: 'uv_unwrap', args: { name } });
+        operations.push({ op: 'add_material', args: materialArgs(part, name) });
       }
-      if (!physical && (choice === 'add_curve' || choice === 'add_metaball' || part.organic)) {
-        operations.push({ op: 'remesh', args: { name, voxelSize: detail === 2 ? 0.045 : 0.07 } });
-        if (detail > 0) operations.push({ op: 'subdivision_surface', args: { name, levels: detail } });
-        operations.push({ op: 'displace', args: { name, strength: 0.035 } });
-        operations.push({ op: 'shade_smooth', args: { name } });
-      } else {
-        if (!physical) operations.push({ op: 'bevel', args: { name, width: 0.018, segments: 2 } });
-        operations.push({ op: 'shade_smooth', args: { name } });
-      }
-      operations.push({ op: 'uv_unwrap', args: { name } });
-      operations.push({ op: 'add_material', args: materialArgs(part, name) });
+    }
+    operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.6, -3.6, 1.9], lookAt: [0, 0, 1.1] } });
+    operations.push({ op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.2, -2.4, 3.4], energy: 850 } });
+    operations.push({ op: 'add_light', args: { name: 'Fill', kind: 'AREA', location: [-2.8, 2.4, 2.6], energy: 420 } });
+    operations.push({ op: 'add_light', args: { name: 'Rim', kind: 'SUN', location: [-1.5, -2.8, 3.4] } });
+    operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
+    operations.push({ op: 'measure_geometry', args: {} });
+    operations.push({ op: 'inspect', args: {} });
+    const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
+    const batchSize = 60;
+    const overBudget = operations.length > batchSize;
+    const body = operations.slice(0, -5);
+    const tail = operations.slice(-5);
+    const batches = [];
+    for (let offset = 0; offset < body.length; offset += batchSize) {
+      batches.push(body.slice(offset, offset + batchSize));
+    }
+    if (batches.length && batches.at(-1).length + tail.length <= batchSize) batches.at(-1).push(...tail);
+    else batches.push(tail);
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      operations: Object.freeze(overBudget ? [] : operations),
+      batches: Object.freeze(batches.map(batch => Object.freeze(batch))),
+      status: overBudget ? 'needs_batches' : 'ready',
+      executed: false,
+      verification: 'not_run',
+      qualityPath: 'primitive_selection',
+      lod: detail,
+      recipeUsed: false,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
+  const segments = [];
+  const supports = [];
+  const suspended = [];
+  const classified = geometry.parts.map(part => ({ part, role: partRole(part, geometry.relations) }));
+  const hasSupport = classified.some(item => item.role === 'support_limb');
+  const attachZ = geometry.parts.some(part => /(?:deck|platform|base)/i.test(part.role)) ? 1.16 : 0.62;
+  for (const item of classified) {
+    if (item.role === 'connector' || item.role === 'suspended_payload') continue;
+    if (item.role === 'support_limb') {
+      const built = supportSegments(item.part, geometry.relations, attachZ);
+      segments.push(...built);
+      supports.push(...built.map(segment => ({ name: segment.name, x: segment.points.at(-1)[0], y: segment.points.at(-1)[1], radius: segment.radii.at(-1) })));
+    } else if (item.role === 'branch') {
+      segments.push(...branchSegments(item.part));
+    } else {
+      segments.push(...coreSegments(item.part));
     }
   }
-  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 1] } });
-  operations.push({ op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } });
+  if (!segments.length) {
+    segments.push(...coreSegments({ role: 'body', id: 'body' }));
+  }
+  if ((geometry.parts.some(part => part.branching) || geometry.parts.some(part => (part.modifiers ?? []).includes('branching')))
+      && !segments.some(segment => segment.role === 'branch')
+      && !geometry.parts.some(part => /(?:deck|platform|arch)/i.test(part.role))) {
+    segments.push(...branchSegments({ role: 'branch', id: 'branch', count: 4 }));
+  }
+  if (!hasSupport && geometry.acceptance?.groundContact) {
+    const fallback = supportSegments({ role: 'support', id: 'support', count: geometry.limbCount || 3 }, geometry.relations, attachZ);
+    segments.push(...fallback);
+    supports.push(...fallback.map(segment => ({ name: segment.name, x: segment.points.at(-1)[0], y: segment.points.at(-1)[1], radius: segment.radii.at(-1) })));
+  }
+  operations.push({
+    op: 'build_skeleton',
+    args: { name: 'Body', semanticId: 'body', segments: segments.slice(0, 24), voxelSize: 0.028, groundZ: 0.0, displace: 0.012 }
+  });
+  operations.push({ op: 'solve_ground_contact', args: { name: 'Body', groundZ: 0.0 } });
+  operations.push({ op: 'shade_smooth', args: { name: 'Body' } });
+  const style = materialStyle(geometry);
+  operations.push({ op: 'apply_surface_material', args: { object: 'Body', style, color: materialColor(style), bake: true } });
+
+  const payloadParts = classified.filter(item => item.role === 'suspended_payload');
+  const connector = classified.find(item => item.role === 'connector');
+  for (const item of payloadParts) {
+    const count = Math.max(1, item.part.count ?? 1);
+    for (let index = 0; index < count; index += 1) {
+      const anchor = suspensionAnchor(segments, index, count);
+      const payloadName = instanceName(item.part.role, index, count);
+      const chainName = instanceName(connector?.part.role ?? 'chain', index, count);
+      operations.push({ op: 'add_chain', args: { name: chainName, semanticId: connector?.part.id ?? 'chain', parent: 'Body', anchor, dropLength: 0.46 } });
+      operations.push({
+        op: 'add_suspended_payload',
+        args: { name: payloadName, semanticId: item.part.id, parent: 'Body', chain: chainName, anchor, dropLength: 0.46, radius: 0.12, height: 0.28 }
+      });
+      operations.push({ op: 'apply_surface_material', args: { object: chainName, style: 'weathered_metal', color: [0.12, 0.12, 0.13] } });
+      operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Frame', style: 'weathered_metal', color: [0.14, 0.13, 0.12] } });
+      operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Glass', style: 'transmissive_enclosure', color: [1.0, 0.84, 0.56] } });
+      operations.push({ op: 'apply_surface_material', args: { object: payloadName + '_Core', style: 'emissive_core', color: [1.0, 0.68, 0.25] } });
+      operations.push({ op: 'shade_smooth', args: { name: chainName } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Frame' } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Glass' } });
+      operations.push({ op: 'shade_smooth', args: { name: payloadName + '_Core' } });
+      suspended.push({ name: payloadName, chain: chainName, frame: payloadName + '_Frame', glass: payloadName + '_Glass', anchor });
+    }
+  }
+
+  if (geometry.needs.rig || geometry.needs.animation) {
+    operations.push({
+      op: 'add_armature',
+      args: {
+        name: 'Rig',
+        bones: [
+          { name: 'root', head: [0, 0, 0.05], tail: [0, 0, 0.7] },
+          { name: 'spine', parent: 'root', head: [0, 0, 0.7], tail: [0, 0, 1.6] }
+        ]
+      }
+    });
+    operations.push({ op: 'bind_mesh', args: { mesh: 'Body', armature: 'Rig' } });
+  }
+  if (geometry.needs.animation) {
+    operations.push({
+      op: 'add_action',
+      args: {
+        armature: 'Rig',
+        name: 'Idle',
+        keyframes: [
+          { bone: 'spine', frame: 1, rotation: [0, 0, 0] },
+          { bone: 'spine', frame: 12, rotation: [0.08, 0, 0.04] },
+          { bone: 'spine', frame: 24, rotation: [0, 0, 0] }
+        ]
+      }
+    });
+  }
+
+  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [4.2, -4.2, 2.2], lookAt: [0, 0, 1.05] } });
+  operations.push({ op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.4, -2.6, 3.8], energy: 1600 } });
+  operations.push({ op: 'add_light', args: { name: 'Fill', kind: 'AREA', location: [-3.0, 2.6, 2.8], energy: 900 } });
+  operations.push({ op: 'add_light', args: { name: 'Rim', kind: 'SUN', location: [-1.5, -2.8, 3.4], energy: 4.5 } });
+  operations.push({ op: 'verify_structure', args: { name: 'Body', supports, suspended } });
   operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
+  const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
   // Leave room for the Operator's save, motion sample and inspection receipts.
   const batchSize = 60;
   const overBudget = operations.length > batchSize;
@@ -320,9 +540,10 @@ export function compileConstructionOperations({
     status: overBudget ? 'needs_batches' : 'ready',
     executed: false,
     verification: 'not_run',
-    qualityPath: 'structured_surface',
+    qualityPath: 'skeleton_manifold',
     lod: detail,
-    recipeUsed: false
+    recipeUsed: false,
+    algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
   });
 }
 

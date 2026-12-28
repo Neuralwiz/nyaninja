@@ -125,15 +125,14 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
     }
     if (defect.kind === 'low_silhouette_complexity' && (defect.object || defect.meshRegion)) {
       const target = defect.object || defect.meshRegion;
-      operations.push({ op: 'displace', args: { name: target, strength: 0.04 } });
-      operations.push({ op: 'subdivision_surface', args: { name: target, levels: 1 } });
+      operations.push({ op: 'unify_manifold', args: { name: target, voxelSize: 0.038, displace: 0.016 } });
       continue;
     }
     if (defect.kind === 'flat_surface_response' && (defect.object || defect.meshRegion)) {
       const target = defect.object || defect.meshRegion;
       operations.push({
-        op: 'add_material',
-        args: { name: defect.material || 'RepairSurface', object: target, roughness: 0.42, metallic: 0.08, subsurface: 0.16, specular: 0.5 }
+        op: 'apply_surface_material',
+        args: { object: target, style: 'organic_fissured', color: [0.16, 0.10, 0.07], bake: true }
       });
       continue;
     }

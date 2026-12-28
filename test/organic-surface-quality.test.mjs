@@ -19,11 +19,10 @@ test('organic briefs compile fused surfaces, branching curves and PBR instead of
   const operations = structured.batches.flat();
   assert.equal(primitive.operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), true);
   assert.equal(operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), false);
-  assert.equal(operations.some(item => item.op === 'add_metaball' && Array.isArray(item.args.elements)), true);
-  assert.equal(operations.some(item => item.op === 'add_curve' && Array.isArray(item.args.points)), true);
-  assert.equal(operations.some(item => item.op === 'remesh'), true);
-  assert.equal(operations.some(item => item.op === 'subdivision_surface'), true);
-  assert.equal(operations.some(item => item.op === 'add_material' && item.args.subsurface > 0), true);
+  assert.equal(operations.some(item => item.op === 'build_skeleton' && Array.isArray(item.args.segments)), true);
+  assert.equal(operations.some(item => item.op === 'apply_surface_material'), true);
+  assert.equal(operations.some(item => item.op === 'solve_ground_contact'), true);
+  assert.equal(structured.qualityPath, 'skeleton_manifold');
   assert.equal(structured.recipeUsed, false);
   assert.equal(structured.batches.every(batch => batch.length <= 60), true);
   assert.equal(operations.filter(item => item.op === 'reset_scene').length, 1);
@@ -101,7 +100,10 @@ test('discovered composition stops at an unsuccessful intermediate batch without
       return { status: 'failed', reason: 'INJECTED_BATCH_FAILURE' };
     }
   };
-  const invoke = createApplicationBridgeTools({ missionRequirements: BRIEF, localBlender })
+  const batchedBrief = 'Build ten hanging lanterns suspended from chains.';
+  const compiled = compileConstructionOperations({ requirements: batchedBrief });
+  assert.equal(compiled.batches.length > 1, true);
+  const invoke = createApplicationBridgeTools({ missionRequirements: batchedBrief, localBlender })
     .find(tool => tool.name === 'application_invoke');
   const result = await invoke.execute({ applicationId: 'blender', useDiscoveredComposition: true });
   assert.equal(result.status, 'failed');
