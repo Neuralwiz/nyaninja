@@ -1,7 +1,7 @@
 # GitHub delivery automation
 
-Status: active repository contract  
-Effective: 2026-12-28 (Europe/Stockholm)  
+Status: active repository contract
+Effective: 2026-12-28 (Europe/Stockholm)
 Inspected `main`: `816dcebee7fb63cb7d74f80ff65bd7debb5ffbf5`
 
 Ordinary NyaNinja development uses this path:
