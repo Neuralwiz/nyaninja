@@ -229,24 +229,30 @@ export function rankAdaptiveStrategies({
     if (history.lastStatus === 'unknown' && tool.risk !== 'read') continue;
     const learnedLessons = admittedLessonsForCandidate(admittedLessons, exactLearningScope, name);
     const requiresOwnerApproval = tool.risk === 'external' || tool.approvalPolicy === 'always';
-    const riskPenalty = tool.risk === 'read' ? 0 : tool.risk === 'write' ? 5 : 12;
-    const approvalPenalty = requiresOwnerApproval ? 15 : 0;
-    const causalLessonBonus = Math.min(20, learnedLessons.length * 10);
     const completeCapabilityMatch = matchingCapabilities.length === failedCapabilities.size;
     const missingCapabilities = [...failedCapabilities].filter(value => !matchingCapabilities.includes(value));
     const missingEffects = [...failedEffects].filter(value => !matchingEffects.includes(value));
-    const score = (completeCapabilityMatch ? 1000 : 0) + matchingCapabilities.length * 100 + matchingEffects.length * 20 +
-      history.ok * 2 - history.failed * 3 - history.unknown * 8 - history.blocked * 4 -
-      (history.lastStatus === 'blocked' ? 8 : 0) - riskPenalty - approvalPenalty + causalLessonBonus;
     candidates.push({
-      toolName: name, score, matchingCapabilities, matchingEffects, completeCapabilityMatch, missingCapabilities, missingEffects, substitutionVerified: false, risk: tool.risk, requiresOwnerApproval,
+      toolName: name, matchingCapabilities, matchingEffects, completeCapabilityMatch, missingCapabilities, missingEffects, substitutionVerified: false, risk: tool.risk, requiresOwnerApproval,
       learnedLessonCount: learnedLessons.length, learnedLessonIds: learnedLessons.map(lesson => lesson.lessonId),
       learningEvidence: learnedLessons.length ? 'admitted_exact_scope_causal_lesson' : 'none',
       history: { ...history, interpretation: 'operational_observation_not_goal_success_proof' }
     });
   }
-  candidates.sort((a, b) => b.score - a.score || a.toolName.localeCompare(b.toolName));
-  const alternatives = candidates.slice(0, 5);
+  candidates.sort((a, b) =>
+    Number(b.completeCapabilityMatch) - Number(a.completeCapabilityMatch) ||
+    b.matchingCapabilities.length - a.matchingCapabilities.length ||
+    b.matchingEffects.length - a.matchingEffects.length ||
+    b.learnedLessonCount - a.learnedLessonCount ||
+    Number(a.history.lastStatus === 'blocked') - Number(b.history.lastStatus === 'blocked') ||
+    b.history.ok - a.history.ok ||
+    a.history.failed - b.history.failed ||
+    a.history.unknown - b.history.unknown ||
+    (RISK_LEVEL[a.risk] ?? RISK_LEVEL.unknown) - (RISK_LEVEL[b.risk] ?? RISK_LEVEL.unknown) ||
+    Number(a.requiresOwnerApproval) - Number(b.requiresOwnerApproval) ||
+    a.toolName.localeCompare(b.toolName)
+  );
+  const alternatives = candidates.slice(0, 5).map((item, index) => ({ ...item, rank: index + 1 }));
   const payload = {
     ...base,
     status: alternatives.length ? 'alternative_available' : 'no_safe_alternative',
@@ -264,7 +270,7 @@ export function formatAdaptiveStrategyInstruction(decision) {
     const selected = decision.selected;
     return [
       'ADAPTIVE STRATEGY ENGINE (runtime-derived recommendation; not permission):',
-      'The previous method failed or was unavailable. The highest-ranked registered capability match is "' + selected.toolName + '".',
+      'The previous method failed or was unavailable. A registered capability match is "' + selected.toolName + '". The model still chooses the next authorized tool.',
       'Missing capabilities: ' + (selected.missingCapabilities ?? []).join(', ') + '; missing effects: ' + (selected.missingEffects ?? []).join(', ') + '. A match is not proof of equivalent behavior; inspect prerequisites and compose authorized tools if needed.',
       'Why: ' + selected.matchingCapabilities.join(', ') + (selected.matchingEffects.length ? '; effects: ' + selected.matchingEffects.join(', ') : ''),
       selected.requiresOwnerApproval ? 'This route requires owner approval under its registered risk policy; do not bypass or pre-empt that gate.' : 'The normal trusted authorization gate still applies.',

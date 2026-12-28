@@ -9,7 +9,7 @@ import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './jour
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
-import {createProgressLedger,failureOf,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
+import {createProgressLedger,failureOf,describeNoProgress,progressActionFingerprint,stepHasNewObservation} from './progress-ledger.mjs';
 import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
 import {classifyExecutionBlocker,buildExecutionRecoveryEnvelope,formatRecoveryEnvelopeMessage,parseRecoveryEnvelopeMessage,buildStallRecoveryEnvelope,STALL_RECOVERY_ENVELOPE_PREFIX} from './execution-recovery.mjs';
@@ -19,10 +19,7 @@ import { decideClosedLoopAction, composeMissionIntelligence, formatMissionIntell
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
-import { constructionStructuralEvidence, constructionState, isModelDeliveryRequest, requiresVisualReview, userFacingConstructionBlocker } from './construction-finish-guard.mjs';
-import { structureRequiresObservation } from './creative-geometry-structure.mjs';
-import { previewFailureStillApplies } from './preview-failure-scope.mjs';
-import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
+import { isModelDeliveryRequest, requiresVisualReview, userFacingConstructionBlocker } from './construction-finish-guard.mjs';
 import { resolveCapabilityPrerequisites } from './product-capability-prerequisites.mjs';
 import { isSourceInspectToolAllowed } from './source-inspect-allowlist.mjs';
 import { projectNegativeKnowledge, strategyBlockedByNegativeKnowledge, strategyEnvironmentFromReceipts } from './negative-knowledge.mjs';
@@ -807,27 +804,8 @@ export async function runAgent({
    }
   }
   emit({type:'agent.step_started',step});
-  // Known stored-model preview work does not need another model round.
-  if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||structureRequiresObservation(goal)||/\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal??'')))){
-   const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
-   const state=constructionState(constructionReceipts);
-   const structureObserved=Boolean(constructionStructuralEvidence(constructionReceipts,goal,state));
-   const verificationFailed=constructionReceipts.some(row=>row?.kind==='tool'&&row.name==='application_invoke'&&row.input?.isolateVerification===true&&row.input?.expectedCandidateSha256===state.candidate?.sha256&&(row.status!=='ok'||row.output?.status==='failed'));
-   if(state.candidate?.path&&structureRequiresObservation(goal)&&!structureObserved&&!verificationFailed&&registry.get('application_invoke')?.availability!==false&&toolsForModel().some(tool=>tool.name==='application_invoke')){
-    pendingDeterministicCalls.push({name:'application_invoke',arguments:{applicationId:'blender',resetScene:true,saveBlend:false,isolateVerification:true,expectedCandidateSha256:state.candidate.sha256,operations:[{op:'import_mesh',args:{path:state.candidate.path}},{op:'measure_geometry',args:{}},{op:'sample_motion',args:{}},{op:'inspect',args:{}}]}});
-   }
-   const preview= [...constructionReceipts].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');
-   const previewEnvironment=strategyEnvironmentFromReceipts(constructionReceipts);
-   const previewFailed=previewFailureStillApplies(constructionReceipts,{candidateSha256:state.candidate?.sha256,implementationId:PREVIEW_IMPLEMENTATION_ID,environmentDigest:previewEnvironment.environmentDigest});
-   if(state.candidate&&state.inspection&&!state.render&&!previewFailed){
-    if(!preview&&!state.publishedRaster&&registry.get('chat_asset_render_preview')?.availability!==false&&toolsForModel().some(tool=>tool.name==='chat_asset_render_preview')){
-     pendingDeterministicCalls.push({name:'chat_asset_render_preview',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,view:'three-quarter'}});
-    }else if((preview||state.publishedRaster)&&registry.get('chat_asset_render_evidence')&&toolsForModel().some(tool=>tool.name==='chat_asset_render_evidence')){
-     const viewIds=preview?.output?.assetId?[preview.output.assetId]:(state.publishedViews??[]).map(view=>view.assetId).slice(0,6);
-     if(viewIds.length)pendingDeterministicCalls.push({name:'chat_asset_render_evidence',arguments:{candidateId:state.candidate.assetId,candidateSha256:state.candidate.sha256,viewIds}});
-    }
-   }
-  }
+  // Construction preview, measurement and evidence stay model-chosen. Keyword
+  // regexes must not dispatch Blender or preview tools ahead of the Operator.
   // A preselected read still goes through the normal dispatcher, fences, limits and journal.
   const boundInspectionCall=typeof initialInspection==='string'?{name:initialInspection,arguments:{}}
    :(initialInspection&&typeof initialInspection==='object'&&typeof initialInspection.name==='string'
@@ -925,7 +903,7 @@ export async function runAgent({
       goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
      });
      const admittedAlgorithm=adaptiveToolOrderingCandidate===true?retrievedSkills.find(skill=>skill?.algorithm&&skill.status==='proven_in_scope'&&(typeof cognitiveSkillEngine?.evaluateApplicability!=='function'||cognitiveSkillEngine.evaluateApplicability({skill,goal})?.applicable===true))?.algorithm??null:null;
-     const ranked=rankMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,skillToolHints,capabilityProjection:capabilityProjectionCache.get(catalog),intelligence,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[]),...(Array.isArray(feedback?.construction?.toolHints)?feedback.construction.toolHints:[])])].slice(0,24),isolatedCandidate:adaptiveToolOrderingCandidate===true,admittedAlgorithm});
+     const ranked=rankMissionTools(catalog,{goal,mission,receipts:currentReceipts(),budgetPressure:narrow===true,decisionExposure:catalog.length>16,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,requiredCapabilities,previousFailureClass,skillToolHints,capabilityProjection:capabilityProjectionCache.get(catalog),intelligence,evidenceToolHints:[...new Set([...discoveredToolNames,...(Array.isArray(feedback?.toolHints)?feedback.toolHints:[])])].slice(0,24),isolatedCandidate:adaptiveToolOrderingCandidate===true,admittedAlgorithm});
      if(ranked.algorithmApplied===true){
       await journal.append({kind:'cognition',name:'tool_ordering.algorithm_applied',status:'ok',input:{goalDigest,identity:ranked.algorithmIdentity,version:ranked.algorithmVersion},output:{firstTool:ranked.tools[0]?.name??null,authority:'advisory_only',grantsPermission:false}});
      }
@@ -1435,7 +1413,10 @@ export async function runAgent({
       input:{failedTool:source.name,reason:failureCode,failedStatus:'failed',sourceReceiptId:source.id,environmentDigest:adaptive.environmentDigest},output:adaptive});
      messages.push({role:'system',content:await recoveryTurnMessage({toolName:source.name,diagnosis,availableTools:adaptive.alternatives.map(item=>item.toolName),adaptive,failedStatus:'failed',strategyReceiptId:advice.id})});
     }
-    const inertiaDecisions=inertiaController.observe({transitions:[transition],nowMs:now()});
+    const inertiaScope=[Number.isSafeInteger(observedWorkspaceRevision)?String(observedWorkspaceRevision):'',strategyEnvironmentFromReceipts(currentReceipts()).environmentDigest??'',strategyEnvironmentFromReceipts(currentReceipts()).browserDigest??''].join(':');
+    // Policy blocks did not execute. Inertia learns from executed identical failures;
+    // stall detection still counts blocked identical repeats as zero new observation.
+    const inertiaDecisions=source.status==='blocked'?[]:inertiaController.observe({transitions:[{...transition,scope:inertiaScope}],nowMs:now()});
     for(const decision of inertiaDecisions) {
      emit({type:'agent.inertia_decision',step,...decision});
      await record({
@@ -1534,7 +1515,8 @@ export async function runAgent({
     emit({type:'agent.tool_retry_suppressed',name:requestedToolName,reason:suppressedReason});
     continue;
    }
-   const frozenStrategy=tool?inertiaController.getActionFreeze(requestedToolName,actionFingerprint,now()):null;
+   const freezeScope=[Number.isSafeInteger(observedWorkspaceRevision)?String(observedWorkspaceRevision):'',strategyEnvironmentFromReceipts(currentReceipts()).environmentDigest??'',strategyEnvironmentFromReceipts(currentReceipts()).browserDigest??''].join(':');
+   const frozenStrategy=tool?inertiaController.getActionFreeze(requestedToolName,actionFingerprint,now(),freezeScope):null;
    if(frozenStrategy) {
     {const early=await drain();if(early)return early;}
     const receipt=await record({kind:'tool',name:requestedToolName,status:'blocked',input:call?.arguments??null,output:{
@@ -2190,11 +2172,12 @@ export async function runAgent({
    }
    await observeSettled();
    if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
-   if(!progressed)lastNoProgress=describeNoProgress(transitions);
-   stalled=progressed?0:stalled+1;
+   const informationGain=progressed||stepHasNewObservation(transitions);
+   if(!informationGain)lastNoProgress=describeNoProgress(transitions);
+   stalled=informationGain?0:stalled+1;
    if(stalled===policy.stallNoteAfter) {
     emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
-    await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
+    await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress,reason:'identical_failure_fingerprint_no_new_observation'}});
     const intelligence=composeMissionIntelligence({
      receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
      goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
@@ -2205,7 +2188,7 @@ export async function runAgent({
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});
-    messages.push({role:'system',content:'STOP: '+stalled+' steps without progress. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
+    messages.push({role:'system',content:'STOP: '+stalled+' identical no-observation steps. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
    }
   }
   // Trusted host policy may propose a receipt-backed answer after the entire batch settles.

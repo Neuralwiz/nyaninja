@@ -148,7 +148,8 @@ test('credit and ceiling pauses resume the same run after simulated refill', asy
   ];
   assert.deepEqual(resolveChatMissionRecovery(paused, 'Build a model'), { status: 'resume', runId: 'run-stable' });
   assert.deepEqual(resolveChatMissionRecovery(paused, 'fortsätt', { continuation: true }), { status: 'resume', runId: 'run-stable', continuation: true });
-  assert.deepEqual(resolveChatMissionRecovery(paused, 'A different task'), { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' });
+  assert.equal(resolveChatMissionRecovery(paused, 'A different task').status, 'fresh');
+  assert.equal(resolveChatMissionRecovery(paused, 'A different task').runId, null);
 
   const ledger = budget(0);
   let fetches = 0;

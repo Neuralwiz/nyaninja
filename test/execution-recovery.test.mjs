@@ -79,6 +79,11 @@ test('unclassified diagnostics remain non-retryable and do not infer provider ac
   assert.equal(diagnosis.safeToRetry, false);
 });
 
+test('new timeout and unavailable codes are classified from evidence instead of a static set', () => {
+  assert.equal(classifyExecutionBlocker({ code: 'WORKSPACE_INDEX_TIMEOUT' }).category, 'transient_failure');
+  assert.equal(classifyExecutionBlocker({ code: 'ASSET_PIPELINE_NOT_READY' }).category, 'capability_unavailable');
+});
+
 test('invalid arguments can be corrected while transient errors require bounded retry', () => {
   const invalid = classifyExecutionBlocker({ code: 'TOOL_ARGUMENTS_INVALID' });
   assert.equal(invalid.category, 'invalid_arguments');

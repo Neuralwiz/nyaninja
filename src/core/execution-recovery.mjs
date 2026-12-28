@@ -169,6 +169,38 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
       stopCurrentPath: false
     });
   }
+  // New stable codes are classified from their evidence suffix, not treated as
+  // unclassified merely because they are absent from a static set.
+  if (/(?:^|_)TIMEOUT$/.test(reason) || /(?:^|_)RATE_LIMITED$/.test(reason) || /TEMPORARILY_UNAVAILABLE$/.test(reason)) {
+    return Object.freeze({
+      category: 'transient_failure',
+      provider: reason.startsWith('GITHUB_') ? 'github' : null,
+      action: 'bounded_retry_or_alternative',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: false
+    });
+  }
+  if (/(?:RUNTIME_UNAVAILABLE|CAPABILITY_UNAVAILABLE|NOT_READY)$/.test(reason)) {
+    return Object.freeze({
+      category: 'capability_unavailable',
+      provider: null,
+      action: 'select_alternative_tool',
+      reason,
+      safeToRetry: false,
+      stopCurrentPath: false
+    });
+  }
+  if (/(?:ARGUMENTS_INVALID|ARGS_INVALID|ARGUMENT_INVALID)$/.test(reason)) {
+    return Object.freeze({
+      category: 'invalid_arguments',
+      provider: null,
+      action: 'correct_arguments',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: false
+    });
+  }
   return Object.freeze({
     category: 'unclassified_failure',
     provider: null,
@@ -266,6 +298,7 @@ export function buildExecutionRecoveryEnvelope({
     category,
     recoverable: diagnosis?.safeToRetry === true || category === 'invalid_arguments',
     allowed_actions: allowedActionsFor(category, diagnosis),
+    model_chooses_tool: true,
     hint: recoveryHint({ category, diagnosis, toolName, tools }),
     tool: String(toolName || 'unknown').slice(0, 64),
     ...(safeRunId ? { run_id: safeRunId } : {}),
@@ -310,7 +343,8 @@ export function buildStallRecoveryEnvelope({
     category: 'stall',
     recoverable: true,
     allowed_actions: ['change_strategy', 'mark_blocked', 'explain_blocker'],
-    hint: 'Do not repeat what failed or re-read what you already have. Take a materially different route, or mark the step blocked with the reason.',
+    model_chooses_tool: true,
+    hint: 'Repeated identical failure fingerprints produced no new observation. Choose a materially different route, or mark the step blocked with the reason.',
     stalled_steps: Number.isSafeInteger(stalledSteps) ? stalledSteps : 0,
     detail: String(detail ?? '').slice(0, 240),
     next_action: String(nextAction ?? 'change_strategy').slice(0, 64)
