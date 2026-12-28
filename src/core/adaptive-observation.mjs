@@ -4,6 +4,7 @@
  * missing evidence, contradictions and prior failures. It never invents files
  * or treats a familiar filename as an architecture role.
  */
+import { receiptRepository, receiptCommitSha } from './receipt-applicability.mjs';
 import { composeObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { composeObservationBatch, observationBatchRemainsIncomplete } from './observation-batch.mjs';
@@ -96,17 +97,35 @@ function relatedTests(path, manifest) {
   ).slice(0, 4);
 }
 
+function sourceContextRows(receipts, repository, sourceCommitSha) {
+  const rows = (Array.isArray(receipts) ? receipts : []).filter(entry =>
+    entry?.kind === 'tool' && SOURCE_TOOLS.has(entry.name));
+  const latestRepository = repository ?? rows.map(receiptRepository).filter(Boolean).at(-1) ?? null;
+  const latestCommit = sourceCommitSha ?? rows.filter(row => !latestRepository || receiptRepository(row) === latestRepository)
+    .map(receiptCommitSha).filter(Boolean).at(-1) ?? null;
+  return rows.filter(row => {
+    const repo = receiptRepository(row);
+    const commit = receiptCommitSha(row);
+    return (!latestRepository || repo === latestRepository) &&
+      (!latestCommit || commit === latestCommit);
+  });
+}
+
 function failedObservationKeys(receipts) {
-  const failed = [];
-  for (const entry of Array.isArray(receipts) ? receipts : []) {
-    if (entry?.kind !== 'tool' || !SOURCE_TOOLS.has(entry.name)) continue;
-    const incomplete = entry.status !== 'ok' || entry.output?.sourceRead === false || entry.output?.status === 'incomplete';
-    if (!incomplete) continue;
-    failed.push({
-      path: clip(entry.output?.path ?? entry.input?.path, 240),
-      query: clip(entry.output?.query ?? entry.input?.query, 80),
-      tool: entry.name
-    });
+  let failed = [];
+  for (const entry of receipts) {
+    const path = clip(entry.output?.path ?? entry.input?.path, 240);
+    const query = clip(entry.output?.query ?? entry.input?.query, 80);
+    // Manifest discovery is a legitimate successful observation, not a failed
+    // source read merely because sourceRead is false.
+    const manifest = entry.status === 'ok' && entry.output?.knowledgeState === 'manifest_listed' &&
+      Array.isArray(entry.output?.files);
+    const incomplete = !manifest && (entry.status !== 'ok' || entry.output?.sourceRead === false || entry.output?.status === 'incomplete');
+    if (!incomplete) {
+      failed = [];
+      continue;
+    }
+    if (path || query) failed.push({ path, query, tool: entry.name });
   }
   return failed;
 }
@@ -126,9 +145,10 @@ export function selectAdaptiveObservations({
   const working = composeObservationWorkingSet({ receipts, workspaceRevision, repository, sourceCommitSha });
   const hypotheses = composeCausalHypothesisSet({ receipts, workspaceRevision, repository, sourceCommitSha });
   const batch = composeObservationBatch({ receipts, repository, commitSha: sourceCommitSha });
-  const manifest = latestManifestPaths(receipts);
+  const sourceRows = sourceContextRows(receipts, repository, sourceCommitSha);
+  const manifest = latestManifestPaths(sourceRows);
   const retained = new Set((working.retained ?? []).map(item => item.path).filter(Boolean));
-  const failed = failedObservationKeys(receipts);
+  const failed = failedObservationKeys(sourceRows);
   const failedPaths = new Set(failed.map(item => item.path).filter(Boolean));
   const repeatedFailures = failed.length >= 2;
   const candidates = [];
@@ -143,7 +163,7 @@ export function selectAdaptiveObservations({
   };
 
   for (const path of goalPaths(goal)) consider(path, 'named_in_goal', 100);
-  for (const row of observedContents(receipts)) {
+  for (const row of observedContents(sourceRows)) {
     for (const imported of extractObservedImports(row.content, row.path)) {
       for (const resolved of withKnownExtensions(imported, manifest.size ? manifest : new Set([imported]))) {
         consider(resolved, 'imported_by:' + row.path, 80);

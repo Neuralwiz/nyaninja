@@ -146,7 +146,9 @@ test('trajectory prefers verified progress over tool activity', () => {
     claimedComplete: true
   });
   assert.ok(trajectory.findings.includes('repeated_reads'));
-  assert.ok(trajectory.findings.includes('strategy_oscillation'));
+  // A read/write/read verification sequence is not an alternating failed strategy.
+  assert.equal(trajectory.findings.includes('strategy_oscillation'), false);
+  assert.equal(trajectory.nextAction, 'change_strategy'); // unverified completion is still rejected
   assert.ok(trajectory.findings.includes('invalid_completion'));
   assert.equal(trajectory.verifiedProgress, 0);
 });

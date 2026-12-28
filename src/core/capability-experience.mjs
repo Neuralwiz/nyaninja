@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { currentJournalActions } from './cognitive-attention.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { classifyExecutionFailure } from './preview-failure-scope.mjs';
 import {
@@ -89,7 +90,12 @@ export function projectCapabilityExperience({
   const unknownSideEffects = new Map();
   const verifiedSuccess = new Set();
   const records = [];
-  for (const row of Array.isArray(receipts) ? receipts : []) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  // The canonical action projection closes only the exact durable operation
+  // with a provider-backed recovery receipt. Never use a later unrelated
+  // success or matching arguments as evidence of reconciliation.
+  const pendingEffects = new Set(currentJournalActions(rows).filter(item => item.pendingEffect).map(item => item.entry));
+  for (const row of rows) {
     if (row?.kind !== 'tool' || typeof row.name !== 'string') continue;
     const observed = receiptWorkspaceRevision(row);
     const applies = receiptAppliesToCurrentContext(row, {
@@ -134,7 +140,14 @@ export function projectCapabilityExperience({
       continue;
     }
     if (failureClass === 'unknown_side_effect') {
-      increment(unknownSideEffects, key);
+      const boundOperation = ['unknown', 'in_progress'].includes(row.status) &&
+        row.output?.effectRisk !== 'read' &&
+        typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.hash ?? '') &&
+        /^[a-f0-9]{64}$/.test(row.contractDigest ?? '') &&
+        typeof row.output?.idempotencyKey === 'string' && row.output.idempotencyKey.length > 0;
+      // Preserve the historical record but do not keep an already reconciled
+      // effect in the active failure projection. Incomplete identities stay blocked.
+      if (!boundOperation || pendingEffects.has(row)) increment(unknownSideEffects, key);
       continue;
     }
     if (failureClass === 'capability') {
