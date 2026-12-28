@@ -1,6 +1,7 @@
 import { explorationStatusLabel } from '../adapters/game/artifact-exploration.mjs';
 import { toolOutcomeTone, toolOutputScreenshot } from '../adapters/browser/index.mjs';
 import { chatFailureMessage } from '../core/chat-experience.mjs';
+import { sanitizeOwnerFacingAnswer } from '../core/construction-finish-guard.mjs';
 import { composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
 import { normalizeOwnerContinuation, publicOwnerDecision } from '../core/owner-decision.mjs';
 import { buildArtifactStreamEvents, buildPlayableArtifactEvent } from './artifact-browser-contract.mjs';
@@ -82,7 +83,12 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
       : 'Körtiden tog slut innan jag kunde slutföra uppdraget.';
     answer += '\n\nAnalysen är inte färdig.';
   } else if (typeof result?.answer === 'string' && result.answer.trim()) {
-    answer = result.answer;
+    answer = sanitizeOwnerFacingAnswer(result.answer, {
+      status: result.status,
+      reason: result.reason,
+      goal: result.goal ?? result.ownerGoal ?? '',
+      receipts: result.receipts ?? []
+    });
   } else {
     answer = 'Agentkörningen stoppades säkert (' + String(result?.reason || result?.status || 'unknown') + '). Inga obekräftade åtgärder rapporteras som utförda.';
   }

@@ -284,16 +284,51 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
 }
 
+const INTERNAL_STEERING = /(?:The owner requested an actual stored model|Use an authorized construction tool now|NOT FINISHED:|correcting any returned diagnostic or changing method|Never claim a deliverable exists without a receipt|A Blender GLB is packaged at|Import that exact manifest with chat_asset_import_engine_manifest)/i;
+
+export function looksLikeInternalSteering(text) {
+  return INTERNAL_STEERING.test(String(text ?? ''));
+}
+
+function swedishGoal(goal) {
+  return /[åäö]/i.test(String(goal ?? '')) || /\b(?:bygg|skapa|och|ska|inte|modell)\b/i.test(String(goal ?? ''));
+}
+
+export function userFacingConstructionBlocker({ reason = '', goal = '', receipts = [] } = {}) {
+  const lastFail = [...(Array.isArray(receipts) ? receipts : [])].reverse().find(row =>
+    row?.kind === 'tool' && ['failed', 'blocked'].includes(row.status));
+  const code = String(lastFail?.output?.failureCode ?? lastFail?.output?.reason ?? lastFail?.output?.error ?? reason ?? 'MODEL_DELIVERY_INCOMPLETE').slice(0, 80);
+  if (swedishGoal(goal)) {
+    return 'Jag kunde inte leverera en verifierad 3D-modell i den här körningen. Inget lagrat och kontrollerat modellunderlag finns ännu. Senaste blockeraren: ' +
+      code + '. Konstruktionen är ofullständig. Skriv fortsätt i samma uppdrag om du vill att jag tar vid.';
+  }
+  return 'I could not deliver a verified 3D model in this run. No stored, inspected candidate exists yet. Last blocker: ' +
+    code + '. Construction is incomplete. Ask me to continue in the same mission if you want me to resume.';
+}
+
+export function sanitizeOwnerFacingAnswer(answer, { status = '', reason = '', goal = '', receipts = [] } = {}) {
+  const text = typeof answer === 'string' ? answer : '';
+  if (looksLikeInternalSteering(text) || (status === 'blocked' && /^MODEL_/.test(String(reason ?? '')) && looksLikeInternalSteering(text))) {
+    return userFacingConstructionBlocker({ reason, goal, receipts });
+  }
+  if (status === 'blocked' && /^MODEL_/.test(String(reason ?? '')) && !text.trim()) {
+    return userFacingConstructionBlocker({ reason, goal, receipts });
+  }
+  return text;
+}
+
 /** Bounded feedback for the existing Operator loop, not a second planner. */
 export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null } = {}) {
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal)) return null;
   const state = constructionState(rows);
   const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
   const candidate = state.candidate;
-  const lastAttempt = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).at(-1);
-  const failure = lastAttempt && lastAttempt.output?.status !== 'candidate_stored'
-    ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
-       diagnostic:String(lastAttempt.output?.diagnostic ?? '').slice(0,500)} : null;
+  const lastAttempt = rows.filter(r => r?.kind === 'tool' && (deliveryTools.has(r.name) || r.name === 'application_invoke')).at(-1);
+  const blenderInvokeFailed = lastAttempt?.name === 'application_invoke' && ['failed', 'blocked'].includes(lastAttempt.status);
+  const deliveryFailed = lastAttempt && deliveryTools.has(lastAttempt.name) && lastAttempt.output?.status !== 'candidate_stored';
+  const failure = blenderInvokeFailed || deliveryFailed
+    ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.failureCode ?? lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
+       diagnostic:String(lastAttempt.output?.diagnostic ?? lastAttempt.output?.error ?? '').slice(0,500)} : null;
   const available = new Set(availableTools);
   const revisions = new Map();
   for (const row of rows) {
@@ -321,7 +356,9 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
     physicalProof: structureRequiresObservation(goal)
   });
   const preferred = failure
-    ? repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
+    ? failure.tool === 'application_invoke'
+      ? ['application_discover','application_invoke','application_observe','application_visual_observe','chat_asset_import_engine_manifest']
+      : repeatedFailure ? ['chat_asset_strategy_review','engine_runtime_probe','chat_asset_repair_draft']
       : failure.reason === 'ASSET_GRAPH_INVALID' || /ASSET_GRAPH_INVALID/.test(failure.diagnostic)
         ? ['chat_asset_repair_draft',failure.tool,'chat_asset_compile_graph']
         : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']

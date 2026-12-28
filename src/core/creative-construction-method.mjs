@@ -23,7 +23,7 @@ const maturity = Object.freeze({
 });
 
 const NEED_OPS = Object.freeze({
-  geometry: Object.freeze(['build_skeleton', 'add_tube', 'add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
+  geometry: Object.freeze(['build_skeleton', 'add_tube', 'add_loft', 'add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
   materials: Object.freeze(['add_material']),
   rig: Object.freeze(['add_armature', 'bind_mesh']),
   animation: Object.freeze(['add_action', 'sample_motion']),

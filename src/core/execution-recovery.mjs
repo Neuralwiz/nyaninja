@@ -69,7 +69,7 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
   const cwdDenied = reason === 'TERMINAL_CWD_OUTSIDE_WORKSPACE' ||
     (typeof message === 'string' && message.startsWith('TERMINAL_CWD_OUTSIDE_WORKSPACE'));
   if (reason === 'TOOL_ARGUMENTS_INVALID' || reason === 'ARGUMENTS_MUST_BE_OBJECT' || reason === 'GITHUB_ACCOUNT_ID_INVALID' ||
-      cwdDenied) {
+      cwdDenied || /^(?:BLENDER_(?:OPERATION_UNKNOWN|OPERATIONS_INVALID|OPERATION_ARGS_INVALID|OPERATION_ARGS_TOO_LARGE|VIEW_INVALID|SCRIPT_PATH_INVALID|SCRIPT_FORBIDDEN|SCRIPT_TOO_LARGE|SCENE_STATE_CONFLICT|EXPECTED_SCENE_INVALID|VERIFICATION_SAVE_FORBIDDEN)|APPLICATION_ARGUMENTS_INVALID|APPLICATION_UNSUPPORTED)/.test(reason)) {
     return Object.freeze({
       category: 'invalid_arguments',
       provider: null,

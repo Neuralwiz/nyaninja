@@ -19,6 +19,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const artifactDir = process.env.NYANINJA_BLENDER_ARTIFACT_DIR || '/opt/cursor/artifacts/autonomous-construction';
 const TREE = 'Bygg ett originaldesignat gående träd med fyra sammanhängande rotben, tre lyktor upphängda i kedjor, naturlig förgrening, avancerat barkmaterial och en tydlig fantasysilhuett. Skapa och rendera modellen och verifiera att alla geometriska krav uppfylls.';
 const GANTRY = 'Build an original articulated multi-legged mechanical gantry: a steel deck, four support legs that must reach the ground, two hanging payloads suspended on chains under the arch, the payloads must not intersect the arch, and all parts must stay connected. Render and verify.';
+const GOTHIC = 'Bygg en 3D-modell av ett gotiskt fyrbent stensvalv med två hängande rökelsekar i tunna smideskedjor under valvet och ett glödande runaltare centrerat i mitten på marken. Alla fyra stenspelare ska stå stadigt på marken och smälta ihop i ett sammanhängande gotiskt valv. Rökelsekaren och kedjorna ska hänga fritt utan att skära in i stensvalvet eller altaret, och runaltaret ska stå tydligt centrerat under valvet. Skapa modellen, rendera tydliga bilder av resultatet och verifiera att alla geometriska krav uppfylls.';
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -108,6 +109,9 @@ async function runBrief(id, brief) {
     algorithms: method.geometryAlgorithms?.parts ?? []
   });
   if (compiled.recipeUsed !== false) throw new Error('RECIPE_USED');
+  if (discovered.blenderOperationCatalog?.operationNames?.includes('add_loft') !== true) {
+    throw new Error('BLENDER_CATALOG_INCOMPLETE');
+  }
   const compiledOps = (compiled.batches ?? [compiled.operations]).flat();
   if (!compiledOps.some(item => item.op === 'build_skeleton')) throw new Error('SKELETON_OPERATOR_MISSING');
 
@@ -207,11 +211,21 @@ async function runBrief(id, brief) {
     },
     glbSha256: sha256(glbBytes)
   });
+  if (verification.status !== 'passed') {
+    throw new Error('STRUCTURE_VERIFICATION_FAILED:' + id + ':' + JSON.stringify({
+      status: verification.status,
+      missing: verification.missing,
+      failedRelations: verification.failedRelations
+    }).slice(0, 800));
+  }
 
   await copyIfPresent(blendPath, path.join(out, 'scene.blend'));
   await copyIfPresent(glbPath, path.join(out, 'export.glb'));
   for (const view of ['hero', 'three-quarter', 'ground', 'closeup']) {
-    await copyIfPresent(path.join(workspace, 'assets/application/renders', view + '.png'), path.join(out, view + '.png'));
+    const renderPath = path.join(workspace, 'assets/application/renders', view + '.png');
+    const png = await readFile(renderPath);
+    if (!png.length) throw new Error('EMPTY_RENDER:' + id + ':' + view);
+    await copyIfPresent(renderPath, path.join(out, view + '.png'));
   }
   const comparisonDir = path.join(artifactDir, 'comparison');
   await mkdir(comparisonDir, { recursive: true });
@@ -250,7 +264,7 @@ async function runBrief(id, brief) {
 
 await mkdir(artifactDir, { recursive: true });
 const results = [];
-for (const [id, brief] of [['walking-tree', TREE], ['mechanical-gantry', GANTRY]]) {
+for (const [id, brief] of [['walking-tree', TREE], ['mechanical-gantry', GANTRY], ['gothic-vault', GOTHIC]]) {
   results.push(await runBrief(id, brief));
 }
 const summary = {
