@@ -788,7 +788,7 @@ export async function runAgent({
   if(!pendingDeterministicCalls.length&&(requiresVisualReview(goal)||structureRequiresObservation(goal)||/\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal??'')))){
    const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
    const state=constructionState(constructionReceipts);
-   const structureObserved=constructionReceipts.some(row=>row?.kind==='tool'&&row.status==='ok'&&['application_observe','application_visual_observe','application_invoke'].includes(row.name)&&row.output?.requirementSatisfaction?.glbSha256===state.candidate?.sha256);
+   const structureObserved=Boolean(constructionStructuralEvidence(constructionReceipts,goal,state));
    const verificationFailed=constructionReceipts.some(row=>row?.kind==='tool'&&row.name==='application_invoke'&&row.input?.isolateVerification===true&&row.input?.expectedCandidateSha256===state.candidate?.sha256&&(row.status!=='ok'||row.output?.status==='failed'));
    if(state.candidate?.path&&structureRequiresObservation(goal)&&!structureObserved&&!verificationFailed&&registry.get('application_invoke')?.availability!==false&&toolsForModel().some(tool=>tool.name==='application_invoke')){
     pendingDeterministicCalls.push({name:'application_invoke',arguments:{applicationId:'blender',resetScene:true,saveBlend:false,isolateVerification:true,expectedCandidateSha256:state.candidate.sha256,operations:[{op:'import_mesh',args:{path:state.candidate.path}},{op:'measure_geometry',args:{}},{op:'sample_motion',args:{}},{op:'inspect',args:{}}]}});
