@@ -375,7 +375,12 @@ def scene_observation():
         ][:32],
     }
     payload["domainDigests"], payload["incompleteDomains"] = scene_domains()
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    content_payload = dict(payload)
+    content_payload.pop("blendFile", None)
+    payload["contentDigest"] = digest_bytes(json.dumps(content_payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    digest_payload = dict(payload)
+    digest_payload.pop("contentDigest", None)
+    encoded = json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["sceneDigest"] = digest_bytes(encoded)
     payload["contentIdentity"] = payload["sceneDigest"]
     return payload
@@ -1244,6 +1249,7 @@ def op_export_glb(args, workspace):
     identity.write_text(json.dumps({
         "sha256": digest_bytes(data),
         "sceneDigest": observation["sceneDigest"],
+        "contentDigest": observation["contentDigest"],
         "path": path.relative_to(workspace).as_posix(),
     }, sort_keys=True), encoding="utf-8")
     return {
@@ -1252,6 +1258,7 @@ def op_export_glb(args, workspace):
         "bytes": len(data),
         "persist": persist,
         "sceneDigest": observation["sceneDigest"],
+        "contentDigest": observation["contentDigest"],
     }
 
 

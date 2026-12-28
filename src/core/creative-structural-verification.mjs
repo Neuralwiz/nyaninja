@@ -430,7 +430,17 @@ export function verifyStructuralRequirements({
     } else if (!(motion.displaced === true)) {
       unsatisfied.push(Object.freeze({ kind: 'motion', reason: 'MOTION_STATIC' }));
     } else if (Array.isArray(structural.stationary) && structural.stationary.length) {
-      const moved = (motion.staticObjects ?? []).filter(item =>
+      const measured = motion.staticObjects ?? [];
+      const missingStationary = structural.stationary.filter(name =>
+        !measured.some(item => objectStem(item?.name).includes(objectStem(name))));
+      if (missingStationary.length) {
+        unchecked.push(Object.freeze({
+          kind: 'motion',
+          reason: 'STATIONARY_UNMEASURED',
+          objects: missingStationary
+        }));
+      }
+      const moved = measured.filter(item =>
         item?.moved === true && structural.stationary.some(name => objectStem(item.name).includes(objectStem(name))));
       if (moved.length) {
         unsatisfied.push(Object.freeze({

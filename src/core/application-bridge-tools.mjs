@@ -779,7 +779,9 @@ export function createApplicationBridgeTools({
           }
         }
         const exportSceneDigest = typeof exportIdentity?.sceneDigest === 'string' ? exportIdentity.sceneDigest : null;
-        const glbSha256 = exportSceneDigest && exportSceneDigest === observation.sceneDigest &&
+        const exportContentDigest = typeof exportIdentity?.contentDigest === 'string' ? exportIdentity.contentDigest : null;
+        const observedContentDigest = typeof observation.contentDigest === 'string' ? observation.contentDigest : null;
+        const glbSha256 = exportContentDigest && observedContentDigest && exportContentDigest === observedContentDigest &&
           typeof exportIdentity?.sha256 === 'string' ? exportIdentity.sha256 : null;
         const identity = deriveCreativeIdentity({ requirements: boundRequirements, observation });
         const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
@@ -892,6 +894,8 @@ export function createApplicationBridgeTools({
           ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
           glbSha256,
           exportSceneDigest,
+          exportContentDigest,
+          contentDigest: observedContentDigest,
           hypotheses,
           animation,
           memory,
