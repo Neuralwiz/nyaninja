@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { progressActionFingerprint } from './progress-ledger.mjs';
+import { receiptWorkspaceRevision, receiptCommitSha, receiptRepository } from './receipt-applicability.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationBatch, composeTypedObservations, formatObservationBatch, formatTypedObservations, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
@@ -325,7 +327,11 @@ export function composeMissionIntelligence({
   const previousToolFailure = toolRows.at(-2);
   const repeatedToolFailure = Boolean(
     lastToolFailure && previousToolFailure &&
-    lastToolFailure.name === previousToolFailure.name &&
+    progressActionFingerprint(lastToolFailure.name, lastToolFailure.input) ===
+      progressActionFingerprint(previousToolFailure.name, previousToolFailure.input) &&
+    receiptWorkspaceRevision(lastToolFailure) === receiptWorkspaceRevision(previousToolFailure) &&
+    receiptCommitSha(lastToolFailure) === receiptCommitSha(previousToolFailure) &&
+    receiptRepository(lastToolFailure) === receiptRepository(previousToolFailure) &&
     classifyToolOutcome(lastToolFailure) === 'failure' &&
     classifyToolOutcome(previousToolFailure) === 'failure'
   );
@@ -339,10 +345,10 @@ export function composeMissionIntelligence({
   const observationEfficiency = composeObservationEfficiency({
     receipts: evidence.filter(entry => entry?.kind === 'tool' || entry?.kind === 'model')
   });
-  const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
-    ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
-      'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(lastTool.name) &&
-    observations.retained.some(item => item.receiptId && item.receiptId === lastTool.id));
+  const trajectory = analyzeMissionTrajectory({
+    receipts, verificationStatus: verification.status, claimedComplete: false
+  });
+  const lastReadRepeated = trajectory.nextAction === 'reuse_observations';
   const priorLessons = (Array.isArray(priorVerifiedLessons) ? priorVerifiedLessons : [])
     .filter(lesson => lesson && (lesson.schema === 'nyaninja/verified-experience-memory/v1' ||
       lesson.metadata?.schema === 'nyaninja/verified-experience-memory/v1') &&
@@ -417,9 +423,6 @@ export function composeMissionIntelligence({
     environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
   const product = constructionProductUnderstanding(evidence);
-  const trajectory = analyzeMissionTrajectory({
-    receipts: evidence, verificationStatus: verification.status, claimedComplete: false
-  });
   if (!unknownWrite && nextAction !== 'reconcile' &&
       (trajectory.nextAction === 'change_strategy' || trajectory.nextAction === 'reuse_observations' || trajectory.nextAction === 'diagnose') &&
       ['observe', 'advance_plan', 'review'].includes(nextAction)) {
