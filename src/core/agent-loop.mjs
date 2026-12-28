@@ -19,7 +19,7 @@ import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionInte
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
-import { constructionState, isModelDeliveryRequest, requiresVisualReview, userFacingConstructionBlocker } from './construction-finish-guard.mjs';
+import { constructionStructuralEvidence, constructionState, isModelDeliveryRequest, requiresVisualReview, userFacingConstructionBlocker } from './construction-finish-guard.mjs';
 import { structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
