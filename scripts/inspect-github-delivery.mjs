@@ -27,15 +27,18 @@ export function inspectGitHubDelivery({ repository = repo } = {}) {
   const repoJson = parse(repoView.stdout) ?? {};
   const protection = gh(['api', 'repos/' + repository + '/branches/main/protection']);
   const protectionJson = parse(protection.stdout);
+  const branch = gh(['api', 'repos/' + repository + '/branches/main']);
+  const branchJson = parse(branch.stdout) ?? {};
   const rulesets = gh(['api', 'repos/' + repository + '/rulesets']);
   const pulls = gh(['pr', 'list', '--repo', repository, '--state', 'open', '--limit', '100',
     '--json', 'number,title,baseRefName,headRefName,isDraft,mergeable,url']);
   const blockers = [];
   if (repoJson.allow_auto_merge !== true) blockers.push('ALLOW_AUTO_MERGE_DISABLED');
   if (repoJson.permissions?.admin !== true) blockers.push('TOKEN_LACKS_ADMIN');
-  const protectionEnabled = protection.ok && protectionJson && !protectionJson.message;
+  const protectionReadable = protection.ok && protectionJson && !protectionJson.message;
+  const protectionEnabled = protectionReadable || branchJson.protected === true;
   if (!protectionEnabled) blockers.push('MAIN_BRANCH_UNPROTECTED');
-  if (protection.ok === false && /403|Resource not accessible/i.test(protection.stderr + protection.stdout)) {
+  if (!protectionReadable && /403|Resource not accessible/i.test(protection.stderr + protection.stdout)) {
     blockers.push('BRANCH_PROTECTION_UNREADABLE');
   }
   return Object.freeze({
@@ -47,7 +50,10 @@ export function inspectGitHubDelivery({ repository = repo } = {}) {
     deleteBranchOnMerge: repoJson.delete_branch_on_merge === true,
     tokenPermissions: repoJson.permissions ?? null,
     mainProtected: protectionEnabled,
-    protectionReadable: protection.ok,
+    protectionReadable: protectionReadable,
+    requiredStatusChecks: protectionJson?.required_status_checks?.contexts
+      ?? branchJson.protection?.required_status_checks?.contexts
+      ?? [],
     rulesets: parse(rulesets.stdout) ?? [],
     openPullRequests: parse(pulls.stdout) ?? [],
     blockers: Object.freeze([...new Set(blockers)]),

@@ -371,11 +371,13 @@ export function composeMissionOutcomeVerification({
 export function composeMissionDeliveryStatus({
   executionStatus = null,
   outcomeVerification = null,
-  substantialEngineering = false
+  substantialEngineering = false,
+  constructionIncomplete = false
 } = {}) {
   if (executionStatus === 'cancelled') return 'cancelled';
   if (executionStatus === 'failed') return 'failed';
   if (['awaiting_approval', 'awaiting_input', 'blocked'].includes(executionStatus)) return executionStatus;
+  if (constructionIncomplete === true) return 'blocked';
   if (!EXECUTION_DONE.has(executionStatus)) {
     return typeof executionStatus === 'string' ? executionStatus : null;
   }

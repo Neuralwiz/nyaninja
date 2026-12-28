@@ -2,7 +2,7 @@
 
 Status: active repository contract
 Effective: 2026-12-28 (Europe/Stockholm)
-Inspected `main`: `816dcebee7fb63cb7d74f80ff65bd7debb5ffbf5`
+Inspected `main`: `c5fd3c382ce397c5a1c371209a860bf9fdd43593`
 
 Ordinary NyaNinja development uses this path:
 
@@ -30,21 +30,17 @@ The automation never force-pushes, never uses `--admin`, and never disables bran
 
 ## Current GitHub settings observed 2026-12-28
 
-Read-only inspection of `Neuralwiz/nyaninja`:
+Read-only inspection of `Neuralwiz/nyaninja` after `main` moved to `c5fd3c38`:
 
 - default branch: `main`
-- `allow_auto_merge`: false
-- `main` branch protection: off
-- repository rulesets: none
-- Cloud Agent `gh` token: no admin, cannot change protection or auto-merge settings
+- `allow_auto_merge`: true
+- `main` protected: true
+- required status checks visible on the branch: `fast`, `verify`
+- repository rulesets: none visible
+- Cloud Agent `gh` token: no admin; `GET /branches/main/protection` returns 403, so review, force-push and deletion settings stay unread
+- this pull request remains high-risk because it changes delivery workflows and governance contracts
 
-Until an owner enables `allow_auto_merge` and protects `main` with the required `NyaNinja CI / verify` check, GitHub auto-merge cannot be armed. The `delivery-automerge` workflow can still merge an ordinary pull request after exact-head checks, without bypassing protection. High-risk pull requests, including changes to that workflow, are not auto-merged.
-
-Owner settings that complete the intended GitHub-native path:
-
-1. Enable repository auto-merge.
-2. Protect `main`: require a pull request, require `NyaNinja CI / verify` (and other classified checks), forbid force-push and deletion.
-3. Leave admin bypass unused.
+GitHub-native auto-merge can be armed for ordinary pull requests. High-risk pull requests, including changes to the delivery workflow, stay `needs_human`. The `delivery-automerge` workflow still refuses force-push and admin bypass.
 
 ## Resume after failure
 
