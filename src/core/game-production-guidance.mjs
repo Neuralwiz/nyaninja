@@ -67,6 +67,53 @@ export function gameProductionGuidance({ slotRequested = false, newGame = false 
 }
 
 
+export const GAME_PRODUCTION_TURN_GUIDANCE_LIMIT = 2000;
+
+const GAME_GUIDANCE_CHUNKS = Object.freeze({
+  contract: 'Game work: register owner-grounded requirements with game_register_requirements before implementation, then inspect the current project with game_inspect_project. Preserve the owner-defined genre and existing project identity. A generated asset, successful write, clean screenshot or old playtest is not gameplay proof. After a signed build, probe that exact artifact with gameplay_probe_artifact. Keep failed, not_run and passed distinct.',
+  newGame: 'New game: invent an original title, fantasy, loop and art direction from this brief. Do not continue or borrow a previous Studio project identity. Write a short Game Bible, create original bound assets, then implement one playable vertical slice before spending on more art. On a non-empty workspace that still holds another game, stop and ask for a clean project.',
+  continuation: 'Continuation: keep the current project identity. Reconstruct state from the workspace, receipts and asset inventory before editing. Do not scaffold a new game or reset the design. Repair the same project, rebuild, and compare evidence on the new revision.',
+  assets: 'Assets: inspect inventory before generating. Reuse only matching IDs, hashes, roles and bindings. Prefer one small game_asset_generate_set for related images. Bind returned paths and SHA-256 values to real game objects. Paid image calls stay within the project budget; do not ask the owner to approve each image.',
+  slot: 'Slot work: use slot_asset_plan and slot_design_math. Every round is decided by NyaSlot; the client presents the settled result. Never silently change paytables, RNG or RTP. A source-declared RTP is not measured RTP. Keep slot art and math isolated from non-slot games.'
+});
+
+function compactGuidanceText(value, max = 280) {
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/**
+ * Select 1–3 short guidance chunks for the current game turn.
+ * The full production corpus remains a reference library and is never dumped
+ * into the per-turn system prompt.
+ */
+export function selectGameProductionGuidance({
+  message = '', ownerGoal = '', policyMessage = '',
+  slotRequested = false, newGame = false, projectTaskKind = null
+} = {}) {
+  const scope = [message, ownerGoal, policyMessage].join('\n');
+  const chunks = [GAME_GUIDANCE_CHUNKS.contract];
+  if (slotRequested === true) chunks.push(GAME_GUIDANCE_CHUNKS.slot);
+  else if (newGame === true) chunks.push(GAME_GUIDANCE_CHUNKS.newGame);
+  else if (projectTaskKind === 'game' || /\b(?:continue|improve|repair|fix|fortsätt|förbättra|reparera)\b/i.test(scope)) {
+    chunks.push(GAME_GUIDANCE_CHUNKS.continuation);
+  }
+  if (chunks.length < 3 && /\b(?:asset|sprite|art|texture|image|bild|tillgång)\b/i.test(scope)) {
+    chunks.push(GAME_GUIDANCE_CHUNKS.assets);
+  } else if (chunks.length < 3 && newGame !== true && slotRequested !== true) {
+    chunks.push(GAME_GUIDANCE_CHUNKS.assets);
+  }
+  const selected = chunks.slice(0, 3).map(chunk => compactGuidanceText(chunk, 700));
+  let text = selected.join(' ');
+  if (text.length > GAME_PRODUCTION_TURN_GUIDANCE_LIMIT) {
+    text = text.slice(0, GAME_PRODUCTION_TURN_GUIDANCE_LIMIT);
+  }
+  return Object.freeze({
+    schema: 'nyaninja/game-production-turn-guidance/v1',
+    chunks: Object.freeze(selected),
+    text
+  });
+}
+
 /** Genre-specific rules are injected only for an explicit slot request. */
 export function isExplicitSlotRequest(value) {
   const goal = String(value ?? '');

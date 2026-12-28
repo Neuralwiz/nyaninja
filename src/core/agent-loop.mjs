@@ -12,10 +12,10 @@ import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mj
 import {createProgressLedger,failureOf,describeNoProgress,progressActionFingerprint} from './progress-ledger.mjs';
 import {currentJournalActions} from './cognitive-attention.mjs';
 import {createMissionInertiaController} from './mission-inertia-controller.mjs';
-import {classifyExecutionBlocker,buildExecutionRecoveryInstruction} from './execution-recovery.mjs';
+import {classifyExecutionBlocker,buildExecutionRecoveryEnvelope,formatRecoveryEnvelopeMessage,parseRecoveryEnvelopeMessage,buildStallRecoveryEnvelope,STALL_RECOVERY_ENVELOPE_PREFIX} from './execution-recovery.mjs';
 import {classifyCausalOutcome} from './causal-outcome.mjs';
-import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies, formatAdaptiveStrategyInstruction } from './adaptive-strategy.mjs';
-import { decideClosedLoopAction, formatClosedLoopInstruction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
+import { observeAdaptiveEnvironment, adaptiveStrategyLearningScope, rankAdaptiveStrategies } from './adaptive-strategy.mjs';
+import { decideClosedLoopAction, composeMissionIntelligence, formatMissionIntelligence } from './closed-loop-decision.mjs';
 import { predictCapabilityBlockers } from '../reality/predictive-capability-intelligence.mjs';
 import { composeSourceKnowledgeState, formatSourceKnowledgeInstruction } from './investigation-target.mjs';
 import { namedFileInspectionEvidence, renderNamedFileInspectionEvidence } from './named-file-inspection.mjs';
@@ -555,7 +555,29 @@ export async function runAgent({
    input:{failedTool:toolName,failedStatus,decisionDigest:decision.decisionDigest},
    output:decision
   });
-  return '\n'+formatClosedLoopInstruction(decision)+'\nClosed-loop receipt: '+receipt.id;
+  return {decision,receipt};
+ };
+ const recoveryTurnMessage=async({toolName,diagnosis,availableTools=[],missingCapabilities=[],adaptive=null,failedStatus='failed',strategyReceiptId=null,blenderRecovery=null})=>{
+  const closed=await composeClosedLoop({toolName,diagnosis,failedStatus,adaptive});
+  const blender=blenderRecovery&&typeof blenderRecovery==='object'?{
+   code:blenderRecovery.code??null,
+   unknownOp:blenderRecovery.unknownOp??null,
+   validOperations:Array.isArray(blenderRecovery.validOperations)?blenderRecovery.validOperations.slice(0,24):[],
+   next:typeof blenderRecovery.next==='string'?blenderRecovery.next.slice(0,400):null,
+   recoverable:blenderRecovery.recoverable===true
+  }:null;
+  const envelope=buildExecutionRecoveryEnvelope({
+   toolName,diagnosis,availableTools,missingCapabilities,runId,
+   delta:{
+    strategyReceiptId:strategyReceiptId??null,
+    closedLoopReceiptId:closed.receipt.id,
+    nextAction:closed.decision?.execute?.nextAction??null,
+    selectedAlternative:adaptive?.selected?.toolName??null,
+    adaptiveReason:adaptive?.reason??null,
+    ...(blender?{blender}:{})
+   }
+  });
+  return formatRecoveryEnvelopeMessage(envelope);
  };
  const reconcileUnknownEffect=async({tool,call,key,prior})=>{
   if(!(prior?.status==='unknown'&&prior.recoveryReason!=='LEGACY_RECEIPT_WITHOUT_INPUT_DIGEST'&&
@@ -655,12 +677,13 @@ export async function runAgent({
  const suppressedTools=new Map();
  for(const message of messages) {
   if(message?.role!=='system'||typeof message.content!=='string')continue;
-  if(!message.content.startsWith('EXECUTION RECOVERY DECISION'))continue;
-  const messageRunId=message.content.match(/^Run: ([A-Za-z0-9._:-]{1,128})$/m)?.[1];
-  if(messageRunId!==runId)continue;
-  const toolName=message.content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1];
-  const reason=message.content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1];
-  const category=message.content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1];
+  const envelope=parseRecoveryEnvelopeMessage(message.content);
+  if(!envelope)continue;
+  const messageRunId=envelope.run_id??null;
+  if(messageRunId&&messageRunId!==runId)continue;
+  const toolName=typeof envelope.tool==='string'?envelope.tool:null;
+  const reason=typeof envelope.code==='string'?envelope.code:null;
+  const category=typeof envelope.category==='string'?envelope.category:null;
   if(toolName&&reason&&category==='capability_unavailable')suppressedTools.set(toolName,reason);
   if(toolName&&['TOOL_NOT_REGISTERED','TOOL_RUNTIME_UNAVAILABLE','CAPABILITY_NOT_ENABLED_FOR_RUN'].includes(reason))suppressedTools.set(toolName,reason);
  }
@@ -1410,7 +1433,7 @@ export async function runAgent({
      const adaptive=await chooseAdaptiveStrategy({toolName:source.name,diagnosis,failedStatus:'failed',failureCode});
      const advice=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
       input:{failedTool:source.name,reason:failureCode,failedStatus:'failed',sourceReceiptId:source.id,environmentDigest:adaptive.environmentDigest},output:adaptive});
-     messages.push({role:'system',content:'Tool output reported '+failureCode+' ('+source.id+'). '+formatAdaptiveStrategyInstruction(adaptive)+' Strategy receipt: '+advice.id+await composeClosedLoop({toolName:source.name,diagnosis,failedStatus:'failed',adaptive})});
+     messages.push({role:'system',content:await recoveryTurnMessage({toolName:source.name,diagnosis,availableTools:adaptive.alternatives.map(item=>item.toolName),adaptive,failedStatus:'failed',strategyReceiptId:advice.id})});
     }
     const inertiaDecisions=inertiaController.observe({transitions:[transition],nowMs:now()});
     for(const decision of inertiaDecisions) {
@@ -1542,9 +1565,7 @@ export async function runAgent({
     const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:adaptive.selected?'ok':'blocked',
      input:{failedTool:toolName,reason:blockedReason,environmentDigest:adaptive.environmentDigest},output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName,diagnosis,availableTools:alternatives,missingCapabilities,runId})+
-     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
-     await composeClosedLoop({toolName,diagnosis,failedStatus:'blocked',adaptive});
+    const recoveryInstruction=await recoveryTurnMessage({toolName,diagnosis,availableTools:alternatives,missingCapabilities,adaptive,failedStatus:'blocked',strategyReceiptId:strategyReceipt.id});
     messages.push({role:'tool',name:toolName,toolCallId:call.id,content:bounded({
      status:'blocked',reason:blockedReason,classification:diagnosis.category,
      missingCapabilities,availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction,receipt:receipt.id
@@ -1852,8 +1873,7 @@ export async function runAgent({
      const adaptive=await chooseAdaptiveStrategy({toolName:tool.name,diagnosis,failedStatus:'unknown',failureCode});
      const strategyReceipt=await record({kind:'strategy',name:'adaptive.strategy_decision',status:'blocked',
       input:{failedTool:tool.name,reason:failureCode,failedStatus:'unknown',environmentDigest:adaptive.environmentDigest,operationId:key},output:adaptive});
-     const recoveryHint=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,runId})+'\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
-      await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:'unknown',adaptive});
+     const recoveryHint=await recoveryTurnMessage({toolName:tool.name,diagnosis,adaptive,failedStatus:'unknown',strategyReceiptId:strategyReceipt.id});
      replayContent=bounded({status:'unknown',receipt:receipt.id,operationId:key,reconciliationRequired:true,recoveryHint});
      messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
      messages.push({role:'system',content:recoveryHint});
@@ -2090,13 +2110,7 @@ export async function runAgent({
      input:{failedTool:tool.name,reason:failureCode,failedStatus:status,environmentDigest:adaptive.environmentDigest},output:adaptive});
     const alternatives=adaptive.alternatives.map(item=>item.toolName);
     const blenderRecovery=error?.recovery&&typeof error.recovery==='object'?error.recovery:null;
-    const recoveryInstruction=buildExecutionRecoveryInstruction({toolName:tool.name,diagnosis,availableTools:alternatives,runId})+
-     '\n'+formatAdaptiveStrategyInstruction(adaptive)+'\nStrategy receipt: '+strategyReceipt.id+
-     await composeClosedLoop({toolName:tool.name,diagnosis,failedStatus:status,adaptive})+
-     (blenderRecovery?'\nBLENDER INVOKE RECOVERY: retry application_invoke with op from validOperations. Valid operations: '+
-       (Array.isArray(blenderRecovery.validOperations)?blenderRecovery.validOperations.join(', '):'')+
-       '. Example: '+JSON.stringify(blenderRecovery.example??{}).slice(0,1200)+
-       '. Do not abandon Blender for chat_asset_compile_graph after a recoverable validation error.':'');
+    const recoveryInstruction=await recoveryTurnMessage({toolName:tool.name,diagnosis,availableTools:alternatives,adaptive,failedStatus:status,strategyReceiptId:strategyReceipt.id,blenderRecovery});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status,error:failureCode,classification:diagnosis.category,diagnostic,receipt:receipt.id,
      availableAlternatives:alternatives.slice(0,20),recoveryHint:recoveryInstruction,
@@ -2185,8 +2199,9 @@ export async function runAgent({
      receipts:currentReceipts(),openPlanSteps:mission?openSteps(mission):[],stalledSteps:stalled,workspaceRevision,repository,sourceCommitSha,priorVerifiedLessons,priorReceipts:priorMissionReceipts,
      goal,projectId:missionIdentity?.projectId??null,missionId:missionIdentity?.missionId??null,runId
     });
-    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+
-     formatMissionIntelligence(intelligence)+'\n'+(mission?planText(mission):'Current goal: '+goal)});
+    messages.push({role:'system',content:formatRecoveryEnvelopeMessage(buildStallRecoveryEnvelope({
+     stalledSteps:stalled,detail:lastNoProgress,nextAction:intelligence.execute?.nextAction??'change_strategy'
+    }),STALL_RECOVERY_ENVELOPE_PREFIX)});
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});

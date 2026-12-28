@@ -410,7 +410,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_compile_graph',
-      description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Prefer for novel anatomy over bounded factory presets. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof. Joined parts, ground contact, hanging supports and other physical relations still need Blender measurement before the brief can pass.',
+      description: 'Compile original geometry, custom joint hierarchy, PBR materials and authored animation clips directly from a complete morphology graph. Choose this path or Blender construction from the brief and observed capabilities. Stores actual GLB in the existing project inventory. Structural success is not visual or physics proof. Joined parts, ground contact, hanging supports and other physical relations still need Blender measurement before those claims can pass.',
       risk: 'write', version: '1.0.0', capabilities: ['workspace.write'], effects: ['workspace.write'],
       normalizeArguments: input => normalizeCompileGraphArguments(input).arguments,
       inputSchema: { type: 'object', properties: {
@@ -1423,7 +1423,7 @@ export function createChatAssetTools({
     },
     {
       name: 'chat_asset_produce',
-      description: 'Save or compare existing legacy recipe GLBs. Creation and modification are not available through this legacy Operator tool; use general construction. Original construction should use chat_asset_compile_graph. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
+      description: 'Save or compare existing legacy recipe GLBs. Creation and modification are not available through this legacy Operator tool; use general construction. Original construction may use chat_asset_compile_graph or another authorized construction capability such as Blender. Inspect unsupported features and continuation signals before concluding the mission. For novel anatomy or geometry outside this factory, investigate other available construction capabilities instead of silently substituting an archetype. Stores a structurally passing model in the project inventory; revisions preserve the previous asset. Does not prove visual quality or gameplay.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['workspace.write'],
