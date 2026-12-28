@@ -590,6 +590,8 @@ export function planCreativeConstructionComposition({
     status,
     reason,
     executed: false,
+    planningOnly: true,
+    geometryOverride: false,
     parentVerificationInherited: false,
     requiresIndependentVerification: true,
     grantsPermission: false,

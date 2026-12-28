@@ -91,7 +91,7 @@ test('a smaller framing of the same square is not treated as visual improvement'
   assert.equal(comparison.improved, false);
 });
 
-test('discovered composition stops at an unsuccessful intermediate batch without exporting', async () => {
+test('discovered composition stays planning metadata and does not execute Blender', async () => {
   const { createApplicationBridgeTools } = await import('../src/core/application-bridge-tools.mjs');
   const requests = [];
   const localBlender = {
@@ -106,8 +106,10 @@ test('discovered composition stops at an unsuccessful intermediate batch without
   const invoke = createApplicationBridgeTools({ missionRequirements: batchedBrief, localBlender })
     .find(tool => tool.name === 'application_invoke');
   const result = await invoke.execute({ applicationId: 'blender', useDiscoveredComposition: true });
-  assert.equal(result.status, 'failed');
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].resetScene, true);
-  assert.equal(requests[0].operations.some(item => item.op === 'export_glb'), false);
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'BLENDER_PLANNING_COMPOSITION_ONLY');
+  assert.equal(result.planning.planningOnly, true);
+  assert.equal(result.planning.geometryOverride, false);
+  assert.equal(requests.length, 0);
+  assert.equal(compiled.batches.length > 1, true);
 });

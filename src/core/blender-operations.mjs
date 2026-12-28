@@ -57,7 +57,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } }),
   add_camera: Object.freeze({ required: ['name'], args: { name: 'string', location: '[x,y,z]', lookAt: '[x,y,z]' } }),
   add_light: Object.freeze({ required: ['name'], args: { name: 'string', kind: ['AREA', 'SUN', 'POINT', 'SPOT'], location: '[x,y,z]', energy: 'number' } }),
-  add_material: Object.freeze({ required: ['name'], args: { name: 'string', object: 'mesh name', color: '[r,g,b]', metallic: 'number', roughness: 'number' } }),
+  add_material: Object.freeze({ required: ['name'], args: { name: 'string', object: 'mesh name', color: '[r,g,b]', metallic: 'number', roughness: 'number', emission: '[r,g,b]', emissionStrength: 'number', transmission: 'number', alpha: 'number' } }),
   build_skeleton: Object.freeze({
     required: ['name', 'segments'],
     args: { name: 'string', segments: 'array of {name, points, radii, role, semanticId}', voxelSize: 'number', groundZ: 'number' }
@@ -69,7 +69,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   }),
   add_chain: Object.freeze({ required: ['name', 'anchor'], args: { name: 'string', anchor: '[x,y,z]', dropLength: 'number', parent: 'support object' } }),
   add_suspended_payload: Object.freeze({ required: ['name'], args: { name: 'string', hook: '[x,y,z]', parent: 'body object', chain: 'chain object', dropLength: 'number' } }),
-  apply_surface_material: Object.freeze({ required: ['object'], args: { object: 'mesh name', style: ['organic_fissured', 'weathered_metal', 'transmissive_enclosure', 'emissive_core'], color: '[r,g,b]', bake: 'boolean' } }),
+  apply_surface_material: Object.freeze({ required: ['object'], args: { object: 'mesh name', style: ['organic_fissured', 'weathered_metal', 'transmissive_enclosure', 'emissive_core', 'ground'], color: '[r,g,b]', bake: 'boolean' } }),
   verify_structure: Object.freeze({ required: ['name'], args: { name: 'body mesh', supports: 'array', suspended: 'array' } }),
   solve_ground_contact: Object.freeze({ required: ['name'], args: { name: 'mesh name', groundZ: 'number' } }),
   unify_manifold: Object.freeze({ required: ['name'], args: { name: 'mesh name', voxelSize: 'number' } }),
@@ -116,26 +116,23 @@ export function blenderOperationExample() {
     applicationId: 'blender',
     resetScene: true,
     operations: Object.freeze([
-      Object.freeze({ op: 'build_skeleton', args: Object.freeze({
-        name: 'Body',
-        segments: Object.freeze([
-          Object.freeze({ name: 'supportA', role: 'support_limb', points: [[0.4, 0.4, 1.1], [0.7, 0.7, 0.08]], radii: [0.08, 0.05] })
-        ])
+      Object.freeze({ op: 'add_primitive', args: Object.freeze({
+        kind: 'cube', name: 'Plinth', location: [0, 0, 0.12], scale: [0.9, 0.9, 0.12]
       }) }),
       Object.freeze({ op: 'add_loft', args: Object.freeze({
-        name: 'Vault',
+        name: 'Shell',
         profiles: Object.freeze([
-          Object.freeze([[-0.6, -0.2, 1.1], [0.6, -0.2, 1.1], [0.6, 0.2, 1.1], [-0.6, 0.2, 1.1]]),
-          Object.freeze([[-0.4, -0.15, 1.7], [0.4, -0.15, 1.7], [0.4, 0.15, 1.7], [-0.4, 0.15, 1.7]])
+          Object.freeze([[-0.42, -0.28, 0.24], [0.42, -0.28, 0.24], [0.42, 0.28, 0.24], [-0.42, 0.28, 0.24]]),
+          Object.freeze([[-0.28, -0.18, 0.92], [0.28, -0.18, 0.92], [0.28, 0.18, 0.92], [-0.28, 0.18, 0.92]])
         ])
       }) }),
-      Object.freeze({ op: 'add_chain', args: Object.freeze({ name: 'chainA', anchor: [0.3, 0, 1.4], dropLength: 0.45, parent: 'Body' }) }),
-      Object.freeze({ op: 'add_suspended_payload', args: Object.freeze({ name: 'payloadA', parent: 'Body', chain: 'chainA', dropLength: 0.45 }) }),
-      Object.freeze({ op: 'apply_surface_material', args: Object.freeze({ object: 'Body', style: 'organic_fissured', bake: true }) }),
-      Object.freeze({ op: 'add_camera', args: Object.freeze({ name: 'Camera', location: [4.2, -4.2, 2.2], lookAt: [0, 0, 1.05] }) }),
-      Object.freeze({ op: 'add_light', args: Object.freeze({ name: 'Key', kind: 'AREA', location: [3.4, -2.6, 3.8], energy: 1600 }) }),
-      Object.freeze({ op: 'verify_structure', args: Object.freeze({ name: 'Body' }) }),
-      Object.freeze({ op: 'render_views', args: Object.freeze({ views: ['hero', 'three-quarter', 'ground'], width: 384, height: 384 }) }),
+      Object.freeze({ op: 'bevel', args: Object.freeze({ name: 'Plinth', width: 0.02, segments: 2 }) }),
+      Object.freeze({ op: 'add_material', args: Object.freeze({
+        name: 'Ceramic', object: 'Shell', color: [0.72, 0.68, 0.62], roughness: 0.38, metallic: 0.04
+      }) }),
+      Object.freeze({ op: 'add_camera', args: Object.freeze({ name: 'Camera', location: [3.4, -3.6, 1.8], lookAt: [0, 0, 0.5] }) }),
+      Object.freeze({ op: 'add_light', args: Object.freeze({ name: 'Key', kind: 'AREA', location: [2.8, -2.2, 3.2], energy: 1200 }) }),
+      Object.freeze({ op: 'render_views', args: Object.freeze({ views: ['hero', 'three-quarter', 'front'], quality: 'preview' }) }),
       Object.freeze({ op: 'export_glb', args: Object.freeze({ path: 'assets/application/export.glb' }) }),
       Object.freeze({ op: 'save_blend', args: Object.freeze({ path: 'assets/application/scene.blend' }) })
     ])
@@ -155,7 +152,7 @@ export function blenderOperationCatalog() {
     }),
     constructionLoop: BLENDER_CONSTRUCTION_LOOP,
     example: blenderOperationExample(),
-    note: 'Each operations[] item must use op from operationNames and an args object. Aliases operation/name and parameters/arguments are normalized. useDiscoveredComposition:true compiles a general skeleton/chain/payload batch from extracted requirements. Asset-graph compilation cannot prove ground contact, hanging clearance or joined structure. There is no object recipe.'
+    note: 'Each operations[] item must use op from operationNames and an args object. Aliases operation/name and parameters/arguments are normalized. Author original geometry, materials, lights and cameras with the catalog or run_isolated_script. useDiscoveredComposition returns optional planning metadata only and never replaces authored operations. Asset-graph compilation cannot prove ground contact, hanging clearance or joined structure. There is no object recipe.'
   });
 }
 
@@ -248,6 +245,9 @@ export function validateIsolatedScriptArgs(args) {
   }
   if (typeof args.source === 'string' && BLOCKED_SCRIPT.test(args.source)) {
     throw new Error('BLENDER_SCRIPT_FORBIDDEN');
+  }
+  if (typeof args.source === 'string' && Buffer.byteLength(args.source, 'utf8') > 24000) {
+    throw new Error('BLENDER_SCRIPT_TOO_LARGE');
   }
   return true;
 }
