@@ -5,45 +5,78 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { createProgressLedger } from './progress-ledger.mjs';
+import { receiptWorkspaceRevision, receiptRepository, receiptCommitSha, receiptEnvironmentDigest } from './receipt-applicability.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 
 export const MISSION_TRAJECTORY_SCHEMA = 'nyaninja/mission-trajectory/v1';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-function readKey(entry) {
-  if (entry?.kind !== 'tool') return null;
-  const path = entry.output?.path ?? entry.input?.path ?? null;
-  const hash = entry.output?.contentSha256 ?? entry.output?.sha256 ?? null;
-  if (typeof path !== 'string') return null;
-  return entry.name + ':' + path + ':' + (typeof hash === 'string' ? hash : '');
-}
+const READ_TOOLS = new Set([
+  'workspace_read_file', 'mission_workspace_read', 'workspace_search',
+  'github_inspect_public_source', 'github_inspect_source', 'mission_repository_observe'
+]);
+const PROGRESS = new Set(['PROGRESSED', 'RESOLVED']);
 
 export function analyzeMissionTrajectory({ receipts = [], verificationStatus = 'not_run', claimedComplete = false } = {}) {
-  const tools = (Array.isArray(receipts) ? receipts : []).filter(entry => entry?.kind === 'tool');
-  const verified = (Array.isArray(receipts) ? receipts : []).filter(entry =>
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const tools = rows.filter(entry => entry?.kind === 'tool' && !['duplicate', 'in_progress'].includes(entry.status));
+  const verified = rows.filter(entry =>
     entry?.kind === 'verification' && (entry.status === 'passed' || entry.output?.status === 'passed'));
-  const reads = new Map();
+  let ledger = createProgressLedger();
+  let episode = [];
   let repeatedReads = 0;
-  for (const entry of tools) {
-    const key = readKey(entry);
-    if (!key) continue;
-    const count = (reads.get(key) ?? 0) + 1;
-    reads.set(key, count);
-    if (count > 1) repeatedReads += 1;
+  let scope = null;
+  let contradictory = false;
+  for (const entry of rows) {
+    if (entry?.kind === 'verification' && (entry.status === 'passed' || entry.output?.status === 'passed')) {
+      episode = [];
+      contradictory = false;
+      continue;
+    }
+    if (entry?.kind !== 'tool' || ['duplicate', 'in_progress'].includes(entry.status)) continue;
+    // The same arguments after a checkout or workspace change are a new
+    // experiment, not evidence that the earlier strategy is stuck.
+    const identity = [
+      receiptWorkspaceRevision(entry), receiptRepository(entry), receiptCommitSha(entry), receiptEnvironmentDigest(entry)
+    ];
+    if (identity.some(value => value != null)) {
+      if (scope && identity.some((value, index) => value != null && scope[index] != null && value !== scope[index])) {
+        ledger = createProgressLedger();
+        episode = [];
+        contradictory = false;
+      }
+      scope = identity.map((value, index) => value ?? scope?.[index] ?? null);
+    }
+    const result = ledger.observeStep([entry]).transitions[0];
+    if (!result) continue;
+    const outcome = classifyToolOutcome(entry);
+    const repeatedRead = READ_TOOLS.has(entry.name) && outcome === 'success' && result.transition === 'STAGNATED';
+    if (repeatedRead) repeatedReads += 1;
+    const conflict = entry.output?.knowledgeState === 'source_contradicted' || entry.output?.status === 'hash_conflict';
+    if (PROGRESS.has(result.transition) && !conflict) {
+      episode = [];
+      contradictory = false;
+    } else {
+      episode.push({ ...result, outcome, repeatedRead });
+      if (episode.length > 8) episode.shift();
+      if (conflict) contradictory = true;
+    }
   }
-  const names = tools.map(entry => entry.name);
-  let oscillation = false;
-  for (let index = 2; index < names.length; index++) {
-    if (names[index] === names[index - 2] && names[index] !== names[index - 1]) oscillation = true;
-  }
-  const recent = tools.slice(-4);
-  const noVerifiedProgress = verified.length === 0 && recent.length >= 3 &&
-    recent.every(entry => classifyToolOutcome(entry) !== 'success' || readKey(entry));
-  const contradictory = tools.some(entry => entry.output?.knowledgeState === 'source_contradicted' ||
-    entry.output?.status === 'hash_conflict');
+  const recent = episode.slice(-4);
+  const last = recent.at(-1);
+  // A → B → A is often a healthy inspect/edit/inspect sequence. Only a
+  // repeated alternating action (same arguments), without new evidence, is a loop.
+  const oscillation = recent.length === 4 &&
+    recent.every(item => ['success', 'failure', 'partial'].includes(item.outcome)) &&
+    recent[0].actionFingerprint === recent[2].actionFingerprint &&
+    recent[1].actionFingerprint === recent[3].actionFingerprint &&
+    recent[0].actionFingerprint !== recent[1].actionFingerprint;
+  const noVerifiedProgress = recent.length >= 3 && recent.slice(-3).every(item =>
+    ['success', 'failure', 'partial'].includes(item.outcome));
   const invalidCompletion = claimedComplete === true && verificationStatus !== 'passed';
   const findings = [];
-  if (repeatedReads > 0) findings.push('repeated_reads');
+  if (last?.repeatedRead) findings.push('repeated_reads');
   if (oscillation) findings.push('strategy_oscillation');
   if (noVerifiedProgress) findings.push('stagnation');
   if (contradictory) findings.push('contradictory_observations');
@@ -58,10 +91,10 @@ export function analyzeMissionTrajectory({ receipts = [], verificationStatus = '
     contradictory,
     invalidCompletion,
     findings,
-    nextAction: invalidCompletion || findings.includes('stagnation') || oscillation ? 'change_strategy'
-      : repeatedReads > 0 ? 'reuse_observations'
+    nextAction: invalidCompletion ? 'change_strategy'
       : contradictory ? 'diagnose'
-      : 'observe'
+      : noVerifiedProgress || oscillation ? 'change_strategy'
+      : last?.repeatedRead ? 'reuse_observations' : 'observe'
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
