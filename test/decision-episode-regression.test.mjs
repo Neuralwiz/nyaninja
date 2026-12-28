@@ -96,3 +96,23 @@ test('old checkout failures and imports cannot select paths for a different comm
   assert.ok(selected.next.some(row => row.path === 'new.js'));
   assert.ok(selected.next.every(row => row.path !== 'old.js' && row.path !== 'removed.js'));
 });
+
+test('exactly reconciled unknown effects stop steering Operator; unrelated success never clears them', () => {
+  const unknown = { id: 'unknown', hash: 'a'.repeat(64), contractDigest: 'b'.repeat(64),
+    kind: 'tool', name: 'workspace_write_file', status: 'unknown', workspaceRevision: 1,
+    input: { path: 'src/a.mjs' }, output: { effectRisk: 'write', effectState: 'unknown', idempotencyKey: 'operation-a' } };
+  const recovered = { ...unknown, id: 'recovery', hash: 'c'.repeat(64), status: 'duplicate',
+    output: { effectRisk: 'write', idempotencyKey: 'operation-a', priorStatus: 'completed', reconciled: true } };
+  const snapshot = receipts => composeMissionIntelligence({ receipts, workspaceRevision: 1,
+    openPlanSteps: [{ id: 'next', title: 'Continue verified work', status: 'open' }] });
+  for (const receipts of [[unknown], [unknown, { ...recovered, output: { ...recovered.output, idempotencyKey: 'operation-b' } }],
+    [unknown, { ...recovered, status: 'ok', output: { status: 'ok' } }]]) {
+    assert.equal(snapshot(receipts).execute.nextAction, 'reconcile');
+    assert.equal(snapshot(receipts).understand.unknownWrite, true);
+  }
+  const after = snapshot([unknown, recovered]);
+  assert.equal(after.understand.unknownWrite, false);
+  assert.equal(after.capabilityExperience.unknownSideEffects.size, 0);
+  assert.notEqual(after.execute.nextAction, 'reconcile');
+  assert.equal(after.execute.retryAllowed, false);
+});
