@@ -352,6 +352,24 @@ function extractConstraints(text, parts) {
   }).slice(0, 16);
 }
 
+function extractStationary(text) {
+  const swedish = swedishText(text);
+  const found = [];
+  const patterns = [
+    /\b(?:the\s+)?([a-z][a-z-]{2,})\s+(?:must\s+)?(?:remain|stays?|remains)\s+(?:stationary|still|fixed)\b/gi,
+    /\b(?:keep|keeping)\s+(?:the\s+)?([a-z][a-z-]{2,})\s+(?:stationary|still|fixed)\b/gi,
+    /\b([a-zåäö][a-zåäö-]{2,})\s+(?:ska|skall)\s+(?:stå|sta)\s+still\b/gi,
+    /\b([a-zåäö][a-zåäö-]{2,})\s+(?:förblir|forblir)\s+stilla\b/gi
+  ];
+  for (const pattern of patterns) {
+    for (const match of String(text ?? '').matchAll(pattern)) {
+      const name = singular(match[1], swedish);
+      if (name && !STOP_WORDS.has(name)) found.push(name);
+    }
+  }
+  return unique(found, 12);
+}
+
 function normalizeStructuredRequirements(input) {
   const sourceText = String(input.sourceText ?? input.requirements ?? '').slice(0, 4000);
   const derived = sourceText ? deriveStructuralRequirements(sourceText) : null;
@@ -394,7 +412,11 @@ function normalizeStructuredRequirements(input) {
     symmetry: derived?.symmetry ?? Object.freeze({ asymmetric: false, symmetric: false, radial: false, equalParts: Object.freeze([]) }),
     articulations: Object.freeze(Array.isArray(input.articulations) ? input.articulations.slice(0, 12) : (derived?.articulations ?? [])),
     motions: Object.freeze(Array.isArray(input.motions) ? input.motions.slice(0, 8) : (derived?.motions ?? [])),
-    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16))
+    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16)),
+    stationary: Object.freeze(unique([
+      ...(Array.isArray(input.stationary) ? input.stationary : []),
+      ...(derived?.stationary ?? [])
+    ].map(item => singular(item, swedishText(sourceText))).filter(Boolean), 12))
   });
 }
 
@@ -474,7 +496,8 @@ export function deriveStructuralRequirements(requirements = '') {
     }),
     articulations: Object.freeze(articulations),
     motions: Object.freeze(motions.slice(0, 8)),
-    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16))
+    materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16)),
+    stationary: Object.freeze(extractStationary(text))
   });
 }
 

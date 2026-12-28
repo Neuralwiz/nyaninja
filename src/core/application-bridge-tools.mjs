@@ -803,7 +803,25 @@ export function createApplicationBridgeTools({
           readBytes
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
-        const glbSha256 = await workspaceFileSha256(projectCoordinator, GLB_PATH, localBlender);
+        let exportIdentity = null;
+        if (typeof localBlender?.readBytes === 'function') {
+          const raw = await localBlender.readBytes('assets/application/export.identity.json');
+          if (raw) {
+            try { exportIdentity = JSON.parse(raw.toString('utf8')); } catch { exportIdentity = null; }
+          }
+        } else {
+          const raw = await readWorkspaceText(projectCoordinator, 'assets/application/export.identity.json');
+          if (raw) {
+            try { exportIdentity = JSON.parse(raw); } catch { exportIdentity = null; }
+          }
+        }
+        const exportSceneDigest = typeof exportIdentity?.sceneDigest === 'string' ? exportIdentity.sceneDigest : null;
+        const exportContentDigest = typeof exportIdentity?.contentDigest === 'string' ? exportIdentity.contentDigest : null;
+        const observedContentDigest = typeof observation.contentDigest === 'string' ? observation.contentDigest : null;
+        const exportArtifactSha256 = invoked.result.exportArtifactSha256;
+        const glbSha256 = exportContentDigest && observedContentDigest && exportContentDigest === observedContentDigest &&
+          exportIdentity?.path === GLB_PATH && /^[a-f0-9]{64}$/.test(exportIdentity?.sha256 ?? '') &&
+          exportArtifactSha256 === exportIdentity.sha256 ? exportIdentity.sha256 : null;
         const identity = deriveCreativeIdentity({ requirements: boundRequirements, observation });
         const sampled = invoked.result.receipts.find(item => item.op === 'sample_motion')?.output ?? null;
         const animation = measureAnimationObservation({
@@ -914,6 +932,9 @@ export function createApplicationBridgeTools({
           repair: combinedRepair,
           ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
           glbSha256,
+          exportSceneDigest,
+          exportContentDigest,
+          contentDigest: observedContentDigest,
           hypotheses,
           animation,
           memory,
