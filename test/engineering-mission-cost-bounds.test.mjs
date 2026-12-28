@@ -15,7 +15,7 @@ function requestSize(messages, tools) {
   }))).length;
 }
 
-test('an ordinary engineering mission presents a focused catalog instead of the full tool list', async () => {
+test('an ordinary engineering mission presents the full authorized catalog', async () => {
   const registry = new ToolRegistry();
   const engineering = [
     'github_diagnose_source', 'github_inspect_public_source', 'product_source_checkout',
@@ -52,10 +52,9 @@ test('an ordinary engineering mission presents a focused catalog instead of the 
     }
   });
   assert.equal(result.status, 'completed');
-  assert.ok(presented.length < 48, 'engineering missions must not attach the full ~86-tool catalog');
-  assert.ok(presented.length < registry.names().length / 2);
+  for (const name of registry.names()) assert.equal(presented.includes(name), true, name);
   for (const name of engineering) assert.equal(presented.includes(name), true, name);
-  for (const name of incidental) assert.equal(presented.includes(name), false, name);
+  for (const name of incidental) assert.equal(presented.includes(name), true, name);
 });
 
 test('multi-step terminal and file-read loops keep serialized model input bounded', async () => {

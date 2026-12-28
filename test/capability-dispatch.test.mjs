@@ -50,7 +50,7 @@ test('scoped registration keeps ToolRegistry authoritative and skips unused fami
   research.register(readTool('search_web', ['web.search']));
   research.register(readTool('web_read', ['web.read']));
   research.register(readTool('workspace_write_file', ['workspace.write']));
-  assert.deepEqual(research.names(), ['search_web', 'web_read']);
+  assert.deepEqual(research.names(), ['search_web', 'web_read', 'workspace_write_file']);
   assert.equal(chatCapabilityAllowedForScope(readTool('project_build', ['project.build']), 'full'), true);
 
   const writeTool = (name, capabilities) => ({

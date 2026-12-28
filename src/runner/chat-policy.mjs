@@ -344,11 +344,10 @@ export function isDirectKnowledgeQuestion(message = '') {
   return !/\b(?:latest|news|nytt|nyheter|idag|aktuell\w*|release|pris|kostar|who\s+won|vem\s+vann)\b/i.test(value);
 }
 
-/** Greetings and other short non-task turns should not load the Operator catalog. */
+/** Greetings and other short pleasantries should not load the Operator catalog. */
 export function isSimpleConversation(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 160) return false;
-  if (isDirectKnowledgeQuestion(value)) return true;
   if (mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) return false;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value)) return false;
   if (isPublicResearchRequest(value) || isMissionResearchRequest(value)) return false;
@@ -357,33 +356,40 @@ export function isSimpleConversation(message = '') {
     /\b(?:säg|say)\s+hello\b/i.test(value);
 }
 
+const EXPLICIT_READ_ONLY = /\b(?:do not modify|don't modify|do not edit|don't edit|do not write|don't write|do not publish|don't publish|without modifying|without editing|stop before write(?:back)?|read[- ]only|readonly|no edits?|ändra inte|skriv inte|redigera inte|gör inga ändringar|utan att (?:ändra|skriva|reparera)|endast läsning)\b/i;
+
 function isReadOnlyDiagnosisRequest(message = '') {
   return isReadOnlySourceDiagnosis(message);
 }
 
-/** Read-only repository inspection can stay on the source tools without the full production catalog. */
+/** Read-only inspection is a safety mode only when the owner explicitly asked for no edits. */
 export function isBoundedSourceInspectRequest(message = '') {
   const value = String(message ?? '');
-  if (isEngineeringRepairRequest(value) || isConstructionExecutionRequest(value)) return false;
-  const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source)\b/.test(value);
+  if (!value.trim()) return false;
+  if (!EXPLICIT_READ_ONLY.test(value)) return false;
+  if (isEngineeringRepairRequest(value) || isConstructionExecutionRequest(value) || isWorkspaceMissionWorkRequest(value)) return false;
+  const sourceTool = /\bgithub_(?:diagnose_source|inspect_public_source|inspect_source)\b/.test(value);
   const diagnosis = sourceTool ||
-    /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs)\b/i.test(value);
+    /\b(?:inspect|investigate|review|analyze|diagnose|undersök\w*|granska\w*|analysera\w*|report|visa|läs|read)\b/i.test(value);
   const mutating = isReadOnlyDiagnosisRequest(value)
     ? /\b(?:apply (?:the |this )?(?:patch|fix)|implement the|write the|edit the|commit)\b/i.test(value)
     : /\b(?:fix|repair|implement|refactor|debug|patch|write|edit|commit|publish|reparera\w*|implementera\w*|ändra)\b/i.test(value);
-  if ((isRepositoryEngineeringRequest(value) || sourceTool) && diagnosis && !mutating) return true;
-  return isSourceInspectionRequest(value) && !mutating;
+  if (mutating) return false;
+  return diagnosis || isSourceInspectionRequest(value) || isRepositoryEngineeringRequest(value);
 }
 
 export function chatModelForMessage({ message = '' } = {}) {
   const value = String(message ?? '').trim();
   if (!value || (isQuickBoundedGameRequest(value) && !isBrowserExecutionRequest(value))) return 'grok-4.3';
-  const gameEngineeringIntent = isGameEngineeringIntent(value);
-  const browserExecutionIntent = isBrowserExecutionRequest(value) && !isPublicResearchRequest(value);
-  const expertIntent = isRepositoryEngineeringRequest(value) || browserExecutionIntent || /\b(?:architecture|architect|refactor|debug|debugging|repair|implement|code|codebase|repository|security|deploy|audit|review|analyze|analysis|optimization|optimize|billing|credits|cost|bug|bugs|robust|risk|mission runtime|end[- ]to[- ]end|full chain|deep dive|complex reasoning|felsök|buggar|kostnad|krediter|granska|granskning|optimera|säkerhet|reparera|omstrukturera|implementera|arkitektur|djupdyk|verifiera hela kedjan)\b/i.test(value) ||
-    value.length >= 1200 ||
-    gameEngineeringIntent;
-  return expertIntent ? 'grok-4.7' : 'grok-4.3';
+  if (isSimpleConversation(value) || isDirectKnowledgeQuestion(value) || isBoundedSourceInspectRequest(value)) return 'grok-4.3';
+  if (isReadOnlyUrlInquiry(value) || isPublicResearchRequest(value)) return 'grok-4.3';
+  const explanation = /^(?:förklara|vad|hur|varför|vilken|vilka|what|why|how|explain|describe)\b/i.test(value) &&
+    !/\b(?:repair|fix|implement|build|debug|create|write|reparera|implementera|bygg|skapa|ändra)\b/i.test(value);
+  if (explanation && !isBrowserExecutionRequest(value)) return 'grok-4.3';
+  if (isBrowserExecutionRequest(value) && !isPublicResearchRequest(value)) return 'grok-4.7';
+  // Substantial turns stay on the capable model. A missed expert-keyword regex
+  // must not downgrade ordinary Swedish or English Mission work.
+  return 'grok-4.7';
 }
 
 export function chatReasoningEffort({ message = '' } = {}) {
@@ -410,39 +416,33 @@ export function composeAdaptiveResourcePlan({
   const constrainedDelivery = remaining != null && remaining <= 1;
   const simple = webSearch !== true &&
     !mentionsPublicUrlOrHost(policyMessage) &&
-    (isDirectKnowledgeQuestion(policyMessage) || isSimpleConversation(policyMessage)) &&
-    (!ownerGoal || isDirectKnowledgeQuestion(ownerGoal) || isSimpleConversation(ownerGoal));
+    isSimpleConversation(policyMessage) &&
+    (!ownerGoal || isSimpleConversation(ownerGoal));
   const inspect = !simple && isBoundedSourceInspectRequest(policyMessage) && !isEngineeringRepairRequest(policyMessage) &&
     !isWorkspaceMissionWorkRequest(policyMessage) && !isConstructionExecutionRequest(policyMessage);
   const research = !simple && !inspect && isPublicResearchRequest(policyMessage, { ownerGoal });
-  // An open engineering Mission keeps the full catalog for short defect follow-ups.
-  const openEngineeringMission = hasMission && missionKeepsEngineeringCatalog(ownerGoal) &&
-    !isDirectKnowledgeQuestion(message) && !isSimpleConversation(message);
-  const repairLike = openEngineeringMission || isConstructionExecutionRequest(policyMessage) || isRepositoryEngineeringRequest(policyMessage) ||
-    isGameTaskRequest(policyMessage) || isBrowserExecutionRequest(policyMessage) ||
-    /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg)\b/i.test(policyMessage);
-  const compact = tightBudget && !simple && !inspect && !research && !repairLike;
   const expert = chatModelForMessage({ message: policyMessage }) === 'grok-4.7';
   const construction = isConstructionExecutionRequest(policyMessage);
-  const model = simple || inspect || research || compact || tightBudget || (construction && constrainedDelivery) ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
-  const promptScope = simple ? 'simple' : inspect ? 'inspect' : compact ? 'compact' : 'full';
-  const toolScope = simple ? 'none' : inspect ? 'source_inspect' : research ? 'research' : compact ? 'compact' : 'full';
-  const maxOutputTokens = simple || compact ? 1024 : inspect ? 4096 : tightBudget || (construction && constrainedDelivery) ? 2048 : model === 'grok-4.7' ? 8192 : 4096;
+  // Budget may shrink tokens, context and model tier. It must not hide authorized tools.
+  const model = simple || inspect || research || tightBudget || (construction && constrainedDelivery) ? 'grok-4.3' : (expert ? 'grok-4.7' : 'grok-4.3');
+  const promptScope = simple ? 'simple' : inspect ? 'inspect' : 'full';
+  const toolScope = simple ? 'none' : inspect ? 'source_inspect' : 'full';
+  const maxOutputTokens = simple ? 1024 : inspect ? 4096 : tightBudget || (construction && constrainedDelivery) ? 2048 : model === 'grok-4.7' ? 8192 : 4096;
   // Full repair keeps its tool chain, but the outbound history stays under the
   // long-context threshold once tool schemas and the system prompt are counted.
-  const maxContextChars = simple || compact ? 48_000 : inspect || research || tightBudget || (construction && constrainedDelivery) ? 96_000 : 160_000;
+  const maxContextChars = simple ? 48_000 : inspect || research || tightBudget || (construction && constrainedDelivery) ? 96_000 : 160_000;
   return Object.freeze({
     schema: 'nyaninja/adaptive-resource-plan/v1',
-    complexity: simple ? 'simple' : inspect || research || compact ? 'bounded' : expert ? 'complex' : 'standard',
+    complexity: simple ? 'simple' : inspect || research ? 'bounded' : expert ? 'complex' : 'standard',
     promptScope,
     toolScope,
     model,
     maxOutputTokens,
-    reasoningEffort: simple || inspect || compact ? 'low' : chatReasoningEffort({ message: policyMessage }),
+    reasoningEffort: simple || inspect ? 'low' : chatReasoningEffort({ message: policyMessage }),
     maxContextChars,
     remainingUsd: remaining,
     tightBudget,
-    recovery: Object.freeze(['shrink_output', 'compact_context', 'narrow_tools', 'economy_model', 'stage_continue']),
+    recovery: Object.freeze(['shrink_output', 'compact_context', 'economy_model', 'stage_continue']),
     raisesBudgetCeiling: false,
     weakensVerification: false
   });
@@ -452,10 +452,10 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
   const browserMission = isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal);
   const quickGame = isQuickBoundedGameRequest(message) && !browserMission;
   const resourcePlan = composeAdaptiveResourcePlan({ message, ownerGoal, remainingUsd });
-  const directKnowledge = !browserMission && resourcePlan.promptScope === 'simple';
+  const greeting = !browserMission && resourcePlan.promptScope === 'simple';
   return runPolicy({
-    maxSteps: quickGame ? 36 : directKnowledge ? 4 : resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' ? 24 : 100,
-    maxToolCalls: quickGame ? 56 : directKnowledge ? 2 : resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' ? 16 : 300,
+    maxSteps: quickGame ? 36 : greeting ? 4 : resourcePlan.promptScope === 'inspect' ? 24 : 100,
+    maxToolCalls: quickGame ? 56 : greeting ? 2 : resourcePlan.promptScope === 'inspect' ? 16 : 300,
     maxCallsPerStep: 6,
     maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)),
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
@@ -471,9 +471,9 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxContextImages: 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
-    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || resourcePlan.promptScope === 'compact' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),
-    omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect' || resourcePlan.toolScope === 'compact',
+    compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),
+    omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect',
     // Keep working while the plan is open. The stall stop remains the no-progress brake.
-    maxOpenPlanContinuations: directKnowledge ? 2 : 6
+    maxOpenPlanContinuations: greeting ? 2 : 6
   });
 }

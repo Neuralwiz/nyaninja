@@ -87,8 +87,8 @@ test('chat policy preserves mission execution budgets', () => {
   const localNormal = chatAgentPolicy({ message: 'Explain DNS', modelProvider: 'ollama' });
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
-  assert.equal(normal.maxSteps, 4);
-  assert.equal(normal.maxToolCalls, 2);
+  assert.equal(normal.maxSteps, 100);
+  assert.equal(normal.maxToolCalls, 300);
   assert.equal(paidNormal.maxModelTimeoutRetries, 0);
   assert.equal(localNormal.maxModelTimeoutRetries, 1);
   assert.equal(quick.maxModelTimeoutRetries, 0);
@@ -216,7 +216,8 @@ test('mission continuation preserves engineering complexity without contaminatin
   assert.equal(chatAgentPolicy({message:quick}).maxSteps,36);
   assert.equal(chatAgentPolicy({message}).maxSteps,100);
   assert.equal(chatAgentPolicy({ message: 'Reparera den här funktionen och kör testerna' }).maxOpenPlanContinuations, 6);
-  assert.equal(chatAgentPolicy({ message: 'Vad är DNS?' }).maxOpenPlanContinuations, 2);
+  assert.equal(chatAgentPolicy({ message: 'Vad är DNS?' }).maxOpenPlanContinuations, 6);
+  assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxOpenPlanContinuations, 2);
 });
 
 test('ordinary knowledge questions stay on the short chat path', () => {
@@ -273,14 +274,14 @@ test('simple conversation and bounded inspect stay off the full Operator catalog
     message: 'Report only the live Worker health tag if a read-only tool can observe it. If that capability is missing, name the missing capability and stop.',
     remainingUsd: 0.12
   });
-  assert.equal(partner.promptScope, 'compact');
-  assert.equal(partner.toolScope, 'compact');
-  assert.equal(partner.maxOutputTokens, 1024);
+  assert.equal(partner.promptScope, 'inspect');
+  assert.equal(partner.toolScope, 'source_inspect');
+  assert.equal(partner.maxOutputTokens, 4096);
   assert.equal(partner.raisesBudgetCeiling, false);
   assert.equal(chatAgentPolicy({ message: 'Say hello in one word.' }).maxSteps, 4);
   assert.equal(isSourceInspectionRequest('Hur fungerar NyaNinjas chat?'), true);
-  assert.equal(composeAdaptiveResourcePlan({ message: 'Hur fungerar NyaNinjas chat?' }).toolScope, 'source_inspect');
-  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Hur fungerar NyaNinjas chat?' }).toolScope, 'full');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
   assert.equal(isEngineeringRepairRequest('Reparera felet i src/core/agent-loop.mjs'), true);
   assert.equal(composeAdaptiveResourcePlan({ message: 'Reparera felet i src/core/agent-loop.mjs' }).toolScope, 'full');
 });
@@ -291,5 +292,5 @@ test('construction delivery stays on the full catalog when the prompt also says 
   assert.equal(isBoundedSourceInspectRequest(prompt), false);
   assert.equal(composeAdaptiveResourcePlan({ message: prompt }).toolScope, 'full');
   assert.equal(composeAdaptiveResourcePlan({ message: prompt }).promptScope, 'full');
-  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
 });

@@ -73,7 +73,7 @@ test('consolidation identifies denied model work as a resource question in the n
   assert.equal(result.nextQuestionId, 'model-reservation-fit');
 });
 
-test('the paid adapter can retry a smaller tool catalog after denial without raising the grant', async () => {
+test('the paid adapter keeps the authorized tool catalog after denial without raising the grant', async () => {
   const registry = new ToolRegistry();
   for (let i = 0; i < 32; i++) registry.register({
     name: 'sensor_' + i, description: 'Read sensor. ' + 'x'.repeat(3000), risk: 'read', execute: async () => ({})
@@ -99,7 +99,7 @@ test('the paid adapter can retry a smaller tool catalog after denial without rai
   assert.equal(calls.length, 1);
   assert.equal(reservations.length, 1);
   assert.ok(reservations[0].amountMicroUsd <= 120000);
-  assert.ok(calls[0].tools.length > 0 && calls[0].tools.length < 32);
+  assert.equal(calls[0].tools.length, 32);
   const map = calls[0].input.find(item => item.content?.startsWith('CURRENT RUNTIME TOOL MAP'));
   assert.deepEqual(JSON.parse(map.content.slice(map.content.indexOf('{'))).availableToolNames,
     calls[0].tools.map(tool => tool.name).sort());

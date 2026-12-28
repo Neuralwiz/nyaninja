@@ -714,7 +714,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     message: earlyPolicyMessage, ownerGoal, webSearch
   });
   const earlyNamedFileTarget = resolveNamedFileInspectionTarget(earlyPolicyMessage);
-  const executionCatalogNeeded = earlyResourcePlan.toolScope === 'full' || earlyResourcePlan.toolScope === 'compact';
+  const executionCatalogNeeded = earlyResourcePlan.toolScope === 'full';
   const browserExecutionReady = Boolean(executionCatalogNeeded && executionAgent && projectCoordinator && missionId);
   const handoffReadiness = executionCatalogNeeded
     ? resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId })
@@ -6644,15 +6644,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
       ? namedFileTarget : null,
     toolCapabilities: (() => {
-      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : resourcePlan.toolScope === 'source_inspect' ? [
+      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'source_inspect' ? [
         ...sourceInspectCapabilities({ connectionValidationRequired: true }),
         ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
-      ] : resourcePlan.toolScope === 'compact' ? [
-        'web.read',
-        ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
-        ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
-        'mission.plan.commit'
-      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : [
+      ] : [
         ...(subNinjaEnabled ? ['agent.review'] : []),
         'web.search',
         'web.read',
