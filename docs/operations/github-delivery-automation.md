@@ -2,7 +2,7 @@
 
 Status: active repository contract
 Effective: 2026-12-28 (Europe/Stockholm)
-Inspected `main`: `c5fd3c382ce397c5a1c371209a860bf9fdd43593`
+Inspected `main`: `984120cee171d779594605e93ad21ad336f87260`
 
 Ordinary NyaNinja development uses this path:
 
@@ -30,7 +30,7 @@ The automation never force-pushes, never uses `--admin`, and never disables bran
 
 ## Current GitHub settings observed 2026-12-28
 
-Read-only inspection of `Neuralwiz/nyaninja` after `main` moved to `c5fd3c38`:
+Read-only inspection of `Neuralwiz/nyaninja` after `main` moved to `984120ce`:
 
 - default branch: `main`
 - `allow_auto_merge`: true
