@@ -4,7 +4,7 @@ import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
 import { progressActionFingerprint } from './progress-ledger.mjs';
-import { receiptWorkspaceRevision, receiptCommitSha, receiptRepository } from './receipt-applicability.mjs';
+import { receiptWorkspaceRevision, receiptCommitSha, receiptRepository, receiptAppliesToCurrentContext } from './receipt-applicability.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationBatch, composeTypedObservations, formatObservationBatch, formatTypedObservations, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
@@ -31,7 +31,12 @@ function receiptCacheIdentity(row) {
     row?.kind ?? null,
     row?.name ?? null,
     row?.status ?? null,
-    row?.workspaceRevision ?? row?.output?.workspaceRevision ?? null,
+    receiptWorkspaceRevision(row),
+    receiptRepository(row),
+    receiptCommitSha(row),
+    row?.output?.verification ?? null,
+    row?.output?.resultDigest ?? null,
+    row?.hash ?? null,
     row?.input ?? null,
     row?.output?.sha256 ?? row?.output?.contentSha256 ?? row?.output?.rangeSha256 ?? null,
     row?.output?.status ?? null,
@@ -111,9 +116,10 @@ const RESULT_DIGEST = /^[a-f0-9]{64}$/;
 
 function independentVerification(row) {
   if (row?.kind === 'verification') {
-    const status = row.status === 'passed' || row.output?.status === 'passed' ? 'passed'
-      : row.status === 'failed' || row.output?.status === 'failed' ? 'failed'
-      : null;
+    const statuses = [row.status, row.output?.status].filter(value => value != null);
+    const status = statuses.includes('failed') ? 'failed'
+      : statuses.length && statuses.every(value => value === 'passed') ? 'passed'
+      : 'not_run';
     if (!status) return null;
     return { key: 'verification:' + (row.id ?? row.hash ?? status), status, receiptId: row.id ?? null };
   }
@@ -124,11 +130,19 @@ function independentVerification(row) {
   return { key: 'task:' + taskId, status, receiptId: row.id ?? null };
 }
 
-function verifierStatus(receipts) {
+function verifierStatus(receipts, context = {}) {
   const latest = new Map();
   for (const row of Array.isArray(receipts) ? receipts : []) {
     const item = independentVerification(row);
-    if (item) latest.set(item.key, item);
+    if (item) {
+      // A stale task remains unverified until the same task is reverified.
+      // Standalone verification receipts are not task identities; discard
+      // stale ones so a fresh check can establish a new revision's status.
+      if (row.historical === true) continue;
+      const applicable = receiptAppliesToCurrentContext(row, context);
+      if (applicable) latest.set(item.key, item);
+      else if (item.key.startsWith('task:')) latest.set(item.key, { ...item, status: 'not_run', receiptId: null });
+    }
   }
   const rows = [...latest.values()];
   const failed = rows.find(row => row.status === 'failed');
@@ -299,7 +313,7 @@ export function composeMissionIntelligence({
     (row.kind === 'verification' || (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)))).slice(-20);
   const evidence = [...historical, ...receipts];
   // Historical verification is continuity evidence only. It cannot mark the current revision passed.
-  const verification = verifierStatus(receipts);
+  const verification = verifierStatus(receipts, { workspaceRevision, repository, commitSha: sourceCommitSha });
   const experiment = twinStatus([...historical, ...receipts]);
   const lastTool = lastToolReceipt(receipts);
   // Unknown writes survive a new run ID. Historical knowledge never authorizes a
