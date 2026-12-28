@@ -123,15 +123,17 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
       operations.push({ op: 'shade_smooth', args: { name: defect.object } });
       continue;
     }
-    if (defect.kind === 'low_silhouette_complexity' && defect.object) {
-      operations.push({ op: 'displace', args: { name: defect.object, strength: 0.04 } });
-      operations.push({ op: 'subdivision_surface', args: { name: defect.object, levels: 1 } });
+    if (defect.kind === 'low_silhouette_complexity' && (defect.object || defect.meshRegion)) {
+      const target = defect.object || defect.meshRegion;
+      operations.push({ op: 'displace', args: { name: target, strength: 0.04 } });
+      operations.push({ op: 'subdivision_surface', args: { name: target, levels: 1 } });
       continue;
     }
-    if (defect.kind === 'flat_surface_response' && defect.object) {
+    if (defect.kind === 'flat_surface_response' && (defect.object || defect.meshRegion)) {
+      const target = defect.object || defect.meshRegion;
       operations.push({
         op: 'add_material',
-        args: { name: defect.material || 'RepairSurface', object: defect.object, roughness: 0.42, metallic: 0.08, subsurface: 0.16, specular: 0.5 }
+        args: { name: defect.material || 'RepairSurface', object: target, roughness: 0.42, metallic: 0.08, subsurface: 0.16, specular: 0.5 }
       });
       continue;
     }

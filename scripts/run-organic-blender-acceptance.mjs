@@ -119,10 +119,11 @@ const blender = createLocalBlenderRunner({
 const observed = await blender.observe();
 if (observed.blenderAvailable !== true) throw new Error('BLENDER_UNAVAILABLE');
 
-const beforeOps = compilePrimitiveConstructionOperations({ requirements: BRIEF });
-const afterOps = compileConstructionOperations({ requirements: BRIEF, lod: 1 });
-const before = await runCandidate({ label: 'before', operations: beforeOps.operations });
-const after = await runCandidate({ label: 'after', operations: afterOps.operations });
+  const beforeOps = compilePrimitiveConstructionOperations({ requirements: BRIEF });
+  const afterOps = compileConstructionOperations({ requirements: BRIEF, lod: 1 });
+  const flatten = compiled => (compiled.batches ?? [compiled.operations]).flat();
+  const before = await runCandidate({ label: 'before', operations: flatten(beforeOps) });
+  const after = await runCandidate({ label: 'after', operations: flatten(afterOps) });
 const visualComparison = compareVisualCandidates({ baseline: before.visual, candidate: after.visual });
   const structuralImproved = after.structural.vertices > before.structural.vertices * 4
     && after.structural.shadeSmooth >= before.structural.shadeSmooth

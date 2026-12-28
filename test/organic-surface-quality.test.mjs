@@ -5,7 +5,7 @@ import {
   compilePrimitiveConstructionOperations,
   deriveCreativeGeometryStructure
 } from '../src/core/creative-geometry-structure.mjs';
-import { measureRenderedView } from '../src/core/creative-visual-observation.mjs';
+import { compareVisualCandidates, measureRenderedView } from '../src/core/creative-visual-observation.mjs';
 import { encodePng } from '../src/core/game-asset-raster-tools.mjs';
 
 const BRIEF = 'Build an original keelspore organism: a swollen keel, three tapering limbs, a translucent canopy above the keel, wet hide, and connected surfaces.';
@@ -24,7 +24,24 @@ test('organic briefs compile fused surfaces, branching curves and PBR instead of
   assert.equal(structured.operations.some(item => item.op === 'subdivision_surface'), true);
   assert.equal(structured.operations.some(item => item.op === 'add_material' && item.args.subsurface > 0), true);
   assert.equal(structured.recipeUsed, false);
+  assert.equal(structured.status, 'ready');
   assert.equal(structured.operations.length <= 64, true);
+});
+
+test('explicit wheel selections stay primitives and over-budget plans are batched', () => {
+  const wheels = compileConstructionOperations({
+    requirements: 'Build a robot with four wheels.',
+    algorithms: [{ part: 'wheel', operation: 'add_primitive' }]
+  });
+  assert.equal(wheels.operations.filter(item => item.op === 'add_primitive').length >= 4, true);
+  assert.equal(wheels.operations.some(item => item.op === 'add_curve'), false);
+  const many = compileConstructionOperations({ requirements: 'Build an organic creature with twelve limbs.' });
+  assert.equal(many.status === 'needs_batches' || many.operations.length <= 64, true);
+  if (many.status === 'needs_batches') {
+    assert.equal(many.operations.length, 0);
+    assert.equal(many.batches.flat().some(item => item.op === 'measure_geometry'), true);
+    assert.equal(many.batches.every(batch => batch.length <= 64), true);
+  }
 });
 
 test('visual measurement reports silhouette complexity separately from GLB validity', async () => {
@@ -45,4 +62,29 @@ test('visual measurement reports silhouette complexity separately from GLB valid
   assert.equal(typeof measured.silhouetteComplexity, 'number');
   assert.equal(typeof measured.facetScore, 'number');
   assert.equal(measured.visualQuality, 'not_run');
+});
+
+test('a smaller framing of the same square is not treated as visual improvement', async () => {
+  const paint = size => {
+    const width = 128, height = 128;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = 10; data[i + 1] = 12; data[i + 2] = 16; data[i + 3] = 255;
+    }
+    const origin = Math.floor((128 - size) / 2);
+    for (let y = origin; y < origin + size; y++) {
+      for (let x = origin; x < origin + size; x++) {
+        const i = (y * width + x) * 4;
+        data[i] = 180; data[i + 1] = 160; data[i + 2] = 90;
+      }
+    }
+    return encodePng({ width, height, data });
+  };
+  const large = await measureRenderedView({ bytes: await paint(64), view: 'front' });
+  const small = await measureRenderedView({ bytes: await paint(32), view: 'front' });
+  const comparison = compareVisualCandidates({
+    baseline: { status: 'measured', views: [large], defects: [] },
+    candidate: { status: 'measured', views: [small], defects: [] }
+  });
+  assert.equal(comparison.improved, false);
 });

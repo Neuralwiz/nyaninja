@@ -78,7 +78,7 @@ export async function measureRenderedView({
   const empty = occupancy < 0.01;
   const meanSubject = subject ? subjectLumaSum / subject : 0;
   const variance = subject ? Math.max(0, subjectLumaSq / subject - meanSubject * meanSubject) : 0;
-  const silhouetteComplexity = subject ? boundary / subject : 0;
+  const silhouetteComplexity = subject ? boundary / Math.sqrt(subject) : 0;
   const facetScore = subject ? facet / subject : 0;
   const internalVariation = Math.sqrt(variance);
   const bbox = subject ? {
@@ -148,14 +148,24 @@ export async function observeCreativeVisuals({
     if (view.status === 'measured' && view.meanLuma < 8) {
       defects.push({ kind: 'underexposed_presentation', view: view.view });
     }
-    if (view.status === 'measured' && view.silhouetteComplexity < 0.045) {
-      defects.push({ kind: 'low_silhouette_complexity', view: view.view, silhouetteComplexity: view.silhouetteComplexity });
+    if (view.status === 'measured' && view.silhouetteComplexity < 0.8) {
+      defects.push({
+        kind: 'low_silhouette_complexity',
+        view: view.view,
+        silhouetteComplexity: view.silhouetteComplexity,
+        objects: meshNames.slice(0, 8)
+      });
     }
     if (view.status === 'measured' && view.facetScore > 0.22) {
       defects.push({ kind: 'faceted_surface', view: view.view, facetScore: view.facetScore, objects: meshNames.slice(0, 8) });
     }
     if (view.status === 'measured' && view.internalVariation < 4) {
-      defects.push({ kind: 'flat_surface_response', view: view.view, internalVariation: view.internalVariation });
+      defects.push({
+        kind: 'flat_surface_response',
+        view: view.view,
+        internalVariation: view.internalVariation,
+        objects: meshNames.slice(0, 8)
+      });
     }
   }
   for (const mesh of (Array.isArray(objects) ? objects : []).filter(item => item?.type === 'MESH' && item.hide !== true)) {
@@ -190,8 +200,9 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
   const candFacet = average(candViews.map(view => view.facetScore).filter(Number.isFinite));
   const baseDefects = (Array.isArray(baseline.defects) ? baseline.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
   const candDefects = (Array.isArray(candidate.defects) ? candidate.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
+  const comparableFraming = Math.abs(candOcc - baseOcc) <= 0.2;
   const improved = candDefects < baseDefects
-    || (candComplexity > baseComplexity + 0.01 && candFacet <= baseFacet + 0.02);
+    || (comparableFraming && candComplexity > baseComplexity + 0.05 && candFacet <= baseFacet + 0.02);
   return Object.freeze({
     status: 'measured',
     baselineDefects: baseDefects,

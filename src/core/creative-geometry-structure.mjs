@@ -56,9 +56,8 @@ export function deriveCreativeGeometryStructure(requirements = '') {
     material: part.materials?.[0] ?? null,
     organic: (part.modifiers ?? []).some(item => item === 'organic' || item === 'translucent' || item === 'soft')
       || /\b(?:organic|organism|creature|hide|sculpt|anatomy)\b/i.test(text),
-    branching: (part.count ?? 1) > 1
-      || (part.modifiers ?? []).some(item => /^(?:tapering|trailing|thin|branching)$/.test(item))
-      || /\b(?:limb|branch|root|tentacle|appendage)s?\b/i.test(part.name ?? ''),
+    branching: (part.modifiers ?? []).some(item => /^(?:tapering|trailing|thin|branching)$/.test(item))
+      || /\b(?:limb|branch|root|tentacle|appendage|leg|arm)s?\b/i.test(part.name ?? ''),
     modifiers: Object.freeze([...(part.modifiers ?? [])]),
     source: part.source ?? null
   }));
@@ -203,13 +202,14 @@ export function compileConstructionOperations({
   const operations = [];
   const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
   for (const part of geometry.parts) {
-    const choice = selected.find(item => item.part === part.role)?.operation
+    const explicit = selected.find(item => item.part === part.role)?.operation ?? null;
+    const choice = explicit
       ?? (part.branching ? 'add_curve' : part.organic ? 'add_metaball' : 'add_primitive');
     const count = Math.max(1, part.count);
     for (let index = 0; index < count; index += 1) {
       const name = instanceName(part.role, index, count);
       const location = layoutPoint(part, index, count);
-      if (choice === 'add_curve' || part.branching) {
+      if (choice === 'add_curve') {
         const outward = [
           Number((location[0] === 0 && location[1] === 0 ? 0.34 : location[0] * 2.1).toFixed(4)),
           Number((location[1] === 0 && location[0] === 0 ? 0.08 : location[1] * 2.1).toFixed(4)),
@@ -230,7 +230,7 @@ export function compileConstructionOperations({
             ]
           }
         });
-      } else if (choice === 'add_metaball' || part.organic) {
+      } else if (choice === 'add_metaball') {
         const radius = /canopy|sail/i.test(part.role) ? 0.34 : 0.4;
         operations.push({
           op: 'add_metaball',
@@ -259,7 +259,7 @@ export function compileConstructionOperations({
           }
         });
       }
-      if (part.organic || part.branching) {
+      if (choice === 'add_curve' || choice === 'add_metaball' || part.organic) {
         operations.push({ op: 'remesh', args: { name, voxelSize: detail === 2 ? 0.045 : 0.07 } });
         if (detail > 0) operations.push({ op: 'subdivision_surface', args: { name, levels: detail } });
         operations.push({ op: 'displace', args: { name, strength: 0.035 } });
@@ -274,9 +274,15 @@ export function compileConstructionOperations({
   }
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
+  const overBudget = operations.length > 64;
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
-    operations: Object.freeze(operations.slice(0, 64)),
+    operations: Object.freeze(overBudget ? [] : operations),
+    batches: Object.freeze(overBudget
+      ? Array.from({ length: Math.ceil(operations.length / 64) }, (_, index) =>
+        Object.freeze(operations.slice(index * 64, index * 64 + 64)))
+      : [Object.freeze(operations)]),
+    status: overBudget ? 'needs_batches' : 'ready',
     executed: false,
     verification: 'not_run',
     qualityPath: 'structured_surface',
