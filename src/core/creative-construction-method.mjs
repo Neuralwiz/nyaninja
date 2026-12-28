@@ -274,14 +274,8 @@ export function selectGeometryAlgorithms({
     operation: partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) }),
     reason: 'STRUCTURAL_PART_FORM'
   })).filter(item => item.operation);
-  if (!selected.length && blenderAvailable && ops.has('add_primitive')) {
-    selected.push(Object.freeze({
-      part: null,
-      count: 1,
-      operation: 'add_primitive',
-      reason: 'DEFAULT_NATIVE_GEOMETRY'
-    }));
-  }
+  // Absence of recognized parts is missing construction evidence, not permission
+  // to invent a generic cube. Operator must inspect/author a composition.
   const stages = [];
   const geometryOps = [...new Set(selected.map(item => item.operation))];
   for (const operation of geometryOps) {
