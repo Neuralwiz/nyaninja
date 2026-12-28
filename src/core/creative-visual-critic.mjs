@@ -10,7 +10,7 @@ export const CREATIVE_VISUAL_CRITIC_SCHEMA = 'nyaninja/creative-visual-critic/v1
 export const CREATIVE_CRITIC_DIMENSIONS = Object.freeze([
   'originalityAndIdentity',
   'silhouette',
-  'anatomicalCoherence',
+  'formCoherence',
   'surfaceTransitions',
   'materialQuality',
   'detailDistribution',
@@ -18,6 +18,7 @@ export const CREATIVE_CRITIC_DIMENSIONS = Object.freeze([
   'articulation',
   'requirementSatisfaction'
 ]);
+const OPTIONAL_CRITIC_DIMENSIONS = new Set(['articulation']);
 
 // A view is an identity, not merely a hash: two legitimate viewpoints can
 // produce identical bytes. Never count duplicates or silently drop a view.
@@ -39,7 +40,7 @@ export function creativeRenderCoverage(renders, assessedRenders) {
 }
 
 function statusOf(value) {
-  return ['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(value) ? value : 'not_run';
+  return ['passed', 'failed', 'not_run', 'unknown', 'needs_human', 'not_applicable'].includes(value) ? value : 'not_run';
 }
 
 export function assessCreativeVisualsIndependently({
@@ -121,7 +122,11 @@ export function assessCreativeVisualsIndependently({
     dimensions[name] = statusOf(assessment.dimensions?.[name]);
   }
   const failed = Object.values(dimensions).includes('failed') || findings.length > 0 && assessment.visualQuality === 'failed';
-  const passed = CREATIVE_CRITIC_DIMENSIONS.every(name => dimensions[name] === 'passed') && assessment.visualQuality === 'passed';
+  const passed = CREATIVE_CRITIC_DIMENSIONS.every(name => {
+    const status = dimensions[name];
+    if (OPTIONAL_CRITIC_DIMENSIONS.has(name)) return status === 'passed' || status === 'not_applicable';
+    return status === 'passed';
+  }) && assessment.visualQuality === 'passed';
   return Object.freeze({
     schema: CREATIVE_VISUAL_CRITIC_SCHEMA,
     status: passed ? 'passed' : failed ? 'failed' : 'not_run',

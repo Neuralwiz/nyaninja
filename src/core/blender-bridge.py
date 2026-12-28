@@ -1600,12 +1600,12 @@ def world_bounds_z(obj):
     return min(point.z for point in corners), max(point.z for point in corners)
 
 
-def mesh_island_count(obj, merge_distance=0.0001):
+def mesh_island_groups(obj, merge_distance=0.0001):
     # glTF import often splits vertices per face, so edge islands over-count.
     # Cluster evaluated world vertices that occupy the same solid.
     _tree, verts = evaluated_bvh(obj)
     if not verts:
-        return 0
+        return [], []
     parent = list(range(len(verts)))
 
     def find(index):
@@ -1643,7 +1643,15 @@ def mesh_island_count(obj, merge_distance=0.0001):
                     union(face[0], face[offset])
     finally:
         evaluated.to_mesh_clear()
-    return len({find(index) for index in range(len(verts))})
+    groups = {}
+    for index in range(len(verts)):
+        groups.setdefault(find(index), []).append(index)
+    return verts, list(groups.values())
+
+
+def mesh_island_count(obj, merge_distance=0.0001):
+    verts, groups = mesh_island_groups(obj, merge_distance)
+    return len(groups) if verts else 0
 
 
 def lowest_evaluated_z(verts, obj):
@@ -1651,6 +1659,73 @@ def lowest_evaluated_z(verts, obj):
         return min(point.z for point in verts)
     low, _high = world_bounds_z(obj)
     return low
+
+
+def measure_object_grounding(obj, ground_z, contact):
+    verts, groups = mesh_island_groups(obj) if obj.type == "MESH" else (evaluated_bvh(obj)[1], [])
+    if obj.type != "MESH":
+        low = lowest_evaluated_z(verts, obj)
+        gap = low - ground_z
+        grounded = abs(gap) <= contact
+        island = {
+            "index": 0,
+            "lowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "grounded": grounded,
+            "floating": not grounded,
+            "vertices": len(verts),
+        }
+        return {
+            "lowestZ": island["lowestZ"],
+            "wholeObjectLowestZ": island["lowestZ"],
+            "gap": island["gap"],
+            "contact": grounded,
+            "islands": 1,
+            "islandMeasurements": [island],
+            "floatingIslands": 0 if grounded else 1,
+            "measurement": "evaluated_vertex",
+        }
+    if not groups:
+        low = lowest_evaluated_z(verts, obj)
+        gap = low - ground_z
+        return {
+            "lowestZ": round(low, 6),
+            "wholeObjectLowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "contact": False,
+            "islands": 0,
+            "islandMeasurements": [],
+            "floatingIslands": 0,
+            "measurement": "per_island_evaluated_vertex",
+        }
+    islands = []
+    for index, members in enumerate(groups):
+        low = min(verts[member].z for member in members)
+        gap = low - ground_z
+        grounded = abs(gap) <= contact
+        islands.append({
+            "index": index,
+            "lowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "grounded": grounded,
+            "floating": not grounded,
+            "vertices": len(members),
+        })
+    floating = [item for item in islands if item["floating"]]
+    whole_low = min(item["lowestZ"] for item in islands)
+    # Whole-object lowest Z is telemetry only. A grounded base cannot hide a
+    # disconnected floating island such as an unattached arch.
+    contact_ok = bool(islands) and not floating
+    return {
+        "lowestZ": round(whole_low, 6),
+        "wholeObjectLowestZ": round(whole_low, 6),
+        "gap": round(max(item["gap"] for item in islands), 6),
+        "contact": contact_ok,
+        "islands": len(islands),
+        "islandMeasurements": islands,
+        "floatingIslands": len(floating),
+        "measurement": "per_island_evaluated_vertex",
+    }
 
 
 def op_measure_geometry(args):
@@ -1664,25 +1739,31 @@ def op_measure_geometry(args):
         tree, verts = evaluated_bvh(obj)
         trees[obj.name] = tree
         samples[obj.name] = verts
+        grounding = measure_object_grounding(obj, ground_z, contact)
         instances.append({
             "name": obj.name,
             "semanticId": obj.get("semanticId") if isinstance(obj.get("semanticId"), str) else None,
-            "islands": mesh_island_count(obj) if obj.type == "MESH" else 1,
-            "lowestZ": round(lowest_evaluated_z(verts, obj), 6),
+            "islands": grounding["islands"],
+            "lowestZ": grounding["lowestZ"],
+            "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+            "floatingIslands": grounding["floatingIslands"],
+            "islandMeasurements": grounding["islandMeasurements"],
             "vertices": len(verts),
         })
     pairs = []
     gaps = []
     for obj in meshes[:64]:
-        low = lowest_evaluated_z(samples.get(obj.name) or [], obj)
-        gap = low - ground_z
+        grounding = measure_object_grounding(obj, ground_z, contact)
         pairs.append({
             "kind": "ground_contact",
             "subject": obj.name,
             "object": "ground",
-            "gap": round(gap, 6),
-            "contact": abs(gap) <= contact,
-            "measurement": "evaluated_vertex",
+            "gap": grounding["gap"],
+            "contact": grounding["contact"] is True,
+            "floatingIslands": grounding["floatingIslands"],
+            "islandMeasurements": grounding["islandMeasurements"],
+            "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+            "measurement": grounding["measurement"],
         })
     names = [obj.name for obj in meshes[:32]]
     for index, left in enumerate(names):
@@ -2421,7 +2502,23 @@ def op_solve_ground_contact(args):
         obj.location.z -= (low - ground_z)
         bpy.context.view_layer.update()
         geom.clamp_mesh_to_ground(obj, ground_z)
-    return {"name": obj.name, "groundZ": ground_z, "lowestZ": round(min((obj.matrix_world @ v.co).z for v in obj.data.vertices), 6)}
+    grounding = measure_object_grounding(obj, ground_z, 0.02)
+    # Clamping vertices onto the plane is a construction convenience. It does
+    # not prove attachment, support, or that disconnected upper parts sit on
+    # the ground.
+    return {
+        "name": obj.name,
+        "groundZ": ground_z,
+        "lowestZ": grounding["lowestZ"],
+        "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+        "floatingIslands": grounding["floatingIslands"],
+        "islandMeasurements": grounding["islandMeasurements"],
+        "contact": grounding["contact"] is True,
+        "clamped": True,
+        "attachmentProven": False,
+        "clampIsNotAttachment": True,
+        "clampIsNotGroundingProof": True,
+    }
 
 
 def op_add_chain(args):

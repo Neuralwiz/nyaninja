@@ -6723,7 +6723,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID, workspaceRevision: context?.workspaceRevision ?? null, missionId });
+      const constructionGuard = constructionFinishGuard(rows, { goal: ownerGoal || policyMessage, available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID, workspaceRevision: context?.workspaceRevision ?? null, missionId });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
@@ -7083,20 +7083,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       committedDelivery = Boolean(mission?.compiledPlan);
     } catch {}
   }
-  const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ||
-    requiresVisualReview(policyMessage) || isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal)
-    ? (isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage)
-      ? policyMessage : ownerGoal)
-    : null;
-  const constructionGuard = constructionGoal
-    ? constructionFinishGuard(result.receipts ?? [], {
-      goal: constructionGoal,
-      available: true,
-      implementationId: PREVIEW_IMPLEMENTATION_ID,
-      workspaceRevision: result.workspaceRevision ?? null,
-      missionId
-    })
-    : null;
+  const constructionGoal = ownerGoal || policyMessage;
+  const constructionGuard = constructionFinishGuard(result.receipts ?? [], {
+    goal: constructionGoal,
+    available: true,
+    implementationId: PREVIEW_IMPLEMENTATION_ID,
+    workspaceRevision: result.workspaceRevision ?? null,
+    missionId
+  });
   if (constructionGuard && ['completed', 'completed_with_caveat'].includes(result.status)) {
     result = {
       ...result,
