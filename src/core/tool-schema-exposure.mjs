@@ -4,7 +4,7 @@
  * the tool; capability_acquire remains the discovery path for omitted tools.
  */
 
-const PRIMARY_LIMIT = 8;
+const FULL_SCHEMA_KEEP = /^(?:capability_acquire|update_plan|chat_asset_|application_|creative_compute_|workspace_|terminal_|project_build|github_|product_source_|laboratory_|mission_)/;
 
 function compactSchema(schema) {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
@@ -33,24 +33,28 @@ function compactSchema(schema) {
 
 export function exposeToolSchemas(tools = [], {
   uncertainty = 'medium',
-  discoveredToolNames = []
+  discoveredToolNames = [],
+  contextPressure = false
 } = {}) {
   const catalog = Array.isArray(tools) ? tools : [];
   const discovered = new Set(Array.isArray(discoveredToolNames) ? discoveredToolNames : []);
-  const fullCount = uncertainty === 'high' ? catalog.length : Math.min(catalog.length, PRIMARY_LIMIT);
-  // Choose full schemas by a stable name order so ranking changes do not rewrite
-  // the outbound tool contracts and break the provider prompt-cache prefix.
-  const primary = new Set(catalog.map(tool => tool?.name).filter(name => typeof name === 'string').sort().slice(0, fullCount));
+  // Full schemas stay on every authorized tool unless the outbound request is
+  // genuinely under context pressure. Alphabetical first-N previously truncated
+  // construction contracts such as chat_asset_compile_graph while budget allowed
+  // the complete schema.
+  if (contextPressure !== true) return catalog;
   return catalog.map(tool => {
-    const full = uncertainty === 'high' || primary.has(tool?.name) ||
-      tool?.name === 'capability_acquire' ||
-      tool?.name === 'update_plan' ||
-      discovered.has(tool?.name);
-    if (full) return tool;
+    const name = tool?.name;
+    const full = FULL_SCHEMA_KEEP.test(String(name ?? '')) ||
+      discovered.has(name);
+    const description = String(tool.description ?? '');
+    if (full) {
+      return description.length > 240 ? { ...tool, description: description.slice(0, 240) } : tool;
+    }
     return {
       ...tool,
-      description: String(tool.description ?? '').slice(0, 180),
-      inputSchema: compactSchema(tool.inputSchema),
+      description: description.slice(0, 180),
+      ...(tool.inputSchema ? { inputSchema: compactSchema(tool.inputSchema) } : {}),
       schemaExposure: 'compact'
     };
   });

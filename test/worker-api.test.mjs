@@ -222,8 +222,8 @@ test('simple arcade creation uses a shorter bounded run budget without affecting
   assert.equal(quick.toolTimeoutMs, 180_000);
   const ordinary = chatAgentPolicy({ message: 'What is Snake?' });
   assert.equal(ordinary.maxRunMs, 1_200_000);
-  assert.equal(ordinary.maxSteps, 4);
-  assert.equal(ordinary.maxToolCalls, 2);
+  assert.equal(ordinary.maxSteps, 100);
+  assert.equal(ordinary.maxToolCalls, 300);
 });
 
 
@@ -1445,7 +1445,7 @@ test('resumed durable chat reloads its mission image from private attachment sto
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('direct knowledge questions skip the engineering catalog and answer without tools', async () => {
+test('direct knowledge questions keep the authorized catalog and can still answer without tools', async () => {
   const originalFetch = globalThis.fetch;
   let modelRequestBody = null;
   globalThis.fetch = async (_url, init) => {
@@ -1469,9 +1469,8 @@ test('direct knowledge questions skip the engineering catalog and answer without
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
     assert.equal(result.status, 200);
-    assert.equal(Array.isArray(modelRequestBody.tools) ? modelRequestBody.tools.length : 0, 0);
-    assert.match(JSON.stringify(modelRequestBody.input), /This turn is a knowledge question/);
-    assert.doesNotMatch(JSON.stringify(modelRequestBody.input), /CAPABILITY-FIRST EXECUTION CONTRACT/);
+    assert.equal(Array.isArray(modelRequestBody.tools) && modelRequestBody.tools.length > 0, true);
+    assert.doesNotMatch(JSON.stringify(modelRequestBody.input), /This turn is a knowledge question/);
     assert.match(stream, /DNS översätter namn till adresser/);
   } finally { globalThis.fetch = originalFetch; }
 });

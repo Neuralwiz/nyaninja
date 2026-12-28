@@ -26,73 +26,6 @@ const isWebSearchTool = tool =>
   (tool.capabilities ?? []).includes('web.search') || ['search_web', 'web_read', 'x_search'].includes(tool.name);
 const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod', 'nyaninja']);
 const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout', 'product_source_save_patch', 'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'].includes(tool.name);
-const REPAIR_KEEP = new Set([
-  'update_plan', 'mission_requirement_status', 'project_build', 'repository_repair',
-  'workspace_list_files', 'workspace_read_file', 'workspace_search', 'workspace_analyze_project',
-  'workspace_analyze_product_experience', 'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
-  'terminal_exec', 'terminal_job', 'terminal_batch', 'computer_observe',
-  'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository',
-  'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_find', 'browser_tabs'
-]);
-const isRepairGoal = goal =>
-  /\b(?:repair|fix|implement|build|debug|reparera|implementera|bygg|verifiera|verify|workspace|preview)\b/i.test(String(goal ?? ''));
-const isBrowserFocusGoal = goal =>
-  /\b(?:browser|page|sida|sidan|flik|tab|preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''));
-const isEngineeringFocusGoal = goal => {
-  const value = String(goal ?? '');
-  if (isConstructionGoal(value) || isGameCreationGoal(value)) return false;
-  return isRepairGoal(value) ||
-    [...terms(value)].some(word => CODEBASE_TERMS.has(word)) ||
-    /\b(?:repository|codebase|kodbas\w*|källkod\w*|source code|linux_mutation)\b/i.test(value) ||
-    /\b(?:src|test|docs|scripts)\//.test(value) ||
-    /\.(?:mjs|js|ts|json)\b/i.test(value);
-};
-const ENGINEERING_FOCUS_KEEP = new Set([
-  'update_plan', 'mission_requirement_status', 'capability_acquire', 'ask_owner', 'project_memory',
-  'project_build', 'repository_repair',
-  'workspace_list_files', 'workspace_read_file', 'workspace_read_file_version', 'workspace_search',
-  'workspace_analyze_project', 'workspace_analyze_product_experience', 'workspace_write_file',
-  'workspace_apply_edits', 'workspace_edit_file', 'workspace_delete_file', 'workspace_reconcile',
-  'terminal_exec', 'terminal_job', 'terminal_job_inspect', 'terminal_batch',
-  'computer_observe', 'engine_runtime_probe',
-  'laboratory_world', 'laboratory_wake', 'laboratory_verify', 'laboratory_repository', 'laboratory_tree_inspect',
-  'mission_laboratory_checkout', 'mission_laboratory_inspect', 'mission_laboratory_construct',
-  'mission_laboratory_verify', 'mission_laboratory_export', 'mission_laboratory_writeback_prepare',
-  'mission_verify_laboratory_checkout', 'mission_verify_laboratory_inspect', 'mission_verify_laboratory_construct',
-  'mission_verify_laboratory_verify', 'mission_verify_laboratory_export', 'mission_verify_laboratory_writeback_prepare',
-  'mission_commit_plan', 'mission_execute_committed',
-  'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'github_connection_check',
-  'product_source_checkout', 'product_source_save_patch',
-  'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'
-]);
-const BROWSER_FOCUS_KEEP = Object.freeze([
-  'browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_find', 'browser_tabs'
-]);
-const isConstructionGoal = goal => {
-  const value = String(goal ?? '');
-  if (/\b(?:3d|glb|gltf|mesh|rigg\w*|creature)\b/i.test(value)) return true;
-  return /\b(?:skapa|bygg|konstruera|modellera|create|construct|build|render\w*)\b/i.test(value) &&
-    /\b(?:modell\w*|model\w*|animation\w*|preview)\b/i.test(value) &&
-    !/\b(?:repair|fix|reparera|productfel|produktfel|website|webbplats)\b/i.test(value);
-};
-const CONSTRUCTION_KEEP = new Set([
-  'update_plan', 'capability_acquire', 'mission_requirement_status', 'computer_observe', 'engine_runtime_probe', 'terminal_exec',
-  'workspace_list_files', 'workspace_read_file',
-  'chat_asset_compile_graph', 'chat_asset_revise_graph', 'chat_asset_repair_draft', 'chat_asset_read_graph',
-  'chat_asset_inspect', 'chat_asset_render_preview', 'chat_asset_render_evidence', 'chat_asset_import_render',
-  'chat_asset_import_chunks', 'chat_asset_import_engine_manifest', 'chat_asset_measure_revisions', 'chat_asset_compare_revisions',
-  'chat_asset_strategy_review', 'chat_asset_revision_brief',
-  'application_discover', 'application_observe', 'application_invoke', 'application_visual_observe', 'application_mcp_inspect',
-  'creative_compute_plan', 'creative_compute_preflight', 'creative_compute_produce', 'creative_compute_resume'
-]);
-const isGameCreationGoal = goal =>
-  /\b(?:skapa|bygg(?:a)?|gör|create|build|make|design|utveckla|develop)\b/i.test(String(goal ?? '')) &&
-  /\b(?:spel|game|gameplay|projekt|project)\b/i.test(String(goal ?? ''));
-const EDIT_KEEP = new Set([
-  'workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'workspace_delete_file',
-  'workspace_read_file', 'workspace_search', 'workspace_list_files', 'project_build',
-  'game_inspect_project', 'game_register_requirements', 'update_plan', 'terminal_exec'
-]);
 const ACTION_BOOST = Object.freeze({
   diagnose: new Set([
     'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
@@ -258,10 +191,6 @@ function rankMissionToolsBaseline(tools, {
     required.add('browser.inspect');
   }
   const coversRequirement = tool => (tool.capabilities ?? []).some(capability => required.has(capability));
-  // Caller-declared needs may keep a specialist visible. Internally inferred
-  // workspace.read / browser.inspect boosts ranking only; they must not re-expand
-  // a large catalog to every tool that happens to share that generic capability.
-  const coversCallerRequirement = tool => (tool.capabilities ?? []).some(capability => callerRequired.has(capability));
   const mutating = tool => (tool.effects ?? []).some(effect => /write|delete|mutate|publish/.test(String(effect))) ||
     (tool.capabilities ?? []).some(capability => /\.write$|writeback|delete/.test(String(capability)));
   const evidenceHints = new Set([
@@ -357,35 +286,6 @@ function rankMissionToolsBaseline(tools, {
     const bFailed = (failures.get(b.tool.name) ?? 0) >= 2 ? 1 : 0;
     return aFailed - bFailed;
   });
-  // Keep the *recent* working set, not every tool ever used in past runs.
-  // Historical receipts still inform evidence and failure scoring above, but must
-  // not force unrelated tools into every expensive outbound model catalog.
-  const recentPriorTools = (Array.isArray(priorReceipts) ? priorReceipts : [])
-    .filter(row => row?.kind === 'tool' && typeof row.name === 'string').slice(-8);
-  const receiptNames = new Set([...recentPriorTools, ...recent]
-    .filter(row => row?.kind === 'tool' && typeof row.name === 'string')
-    .map(row => row.name));
-  const operatingChain = new Set([
-    'update_plan', 'capability_acquire', 'workspace_list_files', 'workspace_read_file', 'workspace_search',
-    'workspace_apply_edits', 'workspace_edit_file', 'workspace_write_file', 'terminal_exec', 'project_build',
-    'computer_observe'
-  ]);
-  const goalText = String(goal ?? '');
-  if (/\b(?:browser|page|sida|sidan|flik|tab)\b/i.test(goalText)) {
-    operatingChain.add('browser_snapshot');
-    operatingChain.add('browser_tabs');
-    operatingChain.add('browser_find');
-  }
-  if (wantsCodebase || /\b(?:src|test|docs|scripts)\//.test(goalText) || /\.(?:mjs|js|ts|json|md)\b/i.test(goalText)) {
-    operatingChain.add('github_diagnose_source');
-    operatingChain.add('github_inspect_public_source');
-    operatingChain.add('github_inspect_source');
-  }
-  if (/\b(?:verify|verifiera|test|tester|build|bygg)\b/i.test(goalText)) {
-    operatingChain.add('project_build');
-    operatingChain.add('terminal_exec');
-    operatingChain.add('mission_requirement_status');
-  }
   const uncertainty = catalogUncertainty({
     knowledgeGaps: intelligence.observations.knowledgeGaps,
     nextAction,
@@ -393,90 +293,44 @@ function rankMissionToolsBaseline(tools, {
     catalogSize: ranked.length
   });
   const catalogLimit = catalogLimitFor(uncertainty);
-  const repairGoal = isRepairGoal(goal);
-  const decisionSeed = ranked.filter((item, rank) =>
-    item.tool.name === alternative || operatingChain.has(item.tool.name) ||
-    (repairGoal && REPAIR_KEEP.has(item.tool.name)) ||
-    boosted.has(item.tool.name) || coversRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
-    receiptNames.has(item.tool.name) || rank < catalogLimit
-  );
-  const construction = isConstructionGoal(goal);
-  const previewGoal = construction || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(goal ?? ''));
-  const assetGoal = previewGoal || /\b(?:asset|modell(?:en|er)?|model(?:s)?|bind(?:er|ing)?|bunden|boss(?:en)?|mesh|glb|gltf)\b/i.test(goalText);
-  const assetFamily = assetGoal && ranked.some(item => String(item.tool.name).startsWith('chat_asset_'));
-  const decisionSet = assetFamily
-    ? ranked.filter(item => decisionSeed.includes(item) || String(item.tool.name).startsWith('chat_asset_') ||
-      (construction && CONSTRUCTION_KEEP.has(item.tool.name)))
-    : decisionSeed;
-  const exposed = decisionExposure && ranked.length > catalogLimit
-    ? (decisionSet.length ? decisionSet : ranked.slice(0, 8))
-    : ranked;
-  const engineeringFocus = (decisionExposure || tools.length > 16) && isEngineeringFocusGoal(goal) &&
-    !construction && !isGameCreationGoal(goal);
-  const keepEngineeringTool = item => {
-    const name = item.tool.name;
-    if (name === alternative || name === 'capability_acquire' || name === 'update_plan') return true;
-    if (ENGINEERING_FOCUS_KEEP.has(name) || evidenceHints.has(name) || receiptNames.has(name) || coversCallerRequirement(item.tool)) {
-      return true;
-    }
-    return isBrowserFocusGoal(goal) && BROWSER_FOCUS_KEEP.includes(name);
-  };
-  // Apply the engineering keep-set to the full authorized ranking. Decision
-  // exposure can otherwise drop committed Laboratory tools that never entered
-  // the generic top-N working set.
-  const focused = engineeringFocus ? ranked.filter(keepEngineeringTool) : exposed;
-  const ensureDiscovery = list => {
-    const names = new Set(list.map(item => item.tool.name));
-    const extra = ranked.filter(item =>
-      (item.tool.name === 'capability_acquire' || item.tool.name === 'update_plan') && !names.has(item.tool.name)
-    );
-    return extra.length ? [...list, ...extra] : list;
-  };
-  const visible = engineeringFocus ? ensureDiscovery(focused.length ? focused : exposed.slice(0, 8)) : focused;
+  // Ranking may reorder the authorized catalog for presentation and cache
+  // stability. decisionExposure, engineering/construction keep-sets and budget
+  // pressure must never remove a tool the caller already authorized.
   const ranking = ranked.map(item => ({
     name: item.tool.name,
     score: item.score,
     reasons: item.reasons,
-    exposed: visible.includes(item)
+    exposed: true
   }));
-  if (construction) {
-    const kept = visible.filter(item =>
-      item.tool.name === alternative || CONSTRUCTION_KEEP.has(item.tool.name) || evidenceHints.has(item.tool.name)
-    );
-    const selected = kept.length ? kept : visible.slice(0, 8);
-    return { tools: selected.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  return { tools: ranked.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+}
+
+function retainAuthorizedCatalog(ranked, authorized) {
+  const source = Array.isArray(authorized) ? authorized : [];
+  const ordered = Array.isArray(ranked?.tools) ? ranked.tools : [];
+  const seen = new Set();
+  const tools = [];
+  for (const tool of ordered) {
+    if (!tool?.name || seen.has(tool.name)) continue;
+    const original = source.find(item => item.name === tool.name);
+    if (!original) continue;
+    seen.add(tool.name);
+    tools.push(original);
   }
-  if (!budgetPressure) {
-    return { tools: visible.map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  for (const tool of source) {
+    if (!tool?.name || seen.has(tool.name)) continue;
+    seen.add(tool.name);
+    tools.push(tool);
   }
-  const rankedForPressure = visible;
-  const repair = isRepairGoal(goal);
-  const gameCreate = isGameCreationGoal(goal);
-  const kept = rankedForPressure.filter((item, index) =>
-    // Generic terms often match the entire catalog. Keep a bounded ranked
-    // prefix plus the tools needed to plan, inspect, edit and verify.
-    // Game-creation turns must never lose workspace_apply_edits under budget pressure —
-    // that absence was reported as "edit tools blocked" while the loop re-read game.js.
-    item.tool.name === alternative || item.tool.name === 'update_plan' ||
-    ['workspace_write_file', 'workspace_edit_file', 'workspace_apply_edits', 'terminal_exec', 'project_build', 'web_read'].includes(item.tool.name) ||
-    ['github_diagnose_source', 'github_inspect_public_source', 'workspace_read_file', 'workspace_search'].includes(item.tool.name) ||
-    (gameCreate && EDIT_KEEP.has(item.tool.name)) ||
-    boosted.has(item.tool.name) || coversCallerRequirement(item.tool) || evidenceHints.has(item.tool.name) ||
-    (index < 8 && (!repair || item.score > 0)) || (repair && REPAIR_KEEP.has(item.tool.name))
-  );
-  const selected = kept.length ? kept : rankedForPressure.slice(0, 8);
-  // Budget pressure must not strip committed Laboratory or verification tools
-  // that the engineering keep-set already retained.
-  const pressured = engineeringFocus ? visible : selected;
-  return { tools: (pressured.length ? pressured : selected).map(item => item.tool), ranking, uncertainty, nextAction, catalogLimit };
+  return { ...ranked, tools };
 }
 
 export function rankMissionTools(tools, options = {}) {
-  const baseline = rankMissionToolsBaseline(tools, options);
+  const baseline = retainAuthorizedCatalog(rankMissionToolsBaseline(tools, options), tools);
   if (options?.isolatedCandidate !== true || !options?.admittedAlgorithm) {
     return { ...baseline, algorithmApplied: false };
   }
-  return applyAdmittedToolOrdering(baseline, {
+  return retainAuthorizedCatalog(applyAdmittedToolOrdering(baseline, {
     goal: options.goal,
     receipts: options.receipts,
     priorReceipts: options.priorReceipts,
@@ -484,7 +338,7 @@ export function rankMissionTools(tools, options = {}) {
     repository: options.repository,
     sourceCommitSha: options.sourceCommitSha,
     requiredCapabilities: options.requiredCapabilities
-  }, options.admittedAlgorithm);
+  }, options.admittedAlgorithm), tools);
 }
 
 export function focusMissionTools(tools, options = {}) {

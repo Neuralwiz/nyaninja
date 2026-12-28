@@ -910,7 +910,8 @@ export async function runAgent({
      const focusedTools=syncRuntimeToolMap(ranked.tools);
      const requestToolsUnsorted=exposeToolSchemas(focusedTools,{
       uncertainty:ranked.uncertainty??catalogUncertainty({catalogSize:catalog.length,previousFailureClass}),
-      discoveredToolNames:[...discoveredToolNames]
+      discoveredToolNames:[...discoveredToolNames],
+      contextPressure:pressure===true||compactLevel>0
      });
      // Keep the first ranked order for this run. Later turns may add a newly
      // discovered tool at the end, but they do not reshuffle schemas that were
@@ -1019,7 +1020,8 @@ export async function runAgent({
       }
      }
     }
-    if(pendingBudgetFit&&built.footprint>=previousRequestFootprint)break;
+    if(pendingBudgetFit&&built.footprint>=previousRequestFootprint&&
+     !built.requestTools.some(tool=>tool?.schemaExposure==='compact'))break;
     pendingBudgetFit=false;
     previousRequestFootprint=built.footprint;
     emit({type:'agent.model_progress',step,phase:'context_ready',contextPreparationMs:Math.max(0,now()-contextStartedAt),requestFootprint:built.footprint});

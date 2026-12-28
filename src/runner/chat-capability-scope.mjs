@@ -5,15 +5,6 @@
  */
 import { composeSourceInspectAllowlist } from '../core/source-inspect-allowlist.mjs';
 
-const RESEARCH_CAPABILITIES = new Set(['web.search', 'web.read']);
-const COMPACT_CAPABILITIES = new Set([
-  'web.read',
-  'workspace.read',
-  'workspace.history.read',
-  'github.repositories.read',
-  'mission.plan.commit'
-]);
-
 export function chatCapabilityAllowedForScope(tool, toolScope, {
   repositoryKnown = false,
   connectionValidationRequired = true,
@@ -32,10 +23,8 @@ export function chatCapabilityAllowedForScope(tool, toolScope, {
       workspaceRead
     }).includes(tool.name);
   }
-  const capabilities = Array.isArray(tool.capabilities) ? tool.capabilities : [];
-  if (!capabilities.length) return false;
-  if (toolScope === 'research') return capabilities.every(capability => RESEARCH_CAPABILITIES.has(capability));
-  if (toolScope === 'compact') return capabilities.every(capability => COMPACT_CAPABILITIES.has(capability));
+  // Unknown or previously narrowed scopes keep the registered catalog.
+  // Only none and explicit source_inspect shrink registration.
   return true;
 }
 

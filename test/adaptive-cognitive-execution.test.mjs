@@ -154,15 +154,18 @@ test('misleading descriptions cannot hide a required capability match', () => {
 });
 
 test('compact schemas keep required fields while capability_acquire stays complete', () => {
-  const exposed = exposeToolSchemas([
+  const catalog = [
     ...Array.from({ length: 10 }, (_, index) => ({
       name: 'tool_' + index,
       description: 'Long description '.repeat(20),
       inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'A very long property description that should be shortened for compact exposure.' } }, required: ['path'], additionalProperties: false }
     })),
     tools[3]
-  ], { uncertainty: 'low' });
-  assert.equal(exposed[0].schemaExposure, undefined);
+  ];
+  const unrestricted = exposeToolSchemas(catalog, { uncertainty: 'low' });
+  assert.equal(unrestricted.every(tool => tool.schemaExposure === undefined), true);
+  const exposed = exposeToolSchemas(catalog, { uncertainty: 'low', contextPressure: true });
+  assert.equal(exposed[0].schemaExposure, 'compact');
   assert.equal(exposed[9].schemaExposure, 'compact');
   assert.deepEqual(exposed[9].inputSchema.required, ['path']);
   assert.equal(exposed.at(-1).name, 'capability_acquire');
@@ -192,6 +195,8 @@ test('adaptive catalog size stays bounded and keeps discovery reachable', () => 
   assert.equal(high.catalogLimit, 24);
   assert.equal(low.tools.some(tool => tool.name === 'capability_acquire'), true);
   assert.equal(high.tools.some(tool => tool.name === 'capability_acquire'), true);
+  assert.equal(low.tools.length, catalog.length);
+  assert.equal(high.tools.length, catalog.length);
 });
 
 test('operator reads independent named workspace files before the first model call', async () => {

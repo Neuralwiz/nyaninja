@@ -38,7 +38,7 @@ test('generic optimize does not become repair and external research is not repos
   assert.equal(isSourceInspectionRequest('Undersök apple.com och sammanfatta startsidan'), false);
   assert.equal(isPublicResearchRequest('jämför två ramverk för webbappar'), true);
   assert.equal(isSourceInspectionRequest('Läs index.html på nytt efter uppdateringen.'), false);
-  assert.equal(isSimpleConversation('Vad är NyaNinja?'), true);
+  assert.equal(isSimpleConversation('Vad är NyaNinja?'), false);
   assert.equal(isSimpleConversation('Hur fungerar NyaNinjas chat?'), false);
   assert.equal(resolveOperatingMode('Hur fungerar NyaNinjas chat?'), 'coworker');
   assert.equal(resolveOperatingMode('Explain DNS'), 'conversation');
@@ -63,7 +63,8 @@ test('workspace Mission verification and writes stay off the inspect-only catalo
     assert.equal(isBoundedSourceInspectRequest(message), false);
     assert.equal(composeAdaptiveResourcePlan({ message }).toolScope, 'full');
   }
-  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'source_inspect');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
+  assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs. Do not modify files.' }).toolScope, 'source_inspect');
 });
 
 test('3D construction that asks to show the model in chat is not inspect-only', () => {

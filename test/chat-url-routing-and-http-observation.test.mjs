@@ -21,7 +21,7 @@ const URL_FACT_PROMPTS = [
   'Research and compare the pricing on https://example.com'
 ];
 
-test('URL and hostname questions never route to toolScope none and stay on economical research', () => {
+test('URL and hostname questions never route to toolScope none and keep the authorized catalog', () => {
   for (const message of URL_FACT_PROMPTS) {
     assert.equal(mentionsPublicUrlOrHost(message), true, message);
     assert.equal(isDirectKnowledgeQuestion(message), false, message);
@@ -30,7 +30,7 @@ test('URL and hostname questions never route to toolScope none and stay on econo
     assert.equal(isBrowserExecutionRequest(message), false, message);
     const plan = composeAdaptiveResourcePlan({ message });
     assert.notEqual(plan.toolScope, 'none', message);
-    assert.equal(plan.toolScope, 'research', message);
+    assert.equal(plan.toolScope, 'full', message);
     assert.equal(plan.model, 'grok-4.3', message);
     assert.equal(plan.promptScope === 'simple', false, message);
   }

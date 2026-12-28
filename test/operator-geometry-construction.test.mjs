@@ -53,7 +53,9 @@ test('construction ranking keeps general Blender tools for tree and gantry brief
     assert.equal(ranked.includes('application_invoke'), true, goal);
     assert.equal(ranked.includes('application_observe'), true, goal);
     assert.equal(ranked.includes('chat_asset_import_engine_manifest'), true, goal);
-    assert.equal(ranked.includes('incidental_0'), false, goal);
+    assert.equal(ranked.includes('incidental_0'), true, goal);
+    assert.equal(ranked.includes('workspace_write_file'), true, goal);
+    assert.equal(ranked.length, catalogTools().length, goal);
   }
 });
 

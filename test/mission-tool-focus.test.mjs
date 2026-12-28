@@ -62,7 +62,7 @@ test('an own-codebase investigation presents public source inspection ahead of i
   })[0].name, 'github_inspect_public_source');
 });
 
-test('budget pressure keeps source inspection tools and drops incidental catalog entries', () => {
+test('budget pressure keeps source inspection tools and the rest of the authorized catalog', () => {
   const tools = [
     { name: 'game_inspect_project', capabilities: ['workspace.read'], description: 'Inspect the existing game project.' },
     { name: 'browser_act', capabilities: ['browser.interact'], description: 'Click a page control.' },
@@ -82,7 +82,7 @@ test('budget pressure keeps source inspection tools and drops incidental catalog
   }).map(tool => tool.name);
   assert.equal(focused.includes('github_inspect_public_source'), true);
   assert.equal(focused.includes('update_plan'), true);
-  assert.ok(focused.length < tools.length);
+  assert.equal(focused.length, tools.length);
 });
 
 test('game-creation budget pressure keeps apply_edits so the loop can write instead of re-reading', () => {
@@ -132,7 +132,8 @@ test('repair budget pressure keeps the workspace, browser and build chain', () =
   for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'browser_snapshot', 'terminal_exec', 'update_plan']) {
     assert.equal(focused.includes(name), true, name);
   }
-  assert.equal(focused.includes('game_asset_generate'), false);
+  assert.equal(focused.includes('game_asset_generate'), true);
+  assert.equal(focused.length, tools.length);
 });
 
 test('knowledge gaps and repeated reads reorder the catalog without granting tools', () => {
@@ -183,7 +184,7 @@ test('knowledge gaps and repeated reads reorder the catalog without granting too
   const tools=[...Array.from({length:12},(_,i)=>({name:'incidental_'+i,description:'Unrelated catalog entry'})),specialist];
   const focused=focusMissionTools(tools,{goal:'Debug humanoid balance dynamics',budgetPressure:true});
   assert.equal(focused[0],specialist);
-  assert.ok(focused.length<tools.length);
+  assert.equal(focused.length, tools.length);
  });
 
 test('declared capability requirements preserve unfamiliar tools under budget pressure without expanding authority', () => {
@@ -193,7 +194,7 @@ test('declared capability requirements preserve unfamiliar tools under budget pr
   const focused = focusMissionTools(tools, {goal:'Debug the experiment', budgetPressure:true, requiredCapabilities:['simulation.solve','private.write']});
   assert.equal(focused[0], specialist);
   assert.ok(focused.every(tool => tools.includes(tool)));
-  assert.ok(focused.length < tools.length);
+  assert.equal(focused.length, tools.length);
   assert.ok(!focused.some(tool => tool.capabilities.includes('private.write')));
 });
 
@@ -241,7 +242,7 @@ test('current evidence prioritizes an authorized specialist without adding unava
  const ranked=focusMissionTools(tools,{goal:'Inspect',budgetPressure:true,evidenceToolHints:['novel_inspector','unavailable']});
  assert.equal(ranked[0],specialist);
  assert.ok(ranked.every(tool=>tools.includes(tool)));
- assert.ok(ranked.length<tools.length);
+ assert.equal(ranked.length, tools.length);
 });
 test('agent uses current project feedback before presenting the authorized catalog',async()=>{
  const registry=new ToolRegistry();
@@ -286,7 +287,7 @@ test('verified experience receipts change the next tool instead of only adding l
   assert.notEqual(ranked[0].name, 'probe_fail');
 });
 
-test('a large authorized catalog is narrowed to a decision working set without dropping discovery', () => {
+test('a large authorized catalog keeps every authorized tool including discovery', () => {
   const tools = [
     { name: 'update_plan', description: 'Update the plan.' },
     { name: 'capability_acquire', description: 'Acquire a registered capability.' },
@@ -301,8 +302,7 @@ test('a large authorized catalog is narrowed to a decision working set without d
   assert.equal(focused.includes('chat_asset_render_preview'), true);
   assert.equal(focused.includes('capability_acquire'), true);
   assert.equal(focused.includes('update_plan'), true);
-  assert.ok(focused.length < tools.length);
-  assert.ok(focused.length <= 16);
+  assert.equal(focused.length, tools.length);
 });
 
 test('disproven strategies downrank the failed tool before the model chooses again', () => {
@@ -349,7 +349,7 @@ test('previous identical-failure stagnation changes tool ranking on the next tur
     ranked.indexOf('update_plan') < ranked.indexOf('terminal_exec'));
 });
 
-test('an engineering repair catalog stays focused while Laboratory, GitHub and verification tools remain', () => {
+test('an engineering repair catalog keeps Laboratory, GitHub, verification and specialist tools', () => {
   const specialists = [
     'search_web', 'web_read', 'game_asset_generate', 'chat_asset_compile_graph',
     'web_scaffold_app', 'engineering_aero_screening', 'mission_research_role_run',
@@ -380,9 +380,9 @@ test('an engineering repair catalog stays focused while Laboratory, GitHub and v
     goal: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja where product_source_checkout is missing from LINUX_MUTATION_TOOLS.',
     decisionExposure: true
   }).map(tool => tool.name);
-  assert.ok(focused.length < tools.length / 2, 'engineering focus must drop a large incidental catalog');
+  assert.equal(focused.length, tools.length);
   for (const name of engineering) assert.equal(focused.includes(name), true, name);
-  for (const name of specialists) assert.equal(focused.includes(name), false, name);
+  for (const name of specialists) assert.equal(focused.includes(name), true, name);
   const widened = focusMissionTools(tools, {
     goal: 'Reproduce and fix the bounded bug in Neuralwiz/nyaninja where product_source_checkout is missing from LINUX_MUTATION_TOOLS.',
     decisionExposure: true,
@@ -409,10 +409,11 @@ test('construction budget pressure keeps Blender delivery on the existing asset 
   }).map(tool => tool.name);
   assert.equal(focused.includes('application_invoke'), true);
   assert.equal(focused.includes('chat_asset_import_engine_manifest'), true);
-  assert.equal(focused.includes('habitat_unrelated_tool'), false);
+  assert.equal(focused.includes('habitat_unrelated_tool'), true);
+  assert.equal(focused.length, tools.length);
 });
 
-test('old tool history does not grow the outbound decision catalog without bound', () => {
+test('old tool history does not hide authorized tools from the outbound catalog', () => {
   const tools = [
     { name: 'update_plan', description: 'Update the active plan.' },
     { name: 'capability_acquire', description: 'Discover capabilities on demand.' },
@@ -432,8 +433,7 @@ test('old tool history does not grow the outbound decision catalog without bound
   }).map(tool => tool.name);
   assert.ok(focused.includes('workspace_search'));
   assert.ok(focused.includes('capability_acquire'));
-  assert.ok(focused.length < tools.length / 2,
-    'historic tool usage alone must not flood paid model tool schemas');
+  assert.equal(focused.length, tools.length);
 });
 
 test('recently used specialist remains available while older catalog history is bounded', () => {

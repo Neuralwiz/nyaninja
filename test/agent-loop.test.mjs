@@ -1789,7 +1789,7 @@ test('cost ceiling is a terminal budget block and never retries paid model work'
   assert.ok(result.receipts.some(receipt => receipt.kind === 'model' && receipt.status === 'blocked'));
 });
 
-test('budget recovery retries a smaller repair catalog even when message text cannot shrink', async () => {
+test('budget recovery retries with compacted schemas while keeping the authorized catalog', async () => {
   const registry = new ToolRegistry();
   for (const name of ['workspace_apply_edits', 'project_build', 'browser_act', 'terminal_exec', 'game_asset_generate', 'search_images', 'slot_design_math', 'web_scaffold_app', 'chat_asset_produce']) {
     registry.register({
@@ -1822,9 +1822,10 @@ test('budget recovery retries a smaller repair catalog even when message text ca
   });
   assert.equal(result.status, 'completed');
   assert.equal(calls, 2);
-  assert.ok(seen[1].length < seen[0].length);
+  assert.equal(seen[1].length, seen[0].length);
   assert.equal(seen[1].includes('project_build'), true);
   assert.equal(seen[1].includes('browser_act'), true);
+  assert.equal(seen[1].includes('game_asset_generate'), true);
   assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
 });
 
@@ -1962,9 +1963,10 @@ test('budget recovery permits a bounded transient provider retry after fitting',
   });
   assert.equal(result.status, 'completed');
   assert.equal(calls, 3);
-  assert.ok(seen[1].length < seen[0].length);
+  assert.equal(seen[1].length, seen[0].length);
   assert.equal(seen[1].includes('project_build'), true);
   assert.equal(seen[1].includes('browser_act'), true);
+  assert.equal(seen[1].includes('game_asset_generate'), true);
   assert.ok(result.receipts.some(receipt => receipt.kind === 'context' && receipt.name === 'budget_recovery'));
 });
 
