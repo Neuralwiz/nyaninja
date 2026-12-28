@@ -156,7 +156,9 @@ export function assessNativeConstructionFeasibility({
       /\b(?:articulat(?:e|ed|ion)|rig(?:ged|ging)?|joints?|limbs?|stilts?|appendages?|hinged)\b/i.test(text),
     animation: derived.requested.motion.length > 0 || structural.motions.length > 0 ||
       /\b(?:motion|move|moving|walk|stride|sway|scan(?:ning)?|puls(?:e|ing))\b/i.test(text),
-    cinematic: /\b(?:photoreal(?:istic)?|cinematic|neural geometry|high[- ]detail organic)\b/i.test(text)
+    cinematic: /\b(?:photoreal(?:istic)?|cinematic|neural geometry|high[- ]detail organic)\b/i.test(text),
+    physicalProof: structural.constraints.some(item =>
+      ['ground_contact', 'connected', 'non_penetration', 'suspended', 'elevation'].includes(item.kind))
   });
   const supported = Object.freeze({
     geometry: blenderAvailable === true && hasAny(ops, NEED_OPS.geometry),
@@ -389,11 +391,12 @@ function candidateMethods({
     cost: 'local',
     reason: feasibility.feasibility === 'partial_prototype' ? 'NATIVE_PROTOTYPE_WITH_QUALITY_LIMIT' : 'BLENDER_COMPATIBLE'
   }));
+  const physicalProofRequired = feasibility.needs?.physicalProof === true;
   rows.push(Object.freeze({
     method: 'asset_graph',
-    feasible: graphCompilerAvailable === true && blenderAvailable !== true,
+    feasible: graphCompilerAvailable === true && blenderAvailable !== true && physicalProofRequired !== true,
     cost: 'local',
-    reason: 'BLENDER_UNAVAILABLE'
+    reason: physicalProofRequired ? 'PHYSICAL_RELATIONS_REQUIRE_MEASUREMENT' : 'BLENDER_UNAVAILABLE'
   }));
   rows.push(Object.freeze({
     method: blenderAvailable ? 'concept_image_then_blender' : 'concept_image_then_graph',
@@ -534,13 +537,22 @@ export function selectCreativeConstructionMethod({
       regenerateEntireAsset: false
     });
   }
-  if (!blenderAvailable && graphCompilerAvailable) {
+  if (!blenderAvailable && graphCompilerAvailable && feasibility.needs.physicalProof !== true) {
     return Object.freeze({
       ...base,
       method: 'asset_graph',
       reason: 'BLENDER_UNAVAILABLE',
       qualityClass: 'partial_prototype',
       regenerateEntireAsset: true
+    });
+  }
+  if (!blenderAvailable && feasibility.needs.physicalProof === true) {
+    return Object.freeze({
+      ...base,
+      method: null,
+      status: 'not_run',
+      reason: 'PHYSICAL_RELATIONS_REQUIRE_BLENDER',
+      regenerateEntireAsset: false
     });
   }
   return Object.freeze({

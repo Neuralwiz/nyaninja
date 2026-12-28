@@ -124,6 +124,48 @@ test('algorithm composition carries outputs between executed steps and does not 
   assert.equal(executed.verification, 'not_run');
 });
 
+test('algorithm composition refuses non-approved step statuses and invalid outputs', async () => {
+  for (const status of ['blocked', 'not_run', 'partial', 'unsupported', 'failed']) {
+    const executed = await executeAlgorithmComposition({
+      steps: [{ algorithmId: 'make_mesh' }, { algorithmId: 'measure' }],
+      runStep: async () => ({ status, mesh: 'Stem' })
+    });
+    assert.notEqual(executed.status, 'executed');
+    assert.equal(executed.receipts.length, 1);
+    assert.equal(executed.verification, 'not_run');
+  }
+  const missing = await executeAlgorithmComposition({
+    steps: [{ algorithmId: 'make_mesh' }],
+    runStep: async () => null
+  });
+  assert.equal(missing.reason, 'COMPOSITION_OUTPUT_MISSING');
+  const schema = await executeAlgorithmComposition({
+    steps: [{
+      algorithmId: 'make_mesh',
+      contract: { outputSchema: { type: 'object', required: ['mesh'], properties: { mesh: { type: 'string' } } } }
+    }],
+    runStep: async () => ({ status: 'ok', count: 1 })
+  });
+  assert.equal(schema.reason, 'COMPOSITION_OUTPUT_SCHEMA_INVALID');
+  const timeout = await executeAlgorithmComposition({
+    steps: [{ algorithmId: 'make_mesh' }],
+    runStep: async () => ({ status: 'timeout', timedOut: true })
+  });
+  assert.equal(timeout.reason, 'COMPOSITION_TIMEOUT');
+  const stale = await executeAlgorithmComposition({
+    steps: [{ algorithmId: 'measure' }],
+    workspaceRevision: 4,
+    runStep: async () => ({ status: 'ok', workspaceRevision: 3 })
+  });
+  assert.equal(stale.reason, 'COMPOSITION_WORKSPACE_REVISION_STALE');
+  const budget = await executeAlgorithmComposition({
+    steps: [{ algorithmId: 'make_mesh' }],
+    remainingBudgetUsd: 0,
+    runStep: async () => ({ status: 'ok' })
+  });
+  assert.equal(budget.status, 'blocked');
+});
+
 test('a stored walking-tree candidate cannot finish while render and structure are unverified', () => {
   const stored = {
     kind: 'tool', name: 'chat_asset_repair_draft', status: 'ok',

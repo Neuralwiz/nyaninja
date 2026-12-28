@@ -34,6 +34,7 @@ const STOP_WORDS = new Set([
   'delar', 'fungerar', 'funger', 'står', 'star', 'stand', 'stands', 'split', 'splits',
   'reach', 'consist', 'consists', 'hänger', 'hanger', 'resultat', 'resultatet',
   'krav', 'kraven', 'mark', 'trädet', 'act', 'acts', 'freely', 'connected', 'walking', 'gående', 'gaende',
+  'render', 'image', 'result', 'verify', 'requirement', 'requirements', 'all', 'crown',
   'interaktiv', 'interactive', 'gånganimation', 'animation', 'animering', '3d-modell',
   'skapa', 'världsklass', 'rendered', 'preview', 'förhandsbild',
   'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting'
@@ -213,11 +214,19 @@ function extractConstraints(text, parts) {
       kind: 'ground_contact'
     },
     {
+      re: /\b((?!och\b|and\b)[\p{L}][\p{L}-]{2,})\s+(?:står|star|stand|stands)\s+(?:på|on)\s+(?:the\s+)?(marken|ground|golvet|floor)\b/giu,
+      kind: 'ground_contact'
+    },
+    {
+      re: /\b([\p{L}][\p{L}-]{2,}s?)\s+(?:hänger|hanger|hang|hanging)\s+(?:fritt\s+|freely\s+)?(?:i|on|from|på)\s+(?:tunna\s+|thin\s+)?([\p{L}][\p{L}-]{2,}s?)\s+(?:under|below|från|from)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,}s?)\b/giu,
+      kind: 'suspended'
+    },
+    {
       re: /\b([\p{L}][\p{L}-]{2,})\s+(?:får inte|far inte|must not|ska inte)\s+(?:gå in i|ga in i|intersect|penetrate|overlap)\s+(?:the\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
       kind: 'non_penetration'
     },
     {
-      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected)\b/giu,
+      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected to|ska sitta ihop med)\b/giu,
       kind: 'connected'
     },
     {
@@ -241,6 +250,44 @@ function extractConstraints(text, parts) {
           subject: singular(match[1], swedishText(text)),
           relation: 'touches',
           object: 'ground'
+        }));
+        continue;
+      }
+      if (pattern.kind === 'suspended') {
+        const subject = named(match[1]);
+        const via = named(match[2]);
+        const object = named(match[3]);
+        if (!isPartNoun(subject) || !isPartNoun(via) || !isPartNoun(object)) continue;
+        constraints.push(Object.freeze({
+          kind: 'suspended',
+          subject,
+          relation: 'hangs_from',
+          object,
+          via
+        }));
+        constraints.push(Object.freeze({
+          kind: 'connected',
+          subject,
+          relation: 'connected',
+          object: via
+        }));
+        constraints.push(Object.freeze({
+          kind: 'connected',
+          subject: via,
+          relation: 'connected',
+          object
+        }));
+        constraints.push(Object.freeze({
+          kind: 'elevation',
+          subject,
+          relation: 'below',
+          object
+        }));
+        constraints.push(Object.freeze({
+          kind: 'non_penetration',
+          subject,
+          relation: 'separated_from',
+          object
         }));
         continue;
       }
@@ -366,7 +413,7 @@ export function deriveStructuralRequirements(requirements = '') {
   const parts = [...extracted];
   const seen = new Set(parts.map(part => part.name));
   for (const constraint of constraints) {
-    for (const name of [constraint.subject, constraint.object]) {
+    for (const name of [constraint.subject, constraint.object, constraint.via]) {
       if (!name || name === 'ground' || seen.has(name) || !isPartNoun(name)) continue;
       seen.add(name);
       parts.push(Object.freeze({

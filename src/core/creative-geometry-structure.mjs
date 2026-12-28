@@ -27,7 +27,7 @@ function relationFromConstraint(constraint) {
   if (constraint.kind === 'extent') {
     return { subject: constraint.subject, relation: 'farther_than', object: constraint.object, kind: 'extent' };
   }
-  if (['ground_contact', 'non_penetration', 'connected'].includes(constraint.kind)) {
+  if (['ground_contact', 'non_penetration', 'connected', 'suspended'].includes(constraint.kind)) {
     return {
       subject: constraint.subject,
       relation: constraint.relation,
@@ -259,7 +259,8 @@ export function evaluateCreativeStructureSatisfaction({
     ? 'not_required'
     : verification.status === 'passed' ? 'passed'
       : verification.status === 'failed' ? 'failed'
-        : 'not_run';
+        : verification.status === 'unsupported' ? 'unsupported'
+          : 'not_run';
   return Object.freeze({
     schema: CREATIVE_STRUCTURE_SATISFACTION_SCHEMA,
     status: geometry.required ? status : (geometry.unresolved?.length ? 'not_run' : 'not_required'),

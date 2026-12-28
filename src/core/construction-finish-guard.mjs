@@ -99,6 +99,76 @@ export function formatConstructionProductUnderstanding(product) {
     '. Next: ' + product.next +
     '. Structural validity is not visual quality or physical plausibility.';
 }
+function sha256Of(value) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+export function boundRenderEvidence(rows = [], state = constructionState(rows), { workspaceRevision = null, missionId = null } = {}) {
+  const candidateSha = state?.candidate?.sha256 ?? null;
+  if (!candidateSha) return null;
+  for (let index = (Array.isArray(rows) ? rows : []).length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const output = row.output ?? {};
+    if (row.name === 'chat_asset_render_preview' && output.candidateSha256 === candidateSha &&
+        sha256Of(output.sha256) && typeof output.view === 'string') {
+      const laterMutation = rows.slice(index + 1).some(later =>
+        later?.kind === 'tool' && later.status === 'ok' &&
+        ['chat_asset_repair_draft', 'chat_asset_compile_graph', 'chat_asset_revise_graph', 'application_invoke'].includes(later.name) &&
+        (later.output?.chatAsset?.sha256 && later.output.chatAsset.sha256 !== candidateSha ||
+          later.output?.importedSha256 && later.output.importedSha256 !== candidateSha));
+      if (laterMutation) continue;
+      if (Number.isSafeInteger(workspaceRevision) && Number.isSafeInteger(output.workspaceRevision) &&
+          output.workspaceRevision !== workspaceRevision) continue;
+      return Object.freeze({
+        source: row.name,
+        candidateSha256: candidateSha,
+        renderArtifactHash: output.sha256,
+        renderConfig: Object.freeze({ view: output.view, width: output.width ?? null, height: output.height ?? null }),
+        sceneDigest: output.sceneDigest ?? null,
+        workspaceRevision: output.workspaceRevision ?? workspaceRevision ?? null,
+        missionId: output.mission?.missionId ?? missionId ?? null
+      });
+    }
+    if (row.name === 'application_visual_observe' && Array.isArray(output.renders) && output.renders.length &&
+        (output.glbSha256 === candidateSha || output.candidateSha256 === candidateSha ||
+          output.requirementSatisfaction?.glbSha256 === candidateSha)) {
+      const hashes = Array.isArray(output.renderArtifactHashes)
+        ? output.renderArtifactHashes
+        : output.renders.map(item => item?.sha256).filter(sha256Of);
+      if (!hashes.length || !output.sceneDigest || !output.renderConfig) continue;
+      if (Number.isSafeInteger(workspaceRevision) && Number.isSafeInteger(output.workspaceRevision) &&
+          output.workspaceRevision !== workspaceRevision) continue;
+      const laterMutation = rows.slice(index + 1).some(later =>
+        later?.kind === 'tool' && later.status === 'ok' && later.name === 'application_invoke' &&
+        later.output?.isolateVerification !== true);
+      if (laterMutation) continue;
+      return Object.freeze({
+        source: row.name,
+        candidateSha256: candidateSha,
+        renderArtifactHash: hashes[0],
+        renderConfig: output.renderConfig,
+        sceneDigest: output.sceneDigest,
+        workspaceRevision: output.workspaceRevision ?? null,
+        missionId: output.mission?.missionId ?? missionId ?? null
+      });
+    }
+    if (row.name === 'chat_asset_render_evidence' && output.model?.sha256 === candidateSha &&
+        output.inputEvidence === 'verified' && Array.isArray(output.suppliedViewIds) && output.suppliedViewIds.length > 0) {
+      return Object.freeze({
+        source: row.name,
+        candidateSha256: candidateSha,
+        renderArtifactHash: output.views?.[0]?.sha256 ?? output.sha256 ?? null,
+        renderConfig: output.renderConfig ?? null,
+        sceneDigest: output.sceneDigest ?? null,
+        workspaceRevision: output.workspaceRevision ?? null,
+        missionId: output.missionId ?? missionId ?? null
+      });
+    }
+  }
+  return null;
+}
+
 function packagedApplicationDelivery(rows = []) {
   for (let index = (Array.isArray(rows) ? rows : []).length - 1; index >= 0; index--) {
     const row = rows[index];
@@ -115,22 +185,24 @@ export function constructionCompletionLevels(rows = [], { goal = '' } = {}) {
     row?.kind === 'tool' && row.status === 'ok' &&
     ['application_observe', 'application_visual_observe', 'application_invoke'].includes(row.name) &&
     row.output?.requirementSatisfaction)?.output?.requirementSatisfaction ?? null;
-  const rendered = Boolean(state.publishedRaster || state.render?.inputEvidence === 'verified' ||
-    (Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0) ||
-    rows.some(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok' &&
-      Array.isArray(row.output?.renders) && row.output.renders.length > 0));
+  const boundRender = boundRenderEvidence(rows, state);
+  const rendered = Boolean(boundRender);
   return Object.freeze({
+    constructionAttempted: rows.some(row => row?.kind === 'tool' &&
+      ['chat_asset_compile_graph', 'chat_asset_repair_draft', 'application_invoke'].includes(row.name)),
     candidateCreated: Boolean(state.candidate),
     technicalArtifactValid: state.candidate ? (state.inspection ? 'observed' : 'not_run') : 'not_run',
     structuralRequirements: satisfaction?.status ?? (structureRequiresObservation(goal) ? 'not_run' : 'not_required'),
     requestedRender: rendered ? 'produced' : (requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? '')) ? 'not_run' : 'not_required'),
     visualQuality: 'not_run',
     independentVerification: 'not_run',
-    missionComplete: false
+    deliveryComplete: false,
+    missionComplete: false,
+    boundRender
   });
 }
 
-export function constructionFinishGuard(rows = [], {goal = '', available = false, implementationId = PREVIEW_IMPLEMENTATION_ID, environmentDigest = null} = {}) {
+export function constructionFinishGuard(rows = [], {goal = '', available = false, implementationId = PREVIEW_IMPLEMENTATION_ID, environmentDigest = null, workspaceRevision = null, missionId = null} = {}) {
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !requiresVisualReview(goal) && !/\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? ''))) return null;
   const state = constructionState(rows);
   if (state.candidate) {
@@ -184,9 +256,8 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
       }
     }
     const renderRequested = requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? ''));
-    const visualObserved = rows.some(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok' &&
-      Array.isArray(row.output?.renders) && row.output.renders.length > 0);
-    if (renderRequested && !suppliedVisualInputs(state) && !visualObserved) {
+    const boundRender = boundRenderEvidence(rows, state, { workspaceRevision, missionId });
+    if (renderRequested && !suppliedVisualInputs(state) && !boundRender) {
       if (previewFailureStillApplies(rows, { candidateSha256: state.candidate.sha256, implementationId, environmentDigest })) {
         const failure = lastPreviewFailure(rows, state.candidate.sha256);
         return {
@@ -251,7 +322,9 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
         : failure.reason === 'CHAT_ASSET_BASELINE_NOT_FOUND' ? ['chat_asset_compile_graph']
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate && packagedApplicationDelivery(rows) ? ['chat_asset_import_engine_manifest','application_visual_observe']
-    : !candidate ? ['application_discover','application_invoke','chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe']
+    : !candidate ? (structureRequiresObservation(goal) && available.has('application_invoke')
+        ? ['application_discover','application_invoke','application_observe','application_visual_observe','chat_asset_import_engine_manifest','chat_asset_strategy_review']
+        : ['application_discover','application_invoke','chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe'])
     : isCreativeRevisionRequest(goal) ? ['application_visual_observe','application_invoke','chat_asset_import_engine_manifest','chat_asset_inspect']
     : !state.inspection ? ['chat_asset_inspect','application_visual_observe']
     : !hasSuppliedViews && (state.publishedRaster || state.render?.inputEvidence === 'verified')

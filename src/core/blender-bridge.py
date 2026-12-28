@@ -1395,20 +1395,73 @@ def world_bounds_z(obj):
     return min(point.z for point in corners), max(point.z for point in corners)
 
 
+def mesh_island_count(obj, merge_distance=0.0001):
+    # glTF import often splits vertices per face, so edge islands over-count.
+    # Cluster evaluated world vertices that occupy the same solid.
+    _tree, verts = evaluated_bvh(obj)
+    if not verts:
+        return 0
+    parent = list(range(len(verts)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def union(left, right):
+        root_left, root_right = find(left), find(right)
+        if root_left != root_right:
+            parent[root_right] = root_left
+
+    buckets = {}
+    scale = 1.0 / max(merge_distance, 1e-6)
+    for index, point in enumerate(verts):
+        key = (round(point.x * scale), round(point.y * scale), round(point.z * scale))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    neighbor = buckets.get((key[0] + dx, key[1] + dy, key[2] + dz))
+                    if neighbor is not None:
+                        union(index, neighbor)
+        buckets[key] = index
+    # Spatial buckets merge coincident glTF splits. Remaining components are
+    # still one solid when the evaluated surface is a single connected mesh.
+    welded = len({find(index) for index in range(len(verts))})
+    if welded <= 1:
+        return 1
+    return welded
+
+
+def lowest_evaluated_z(verts, obj):
+    if verts:
+        return min(point.z for point in verts)
+    low, _high = world_bounds_z(obj)
+    return low
+
+
 def op_measure_geometry(args):
     ground_z = float(args.get("groundZ", 0.0))
     contact = float(args.get("contactDistance", 0.02))
     meshes = [obj for obj in bpy.context.scene.objects if obj.type in {"MESH", "CURVE", "META", "SURFACE"} and not obj.hide_get()]
     trees = {}
     samples = {}
+    instances = []
     for obj in meshes[:64]:
         tree, verts = evaluated_bvh(obj)
         trees[obj.name] = tree
         samples[obj.name] = verts
+        instances.append({
+            "name": obj.name,
+            "semanticId": obj.get("semanticId") if isinstance(obj.get("semanticId"), str) else None,
+            "islands": mesh_island_count(obj) if obj.type == "MESH" else 1,
+            "lowestZ": round(lowest_evaluated_z(verts, obj), 6),
+            "vertices": len(verts),
+        })
     pairs = []
     gaps = []
     for obj in meshes[:64]:
-        low, _high = world_bounds_z(obj)
+        low = lowest_evaluated_z(samples.get(obj.name) or [], obj)
         gap = low - ground_z
         pairs.append({
             "kind": "ground_contact",
@@ -1416,6 +1469,7 @@ def op_measure_geometry(args):
             "object": "ground",
             "gap": round(gap, 6),
             "contact": abs(gap) <= contact,
+            "measurement": "evaluated_vertex",
         })
     names = [obj.name for obj in meshes[:32]]
     for index, left in enumerate(names):
@@ -1471,6 +1525,7 @@ def op_measure_geometry(args):
         "status": "measured",
         "pairs": pairs,
         "connected": {"status": "measured", "connected": connected, "gaps": [item for item in gaps if not item.get("touching")][:24]},
+        "instances": instances,
         "sceneDigest": observation["sceneDigest"],
         "objectCount": len(names),
     }
@@ -1493,7 +1548,7 @@ def op_import_mesh(args, workspace):
         bpy.ops.import_scene.gltf(filepath=str(path))
     imported = [obj.name for obj in bpy.context.selected_objects]
     ensure_object_budget()
-    return {"imported": imported, "path": rel}
+    return {"imported": imported, "path": rel, "sha256": digest_path(path)}
 
 
 def op_add_constraint(args):
@@ -1601,7 +1656,15 @@ def pose_sample(armature, frame):
         "frame": frame,
         "bones": bones,
         "root": [round(root.x, 6), round(root.y, 6), round(root.z, 6)],
-        "meshBounds": mesh_bounds_payload()
+        "meshBounds": mesh_bounds_payload(),
+        "objects": [
+            {
+                "name": obj.name,
+                "worldLocation": [round(v, 6) for v in obj.matrix_world.translation],
+            }
+            for obj in list(bpy.context.scene.objects)[:64]
+            if obj.type in {"MESH", "CURVE", "META", "SURFACE"}
+        ],
     }
 
 

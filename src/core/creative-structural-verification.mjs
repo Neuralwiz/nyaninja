@@ -6,7 +6,7 @@
 import { deriveStructuralRequirements } from './creative-identity.mjs';
 
 const GEOMETRY_TYPES = new Set(['MESH', 'CURVE', 'META', 'SURFACE']);
-const KNOWN_CONSTRAINTS = new Set(['elevation', 'laterality', 'extent', 'ground_contact', 'non_penetration', 'connected']);
+const KNOWN_CONSTRAINTS = new Set(['elevation', 'laterality', 'extent', 'ground_contact', 'non_penetration', 'connected', 'suspended']);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function geometryObjects(observation) {
@@ -58,19 +58,31 @@ function emptyGeometry(object) {
   return Boolean(size) && size.every(value => Number.isFinite(value) && Math.abs(value) < 0.001);
 }
 
-function bindPart(part, objects) {
+function islandCount(object, observation) {
+  const rows = Array.isArray(observation?.geometryMeasurements?.instances)
+    ? observation.geometryMeasurements.instances : [];
+  const measured = rows.find(row => row?.name === object?.name);
+  if (Number.isSafeInteger(measured?.islands) && measured.islands > 0) return measured.islands;
+  return 1;
+}
+
+function bindPart(part, objects, observation) {
   const matches = objects.filter(object => matchesPart(object, part));
   const solid = matches.filter(item => !emptyGeometry(item));
+  const requiredGuess = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
+  const observed = solid.length === 1 && requiredGuess > 1
+    ? islandCount(solid[0], observation)
+    : solid.length;
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   const exact = part.countMode === 'exact' && Number.isSafeInteger(part.count);
   return Object.freeze({
     part: part.name,
     required,
     countMode: exact ? 'exact' : 'minimum',
-    observed: solid.length,
+    observed,
     objects: Object.freeze(solid.map(item => item.name)),
     empty: Object.freeze(matches.filter(emptyGeometry).map(item => item.name)),
-    satisfied: exact ? solid.length === required : solid.length >= required,
+    satisfied: exact ? observed === required : observed >= required,
     identitySource: solid.some(item => item.semanticId) ? 'semantic' : 'name_hint'
   });
 }
@@ -128,7 +140,7 @@ export function verifyStructuralRequirements({
     });
   }
   const objects = geometryObjects(observation);
-  const bindings = structural.parts.map(part => bindPart(part, objects));
+  const bindings = structural.parts.map(part => bindPart(part, objects, observation));
   const byPart = new Map(bindings.map(item => [item.part, item]));
   const missing = bindings.filter(item => item.observed === 0 && item.empty.length === 0).map(item => item.part);
   const unsatisfied = [];
@@ -182,7 +194,14 @@ export function verifyStructuralRequirements({
             continue;
           }
           const delta = subjectZ - objectZ;
-          const ok = constraint.relation === 'above' ? delta > 0.02 : delta < -0.02;
+          const separated = constraint.relation === 'above'
+            ? (Array.isArray(subject?.bounds?.min) && Array.isArray(object?.bounds?.max)
+              ? subject.bounds.min[2] > object.bounds.max[2] - 0.02
+              : delta > 0.02)
+            : (Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.min)
+              ? subject.bounds.max[2] < object.bounds.min[2] + 0.04
+              : delta < -0.02);
+          const ok = separated || (constraint.relation === 'above' ? delta > 0.02 : delta < -0.02);
           if (!ok) {
             unsatisfied.push(Object.freeze({
               kind: 'elevation',
@@ -192,7 +211,7 @@ export function verifyStructuralRequirements({
               object: constraint.object,
               observedSubjectZ: subjectZ,
               observedObjectZ: objectZ,
-              measurement: subject.bounds && object.bounds ? 'bounds_center' : 'world_origin'
+              measurement: subject.bounds && object.bounds ? 'evaluated_bounds' : 'world_origin'
             }));
           }
         }
@@ -283,11 +302,84 @@ export function verifyStructuralRequirements({
         }
       }
     } else if (constraint.kind === 'connected') {
-      const measured = observation.geometryMeasurements?.connected;
-      if (!measured || measured.status !== 'measured') {
-        unchecked.push(Object.freeze({ kind: 'connected', reason: 'MESH_CONNECTIVITY_UNMEASURED' }));
-      } else if (measured.connected !== true) {
-        unsatisfied.push(Object.freeze({ kind: 'connected', reason: 'PARTS_NOT_IN_CONTACT', gaps: measured.gaps ?? [] }));
+      if (constraint.object) {
+        for (const subject of subjects) {
+          for (const object of targets) {
+            const measured = measurementFor(observation, 'non_penetration', subject.name, object.name);
+            if (!measured) {
+              unchecked.push(Object.freeze({
+                kind: 'connected',
+                instance: subject.name,
+                object: object.name,
+                reason: 'MESH_CONNECTIVITY_UNMEASURED'
+              }));
+              continue;
+            }
+            const touching = measured.penetrating === true ||
+              (Number.isFinite(measured.distance) && measured.distance <= 0.02);
+            if (!touching) {
+              unsatisfied.push(Object.freeze({
+                kind: 'connected',
+                subject: constraint.subject,
+                instance: subject.name,
+                object: object.name,
+                reason: 'PARTS_NOT_IN_CONTACT',
+                distance: measured.distance ?? null
+              }));
+            }
+          }
+        }
+      } else {
+        const measured = observation.geometryMeasurements?.connected;
+        if (!measured || measured.status !== 'measured') {
+          unchecked.push(Object.freeze({ kind: 'connected', reason: 'MESH_CONNECTIVITY_UNMEASURED' }));
+        } else if (measured.connected !== true) {
+          unsatisfied.push(Object.freeze({ kind: 'connected', reason: 'PARTS_NOT_IN_CONTACT', gaps: measured.gaps ?? [] }));
+        }
+      }
+    } else if (constraint.kind === 'suspended') {
+      const vias = constraint.via ? objectsFor(constraint.via) : [];
+      if (!vias.length) {
+        unsatisfied.push(Object.freeze({
+          kind: 'suspended',
+          subject: constraint.subject,
+          object: constraint.object,
+          via: constraint.via ?? null,
+          reason: 'SUSPENSION_UNBOUND'
+        }));
+        continue;
+      }
+      for (const subject of subjects) {
+        for (const via of vias) {
+          const toVia = measurementFor(observation, 'non_penetration', subject.name, via.name);
+          if (!toVia) {
+            unchecked.push(Object.freeze({ kind: 'suspended', instance: subject.name, reason: 'SUSPENSION_UNMEASURED' }));
+            continue;
+          }
+          const attached = toVia.penetrating === true || (Number.isFinite(toVia.distance) && toVia.distance <= 0.02);
+          if (!attached) {
+            unsatisfied.push(Object.freeze({
+              kind: 'suspended',
+              subject: constraint.subject,
+              instance: subject.name,
+              via: via.name,
+              reason: 'SUSPENSION_DETACHED',
+              distance: toVia.distance ?? null
+            }));
+          }
+        }
+        for (const object of targets) {
+          const toObject = measurementFor(observation, 'non_penetration', subject.name, object.name);
+          if (toObject?.penetrating === true) {
+            unsatisfied.push(Object.freeze({
+              kind: 'suspended',
+              subject: constraint.subject,
+              instance: subject.name,
+              object: object.name,
+              reason: 'SUSPENDED_PART_PENETRATES_SUPPORT'
+            }));
+          }
+        }
       }
     }
   }
@@ -319,10 +411,21 @@ export function verifyStructuralRequirements({
   }
   if (structural.motions.length) {
     const motion = observation.motionMeasurement;
+    const sampleCount = Number.isSafeInteger(motion?.sampleCount)
+      ? motion.sampleCount
+      : (Array.isArray(motion?.samples) ? motion.samples.length : 0);
     if (!motion || motion.status !== 'measured') {
       unchecked.push(Object.freeze({ kind: 'motion', reason: 'MOTION_NOT_MEASURED' }));
+    } else if (sampleCount < 2) {
+      unchecked.push(Object.freeze({ kind: 'motion', reason: 'MOTION_TIMESTAMPS_INSUFFICIENT' }));
     } else if (!(motion.displaced === true)) {
       unsatisfied.push(Object.freeze({ kind: 'motion', reason: 'MOTION_STATIC' }));
+    } else if (Array.isArray(motion.staticObjects) && motion.staticObjects.some(item => item?.moved === true)) {
+      unsatisfied.push(Object.freeze({
+        kind: 'motion',
+        reason: 'STATIC_OBJECT_MOVED',
+        objects: motion.staticObjects.filter(item => item?.moved === true).map(item => item.name)
+      }));
     }
   }
   const satisfiedBindings = bindings.filter(item => item.satisfied);
@@ -368,25 +471,52 @@ function displayName(part, index, count) {
   return stem;
 }
 
+function nearestSurfacePoint(anchor, relation) {
+  if (!anchor?.bounds?.min || !anchor?.bounds?.max) return worldPoint(anchor);
+  const center = [
+    (anchor.bounds.min[0] + anchor.bounds.max[0]) / 2,
+    (anchor.bounds.min[1] + anchor.bounds.max[1]) / 2,
+    (anchor.bounds.min[2] + anchor.bounds.max[2]) / 2
+  ];
+  if (relation === 'below') return [center[0], center[1], anchor.bounds.min[2]];
+  if (relation === 'above') return [center[0], center[1], anchor.bounds.max[2]];
+  return center;
+}
+
 function observedAnchor(observation, structural, partName) {
   const objects = geometryObjects(observation);
-  const related = structural.constraints.find(item => item.subject === partName || item.object === partName);
-  const anchorName = related?.subject === partName ? related.object : related?.subject;
+  const related = structural.constraints.find(item => item.subject === partName || item.object === partName || item.via === partName);
+  const anchorName = related?.subject === partName ? (related.via || related.object) : related?.subject;
   const anchor = objects.find(object => matchesPart(object, structural.parts.find(part => part.name === anchorName) ?? { name: anchorName }));
-  if (anchor?.bounds?.min && anchor?.bounds?.max) {
-    const z = related?.relation === 'below' || related?.kind === 'elevation' && related.relation === 'below'
-      ? anchor.bounds.min[2] - 0.08
-      : related?.relation === 'above'
-        ? anchor.bounds.max[2] + 0.08
-        : (anchor.bounds.min[2] + anchor.bounds.max[2]) / 2;
-    return [
-      Number((((anchor.bounds.min[0] + anchor.bounds.max[0]) / 2)).toFixed(3)),
-      Number((((anchor.bounds.min[1] + anchor.bounds.max[1]) / 2)).toFixed(3)),
-      Number(z.toFixed(3))
-    ];
-  }
-  const point = worldPoint(anchor);
+  const point = nearestSurfacePoint(anchor, related?.relation);
   return point ? point.map(value => Number(value.toFixed(3))) : null;
+}
+
+function connectionRepair(observation, defect) {
+  const objects = geometryObjects(observation);
+  const left = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, { name: defect.subject }));
+  const right = objects.find(item => item.name === defect.object) ?? objects.find(item => matchesPart(item, { name: defect.object || defect.via }));
+  if (!left || !right) return null;
+  const from = nearestSurfacePoint(left, null);
+  const to = nearestSurfacePoint(right, null);
+  if (!from || !to) return null;
+  const gap = Math.hypot(from[0] - to[0], from[1] - to[1], from[2] - to[2]);
+  if (!(gap > 0.02)) return null;
+  return {
+    op: 'add_curve',
+    args: {
+      name: ('Join' + left.name + right.name).replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 63),
+      location: [
+        Number(((from[0] + to[0]) / 2).toFixed(3)),
+        Number(((from[1] + to[1]) / 2).toFixed(3)),
+        Number(((from[2] + to[2]) / 2).toFixed(3))
+      ],
+      semanticId: 'connector'
+    },
+    from: from.map(value => Number(value.toFixed(3))),
+    to: to.map(value => Number(value.toFixed(3))),
+    measuredGap: Number(gap.toFixed(4))
+  };
 }
 
 export function proposeStructuralCorrections({
@@ -416,11 +546,15 @@ export function proposeStructuralCorrections({
     for (let index = start; index < required; index += 1) {
       const op = algorithmFor(part.name);
       const location = observedAnchor(observation, structural, part.name);
-      if (!op || !location) continue;
+      if (!location) continue;
       const name = displayName(part.name, index, required);
-      if (op === 'add_metaball') operations.push({ op, args: { name, location, radius: 0.2, semanticId: part.name } });
-      else if (op === 'add_curve') operations.push({ op, args: { name, location, semanticId: part.name } });
-      else operations.push({ op: 'add_primitive', args: { kind: 'cube', name, location, semanticId: part.name } });
+      if (op === 'add_metaball' || part.modifiers?.includes('organic')) {
+        operations.push({ op: 'add_metaball', args: { name, location, radius: 0.2, semanticId: part.name } });
+      } else if (op === 'add_curve') {
+        operations.push({ op: 'add_curve', args: { name, location, semanticId: part.name } });
+      } else if (op === 'add_primitive') {
+        operations.push({ op: 'add_primitive', args: { kind: 'cylinder', name, location, semanticId: part.name } });
+      }
     }
   }
   const objects = geometryObjects(observation);
@@ -484,6 +618,10 @@ export function proposeStructuralCorrections({
         });
       }
     }
+    if ((defect.kind === 'connected' || defect.kind === 'suspended') && (defect.reason === 'PARTS_NOT_IN_CONTACT' || defect.reason === 'SUSPENSION_DETACHED')) {
+      const repair = connectionRepair(observation, defect);
+      if (repair) operations.push(repair);
+    }
     if (defect.kind === 'extent' && defect.subject && Number.isFinite(defect.observedObjectExtent)) {
       const subject = objects.find(item => item.name === defect.instance);
       const scale = Array.isArray(subject?.scale) ? subject.scale : null;
@@ -503,6 +641,8 @@ export function proposeStructuralCorrections({
     preserveUnaffected: true,
     operations: Object.freeze(operations.slice(0, 8)),
     preservedObjects: Object.freeze(verification.preservedObjects ?? []),
-    comparedMeasurements: true
+    comparedMeasurements: true,
+    requiresMeasuredImprovement: true,
+    repeatedWithoutNewObservation: false
   });
 }
