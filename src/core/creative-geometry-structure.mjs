@@ -54,7 +54,11 @@ export function deriveCreativeGeometryStructure(requirements = '') {
     countMode: part.countMode ?? (part.count == null ? 'minimum' : 'exact'),
     aliases: Object.freeze([...(part.aliases ?? []), part.name]),
     material: part.materials?.[0] ?? null,
-    organic: (part.modifiers ?? []).some(item => item === 'organic' || item === 'translucent' || item === 'soft'),
+    organic: (part.modifiers ?? []).some(item => item === 'organic' || item === 'translucent' || item === 'soft')
+      || /\b(?:organic|organism|creature|hide|sculpt|anatomy)\b/i.test(text),
+    branching: (part.modifiers ?? []).some(item => /^(?:tapering|trailing|thin|branching)$/.test(item))
+      || /\b(?:limb|branch|root|tentacle|appendage|leg|arm)s?\b/i.test(part.name ?? ''),
+    modifiers: Object.freeze([...(part.modifiers ?? [])]),
     source: part.source ?? null
   }));
   const relations = structural.constraints.map(relationFromConstraint);
@@ -147,33 +151,149 @@ function layoutConstructedPart(part, index, count, relations) {
   };
 }
 
+function instanceName(role, index, count) {
+  return count > 1 ? role + String.fromCharCode(65 + index) : role;
+}
+
+function layoutPoint(part, index, count) {
+  if (part.branching) {
+    const angle = (index / Math.max(count, 1)) * Math.PI * 2;
+    return [
+      Number((Math.cos(angle) * 0.2).toFixed(4)),
+      Number((Math.sin(angle) * 0.2).toFixed(4)),
+      0.48
+    ];
+  }
+  if (/canopy|sail|crown/i.test(part.role)) return [0, 0, 0.92];
+  if (/swollen|surface/i.test(part.role)) return [0.06, -0.04, 0.62];
+  return [0, 0, 0.52];
+}
+
+function materialArgs(part, objectName) {
+  const material = String(part.material ?? '').toLowerCase();
+  const organic = part.organic === true;
+  const metal = /metal|iron|steel|rust|copper|bronze|gold/.test(material);
+  const glass = /glass|crystal|translucent/.test(material) || (part.modifiers ?? []).includes('translucent');
+  return {
+    name: (part.material || (organic ? 'OrganicSurface' : 'Surface')) + '_' + objectName,
+    object: objectName,
+    color: metal ? [0.42, 0.28, 0.18] : glass ? [0.55, 0.72, 0.68] : organic ? [0.46, 0.38, 0.28] : [0.62, 0.58, 0.52],
+    metallic: metal ? 0.78 : 0.04,
+    roughness: metal ? 0.38 : glass ? 0.12 : organic ? 0.56 : 0.48,
+    specular: glass ? 0.7 : 0.45,
+    subsurface: organic && !metal ? 0.18 : 0,
+    transmission: glass ? 0.55 : 0,
+    coat: glass ? 0.2 : 0.04,
+    ior: glass ? 1.45 : 1.33
+  };
+}
+
+export function compilePrimitiveConstructionOperations({
+  requirements = '',
+  structure = null
+} = {}) {
+  const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
+  const operations = [];
+  for (const part of geometry.parts) {
+    const count = Math.max(1, part.count);
+    for (let index = 0; index < count; index += 1) {
+      const name = instanceName(part.role, index, count);
+      operations.push({ op: 'add_primitive', args: { kind: 'cube', name, semanticId: part.id } });
+    }
+  }
+  operations.push({ op: 'add_material', args: { name: 'Surface' } });
+  operations.push({ op: 'inspect', args: {} });
+  return Object.freeze({
+    schema: 'nyaninja/construction-operations/v1',
+    operations: Object.freeze(operations.slice(0, 64)),
+    executed: false,
+    verification: 'not_run',
+    qualityPath: 'primitive_baseline'
+  });
+}
+
 export function compileConstructionOperations({
   requirements = '',
   structure = null,
-  algorithms = []
+  algorithms = [],
+  lod = 1
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
-  const created = [];
+  const detail = lod <= 0 ? 2 : lod >= 2 ? 0 : 1;
   for (const part of geometry.parts) {
-    const choice = selected.find(item => item.part === part.role)?.operation ?? (part.organic ? 'add_metaball' : 'add_primitive');
+    const explicit = selected.find(item => item.part === part.role)?.operation ?? null;
+    const choice = explicit
+      ?? (part.branching ? 'add_curve' : part.organic ? 'add_metaball' : 'add_primitive');
     const count = Math.max(1, part.count);
     for (let index = 0; index < count; index += 1) {
-      const name = count > 1 ? part.role + String.fromCharCode(65 + index) : part.role;
+      const name = instanceName(part.role, index, count);
+      const physical = partTouchesRelation(part, geometry.relations, 'ground_contact')
+        || partTouchesRelation(part, geometry.relations, 'suspended');
       const layout = layoutConstructedPart(part, index, count, geometry.relations);
-      created.push(name);
-      if (choice === 'add_curve') operations.push({ op: 'add_curve', args: { name, semanticId: part.id, location: layout.location } });
-      else if (choice === 'add_metaball') operations.push({ op: 'add_metaball', args: { name, semanticId: part.id, radius: 0.35, location: layout.location } });
-      else operations.push({
-        op: 'add_primitive',
-        args: { kind: part.organic ? 'uv_sphere' : 'cylinder', name, semanticId: part.id, location: layout.location, scale: layout.scale }
-      });
-    }
-  }
-  if (geometry.needs.materials) {
-    for (const name of created.slice(0, 16)) {
-      operations.push({ op: 'add_material', args: { name: 'Surface', object: name, color: [0.42, 0.32, 0.22] } });
+      const location = physical || !part.organic ? layout.location : layoutPoint(part, index, count);
+      if (choice === 'add_curve') {
+        const outward = [
+          Number((location[0] === 0 && location[1] === 0 ? 0.34 : location[0] * 2.1).toFixed(4)),
+          Number((location[1] === 0 && location[0] === 0 ? 0.08 : location[1] * 2.1).toFixed(4)),
+          0.58
+        ];
+        operations.push({
+          op: 'add_curve',
+          args: {
+            name,
+            semanticId: part.id,
+            location: physical || !part.organic ? location : [0, 0, 0.5],
+            bevelDepth: 0.085,
+            taper: 0.34,
+            points: [
+              [0, 0, 0],
+              [Number((outward[0] * 0.45).toFixed(4)), Number((outward[1] * 0.45).toFixed(4)), 0.22],
+              outward
+            ]
+          }
+        });
+      } else if (choice === 'add_metaball') {
+        const radius = /canopy|sail/i.test(part.role) ? 0.34 : 0.4;
+        operations.push({
+          op: 'add_metaball',
+          args: {
+            name,
+            semanticId: part.id,
+            location,
+            radius,
+            elements: [
+              { location: [0.16, 0.05, 0.1], radius: radius * 0.62 },
+              { location: [-0.14, 0.1, -0.05], radius: radius * 0.55 },
+              { location: [0.03, -0.15, 0.12], radius: radius * 0.5 }
+            ]
+          }
+        });
+      } else {
+        const elongated = /\b(?:spar|mast|pin|arm|base|hull)\b/i.test(part.role);
+        operations.push({
+          op: 'add_primitive',
+          args: {
+            kind: !part.organic || elongated ? 'cylinder' : 'uv_sphere',
+            name,
+            semanticId: part.id,
+            location,
+            scale: physical || !part.organic ? layout.scale : elongated ? [0.12, 0.12, 0.42] : [0.32, 0.28, 0.26]
+          }
+        });
+      }
+      if (!physical && (choice === 'add_curve' || choice === 'add_metaball' || part.organic)) {
+        operations.push({ op: 'remesh', args: { name, voxelSize: detail === 2 ? 0.045 : 0.07 } });
+        if (detail > 0) operations.push({ op: 'subdivision_surface', args: { name, levels: detail } });
+        operations.push({ op: 'displace', args: { name, strength: 0.035 } });
+        operations.push({ op: 'shade_smooth', args: { name } });
+      } else {
+        if (!physical) operations.push({ op: 'bevel', args: { name, width: 0.018, segments: 2 } });
+        operations.push({ op: 'shade_smooth', args: { name } });
+      }
+      operations.push({ op: 'uv_unwrap', args: { name } });
+      operations.push({ op: 'add_material', args: materialArgs(part, name) });
     }
   }
   operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 1] } });
@@ -181,11 +301,27 @@ export function compileConstructionOperations({
   operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
+  // Leave room for the Operator's save, motion sample and inspection receipts.
+  const batchSize = 60;
+  const overBudget = operations.length > batchSize;
+  // Export and measure only the final scene. Never publish an intermediate batch.
+  const body = operations.slice(0, -5);
+  const tail = operations.slice(-5);
+  const batches = [];
+  for (let offset = 0; offset < body.length; offset += batchSize) {
+    batches.push(body.slice(offset, offset + batchSize));
+  }
+  if (batches.length && batches.at(-1).length + tail.length <= batchSize) batches.at(-1).push(...tail);
+  else batches.push(tail);
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
-    operations: Object.freeze(operations.slice(0, 64)),
+    operations: Object.freeze(overBudget ? [] : operations),
+    batches: Object.freeze(batches.map(batch => Object.freeze(batch))),
+    status: overBudget ? 'needs_batches' : 'ready',
     executed: false,
     verification: 'not_run',
+    qualityPath: 'structured_surface',
+    lod: detail,
     recipeUsed: false
   });
 }
@@ -194,7 +330,8 @@ export function planCreativeConstructionComposition({
   requirements = '',
   structure = null,
   blenderOperations = BLENDER_BRIDGE_OPS,
-  algorithmSteps = []
+  algorithmSteps = [],
+  geometryAlgorithms = []
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const phases = candidatePhases(geometry, blenderOperations);
@@ -223,7 +360,11 @@ export function planCreativeConstructionComposition({
     schema: 'nyaninja/creative-construction-composition/v1',
     structure: geometry,
     phases: Object.freeze(phases),
-    executableOperations: compileConstructionOperations({ structure: geometry }),
+    executableOperations: compileConstructionOperations({
+      requirements,
+      structure: geometry,
+      algorithms: geometryAlgorithms
+    }),
     composition,
     status,
     reason,

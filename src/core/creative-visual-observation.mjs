@@ -34,8 +34,12 @@ export async function measureRenderedView({
   const { width, height, data } = image;
   let subject = 0;
   let edge = 0;
+  let boundary = 0;
+  let facet = 0;
   let minX = width, minY = height, maxX = 0, maxY = 0;
   let contrastSum = 0;
+  let subjectLumaSum = 0;
+  let subjectLumaSq = 0;
   const corners = [0, (width - 1) * 4, (height - 1) * width * 4, ((height * width) - 1) * 4];
   const bg = [0, 1, 2].map(channel => Math.round(corners.reduce((sum, index) => sum + data[index + channel], 0) / corners.length));
   if (background && background.length === 3 && bg.every((value, index) => Math.abs(value - background[index]) < 8)) {
@@ -51,11 +55,20 @@ export async function measureRenderedView({
       contrastSum += lit;
       if (dr + dg + db > 36) {
         subject++;
+        subjectLumaSum += lit;
+        subjectLumaSq += lit * lit;
         if (x < minX) minX = x;
         if (y < minY) minY = y;
         if (x > maxX) maxX = x;
         if (y > maxY) maxY = y;
         if (x === 0 || y === 0 || x === width - 1 || y === height - 1) edge++;
+        const right = x + 1 < width ? ((y * width + x + 1) * 4) : i;
+        const down = y + 1 < height ? (((y + 1) * width + x) * 4) : i;
+        const neighbor = Math.abs(lit - luma(data[right], data[right + 1], data[right + 2]))
+          + Math.abs(lit - luma(data[down], data[down + 1], data[down + 2]));
+        if (neighbor > 28) facet++;
+        const leftBg = x === 0 || Math.abs(data[i - 4] - bg[0]) + Math.abs(data[i - 3] - bg[1]) + Math.abs(data[i - 2] - bg[2]) <= 36;
+        if (leftBg) boundary++;
       }
     }
   }
@@ -63,6 +76,11 @@ export async function measureRenderedView({
   const occupancy = subject / pixels;
   const cropped = edge > 0;
   const empty = occupancy < 0.01;
+  const meanSubject = subject ? subjectLumaSum / subject : 0;
+  const variance = subject ? Math.max(0, subjectLumaSq / subject - meanSubject * meanSubject) : 0;
+  const silhouetteComplexity = subject ? boundary / Math.sqrt(subject) : 0;
+  const facetScore = subject ? facet / subject : 0;
+  const internalVariation = Math.sqrt(variance);
   const bbox = subject ? {
     x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1
   } : null;
@@ -78,6 +96,9 @@ export async function measureRenderedView({
     occupancy: Number(occupancy.toFixed(4)),
     cropped,
     empty,
+    silhouetteComplexity: Number(silhouetteComplexity.toFixed(4)),
+    internalVariation: Number(internalVariation.toFixed(3)),
+    facetScore: Number(facetScore.toFixed(4)),
     meanLuma: Number((contrastSum / pixels).toFixed(3)),
     subjectBounds: bbox,
     triangleCountUsedAsQuality: false,
@@ -127,6 +148,25 @@ export async function observeCreativeVisuals({
     if (view.status === 'measured' && view.meanLuma < 8) {
       defects.push({ kind: 'underexposed_presentation', view: view.view });
     }
+    if (view.status === 'measured' && view.silhouetteComplexity < 0.8) {
+      defects.push({
+        kind: 'low_silhouette_complexity',
+        view: view.view,
+        silhouetteComplexity: view.silhouetteComplexity,
+        objects: meshNames.slice(0, 8)
+      });
+    }
+    if (view.status === 'measured' && view.facetScore > 0.22) {
+      defects.push({ kind: 'faceted_surface', view: view.view, facetScore: view.facetScore, objects: meshNames.slice(0, 8) });
+    }
+    if (view.status === 'measured' && view.internalVariation < 4) {
+      defects.push({
+        kind: 'flat_surface_response',
+        view: view.view,
+        internalVariation: view.internalVariation,
+        objects: meshNames.slice(0, 8)
+      });
+    }
   }
   for (const mesh of (Array.isArray(objects) ? objects : []).filter(item => item?.type === 'MESH' && item.hide !== true)) {
     if (mesh.shadeSmooth === false && Number(mesh.polygons) > 0) {
@@ -154,16 +194,26 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
   const candViews = (candidate.views ?? []).filter(view => shared.has(view.view));
   const baseOcc = average(baseViews.map(view => view.occupancy).filter(Number.isFinite));
   const candOcc = average(candViews.map(view => view.occupancy).filter(Number.isFinite));
+  const baseComplexity = average(baseViews.map(view => view.silhouetteComplexity).filter(Number.isFinite));
+  const candComplexity = average(candViews.map(view => view.silhouetteComplexity).filter(Number.isFinite));
+  const baseFacet = average(baseViews.map(view => view.facetScore).filter(Number.isFinite));
+  const candFacet = average(candViews.map(view => view.facetScore).filter(Number.isFinite));
   const baseDefects = (Array.isArray(baseline.defects) ? baseline.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
   const candDefects = (Array.isArray(candidate.defects) ? candidate.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
+  const comparableFraming = Math.abs(candOcc - baseOcc) <= 0.2;
+  const improved = candDefects < baseDefects
+    || (comparableFraming && candComplexity > baseComplexity + 0.05 && candFacet <= baseFacet + 0.02);
   return Object.freeze({
     status: 'measured',
     baselineDefects: baseDefects,
     candidateDefects: candDefects,
     occupancyDelta: Number((candOcc - baseOcc).toFixed(4)),
-    improved: candDefects < baseDefects,
+    silhouetteComplexityDelta: Number((candComplexity - baseComplexity).toFixed(4)),
+    facetScoreDelta: Number((candFacet - baseFacet).toFixed(4)),
+    improved,
     visualQuality: 'not_run',
-    independentVisualAssessment: 'not_run'
+    independentVisualAssessment: 'not_run',
+    aaaClaim: false
   });
 }
 
