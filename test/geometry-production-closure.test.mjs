@@ -9,6 +9,7 @@ import { createApplicationBridgeTools } from '../src/core/application-bridge-too
 import { verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
 import { constructionFinishGuard, boundRenderEvidence, constructionCompletionLevels } from '../src/core/construction-finish-guard.mjs';
 import { selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
+import { deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -75,6 +76,92 @@ test('stale unbound renders do not satisfy the finish guard', () => {
   const levels = constructionCompletionLevels(rows, { goal: TREE_SV });
   assert.equal(levels.missionComplete, false);
   assert.equal(levels.requestedRender, 'not_run');
+});
+
+test('stationary requirements stay measurable and a moved base fails', () => {
+  const brief = 'A slow scanning rotation of the boom while the base must remain stationary.';
+  const derived = deriveStructuralRequirements(brief);
+  assert.equal(derived.stationary.includes('base'), true);
+  assert.equal(deriveStructuralRequirements('the arms must stay above the base').stationary.length, 0);
+  const structured = deriveStructuralRequirements({
+    requirements: 'slow scanning rotation of the boom',
+    stationary: ['base'],
+    motions: [{ kind: 'scan', subject: 'boom' }],
+    parts: [{ name: 'base' }, { name: 'boom' }]
+  });
+  assert.equal(structured.stationary.includes('base'), true);
+  const observation = {
+    objects: [
+      { name: 'Base', type: 'MESH', bounds: { min: [-1, -1, 0], max: [1, 1, 0.2] } },
+      { name: 'Boom', type: 'MESH', parent: 'Rig', bounds: { min: [0, 0, 1], max: [2, 0.2, 1.2] } }
+    ],
+    motionMeasurement: {
+      status: 'measured',
+      displaced: true,
+      sampleCount: 2,
+      samples: [{}, {}],
+      staticObjects: [{ name: 'Base', moved: true }, { name: 'Boom', moved: true }]
+    }
+  };
+  const moved = verifyStructuralRequirements({ requirements: brief, observation });
+  assert.equal(moved.unsatisfied.some(item => item.reason === 'STATIC_OBJECT_MOVED'), true);
+  const held = verifyStructuralRequirements({
+    requirements: brief,
+    observation: {
+      ...observation,
+      motionMeasurement: {
+        ...observation.motionMeasurement,
+        staticObjects: [{ name: 'Base', moved: false }, { name: 'Boom', moved: true }]
+      }
+    }
+  });
+  assert.equal(held.unsatisfied.some(item => item.reason === 'STATIC_OBJECT_MOVED'), false);
+});
+
+test('saved export identity survives the first blend save and expires after a scene change', { skip: !blenderAvailable }, async () => {
+  const workspace = path.join(repoRoot, 'artifacts/geometry-production-closure/export-bind');
+  await rm(workspace, { recursive: true, force: true });
+  await mkdir(workspace, { recursive: true });
+  try {
+    const { tools } = await toolsFor(workspace, 'a simple marker');
+    const constructed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Marker', location: [0, 0, 0.5] } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3, -3, 1.8], lookAt: [0, 0, 0.5] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } },
+        { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+      ]
+    });
+    assert.equal(constructed.status, 'ok', JSON.stringify(constructed).slice(0, 400));
+    const visual = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(typeof visual.glbSha256, 'string');
+    assert.equal(visual.contentDigest, visual.exportContentDigest);
+    const bound = boundRenderEvidence([
+      { kind: 'tool', name: 'chat_asset_repair_draft', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'marker', sha256: visual.glbSha256 } } },
+      { kind: 'tool', name: 'application_visual_observe', status: 'ok', output: visual }
+    ]);
+    assert.equal(bound?.candidateSha256, visual.glbSha256);
+    const glbPath = path.join(workspace, 'assets/application/export.glb');
+    const originalGlb = await readFile(glbPath);
+    await writeFile(glbPath, Buffer.concat([originalGlb, Buffer.from([0])]));
+    const tampered = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(tampered.contentDigest, tampered.exportContentDigest);
+    assert.equal(tampered.glbSha256, null);
+    await writeFile(glbPath, originalGlb);
+    const moved = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      operations: [{ op: 'transform', args: { name: 'Marker', location: [0.4, 0, 0.5] } }]
+    });
+    assert.equal(moved.status, 'ok');
+    const stale = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(stale.glbSha256, null);
+    assert.notEqual(stale.contentDigest, stale.exportContentDigest);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });
 
 test('named bones and empty meshes are not counted as geometric supports', () => {

@@ -789,7 +789,8 @@ export async function runAgent({
    const constructionReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
    const state=constructionState(constructionReceipts);
    const structureObserved=constructionReceipts.some(row=>row?.kind==='tool'&&row.status==='ok'&&['application_observe','application_visual_observe','application_invoke'].includes(row.name)&&row.output?.requirementSatisfaction?.glbSha256===state.candidate?.sha256);
-   if(state.candidate?.path&&structureRequiresObservation(goal)&&!structureObserved&&registry.get('application_invoke')?.availability!==false&&toolsForModel().some(tool=>tool.name==='application_invoke')){
+   const verificationFailed=constructionReceipts.some(row=>row?.kind==='tool'&&row.name==='application_invoke'&&row.input?.isolateVerification===true&&row.input?.expectedCandidateSha256===state.candidate?.sha256&&(row.status!=='ok'||row.output?.status==='failed'));
+   if(state.candidate?.path&&structureRequiresObservation(goal)&&!structureObserved&&!verificationFailed&&registry.get('application_invoke')?.availability!==false&&toolsForModel().some(tool=>tool.name==='application_invoke')){
     pendingDeterministicCalls.push({name:'application_invoke',arguments:{applicationId:'blender',resetScene:true,saveBlend:false,isolateVerification:true,expectedCandidateSha256:state.candidate.sha256,operations:[{op:'import_mesh',args:{path:state.candidate.path}},{op:'measure_geometry',args:{}},{op:'sample_motion',args:{}},{op:'inspect',args:{}}]}});
    }
    const preview= [...constructionReceipts].reverse().find(row=>row?.kind==='tool'&&row.name==='chat_asset_render_preview'&&row.status==='ok'&&row.output?.candidateSha256===state.candidate?.sha256&&typeof row.output?.assetId==='string');

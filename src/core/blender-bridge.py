@@ -375,7 +375,12 @@ def scene_observation():
         ][:32],
     }
     payload["domainDigests"], payload["incompleteDomains"] = scene_domains()
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    content_payload = dict(payload)
+    content_payload.pop("blendFile", None)
+    payload["contentDigest"] = digest_bytes(json.dumps(content_payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    digest_payload = dict(payload)
+    digest_payload.pop("contentDigest", None)
+    encoded = json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     payload["sceneDigest"] = digest_bytes(encoded)
     payload["contentIdentity"] = payload["sceneDigest"]
     return payload
@@ -1254,7 +1259,23 @@ def op_export_glb(args, workspace):
     if data[:4] != b"glTF":
         fail("BLENDER_GLB_INVALID")
     persist = persist_glb_chunks(workspace, path)
-    return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_bytes(data), "bytes": len(data), "persist": persist}
+    observation = scene_observation()
+    identity = workspace / "assets/application/export.identity.json"
+    identity.parent.mkdir(parents=True, exist_ok=True)
+    identity.write_text(json.dumps({
+        "sha256": digest_bytes(data),
+        "sceneDigest": observation["sceneDigest"],
+        "contentDigest": observation["contentDigest"],
+        "path": path.relative_to(workspace).as_posix(),
+    }, sort_keys=True), encoding="utf-8")
+    return {
+        "path": path.relative_to(workspace).as_posix(),
+        "sha256": digest_bytes(data),
+        "bytes": len(data),
+        "persist": persist,
+        "sceneDigest": observation["sceneDigest"],
+        "contentDigest": observation["contentDigest"],
+    }
 
 
 def mesh_required(name):
@@ -1472,12 +1493,20 @@ def mesh_island_count(obj, merge_distance=0.0001):
                     if neighbor is not None:
                         union(index, neighbor)
         buckets[key] = index
-    # Spatial buckets merge coincident glTF splits. Remaining components are
-    # still one solid when the evaluated surface is a single connected mesh.
-    welded = len({find(index) for index in range(len(verts))})
-    if welded <= 1:
-        return 1
-    return welded
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.to_mesh()
+    try:
+        if len(mesh.vertices) == len(verts):
+            for edge in mesh.edges:
+                union(edge.vertices[0], edge.vertices[1])
+            for poly in mesh.polygons:
+                face = list(poly.vertices)
+                for offset in range(1, len(face)):
+                    union(face[0], face[offset])
+    finally:
+        evaluated.to_mesh_clear()
+    return len({find(index) for index in range(len(verts))})
 
 
 def lowest_evaluated_z(verts, obj):
@@ -2204,6 +2233,18 @@ def main():
         "visualQuality": "not_run",
         "independentVerification": "not_run",
     }
+    if any(receipt["op"] == "render_views" for receipt in receipts):
+        # Bind the render to actual export bytes, not a mutable identity sidecar.
+        # The existing persistence scheme may restore a missing binary from verified chunks.
+        result["exportArtifactSha256"] = None
+        try:
+            export_path = workspace_path(workspace, "assets/application/export.glb", suffix=".glb")
+            if not export_path.is_file():
+                export_path = restore_glb_from_chunks(workspace, "assets/application/export.glb")
+            if export_path.is_file():
+                result["exportArtifactSha256"] = digest_path(export_path)
+        except (ValueError, OSError, TypeError, KeyError):
+            pass
     result_path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(result, sort_keys=True).encode("utf-8")
     result_path.write_bytes(encoded)
