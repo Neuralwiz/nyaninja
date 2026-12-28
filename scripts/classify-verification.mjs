@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { classifyVerificationScope, githubOutputLines } from './verification-scope.mjs';
+import { listChangedFilesFromGit } from './delivery-risk.mjs';
 
 function arg(name) {
   const index = process.argv.indexOf('--' + name);
@@ -12,10 +12,9 @@ function arg(name) {
 function changedFiles(base, head) {
   if (!base || /^0+$/.test(base) || !head) return { unknownDiff: true, files: [] };
   try {
-    const output = execFileSync('git', ['diff', '--name-only', base, head], { encoding: 'utf8' });
     return {
       unknownDiff: false,
-      files: output.split('\n').map(file => file.trim()).filter(Boolean)
+      files: listChangedFilesFromGit({ base, head })
     };
   } catch {
     return { unknownDiff: true, files: [] };

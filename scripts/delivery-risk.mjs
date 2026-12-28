@@ -60,9 +60,37 @@ export function classifyDeliveryRisk(files, {
   });
 }
 
-export function classifyDeliveryRiskFromGit({ base = 'origin/main', head = 'HEAD', baseRef = 'main', draft = false } = {}) {
-  const output = execFileSync('git', ['diff', '--name-only', base, head], { encoding: 'utf8' });
-  return classifyDeliveryRisk(output.split('\n'), { baseRef, draft });
+export function parseNulPaths(output) {
+  return Buffer.from(output).toString('utf8').split('\0').map(file => file.trim()).filter(Boolean);
+}
+
+export function listChangedFilesFromGit({ base = 'origin/main', head = 'HEAD', cwd = process.cwd() } = {}) {
+  const output = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', base, head], { cwd });
+  return parseNulPaths(output);
+}
+
+export function classifyDeliveryRiskFromGit({ base = 'origin/main', head = 'HEAD', baseRef = 'main', draft = false, cwd = process.cwd() } = {}) {
+  return classifyDeliveryRisk(listChangedFilesFromGit({ base, head, cwd }), { baseRef, draft });
+}
+
+export function checkMatchesRequired(need, item) {
+  const required = String(need ?? '');
+  const workflow = String(item?.workflow ?? '');
+  const name = String(item?.name ?? '');
+  if (!required) return false;
+  if (required.includes(' / ')) return required === workflow + ' / ' + name;
+  return required === workflow;
+}
+
+export function requiredChecksPassed(required, checks, { headSha = null } = {}) {
+  const rows = Array.isArray(checks) ? checks : [];
+  for (const need of Array.isArray(required) ? required : []) {
+    const match = rows.find(item => checkMatchesRequired(need, item)
+      && (!headSha || !item.headSha || item.headSha === headSha));
+    if (!match || match.bucket !== 'pass') return false;
+    if (headSha && match.headSha && match.headSha !== headSha) return false;
+  }
+  return true;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

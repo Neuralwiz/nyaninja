@@ -9,7 +9,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { classifyFromGit } from './classify-verification.mjs';
-import { classifyDeliveryRisk } from './delivery-risk.mjs';
+import { classifyDeliveryRisk, classifyDeliveryRiskFromGit } from './delivery-risk.mjs';
 import { inspectGitHubDelivery } from './inspect-github-delivery.mjs';
 import { runFastCheck } from './run-fast-check.mjs';
 
@@ -90,7 +90,7 @@ if (!fastOnly && !scope.documentationOnly) {
 
 if (wait || complete) {
   receipt.githubSettings = inspectGitHubDelivery();
-  const viewPr = spawnSync('gh', ['pr', 'view', '--json', 'headRefOid,number,baseRefName,isDraft'], { encoding: 'utf8' });
+  const viewPr = spawnSync('gh', ['pr', 'view', '--json', 'headRefOid,number,baseRefName,baseRefOid,isDraft'], { encoding: 'utf8' });
   let pull = null;
   try { pull = JSON.parse(viewPr.stdout || ''); } catch { pull = null; }
   if (viewPr.status !== 0 || !pull || pull.headRefOid !== head || !Number.isSafeInteger(pull.number)) {
@@ -121,7 +121,16 @@ if (wait || complete) {
     fail('required GitHub checks are not bound and green for ' + head.slice(0, 12));
   }
   if (complete) {
-    const latestRisk = classifyDeliveryRisk(scope.changedFiles, {
+    const latestBase = git('rev-parse', 'origin/main');
+    if (pull.baseRefOid && pull.baseRefOid !== latestBase) {
+      receipt.merge = 'needs_human';
+      receipt.steps.merge = { status: 'needs_human', reason: 'BASE_MOVED' };
+      writeReceipt(receipt);
+      fail('pull request base moved from ' + String(pull.baseRefOid).slice(0, 12));
+    }
+    const latestRisk = classifyDeliveryRiskFromGit({
+      base: latestBase,
+      head,
       baseRef: pull.baseRefName,
       draft: pull.isDraft === true
     });
