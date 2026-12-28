@@ -132,7 +132,9 @@ export function boundRenderEvidence(rows = [], state = constructionState(rows), 
     }
     if (row.name === 'application_visual_observe' && Array.isArray(output.renders) && output.renders.length &&
         (output.glbSha256 === candidateSha || output.candidateSha256 === candidateSha ||
-          output.requirementSatisfaction?.glbSha256 === candidateSha)) {
+          output.requirementSatisfaction?.glbSha256 === candidateSha) &&
+        typeof output.sceneDigest === 'string' &&
+        (!output.exportSceneDigest || output.exportSceneDigest === output.sceneDigest)) {
       const hashes = Array.isArray(output.renderArtifactHashes)
         ? output.renderArtifactHashes
         : output.renders.map(item => item?.sha256).filter(sha256Of);
