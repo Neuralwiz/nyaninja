@@ -243,7 +243,7 @@ test('stalled missions are told to change approach, then must answer instead of 
   const result = await runAgent({ runId: 'stall', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
   assert.equal(result.status, 'completed_with_caveat');
   assert.match(result.answer, /^Blocked: every source failed\./);
-  assert.ok(seen.some(entry => /STALL NOTICE: 3 steps/.test(entry.last)), 'a change-approach notice was given');
+  assert.ok(seen.some(entry => /STALL RECOVERY ENVELOPE/.test(entry.last) && /"stalled_steps":3/.test(entry.last)), 'a change-approach notice was given');
   const stopIndex = seen.findIndex(entry => entry.tools === 0);
   assert.ok(stopIndex > 0 && /STOP: 6 steps without progress/.test(seen[stopIndex].last));
   assert.equal(reads(), 5, 'no further reads after the stop');
@@ -340,7 +340,7 @@ test('re-reading the same source is activity, not progress: the stall guard fire
   } };
   const result = await runAgent({ runId: 'reread', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
   assert.equal(result.status, 'completed_with_caveat');
-  assert.ok(seen.some(text => /STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
+  assert.ok(seen.some(text => /STALL RECOVERY ENVELOPE/.test(text) && /"code":"STALL_NO_PROGRESS"/.test(text)), 'the agent is told it is repeating itself');
   assert.ok(result.receipts.some(receipt => receipt.name === 'stall_notice' && /Repeated without effect|already seen/.test(receipt.output?.detail ?? '')), 'the journal records why');
 });
 
