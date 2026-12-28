@@ -61,19 +61,28 @@ jobs:
               "draft=" + (pr.isDraft ? "true" : "false")
             ].join("\n") + "\n");
           '
-      - name: Classify merge risk from the exact changed files
+      - name: Classify merge risk from a trusted main revision
         id: risk
         if: steps.pull.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           DRAFT: ${{ steps.pull.outputs.draft }}
         run: |
+          set -euo pipefail
           git fetch --quiet origin main
+          if ! git cat-file -e origin/main:scripts/delivery-risk.mjs; then
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            echo "Trusted delivery classifier is not on main yet."
+            exit 0
+          fi
+          mkdir -p /tmp/trusted-delivery
+          git show origin/main:scripts/delivery-risk.mjs > /tmp/trusted-delivery/delivery-risk.mjs
+          git show origin/main:scripts/verification-scope.mjs > /tmp/trusted-delivery/verification-scope.mjs
           BASE=$(gh pr view "${{ steps.pull.outputs.number }}" --json baseRefOid --jq .baseRefOid)
           git diff --name-only "$BASE" "${{ steps.pull.outputs.head }}" > /tmp/delivery-files.txt
           node --input-type=module -e '
             import { readFileSync, appendFileSync } from "node:fs";
-            import { classifyDeliveryRisk } from "./scripts/delivery-risk.mjs";
+            import { classifyDeliveryRisk } from "/tmp/trusted-delivery/delivery-risk.mjs";
             const files = readFileSync("/tmp/delivery-files.txt","utf8").split("\n");
             const risk = classifyDeliveryRisk(files, { baseRef: "main", draft: process.env.DRAFT === "true" });
             console.log(JSON.stringify(risk, null, 2));
@@ -101,16 +110,16 @@ jobs:
                 import { readFileSync } from "node:fs";
                 const required = process.env.REQUIRED.split("|").filter(Boolean);
                 const checks = JSON.parse(readFileSync("/tmp/delivery-checks.json","utf8") || "[]");
-                const aliases = name => {
-                  const short = name.includes(" / ") ? name.split(" / ").at(-1) : name;
-                  return new Set([name, short]);
+                const matches = (need, item) => {
+                  const short = need.includes(" / ") ? need.split(" / ").at(-1) : need;
+                  return item.name === need || item.workflow === need || item.name === short
+                    || ((item.workflow || "") + " / " + item.name) === need;
                 };
                 let pending = false;
                 for (const need of required) {
-                  const names = aliases(need);
-                  const match = checks.find(item => names.has(item.name) || names.has((item.workflow || "") + " / " + item.name));
+                  const match = checks.find(item => matches(need, item));
                   if (!match || match.bucket === "pending") pending = true;
-                  else if (match.bucket === "fail" || match.state === "FAILURE") {
+                  else if (match.bucket !== "pass") {
                     console.log("failed");
                     process.exit(0);
                   }
@@ -136,5 +145,4 @@ jobs:
             echo "Pull request head moved after checks; refusing merge."
             exit 0
           fi
-          # Protection decides. This job never bypasses checks or rewrites history.
           gh pr merge "$NUMBER" --merge --match-head-commit "$HEAD"

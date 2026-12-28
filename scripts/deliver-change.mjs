@@ -130,7 +130,7 @@ if (wait || complete) {
       receipt.merge = 'needs_human';
       receipt.steps.merge = { status: 'needs_human', reason: latestRisk.reasons };
     } else if (receipt.githubSettings.allowAutoMerge === true) {
-      const enable = spawnSync('gh', ['pr', 'merge', String(pull.number), '--auto', '--merge'], { encoding: 'utf8' });
+      const enable = spawnSync('gh', ['pr', 'merge', String(pull.number), '--auto', '--merge', '--match-head-commit', head], { encoding: 'utf8' });
       receipt.steps.merge = {
         status: enable.status === 0 ? 'armed' : 'blocked',
         method: 'github_auto_merge',

@@ -39,7 +39,9 @@ test('delivery auto-merge workflow never force-pushes or uses admin bypass', asy
   assert.match(workflow, /--match-head-commit/);
   assert.doesNotMatch(workflow, /gh pr merge .*--admin/);
   assert.doesNotMatch(workflow, /--force/);
-  assert.match(workflow, /classifyDeliveryRisk/);
+  assert.match(workflow, /origin\/main:scripts\/delivery-risk\.mjs/);
+  assert.match(workflow, /match\.bucket !== "pass"/);
+  assert.match(workflow, /item\.workflow === need/);
 });
 
 test('delivery receipt can record auto-merge eligibility without claiming deploy', async () => {
@@ -47,6 +49,7 @@ test('delivery receipt can record auto-merge eligibility without claiming deploy
   assert.match(source, /classifyDeliveryRisk/);
   assert.match(source, /inspectGitHubDelivery/);
   assert.match(source, /--auto/);
+  assert.match(source, /--match-head-commit/);
   assert.doesNotMatch(source, /--admin/);
   assert.match(source, /deploy: 'not_run'/);
 });
