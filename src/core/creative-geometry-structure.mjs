@@ -126,6 +126,27 @@ function candidatePhases(structure, operations) {
   return phases;
 }
 
+function partTouchesRelation(part, relations, kind) {
+  const keys = [part.role, part.id, ...(part.aliases ?? [])].map(value => String(value ?? '').toLowerCase()).filter(Boolean);
+  return (Array.isArray(relations) ? relations : []).some(relation => {
+    if (relation?.kind !== kind) return false;
+    const ends = [relation.subject, relation.object].map(value => String(value ?? '').toLowerCase());
+    return ends.some(end => keys.some(key => end.includes(key) || key.includes(end)));
+  });
+}
+
+function layoutConstructedPart(part, index, count, relations) {
+  const ground = partTouchesRelation(part, relations, 'ground_contact');
+  const suspended = partTouchesRelation(part, relations, 'suspended');
+  const angle = count > 1 ? (index / count) * Math.PI * 2 : 0;
+  const radius = count > 1 ? 0.42 : 0;
+  const z = ground ? 0.22 : suspended ? 0.78 : 1.15;
+  return {
+    location: [Number((Math.cos(angle) * radius).toFixed(3)), Number((Math.sin(angle) * radius).toFixed(3)), z],
+    scale: ground ? [0.08, 0.08, 0.22] : suspended ? [0.08, 0.08, 0.08] : [0.16, 0.16, 0.28]
+  };
+}
+
 export function compileConstructionOperations({
   requirements = '',
   structure = null,
@@ -133,25 +154,39 @@ export function compileConstructionOperations({
 } = {}) {
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
-  const operations = [];
+  const operations = [{ op: 'reset_scene', args: {} }];
+  const created = [];
   for (const part of geometry.parts) {
     const choice = selected.find(item => item.part === part.role)?.operation ?? (part.organic ? 'add_metaball' : 'add_primitive');
     const count = Math.max(1, part.count);
     for (let index = 0; index < count; index += 1) {
       const name = count > 1 ? part.role + String.fromCharCode(65 + index) : part.role;
-      if (choice === 'add_curve') operations.push({ op: 'add_curve', args: { name, semanticId: part.id } });
-      else if (choice === 'add_metaball') operations.push({ op: 'add_metaball', args: { name, semanticId: part.id, radius: 0.35 } });
-      else operations.push({ op: 'add_primitive', args: { kind: 'cube', name, semanticId: part.id } });
+      const layout = layoutConstructedPart(part, index, count, geometry.relations);
+      created.push(name);
+      if (choice === 'add_curve') operations.push({ op: 'add_curve', args: { name, semanticId: part.id, location: layout.location } });
+      else if (choice === 'add_metaball') operations.push({ op: 'add_metaball', args: { name, semanticId: part.id, radius: 0.35, location: layout.location } });
+      else operations.push({
+        op: 'add_primitive',
+        args: { kind: part.organic ? 'uv_sphere' : 'cylinder', name, semanticId: part.id, location: layout.location, scale: layout.scale }
+      });
     }
   }
-  if (geometry.needs.materials) operations.push({ op: 'add_material', args: { name: 'Surface' } });
+  if (geometry.needs.materials) {
+    for (const name of created.slice(0, 16)) {
+      operations.push({ op: 'add_material', args: { name: 'Surface', object: name, color: [0.42, 0.32, 0.22] } });
+    }
+  }
+  operations.push({ op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 1] } });
+  operations.push({ op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } });
+  operations.push({ op: 'export_glb', args: { path: 'assets/application/export.glb' } });
   operations.push({ op: 'measure_geometry', args: {} });
   operations.push({ op: 'inspect', args: {} });
   return Object.freeze({
     schema: 'nyaninja/construction-operations/v1',
     operations: Object.freeze(operations.slice(0, 64)),
     executed: false,
-    verification: 'not_run'
+    verification: 'not_run',
+    recipeUsed: false
   });
 }
 

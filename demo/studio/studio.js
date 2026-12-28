@@ -1342,6 +1342,9 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
   if(independentlyVerified){state="success";text=(outcome.gameRequired??game)?"Spelet är byggt och speltestat":"Byggt och testat";}
   else{state="warning";text="Klart men inte oberoende verifierat";}
  }
+ else if(meta?.deliveryStatus==="blocked"||meta?.constructionIncomplete===true||((Number.isSafeInteger(meta?.planOpenCount)?meta.planOpenCount:meta?.progress?.openPlanSteps)>0&&status!=="awaiting_approval"&&status!=="awaiting_input")){
+  state="warning";text="Ofullständigt · obligatoriskt arbete återstår";
+ }
  else if(status==="completed"||status==="completed_with_caveat"||meta?.deliveryStatus==="completed_unverified"||meta?.deliveryStatus==="verified"||meta?.deliveryStatus==="verification_failed"){
   if(meta?.outcomeVerification==="failed"||meta?.deliveryStatus==="verification_failed"){state="error";text="Verifieringen misslyckades";}
   else if(independentlyVerified){state="success";text=status==="completed_with_caveat"?"Verifierat klart med förbehåll":"Verifierat klart";}

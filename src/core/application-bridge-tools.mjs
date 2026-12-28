@@ -27,7 +27,7 @@ import { observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
-import { evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
+import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently } from './creative-visual-critic.mjs';
@@ -519,13 +519,26 @@ export function createApplicationBridgeTools({
           expectedSceneDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           saveBlend: { type: 'boolean' },
           isolateVerification: { type: 'boolean' },
-          expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
+          expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+          useDiscoveredComposition: { type: 'boolean' }
         },
-        required: ['applicationId', 'operations'],
+        required: ['applicationId'],
         additionalProperties: false
       },
-      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend, isolateVerification, expectedCandidateSha256 }) => {
+      execute: async ({ applicationId, operations, resumeBlend, resetScene, expectedSceneDigest, saveBlend, isolateVerification, expectedCandidateSha256, useDiscoveredComposition }) => {
         if (applicationId !== 'blender') throw new Error('APPLICATION_UNSUPPORTED');
+        if (useDiscoveredComposition === true) {
+          const compiled = compileConstructionOperations({
+            requirements: missionRequirements,
+            algorithms: selectCreativeConstructionMethod({
+              requirements: missionRequirements,
+              blenderAvailable: true
+            }).geometryAlgorithms?.parts ?? []
+          });
+          operations = compiled.operations;
+          resetScene = true;
+        }
+        if (!Array.isArray(operations) || operations.length < 1) throw new Error('BLENDER_OPERATIONS_INVALID');
         if (isolateVerification === true) {
           if (resumeBlend) throw new Error('BLENDER_SCENE_STATE_CONFLICT');
           resetScene = true;
