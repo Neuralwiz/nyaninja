@@ -80,16 +80,18 @@ function bindPart(part, objects, observation) {
   }
   const solid = collapsed.filter(item => !emptyGeometry(item));
   const requiredGuess = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
-  const fusedCount = solid.reduce((sum, object) => {
-    const fused = Array.isArray(object.fusedParts) ? object.fusedParts : [];
-    const aliases = [part?.name, part?.id, ...(part?.aliases ?? [])].map(objectStem).filter(Boolean);
-    return sum + fused.filter(item => aliases.includes(objectStem(item?.semanticId)) || aliases.includes(objectStem(item?.name))).length;
-  }, 0);
-  const observed = fusedCount > 0
+  const aliases = [part?.name, part?.id, ...(part?.aliases ?? [])].map(objectStem).filter(Boolean);
+  const fusedMatches = solid.flatMap(object => (Array.isArray(object.fusedParts) ? object.fusedParts : [])
+    .filter(item => aliases.includes(objectStem(item?.semanticId)) || aliases.includes(objectStem(item?.name))));
+  const fusedMeasured = fusedMatches.length > 0 && fusedMatches.every(item => typeof item.present === 'boolean');
+  const fusedCount = fusedMeasured ? fusedMatches.filter(item => item.present === true).length : 0;
+  const observed = fusedMeasured
     ? fusedCount
-    : solid.length === 1 && requiredGuess > 1
-      ? islandCount(solid[0], observation)
-      : solid.length;
+    : fusedMatches.length > 0
+      ? 0
+      : solid.length === 1 && requiredGuess > 1
+        ? islandCount(solid[0], observation)
+        : solid.length;
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   const exact = part.countMode === 'exact' && Number.isSafeInteger(part.count);
   return Object.freeze({

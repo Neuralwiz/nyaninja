@@ -336,7 +336,7 @@ def scene_observation():
             fused = obj.get("fusedParts")
             if isinstance(fused, str) and fused:
                 try:
-                    item["fusedParts"] = json.loads(fused)
+                    item["fusedParts"] = geom.annotate_fused_presence(obj, json.loads(fused))
                 except json.JSONDecodeError:
                     item["fusedParts"] = []
         if obj.type == "ARMATURE" and obj.data:
@@ -556,6 +556,33 @@ def op_add_primitive(args):
     return {"name": obj.name, "type": obj.type, "semanticId": obj.get("semanticId")}
 
 
+def attach_generated_object(obj, parent_name):
+    if obj is None or not isinstance(parent_name, str) or parent_name not in bpy.data.objects:
+        return
+    parent = object_by_name(parent_name)
+    world = obj.matrix_world.copy()
+    armature = None
+    for modifier in parent.modifiers:
+        if modifier.type == "ARMATURE" and modifier.object:
+            armature = modifier.object
+            break
+    if armature is None and parent.type == "ARMATURE":
+        armature = parent
+    if armature and armature.data and armature.data.bones:
+        origin = obj.matrix_world.translation
+        bone = min(
+            armature.data.bones,
+            key=lambda item: ((armature.matrix_world @ item.head_local) - origin).length,
+        )
+        obj.parent = armature
+        obj.parent_type = "BONE"
+        obj.parent_bone = bone.name
+    else:
+        obj.parent = parent
+        obj.parent_type = "OBJECT"
+    obj.matrix_world = world
+
+
 def op_transform(args):
     obj = object_by_name(args.get("name"))
     if "location" in args:
@@ -744,6 +771,9 @@ def op_bind_mesh(args):
     armature.select_set(True)
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+    children = [obj for obj in list(bpy.data.objects) if obj.parent == mesh]
+    for child in children:
+        attach_generated_object(child, mesh.name)
     return {"mesh": mesh.name, "armature": armature.name, "vertexGroups": [group.name for group in mesh.vertex_groups]}
 
 
@@ -2281,6 +2311,7 @@ def op_add_chain(args):
     bpy.ops.object.mode_set(mode="OBJECT")
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
+    attach_generated_object(obj, parent_name)
     ensure_object_budget()
     return {
         "name": obj.name,
@@ -2318,6 +2349,9 @@ def op_add_suspended_payload(args):
     )
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         objs["frame"]["semanticId"] = args.get("semanticId")[:63]
+    if isinstance(parent_name, str):
+        for mesh_name in (objs["frame"].name, objs["glass"].name, objs["core"].name):
+            attach_generated_object(bpy.data.objects.get(mesh_name), parent_name)
     for mesh_name in (objs["frame"].name, objs["glass"].name, objs["core"].name):
         mesh = bpy.data.objects.get(mesh_name)
         if mesh and mesh.type == "MESH":

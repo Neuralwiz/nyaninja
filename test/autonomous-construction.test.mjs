@@ -5,6 +5,8 @@ import { BLENDER_BRIDGE_OPS } from '../src/core/blender-operations.mjs';
 import { BLENDER_GEOM_LIB_SCRIPT } from '../src/core/blender-geom-lib-source.mjs';
 import { deriveCreativeGeometryStructure, compileConstructionOperations } from '../src/core/creative-geometry-structure.mjs';
 import { selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
+import { deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
+import { verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
 
 const TREE = 'Bygg ett originaldesignat gående träd med fyra sammanhängande rotben, tre lyktor upphängda i kedjor, naturlig förgrening, avancerat barkmaterial och en tydlig fantasysilhuett. Skapa och rendera modellen och verifiera att alla geometriska krav uppfylls.';
 const GANTRY = 'Build an original articulated multi-legged mechanical gantry: a steel deck, four support legs that must reach the ground, two hanging payloads suspended on chains under the arch, the payloads must not intersect the arch, and all parts must stay connected. Render and verify.';
@@ -35,4 +37,30 @@ test('domain-agnostic operators are discoverable and the compiler stays recipe-f
   const gantry = deriveCreativeGeometryStructure(GANTRY);
   assert.equal(gantry.parts.some(part => part.role === 'leg' && part.count === 4), true);
   assert.equal(gantry.relations.some(item => item.kind === 'ground_contact'), true);
+});
+
+test('support remains a structural noun and fused counts need surviving geometry', () => {
+  const supports = deriveStructuralRequirements('Build a platform with four supports.');
+  assert.equal(supports.parts.some(part => part.name === 'support' && part.count === 4), true);
+  const legs = deriveStructuralRequirements(GANTRY);
+  assert.equal(legs.parts.some(part => part.name === 'leg' && part.count === 4), true);
+  const metadataOnly = verifyStructuralRequirements({
+    requirements: 'Build a body with four legs.',
+    observation: {
+      objects: [{
+        name: 'Body',
+        type: 'MESH',
+        vertices: 8,
+        fusedParts: [
+          { name: 'legA', semanticId: 'leg' },
+          { name: 'legB', semanticId: 'leg' },
+          { name: 'legC', semanticId: 'leg' },
+          { name: 'legD', semanticId: 'leg' }
+        ]
+      }]
+    }
+  });
+  const binding = metadataOnly.bindings.find(item => item.part === 'leg');
+  assert.equal(binding?.satisfied, false);
+  assert.equal(binding?.observed, 0);
 });

@@ -40,7 +40,7 @@ const STOP_WORDS = new Set([
   'inspektera', 'inspect', 'granska', 'sig', 'not', 'inte', 'swaying', 'hollow', 'curved', 'mounting',
   'originaldesignat', 'sammanhängande', 'sammanhangande', 'upphängda', 'upphangda', 'tydlig',
   'fantasysilhuett', 'uppfyll', 'uppfylls', 'naturlig', 'avancerat', 'geometriska', 'that',
-  'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended', 'support'
+  'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
 const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;

@@ -235,9 +235,6 @@ def apply_voxel_unify(obj, voxel_size=0.045, smooth_iterations=3, smooth_factor=
     if clamp_ground_z is not None:
         clamp_mesh_to_ground(obj, float(clamp_ground_z))
     obj = cleanup_micro_specks(obj) or obj
-    for leftover in list(bpy.data.objects):
-        if leftover != obj and leftover.type == "MESH" and leftover.name.startswith(obj.name + "."):
-            bpy.data.objects.remove(leftover, do_unlink=True)
     if uv_unwrap:
         _select_only(obj)
         bpy.ops.object.mode_set(mode="EDIT")
@@ -262,6 +259,7 @@ def clamp_mesh_to_ground(obj, z_plane=0.0):
 
 
 def cleanup_micro_specks(obj, min_verts=12):
+    keep_name = obj.name
     _select_only(obj)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
@@ -272,23 +270,54 @@ def cleanup_micro_specks(obj, min_verts=12):
         return obj
     pieces.sort(key=lambda item: len(item.data.vertices), reverse=True)
     keep = pieces[0]
-    keep_name = obj.name
+    substantial = []
     for extra in pieces[1:]:
         if extra == keep:
             continue
         if len(extra.data.vertices) < min_verts:
             bpy.data.objects.remove(extra, do_unlink=True)
         else:
-            extra.select_set(True)
+            substantial.append(extra)
     keep = bpy.data.objects.get(keep.name) or keep
-    _select_only(keep)
-    remaining = [item for item in bpy.context.selected_objects if item.type == "MESH"]
-    if len(remaining) > 1:
-        bpy.ops.object.join()
-        keep = bpy.context.active_object
+    if substantial:
+        bpy.ops.object.select_all(action="DESELECT")
+        keep.select_set(True)
+        for extra in substantial:
+            current = bpy.data.objects.get(extra.name)
+            if current and current.type == "MESH":
+                current.select_set(True)
+        bpy.context.view_layer.objects.active = keep
+        remaining = [item for item in bpy.context.selected_objects if item.type == "MESH"]
+        if len(remaining) > 1:
+            bpy.ops.object.join()
+            keep = bpy.context.active_object
     if keep and keep.name != keep_name:
         keep.name = keep_name
     return keep
+
+
+def annotate_fused_presence(obj, fused):
+    marked = []
+    if obj is None or obj.type != "MESH" or not obj.data:
+        return [{**item, "present": False} for item in fused]
+    verts = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    for item in fused:
+        points = item.get("points") if isinstance(item, dict) else None
+        radii = item.get("radii") if isinstance(item, dict) else None
+        radius = 0.12
+        if isinstance(radii, list) and radii:
+            radius = max(0.08, max(float(value) for value in radii) * 2.2)
+        present = False
+        if isinstance(points, list) and verts:
+            for point in points:
+                if not isinstance(point, (list, tuple)) or len(point) < 3:
+                    continue
+                target = Vector((float(point[0]), float(point[1]), float(point[2])))
+                if any((vertex - target).length <= radius for vertex in verts):
+                    present = True
+                    break
+        marked.append({**item, "present": present})
+    return marked
 
 
 def build_tube_object(name, points, radii, **kwargs):
@@ -326,6 +355,8 @@ def build_skeleton_object(name, segments, voxel_size=0.045, clamp_ground_z=0.0,
             "name": spec.get("name"),
             "semanticId": spec.get("semanticId") or spec.get("name"),
             "role": spec.get("role") or "structural",
+            "points": points,
+            "radii": radii,
         })
     obj = _mesh_from_bmesh(name, bm)
     obj = apply_voxel_unify(
