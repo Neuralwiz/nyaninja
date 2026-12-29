@@ -148,6 +148,12 @@ function observationBatchBody(batch) {
   return body;
 }
 
+export function refreshObservationBatchDigest(batch) {
+  const body = observationBatchBody(batch);
+  if (!body) return batch;
+  return Object.freeze({ ...body, batchDigest: batchDigest(body) });
+}
+
 /**
  * Compose one bounded batch from GitHub source receipts that share a repository
  * and exact commit. Mixed revisions fail closed. Conflict detection uses the

@@ -79,7 +79,30 @@ function graphFor(files) {
   return { imports, importedBy, unresolvedImports };
 }
 
-export function buildMissionDependencyGraph(files = []) {
+const INCOMPLETE_REASONS = new Set([
+  'dynamic_import', 'dynamic_require', 'dynamic_from', 'unresolved_alias', 'unresolved_static'
+]);
+
+function undeclaredDomainPath(path) {
+  const ext = posix.extname(path).toLowerCase();
+  return Boolean(ext) && !CODE_EXTENSIONS.includes(ext) && ext !== '.json' && !path.endsWith('.lock') && path !== 'package.json';
+}
+
+function applyDeclaredDependencies(graph, files, declaredDependencies) {
+  if (!Array.isArray(declaredDependencies)) return;
+  for (const edge of declaredDependencies) {
+    if (!isRecord(edge) || typeof edge.from !== 'string' || typeof edge.to !== 'string') continue;
+    const from = safePath(edge.from);
+    const to = safePath(edge.to);
+    if (!files.has(from) || !files.has(to)) continue;
+    if (!graph.imports.has(from)) graph.imports.set(from, new Set());
+    graph.imports.get(from).add(to);
+    if (!graph.importedBy.has(to)) graph.importedBy.set(to, new Set());
+    graph.importedBy.get(to).add(from);
+  }
+}
+
+export function buildMissionDependencyGraph(files = [], { declaredDependencies = [] } = {}) {
   if (!Array.isArray(files) || files.length > 20000) throw new Error('MISSION_IMPACT_FILES_INVALID');
   const map = new Map();
   for (const file of files) {
@@ -89,6 +112,7 @@ export function buildMissionDependencyGraph(files = []) {
     map.set(path, file.content);
   }
   const graph = graphFor(map);
+  applyDeclaredDependencies(graph, map, declaredDependencies);
   const body = {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     files: [...map.keys()].sort(),
@@ -98,7 +122,7 @@ export function buildMissionDependencyGraph(files = []) {
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
 
-export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) {
+export function analyzeMissionDependencyImpact({ files = [], edits = [], declaredDependencies = [] } = {}) {
   const base = new Map();
   for (const file of files) {
     if (!isRecord(file) || typeof file.content !== 'string') throw new Error('MISSION_IMPACT_FILE_INVALID');
@@ -108,6 +132,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   }
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 24) throw new Error('MISSION_IMPACT_EDITS_INVALID');
   const beforeGraph = graphFor(base);
+  applyDeclaredDependencies(beforeGraph, base, declaredDependencies);
   const changedPaths = [];
   for (const edit of edits) {
     if (!isRecord(edit) || !['create', 'replace', 'delete'].includes(edit.op)) throw new Error('MISSION_IMPACT_EDIT_INVALID');
@@ -122,6 +147,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
   }
   if (new Set(changedPaths).size !== changedPaths.length) throw new Error('MISSION_IMPACT_DUPLICATE_EDIT');
   const graph = graphFor(base), direct = new Set(), transitive = new Set();
+  applyDeclaredDependencies(graph, base, declaredDependencies);
   const dependentsOf = target => new Set([...(beforeGraph.importedBy.get(target) ?? []), ...(graph.importedBy.get(target) ?? [])]);
   const configurationChanged = changedPaths.some(path => path === 'package.json' || path.endsWith('/package.json') || path.endsWith('.json'));
   if (configurationChanged) {
@@ -144,7 +170,11 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [] } = {}) 
     .filter(path => /(?:^|\/)(?:test|tests)\/|\.test\.[cm]?[jt]sx?$/i.test(path)).sort();
   const unresolvedImports = graph.unresolvedImports.filter(item =>
     configurationChanged || changedPaths.includes(item.from) || transitive.has(item.from) || String(item.reason ?? '').startsWith('dynamic'));
-  const impactComplete = unresolvedImports.every(item => !['dynamic_import', 'dynamic_require', 'dynamic_from', 'unresolved_alias'].includes(item.reason));
+  const declaredPaths = new Set((Array.isArray(declaredDependencies) ? declaredDependencies : [])
+    .flatMap(edge => [edge?.from, edge?.to]).filter(path => typeof path === 'string'));
+  const undeclaredDomainChange = changedPaths.some(path => undeclaredDomainPath(path) && !declaredPaths.has(path));
+  const impactComplete = !undeclaredDomainChange &&
+    unresolvedImports.every(item => !INCOMPLETE_REASONS.has(item.reason));
   const body = {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,
     changedPaths: [...changedPaths].sort(),
