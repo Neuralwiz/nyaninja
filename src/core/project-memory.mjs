@@ -211,6 +211,12 @@ function validateAlgorithmMethodMemory({ projectId, kind, by, metadata }) {
       typeof metadata.source !== 'string' || metadata.source.length < 8 || metadata.source.length > 20_000) {
     fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
   }
+  const usage = metadata.usage;
+  if (usage !== undefined && (!Number.isSafeInteger(usage?.passed) || usage.passed < 0 ||
+      !Number.isSafeInteger(usage?.failed) || usage.failed < 0 || !Array.isArray(usage.recent) || usage.recent.length > 4 ||
+      usage.recent.some(item => !['passed', 'failed'].includes(item?.status) || !digest(item.fixtureDigest)))) {
+    fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
+  }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
   return clone(metadata);

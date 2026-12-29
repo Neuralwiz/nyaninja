@@ -146,13 +146,13 @@ test('a prior intelligence pulse remains an unanswered observation need', () => 
     receipts: [],
     priorReceipts: [{
       id: 'old:r9', priorRunId: 'old', historical: true, kind: 'cognition', name: 'intelligence.pulse',
-      status: 'completed', output: { nextQuestionId: 'q-clearance', status: 'completed' }
+      status: 'completed', output: { nextQuestionId: 'q-clearance', nextQuestion: 'Why did clearance fail?', status: 'completed' }
     }],
     workspaceRevision: 2
   });
   assert.equal(snapshot.observe.priorPulseNextQuestionId, 'q-clearance');
-  assert.notEqual(snapshot.execute.nextAction, 'review');
-  assert.match(formatMissionIntelligence(snapshot), /q-clearance/);
+  assert.equal(snapshot.observe.priorPulseNextQuestion, 'Why did clearance fail?');
+  assert.match(formatMissionIntelligence(snapshot), /q-clearance unanswered: Why did clearance fail\?/);
 });
 
 test('a prior-run unknown write still forces reconcile and never authorizes a retry', () => {

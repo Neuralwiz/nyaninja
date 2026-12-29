@@ -52,4 +52,15 @@ test('a passed Genesis result is stored as project reference data for a later mi
  assert.equal(later.find(item => item.metadata?.schema === 'nyaninja/genesis-beam-memory/v1').metadata.physicalValidation, 'not_run');
  assert.equal(later.find(item => item.metadata?.schema === 'nyaninja/genesis-beam-memory/v1').metadata.grantsPermission, false);
  assert.match(renderGenesisBeamSummary(later), /physicalValidation=not_run/);
+ for (const budget of [13, 14, 15]) {
+  await new Promise(resolve => setTimeout(resolve, 3));
+  const next = await tool.execute({ ...input, evaluationBudget: budget });
+  assert.equal(next.stored.status, 'stored');
+  const active = await store.list({ projectId });
+  assert.ok(active.length <= 3);
+  assert.ok(renderGenesisBeamSummary(active).includes(next.evolutionSha256.slice(0, 12)));
+ }
+ const kept = await store.list({ projectId });
+ assert.equal(kept.some(item => item.metadata.evolutionSha256 === r.evolutionSha256), false);
+ assert.equal(renderGenesisBeamSummary([...kept].reverse()), renderGenesisBeamSummary(kept));
 });

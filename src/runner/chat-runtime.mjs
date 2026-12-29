@@ -4366,7 +4366,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       emit, projectId: requestedProjectId, missionId, runId: runtime.journal.runId,
       projectMemoryStore: projectCoordinator && requestedProjectId &&
         typeof projectCoordinator.rememberProjectMemory === 'function'
-        ? { remember: input => projectCoordinator.rememberProjectMemory(input) }
+        ? {
+          remember: input => projectCoordinator.rememberProjectMemory(input),
+          ...(typeof projectCoordinator.listProjectMemory === 'function' ? { list: input => projectCoordinator.listProjectMemory(input) } : {})
+        }
         : null
     }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
@@ -5927,7 +5930,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               capabilityCompile = compileMissionCapabilities({
                 compiledPlan: current.compiledPlan,
                 capabilityGraph: runtime.getCapabilityGraph(),
-                environmentGenome
+                environmentGenome,
+                receipts
               });
               const chatView = composeChatCapabilityView({
                 receipts, compiledPlan: current.compiledPlan, capabilityGraph: runtime.getCapabilityGraph(),

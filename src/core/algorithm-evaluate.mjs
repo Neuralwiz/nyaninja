@@ -6,7 +6,7 @@
  */
 import { deriveEnvironmentDigest, digestValue, fail, isRecord, sha256Text } from './capability-identity.mjs';
 import { evaluateIsolatedCandidate } from './isolated-capability-runner.mjs';
-import { createAlgorithmMethodRecord, describeAlgorithmShape, matchesAlgorithmShape } from './algorithm-method-library.mjs';
+import { algorithmUsageRank, createAlgorithmMethodRecord, describeAlgorithmShape, matchesAlgorithmShape } from './algorithm-method-library.mjs';
 import { LABORATORY_REPORT_MARKER, LABORATORY_REPORT_MAX_CHARS } from './candidate-verification-contract.mjs';
 
 export const ALGORITHM_EVALUATE_SCHEMA = 'nyaninja/algorithm-evaluate/v1';
@@ -807,27 +807,18 @@ export function createAlgorithmEvaluateTool({
   };
 }
 
-function priorAlgorithmEvidence(receipts, method) {
+function priorAlgorithmEvidence(history, receipts, method) {
   const rows = Array.isArray(receipts) ? receipts : [];
-  const related = rows.filter(row => row?.kind === 'tool' &&
-    ['algorithm_evaluate', 'algorithm_method_reuse'].includes(row.name));
-  const failed = related.filter(row => {
-    const output = row.output ?? {};
-    const sameMethod = output.identity === method.identity || output.algorithmId === method.algorithmId ||
-      output.sourceDigest === method.sourceDigest;
-    return sameMethod && (row.status === 'failed' || output.status === 'failed' || output.status === 'refused');
-  }).slice(-4).map(row => ({
-    tool: row.name,
-    status: row.output?.status ?? row.status,
-    reason: String(row.output?.reason ?? row.output?.failureCode ?? row.status).slice(0, 80),
-    historical: row.historical === true
-  }));
-  const reused = related.filter(row => row.name === 'algorithm_method_reuse' &&
-    (row.output?.identity === method.identity) && (row.output?.status === 'passed' || row.status === 'ok')).slice(-4);
+  const refusals = rows.filter(row => row?.kind === 'tool' && row.name === 'algorithm_method_reuse' &&
+    row.output?.identity === method.identity && row.output.status === 'refused').slice(-3)
+    .map(row => ({ reason: String(row.output.reason ?? 'refused').slice(0, 80), historical: row.historical === true }));
   return {
-    failedUses: failed,
-    successfulReuses: reused.length,
-    lastReuseStatus: reused.at(-1)?.output?.status ?? null
+    successfulReuses: history.passed,
+    failedReuses: history.failed,
+    lastReuseStatus: history.recent.at(-1)?.status ?? null,
+    failedUses: history.recent.filter(item => item.status === 'failed'),
+    recent: history.recent,
+    refusals
   };
 }
 
@@ -835,7 +826,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
   const evaluator = evaluateCandidate ?? unboundEvaluator;
   return {
     name: 'algorithm_method_reuse',
-    description: 'Discover, re-verify, apply or revoke stored algorithm methods. discover lists methods, why each is or is not reusable, and prior failed or successful uses from mission receipts. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
+    description: 'Discover, re-verify, apply or revoke stored algorithm methods. discover lists methods, why each is or is not reusable, and its measured reuse history across missions. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
     risk: 'read',
     version: '1.1.0',
     capabilities: ['mission.research'],
@@ -878,8 +869,9 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         applicability: item.applicability,
         limitations: item.limitations,
         reuse: assess(item),
-        priorEvidence: priorAlgorithmEvidence(receipts, item)
-      })).sort((left, right) => Number(right.reuse.reusable) - Number(left.reuse.reusable));
+        priorEvidence: priorAlgorithmEvidence(library.usage(item.identity), receipts, item)
+      })).sort((left, right) => Number(right.reuse.reusable) - Number(left.reuse.reusable) ||
+        algorithmUsageRank(library.usage(right.identity)) - algorithmUsageRank(library.usage(left.identity)));
       if (action === 'discover') {
         const selected = identity ? methods.find(item => item.identity === identity) ?? null : null;
         return { status: 'ok', methods: methods.slice(0, 12), selected, grantsPermission: false };
@@ -901,8 +893,20 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
       if (verification.fixtureDigest === method.fixtureDigest) {
         return { status: 'refused', reason: 'ALGORITHM_REUSE_NEEDS_NEW_FIXTURES', identity: method.identity, grantsPermission: false };
       }
+      const recordUse = async (status, failure = null) => {
+        try {
+          await library.recordUse(method.identity, {
+            status, reason: failure, fixtureDigest: verification.fixtureDigest, durationMs: verification.durationMs, applicability
+          });
+          return 'recorded';
+        } catch (error) {
+          return String(error?.message ?? error).slice(0, 80);
+        }
+      };
       if (verification.status !== 'passed') {
-        return { status: verification.status, reason: 'ALGORITHM_REUSE_NOT_VERIFIED', identity: method.identity, verification, grantsPermission: false };
+        // Only a measured failure counts against the method; an unavailable evaluator does not.
+        const usage = verification.status === 'failed' ? await recordUse('failed', verification.reason ?? 'ALGORITHM_REUSE_NOT_VERIFIED') : 'not_run';
+        return { status: verification.status, reason: 'ALGORITHM_REUSE_NOT_VERIFIED', identity: method.identity, usage, verification, grantsPermission: false };
       }
       let applied = null;
       if (inputs) {
@@ -912,9 +916,11 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         applied = await applyAlgorithm({ ...candidate, inputs, evaluateCandidate: evaluator });
         if (applied.status !== 'passed') return { status: applied.status, reason: applied.reason, identity: method.identity, verification, applied, grantsPermission: false };
         if (applied.outputs.some(output => !matchesAlgorithmShape(method.contract?.output, output))) {
-          return { status: 'failed', reason: 'ALGORITHM_OUTPUT_CONTRACT_MISMATCH', identity: method.identity, verification, grantsPermission: false };
+          const usage = await recordUse('failed', 'ALGORITHM_OUTPUT_CONTRACT_MISMATCH');
+          return { status: 'failed', reason: 'ALGORITHM_OUTPUT_CONTRACT_MISMATCH', identity: method.identity, usage, verification, grantsPermission: false };
         }
       }
+      const usage = await recordUse('passed');
       onVerified?.(method);
       emit?.({ type: 'algorithm.method_reused', algorithmId: method.algorithmId, identity: method.identity, status: 'passed' });
       return {
@@ -923,9 +929,10 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         algorithmId: method.algorithmId,
         version: method.version,
         language: method.language,
+        usage,
+        applied,
         source: method.source,
         verification,
-        applied,
         grantsPermission: false
       };
     }

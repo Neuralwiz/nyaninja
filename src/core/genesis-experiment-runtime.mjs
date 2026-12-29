@@ -61,6 +61,7 @@ export function createGenesisBeamMemoryRecord({ projectId, report, worldState = 
     evolutionSha256: report.evolutionSha256,
     contractSha256: report.contractSha256,
     worldSha256: worldState?.worldSha256 ?? null,
+    conditions: { ...report.contract.conditions },
     best: {
       id: report.best.id,
       widthM: report.best.widthM,
@@ -77,17 +78,21 @@ export function createGenesisBeamMemoryRecord({ projectId, report, worldState = 
   });
 }
 
+const GENESIS_MEMORY_LIMIT = 3;
+const recency = row => Date.parse(row?.updatedAt ?? row?.createdAt ?? '') || 0;
+const newestGenesis = records => (Array.isArray(records) ? records : [])
+  .filter(row => row?.status === 'active' && row.metadata?.schema === GENESIS_BEAM_MEMORY_SCHEMA)
+  .sort((left, right) => recency(right) - recency(left));
+
 export function renderGenesisBeamSummary(records) {
-  const rows = (Array.isArray(records) ? records : [])
-    .filter(row => row?.status === 'active' && row.metadata?.schema === GENESIS_BEAM_MEMORY_SCHEMA)
-    .slice(-3);
+  const rows = newestGenesis(records).slice(0, GENESIS_MEMORY_LIMIT);
   if (!rows.length) return null;
   return 'STORED GENESIS BEAM RESULTS (analytical same-solver replay only; not physical validation or permission):\n' +
     rows.map(row => {
       const item = row.metadata;
       return '- evolution ' + String(item.evolutionSha256).slice(0, 12) +
         ' best ' + item.best.id + ' ' + item.best.widthM + 'x' + item.best.heightM +
-        ' massKg=' + item.best.massKg + ' physicalValidation=not_run';
+        ' massKg=' + item.best.massKg + ' conditions=' + JSON.stringify(item.conditions ?? null) + ' physicalValidation=not_run';
     }).join('\n');
 }
 
@@ -122,7 +127,11 @@ export function createGenesisExperimentTool({ emit, projectId, projectMemoryStor
       if (passed && projectMemoryStore?.remember && projectId) {
         try {
           const metadata = createGenesisBeamMemoryRecord({ projectId, report: r, worldState });
+          const previous = typeof projectMemoryStore.list === 'function' ? newestGenesis(await projectMemoryStore.list({ projectId })) : [];
+          const same = previous.find(row => row.metadata.evolutionSha256 === r.evolutionSha256);
+          const replaced = same ?? (previous.length >= GENESIS_MEMORY_LIMIT ? previous.at(-1) : null);
           await projectMemoryStore.remember({
+            ...(replaced?.id ? { supersedes: replaced.id } : {}),
             projectId,
             kind: 'lesson',
             by: 'agent',
