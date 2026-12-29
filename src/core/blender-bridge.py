@@ -1045,8 +1045,6 @@ def restore_inspection_presentation(state):
 def op_render_views(args, workspace):
     output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
-    previous_dir = output / "previous"
-    previous_dir.mkdir(parents=True, exist_ok=True)
     views = args.get("views") or ["front", "side", "three-quarter"]
     if not isinstance(views, list) or not views or len(views) > MAX_RENDER_VIEWS:
         fail("BLENDER_VIEWS_INVALID")
@@ -1103,10 +1101,6 @@ def op_render_views(args, workspace):
         for view in views:
             if view == "contact_sheet":
                 path = output / "contact_sheet.png"
-                if path.is_file():
-                    archived = previous_dir / path.name
-                    archived.write_bytes(path.read_bytes())
-                    persist_render_b64(workspace, archived)
                 sheet = render_contact_sheet(path, camera, center, offsets, width, height)
             else:
                 sheet = None
@@ -1128,10 +1122,6 @@ def op_render_views(args, workspace):
                 camera.location = center + offsets[key]
                 look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
                 path = output / (view + ".png")
-                if path.is_file():
-                    archived = previous_dir / path.name
-                    archived.write_bytes(path.read_bytes())
-                    persist_render_b64(workspace, archived)
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
                 if view in {"silhouette", "wireframe", "skeleton", "neutral", "inspection"}:
@@ -1167,7 +1157,7 @@ RENDER_CHUNK_BYTES = 180000
 
 def persist_render_b64(workspace, path):
     encoded = base64.b64encode(path.read_bytes())
-    persist = path.parent
+    persist = workspace / "assets/application/renders"
     persist.mkdir(parents=True, exist_ok=True)
     chunk_dir = persist / (path.name + ".b64")
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -1476,6 +1466,13 @@ def op_shade_smooth(args):
     select_only(obj)
     bpy.ops.object.shade_smooth()
     return {"name": obj.name, "shadeSmooth": True}
+
+
+def op_shade_flat(args):
+    obj = mesh_required(args.get("name"))
+    select_only(obj)
+    bpy.ops.object.shade_flat()
+    return {"name": obj.name, "shadeSmooth": False}
 
 
 def op_subdivision_surface(args):
@@ -1890,6 +1887,9 @@ def op_import_mesh(args, workspace):
     if suffix == ".obj":
         bpy.ops.wm.obj_import(filepath=str(path))
     else:
+        # Debian Blender 3.4's glTF importer still uses the removed NumPy alias np.bool.
+        if numpy_module is not None and not hasattr(numpy_module, "bool"):
+            numpy_module.bool = bool
         bpy.ops.import_scene.gltf(filepath=str(path))
     imported = [obj.name for obj in bpy.context.selected_objects]
     ensure_object_budget()
@@ -2880,6 +2880,7 @@ OPS = {
     "export_glb": op_export_glb,
     "inspect": lambda args, workspace: scene_observation(),
     "shade_smooth": lambda args, workspace: op_shade_smooth(args),
+    "shade_flat": lambda args, workspace: op_shade_flat(args),
     "subdivision_surface": lambda args, workspace: op_subdivision_surface(args),
     "remesh": lambda args, workspace: op_remesh(args),
     "boolean": lambda args, workspace: op_boolean(args),

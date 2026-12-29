@@ -162,6 +162,14 @@ export async function runFixtureChat({ coordinator, execution, sandbox, missionI
   let steps = 0;
   globalThis.fetch = async (url, init = {}) => {
     if (!String(url).includes('api.x.ai')) throw new Error('UNEXPECTED_FETCH ' + url);
+    // The independent visual critic uses chat/completions. It must not consume a
+    // fixture Operator turn, and a fixture must not invent a passed assessment.
+    if (String(url).includes('/chat/completions')) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ visualQuality: 'not_run', dimensions: {}, findings: [] }) } }],
+        usage: { cost_in_usd_ticks: 0 }
+      }), { headers: { 'content-type': 'application/json' } });
+    }
     const body = JSON.parse(init.body);
     for (const tool of body.tools ?? []) offered.add(tool.name ?? tool.function?.name);
     const input = body.input ?? [];

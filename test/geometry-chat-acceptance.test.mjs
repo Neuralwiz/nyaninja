@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { composeConstructionRequirements, deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
 import { boundedPayload } from '../src/core/journal.mjs';
+import { formatConstructionObservation } from '../src/core/construction-finish-guard.mjs';
 import {
   isolationAvailable, localCoordinator, localExecution, localRepairSandbox, repoRoot, runFixtureChat
 } from './support/algorithm-chat-harness.mjs';
@@ -208,7 +209,6 @@ test('chat visual observe supplies labeled render pixels to the next model turn'
     const receipt = run.receipts.find(row => row.kind === 'tool' && row.name === 'application_visual_observe');
     assert.equal(receipt?.output?.modelImagesSupplied, 3);
     assert.equal(receipt?.output?.visualQuality, 'not_run');
-    assert.equal(receipt?.output?.previousModelImagesSupplied, 0);
     assert.equal(Array.isArray(receipt?.output?.renderArtifactHashes) && receipt.output.renderArtifactHashes.length, 3);
     for (const hash of receipt.output.renderArtifactHashes) {
       assert.equal(labels.some(label => label.text.includes(hash)), true);
@@ -219,45 +219,69 @@ test('chat visual observe supplies labeled render pixels to the next model turn'
   }
 });
 
-test('chat visual observe keeps previous comparison renders on the next model turn', { skip: !blenderAvailable }, async () => {
+test('chat rejects a visually worse candidate and keeps the previous construction', { skip: !blenderAvailable }, async () => {
   const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  // Production hydrates only the persisted text chunks; binary renders do not survive between calls.
+  const executeTerminal = context.execution.executeTerminal;
+  context.execution.executeTerminal = async (...args) => {
+    const renders = path.join(context.execution.workspace, 'assets/application/renders');
+    for (const dir of [renders, path.join(renders, 'previous')]) {
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) if (name.endsWith('.png')) rmSync(path.join(dir, name));
+    }
+    return executeTerminal(...args);
+  };
   try {
-    let firstHashes = null;
-    let modelInput = null;
-    const run = await runFixtureChat({
-      ...context, missionId: 'geometry-visual-compare-1', connectingIp: '198.51.100.89',
-      maxSteps: 10,
-      message: 'Build a 3D model in Blender of a core, inspect it, then compare a later observation.',
-      decide: async ({ input }) => {
-        const rows = await context.coordinator.listJournalEntries({ prefix: 'run:' });
-        const tools = rows.filter(row => row.missionId === 'geometry-visual-compare-1' && row.kind === 'tool' && row.status === 'ok');
-        const invokes = tools.filter(row => row.name === 'application_invoke');
-        const observes = tools.filter(row => row.name === 'application_visual_observe');
-        if (!invokes.length) return invoke([
-          { op: 'add_primitive', args: { kind: 'cube', name: 'Core', location: [0, 0, 0.4], scale: [0.4, 0.4, 0.4] } }
-        ], { resetScene: true });
-        if (!observes.length) return { name: 'application_visual_observe', args: { views: ['front', 'side'] } };
-        if (invokes.length < 2) return invoke([
-          { op: 'transform', args: { name: 'Core', location: [0.08, 0, 0.4] } }
-        ]);
-        if (observes.length < 2) return { name: 'application_visual_observe', args: { views: ['front', 'side'] } };
-        modelInput = input;
-        return null;
-      }
-    });
-    assert.equal(run.status, 200);
-    const observes = run.receipts.filter(row => row.kind === 'tool' && row.name === 'application_visual_observe');
-    firstHashes = observes[0]?.output?.renderArtifactHashes ?? [];
-    const second = observes[1]?.output;
-    assert.equal(second?.visualComparison?.status, 'measured');
-    assert.equal(second?.previousModelImagesSupplied, 2);
-    assert.equal(second?.visualQuality, 'not_run');
-    const toolOutput = [...modelInput].reverse().find(entry => entry?.type === 'function_call_output');
-    const labels = toolOutput.output.filter(part => part?.type === 'input_text' && /^View /.test(part.text ?? ''));
-    const images = toolOutput.output.filter(part => part?.type === 'input_image');
-    assert.equal(images.length, 4);
-    assert.equal(labels.some(label => label.text.startsWith('View previous/front SHA-256 ' + firstHashes[0])), true);
-    assert.equal(labels.some(label => label.text.startsWith('View front SHA-256 ')), true);
+    const built = await scripted({ ...context, connectingIp: '198.51.100.89' }, 'geometry-visual-rollback-1', 'Build a 3D model in Blender of a shell and inspect the rendered views.', [
+      () => invoke([
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Shell', location: [0, 0, 0.7] } },
+        { op: 'add_material', args: { name: 'Clay', object: 'Shell', color: [0.5, 0.3, 0.2], roughness: 0.6 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3, -3, 1.8], lookAt: [0, 0, 0.6] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ], { resetScene: true }),
+      () => ({ name: 'application_visual_observe', args: { views: ['front', 'side'] } }),
+      observed => invoke(observed.repair.operations, {
+        expectedSceneDigest: observed.sceneDigest,
+        rollbackOnVisualRegression: true
+      }),
+      () => ({ name: 'application_visual_observe', args: { views: ['front', 'side'] } }),
+      repaired => invoke([{ op: 'shade_flat', args: { name: 'Shell' } }], {
+        expectedSceneDigest: repaired.sceneDigest,
+        rollbackOnVisualRegression: true
+      }),
+      () => ({ name: 'application_observe', args: {} })
+    ]);
+    const observes = built.run.receipts.filter(row => row.kind === 'tool' && row.name === 'application_visual_observe' && row.output?.sceneDigest);
+    const invokes = built.run.receipts.filter(row => row.kind === 'tool' && row.name === 'application_invoke' && row.output?.status);
+    const baseline = observes[0]?.output;
+    const repaired = invokes[1]?.output;
+    const improved = observes[1]?.output;
+    const rejected = invokes[2]?.output;
+    assert.equal(baseline.visualQuality, 'not_run');
+    assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 400));
+    assert.notEqual(repaired.sceneDigest, baseline.sceneDigest);
+    assert.equal(improved.visualComparison.status, 'measured', JSON.stringify(improved.visualComparison));
+    assert.deepEqual(improved.visualComparison.previousRenders.map(item => item.sha256), baseline.renderArtifactHashes);
+    assert.equal(repaired.visualRevision.regressed, false);
+    assert.ok(built.run.outputs.some(item => JSON.stringify(item.value).includes('previousRenders')), 'the model sees the before/after comparison');
+    assert.equal(improved.previousModelImagesSupplied, 2);
+    const comparedInput = built.run.inputs.find(input => JSON.stringify(input).includes('View previous/front SHA-256 ' + baseline.renderArtifactHashes[0] + ' scene ' + baseline.sceneDigest));
+    assert.ok(comparedInput, 'the model sees the previous renders');
+    const comparedOutput = comparedInput.findLast(entry => entry?.type === 'function_call_output').output;
+    assert.equal(comparedOutput.filter(part => part?.type === 'input_image').length, 4);
+    assert.equal(improved.visualQuality, 'not_run');
+    assert.equal(improved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
+    assert.equal(rejected.status, 'rolled_back', JSON.stringify(rejected).slice(0, 400));
+    assert.equal(rejected.reason, 'VISUAL_MEASUREMENT_REGRESSED');
+    assert.equal(rejected.restoreVerified, true);
+    assert.equal(rejected.sceneDigest, improved.sceneDigest);
+    const resumed = await scripted({ ...context, connectingIp: '198.51.100.90' }, 'geometry-visual-rollback-1', 'Continue the existing shell construction.', [
+      () => ({ name: 'application_observe', args: {} })
+    ]);
+    assert.equal(resumed.results[0].sceneDigest, improved.sceneDigest);
+    const brief = formatConstructionObservation(built.run.receipts);
+    assert.ok(brief.includes(improved.sceneDigest));
+    assert.ok(brief.includes('VISUAL_MEASUREMENT_REGRESSED'));
   } finally {
     context.execution.cleanup();
   }

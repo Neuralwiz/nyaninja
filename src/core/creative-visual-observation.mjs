@@ -203,6 +203,10 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
   const comparableFraming = Math.abs(candOcc - baseOcc) <= 0.2;
   const measuredDefectsReduced = candDefects < baseDefects;
   const measuredDefectsIncreased = candDefects > baseDefects;
+  const facetScoreDelta = Number((candFacet - baseFacet).toFixed(4));
+  const occupancyDelta = Number((candOcc - baseOcc).toFixed(4));
+  const surfaceBecameMoreFaceted = Number.isFinite(facetScoreDelta) && facetScoreDelta > 0.05;
+  const silhouetteCollapsed = Number.isFinite(occupancyDelta) && occupancyDelta < -0.15;
   const baselineHashes = Object.freeze(baseViews.map(view => view.sha256).filter(hash => SHA256.test(hash ?? '')));
   const candidateHashes = Object.freeze(candViews.map(view => view.sha256).filter(hash => SHA256.test(hash ?? '')));
   const unchangedPixels = baselineHashes.length > 0 && baselineHashes.length === candidateHashes.length &&
@@ -211,14 +215,16 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
     status: 'measured',
     baselineDefects: baseDefects,
     candidateDefects: candDefects,
-    occupancyDelta: Number((candOcc - baseOcc).toFixed(4)),
+    occupancyDelta,
     silhouetteComplexityDelta: Number((candComplexity - baseComplexity).toFixed(4)),
-    facetScoreDelta: Number((candFacet - baseFacet).toFixed(4)),
+    facetScoreDelta,
     comparableFraming,
     measuredDefectsReduced,
     measuredDefectsIncreased,
+    surfaceBecameMoreFaceted,
+    silhouetteCollapsed,
     improved: measuredDefectsReduced,
-    regressed: measuredDefectsIncreased,
+    regressed: measuredDefectsIncreased || surfaceBecameMoreFaceted || silhouetteCollapsed,
     unchangedPixels,
     baselineRenderSha256: baselineHashes,
     candidateRenderSha256: candidateHashes,

@@ -8,7 +8,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'subdivide', 'extrude', 'add_material', 'uv_unwrap', 'geometry_nodes',
   'add_armature', 'bind_mesh', 'add_action', 'add_camera', 'add_light',
   'render_views', 'export_glb', 'inspect',
-  'shade_smooth', 'subdivision_surface', 'remesh', 'boolean', 'bevel', 'displace',
+  'shade_smooth', 'shade_flat', 'subdivision_surface', 'remesh', 'boolean', 'bevel', 'displace',
   'add_curve', 'add_metaball', 'import_mesh', 'add_constraint', 'add_shape_key',
   'correct_weights', 'sample_motion', 'run_isolated_script',
   'separate_loose', 'analyze_curvature', 'measure_geometry',
@@ -97,6 +97,8 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   simplify_mesh: Object.freeze({ required: ['name', 'ratio'], args: { name: 'mesh name', ratio: '0.05-1', maxDeviation: 'optional world-space limit; the original mesh is kept when exceeded' } }),
   deform_region: Object.freeze({ required: ['name', 'center', 'radius', 'offset'], args: { name: 'mesh name', center: 'world [x,y,z]', radius: 'number', offset: 'world [x,y,z]' } }),
   repair_mesh: Object.freeze({ required: ['name'], args: { name: 'mesh name', mergeDistance: '0-0.1', fillHoles: 'boolean' } }),
+  shade_smooth: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
+  shade_flat: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
   solve_ground_contact: Object.freeze({ required: ['name'], args: { name: 'mesh name', groundZ: 'number' } }),
   unify_manifold: Object.freeze({ required: ['name'], args: { name: 'mesh name', voxelSize: 'number' } }),
   run_isolated_script: Object.freeze({

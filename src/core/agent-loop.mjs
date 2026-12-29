@@ -322,6 +322,12 @@ export async function runAgent({
  progressLedger=restored.progressLedger;
  inertiaController=restored.inertiaController;
  checkpoints.bindRestored({version:restored.checkpointVersion,sequence:restored.checkpointSequence});
+ if(checkpoint&&!remapWorkspace){
+  const index=messages.findLastIndex(message=>message?.role==='tool'&&Array.isArray(message.content)&&typeof registry.get(message.name)?.restoreModelImages==='function');
+  if(index>=0){
+   try{messages[index]={...messages[index],content:await registry.get(messages[index].name).restoreModelImages(messages[index].content)};}catch{}
+  }
+ }
  const runCostUsd=()=>budget.costUsd();
  // References are derived from current evidence. A checkpoint may contain
  // older copies in both histories, including skills retired since the pause.

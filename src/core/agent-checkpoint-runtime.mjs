@@ -8,7 +8,7 @@ import { createProgressLedger } from './progress-ledger.mjs';
 import { isImagePart, missionBrief } from './mission-memory.mjs';
 
 const CHECKPOINT_IMAGE_NOTE = '[A screenshot was left out of the saved checkpoint. Take a new snapshot if you need to see the page.]';
-const CHECKPOINT_CONSTRUCTION_IMAGE_NOTE = '[A bound construction render was left out of the saved checkpoint. Call application_visual_observe to reattach the persisted renders if their hashes still match the current scene.]';
+const CHECKPOINT_CONSTRUCTION_IMAGE_NOTE = '[A bound construction render was left out of the saved checkpoint. Observe the scene again with application_visual_observe if you need to see it.]';
 export const RESUMED_BROWSER_TAKEOVER = 'RESUMED BROWSER TAKEOVER';
 const CHECKPOINT_MAX_MESSAGES = 240;
 const clip = (text, limit) => text.length > limit ? text.slice(0, limit) + '…[compacted for the checkpoint]' : text;

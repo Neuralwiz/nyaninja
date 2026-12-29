@@ -99,6 +99,35 @@ export function formatConstructionProductUnderstanding(product) {
     '. Next: ' + product.next +
     '. Structural validity is not visual quality or physical plausibility.';
 }
+/** Latest Blender construction evidence, kept across context rebasing and resume. */
+export function formatConstructionObservation(rows = []) {
+  const tools = (Array.isArray(rows) ? rows : []).filter(row => row?.kind === 'tool' && row.status === 'ok' && row.output);
+  const digestOf = output => output.sceneDigest ?? output.constructionSummary?.sceneDigest ?? output.applicationState?.sceneDigest;
+  const latest = tools.findLast(row => ['application_invoke', 'application_observe', 'application_visual_observe'].includes(row.name) &&
+    row.output.isolateVerification !== true && sha256Of(digestOf(row.output)));
+  if (!latest) return null;
+  const current = digestOf(latest.output);
+  const list = value => Array.isArray(value) ? value : [];
+  const visual = tools.findLast(row => row.name === 'application_visual_observe' && sha256Of(row.output.sceneDigest))?.output;
+  const rejected = tools.filter(row => row.name === 'application_invoke' && row.output.status === 'rolled_back').slice(-3)
+    .map(row => ({ reason: row.output.reason ?? null, operations: list(row.input?.operations).slice(0, 4).map(op => op?.op + ':' + (op?.args?.name ?? '')) }));
+  const summary = {
+    currentSceneDigest: current,
+    observedSceneDigest: visual?.sceneDigest ?? null,
+    observationCurrent: visual ? visual.sceneDigest === current : false,
+    defects: list(visual?.grounded?.defects).slice(0, 6).map(item => ({ kind: item?.kind ?? null, object: item?.object ?? null, view: item?.view ?? null })),
+    repair: list(visual?.repair?.operations).slice(0, 4),
+    comparison: visual?.visualComparison ? {
+      status: visual.visualComparison.status ?? null,
+      previousSceneDigest: visual.visualComparison.previousSceneDigest ?? null,
+      regressed: visual.visualComparison.regressed ?? null
+    } : null,
+    revisionJudgment: visual?.revisionJudgment?.decision ?? null,
+    visualQuality: visual?.visualQuality ?? 'not_run',
+    rejected
+  };
+  return 'CONSTRUCTION OBSERVATION (receipt-bound; not permission and not visual quality): ' + JSON.stringify(summary).slice(0, 2400);
+}
 function sha256Of(value) {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
