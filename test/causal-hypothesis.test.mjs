@@ -188,6 +188,48 @@ test('resume recomputes hypotheses from the hydrated same-run journal', async ()
   assert.equal(result.receipts.some(item => item.kind === 'tool' && item.name === 'workspace_read_file' && item.status === 'failed'), true);
 });
 
+test('measured geometry feature loss becomes a revision-bound hypothesis', () => {
+  const receipts = [{
+    id: 'g1', seq: 1, kind: 'tool', name: 'application_invoke', status: 'ok',
+    input: { operations: [{ op: 'add_sdf_mesh', args: { name: 'Body' } }] },
+    output: {
+      status: 'ok',
+      sceneDigest: 'a'.repeat(64),
+      operationResults: [{
+        op: 'add_sdf_mesh',
+        output: {
+          name: 'Body',
+          coverage: { percent: 100, missP95: 0.00002 },
+          featureReport: { preserved: false, lostFeatures: ['lost_sharp_edges', 'small_details_below_sampling'] }
+        }
+      }]
+    }
+  }];
+  const set = composeCausalHypothesisSet({ receipts, workspaceRevision: 4 });
+  const defect = set.hypotheses.find(item => item.id === 'geometry_feature_loss:Body');
+  assert.equal(defect?.status, 'investigating', JSON.stringify(set.hypotheses));
+  assert.match(defect.claim, /lost_sharp_edges/);
+  assert.equal(defect.revision, 4);
+  assert.equal(set.nextProbe, 'application_invoke');
+  assert.equal(set.hypotheses.some(item => item.id === 'geometry_cause:Body:undersampled_features' && item.status === 'open'), true);
+  assert.equal(JSON.stringify(set).includes('Surface Nets'), false);
+  const recovered = composeCausalHypothesisSet({
+    receipts: [...receipts, {
+      id: 'g2', seq: 2, kind: 'tool', name: 'application_invoke', status: 'ok',
+      output: {
+        status: 'ok',
+        sceneDigest: 'b'.repeat(64),
+        operationResults: [{
+          op: 'measure_features',
+          output: { name: 'Body', featureReport: { preserved: true, lostFeatures: [] }, coverage: { percent: 100 } }
+        }]
+      }
+    }],
+    workspaceRevision: 4
+  });
+  assert.equal(recovered.hypotheses.find(item => item.id === 'geometry_feature_loss:Body')?.status, 'refuted');
+});
+
  test('a passing check on an older revision cannot support the current repair', () => {
   const receipts = [
     { id: 't1', seq: 1, kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 1, status: 'failed' } },
