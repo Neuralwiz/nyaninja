@@ -263,7 +263,7 @@ export function missionBrief(memory, receipts, {
 export function formatCurrentPlanState(memory, { verificationStatus = 'not_run' } = {}) {
   if (!memory || typeof memory !== 'object') return null;
   const open = openSteps(memory);
-  const verification = ['passed', 'failed', 'not_run'].includes(verificationStatus) ? verificationStatus : 'not_run';
+  const verification = ['passed', 'failed', 'blocked', 'unknown', 'not_run'].includes(verificationStatus) ? verificationStatus : 'not_run';
   const lines = (memory.plan ?? []).map(step =>
     (mark[step.status] ?? '[ ]') + ' ' + step.id + '. ' + step.title + ' (' + step.status + ')' +
     (step.note ? ' — ' + step.note : '')
@@ -276,7 +276,7 @@ export function formatCurrentPlanState(memory, { verificationStatus = 'not_run' 
       ? 'OPEN STEPS (' + open.length + '): ' + open.map(step => step.id + '. ' + step.title + ' [' + step.status + ']').join('; ')
       : 'OPEN STEPS: none',
     memory.nextStep ? 'Next step: ' + memory.nextStep : 'Next step: ' + (open[0] ? open[0].title : 'none'),
-    'Independent verification: ' + verification + '. Missing verification stays not_run. Never report verified without a passed independent verifier receipt.',
+    'Independent verification: ' + verification + '. Missing verification stays not_run. Failed, blocked or unknown checks stay distinct from passed. Never report verified without a passed independent verifier receipt.',
     open.length
       ? 'You cannot finish while steps are pending or in_progress. Complete the open steps, or mark them blocked or skipped with a concrete reason using update_plan.'
       : 'All plan steps are closed. Independent verification is still required before claiming the goal is verified.'

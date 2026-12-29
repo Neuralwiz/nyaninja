@@ -273,7 +273,7 @@ test('context rebase replaces a huge conversation with a mission brief and keeps
   const brief = afterRebase.find(message => /^MISSION BRIEF/.test(message.content)).content;
   assert.match(brief, /\[>\] 1\. Read 12 sources/);
   assert.match(brief, /r\d+ read_source ok/);
-  const carried = afterRebase.filter(message => message.role !== 'system' || !/^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP)/.test(message.content));
+  const carried = afterRebase.filter(message => message.role !== 'system' || !/^(?:MISSION INTELLIGENCE|CURRENT DECISION VIEW|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP)/.test(message.content));
   assert.equal(carried[carried.length - 1 - 3].role, 'assistant', 'the last step keeps its assistant tool-call message');
   assert.deepEqual(carried.slice(-3).map(message => message.role), ['tool', 'tool', 'tool']);
   assert.ok(carried.slice(-3).every(message => message.content.length <= 6000 + 20), 'carried tool results are bounded');
