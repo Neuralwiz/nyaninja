@@ -22,6 +22,7 @@ on:
       - 'test/application-bridge-tools.test.mjs'
       - 'test/field-mesh-topology.test.mjs'
       - 'test/local-construction-scope.test.mjs'
+      - 'test/transactional-isolated-script.test.mjs'
       - 'test/procedural-material-graph.test.mjs'
       - 'scripts/run-algorithmic-construction-experiments.mjs'
   workflow_dispatch:
@@ -75,6 +76,6 @@ jobs:
             --workdir /workspace nyaninja-blender-proof:ci \
             bash -euo pipefail -c '
               blender --background --factory-startup --version
-              node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/geometry-rig-reconcile.test.mjs test/geometry-chat-acceptance.test.mjs test/adaptive-geometry-intelligence.test.mjs test/field-mesh-topology.test.mjs test/local-construction-scope.test.mjs test/procedural-material-graph.test.mjs test/application-bridge-tools.test.mjs
+              node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/geometry-rig-reconcile.test.mjs test/geometry-chat-acceptance.test.mjs test/adaptive-geometry-intelligence.test.mjs test/field-mesh-topology.test.mjs test/local-construction-scope.test.mjs test/transactional-isolated-script.test.mjs test/procedural-material-graph.test.mjs test/application-bridge-tools.test.mjs
               node scripts/run-algorithmic-construction-experiments.mjs
             '
