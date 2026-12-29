@@ -35,6 +35,7 @@ import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
 import { createGenesisExperimentTool, renderGenesisBeamSummary } from '../core/genesis-experiment-runtime.mjs';
 import { algorithmEnvironmentDigest as deriveAlgorithmEnvironmentDigest, createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
 import { createAlgorithmMethodLibrary, renderAlgorithmMethodSummary } from '../core/algorithm-method-library.mjs';
+import { createConstructionMethodLibrary, ingestVerifiedConstructionCases } from '../core/construction-method-memory.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
 import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
@@ -6858,14 +6859,39 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ? policyMessage
         : (isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal) ? ownerGoal : policyMessage);
       const creative = creativeRealityFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], revision);
-      const construction = constructionFeedback([...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])], constructionGoal, [
+      const constructionRows = [...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []), ...(Array.isArray(rows) ? rows : [])];
+      let constructionMethods = [];
+      const constructionEnvironmentDigest = deriveAlgorithmEnvironmentDigest();
+      if (projectCoordinator && requestedProjectId &&
+          typeof projectCoordinator.listProjectMemory === 'function' &&
+          typeof projectCoordinator.rememberProjectMemory === 'function') {
+        try {
+          const constructionLibrary = createConstructionMethodLibrary({
+            projectMemoryStore: {
+              list: input => projectCoordinator.listProjectMemory(input),
+              remember: input => projectCoordinator.rememberProjectMemory(input)
+            },
+            projectId: requestedProjectId,
+            missionId,
+            runId: runtime.journal.runId
+          });
+          await ingestVerifiedConstructionCases(constructionLibrary, constructionRows, {
+            environmentDigest: constructionEnvironmentDigest,
+            origin: { missionId, runId: runtime.journal.runId }
+          });
+          constructionMethods = constructionLibrary.list();
+        } catch {
+          constructionMethods = [];
+        }
+      }
+      const construction = constructionFeedback(constructionRows, constructionGoal, [
         'chat_asset_strategy_review','engine_runtime_probe','chat_asset_read_graph','chat_asset_compile_graph','chat_asset_revise_graph','chat_asset_repair_draft',
         'chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest',
         'chat_asset_inspect','chat_asset_render_preview','chat_asset_render_evidence','chat_asset_measure_revisions','chat_asset_experiment_delta','chat_asset_design_frontier','chat_asset_evolution_schedule','chat_asset_revision_brief',
         'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
         'application_discover','application_observe','application_invoke','application_visual_observe',
         'algorithm_method_reuse','algorithm_evaluate'
-      ].filter(name => registry.get(name)), { remainingUsd });
+      ].filter(name => registry.get(name)), { remainingUsd, constructionMethods, environmentDigest: constructionEnvironmentDigest });
       if (!base && !current && !construction && !creative) return null;
       if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };

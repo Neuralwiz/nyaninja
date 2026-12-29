@@ -1,0 +1,364 @@
+/**
+ * Verified construction techniques stored in existing project memory.
+ * A stored method is reference data: it grants no permission, never keeps a
+ * creative mesh, and is reusable only after two distinct verified cases whose
+ * measured preconditions still match.
+ */
+import { digestValue, fail, isRecord, SHA256 } from './capability-identity.mjs';
+
+export const CONSTRUCTION_METHOD_SCHEMA = 'nyaninja/construction-method/v1';
+export const CONSTRUCTION_METHOD_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+export const CONSTRUCTION_METHOD_MIN_CASES = 2;
+
+const TECHNIQUES = Object.freeze({
+  local_refine: 'local_refine_or_change_params',
+  change_params: 'change_params_or_resolve_missing_prerequisite',
+  change_method: 'change_method_or_resolve_missing_prerequisite'
+});
+const SAMPLING_LOSSES = new Set(['lost_sharp_edges', 'small_details_below_sampling']);
+const STRUCTURAL_LOSSES = new Set(['lost_cavity', 'volume_mismatch', 'lost_thin_wall']);
+
+const refuse = reason => Object.freeze({ reusable: false, reason, grantsPermission: false });
+
+function strings(values, limit = 12) {
+  return (Array.isArray(values) ? values : [])
+    .filter(item => typeof item === 'string' && item.trim())
+    .map(item => item.trim().slice(0, 80))
+    .slice(0, limit);
+}
+
+function defectClass(lostFeatures, coveragePercent) {
+  const lost = Array.isArray(lostFeatures) ? lostFeatures : [];
+  if (lost.some(item => STRUCTURAL_LOSSES.has(item)) || (Number.isFinite(coveragePercent) && coveragePercent < 95)) {
+    return 'structural';
+  }
+  if (lost.some(item => SAMPLING_LOSSES.has(item))) return 'sampling';
+  return 'none';
+}
+
+export function situationFromMeasurement(sample = {}) {
+  const lostFeatures = strings(sample.lostFeatures);
+  const vertices = Number.isFinite(sample.vertices) ? sample.vertices : null;
+  const maxVertices = Number.isFinite(sample.maxVertices) ? sample.maxVertices : null;
+  const remainingVertices = vertices != null && maxVertices != null ? Math.max(0, maxVertices - vertices) : null;
+  return Object.freeze({
+    object: typeof sample.object === 'string' ? sample.object.slice(0, 63) : null,
+    lostFeatures: Object.freeze(lostFeatures),
+    coveragePercent: Number.isFinite(sample.coveragePercent) ? sample.coveragePercent : null,
+    vertices,
+    maxVertices,
+    remainingVertices,
+    thinWall: sample.thinWall === true,
+    cavity: sample.cavity === true,
+    defectClass: defectClass(lostFeatures, sample.coveragePercent),
+    preserved: sample.preserved === true
+  });
+}
+
+function identityBody(record) {
+  return {
+    schema: record.schema,
+    methodId: record.methodId,
+    version: record.version,
+    technique: record.technique,
+    contract: record.contract,
+    preconditions: record.preconditions,
+    environmentDigest: record.environmentDigest,
+    grantsPermission: false,
+    generalSkillVerified: false
+  };
+}
+
+function caseDigest(item) {
+  return digestValue({
+    object: item.object,
+    situation: {
+      defectClass: item.situation?.defectClass ?? null,
+      lostFeatures: item.situation?.lostFeatures ?? [],
+      thinWall: item.situation?.thinWall === true,
+      cavity: item.situation?.cavity === true,
+      remainingVertices: item.situation?.remainingVertices ?? null
+    }
+  });
+}
+
+function normalizeCase(item) {
+  if (!isRecord(item) || typeof item.object !== 'string' || !item.object.trim()) fail('CONSTRUCTION_METHOD_CASE_INVALID');
+  if (item.mesh || item.vertices || item.blend || item.creativeOutput) fail('CONSTRUCTION_METHOD_CREATIVE_OUTPUT_REFUSED');
+  const situation = situationFromMeasurement({ ...item.situation, object: item.object });
+  const quality = isRecord(item.quality) ? {
+    coveragePercent: Number.isFinite(item.quality.coveragePercent) ? item.quality.coveragePercent : null,
+    preserved: item.quality.preserved === true
+  } : { coveragePercent: null, preserved: false };
+  if (quality.preserved !== true) fail('CONSTRUCTION_METHOD_EVIDENCE_REQUIRED');
+  return Object.freeze({
+    caseId: typeof item.caseId === 'string' && item.caseId.trim() ? item.caseId.trim().slice(0, 80) : caseDigest({ object: item.object, situation }),
+    object: item.object.trim().slice(0, 63),
+    situation,
+    quality,
+    cost: {
+      vertices: Number.isFinite(item.cost?.vertices) ? item.cost.vertices : null,
+      elapsedMs: Number.isFinite(item.cost?.elapsedMs) ? item.cost.elapsedMs : null
+    }
+  });
+}
+
+function preconditionsFromCases(technique, cases) {
+  const sampling = technique === 'local_refine';
+  return Object.freeze({
+    defectClass: sampling ? 'sampling' : 'structural',
+    requiresThinWall: cases.every(item => item.situation.thinWall === true),
+    requiresCavity: cases.every(item => item.situation.cavity === true),
+    minRemainingVertices: sampling ? 128 : 0
+  });
+}
+
+export function createConstructionMethodRecord({
+  methodId, version = '1.0.0', technique, environmentDigest, verifiedCases = [],
+  knownFailures = [], quality = null, cost = null, origin = null, storedAt = Date.now(),
+  contract = null
+} = {}) {
+  if (typeof methodId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(methodId)) fail('CONSTRUCTION_METHOD_ID_INVALID');
+  if (!/^\d+\.\d+\.\d+$/.test(version)) fail('CONSTRUCTION_METHOD_VERSION_INVALID');
+  if (!Object.hasOwn(TECHNIQUES, technique)) fail('CONSTRUCTION_METHOD_TECHNIQUE_INVALID');
+  if (!SHA256.test(environmentDigest ?? '')) fail('CONSTRUCTION_METHOD_ENVIRONMENT_REQUIRED');
+  const cases = (Array.isArray(verifiedCases) ? verifiedCases : []).map(normalizeCase);
+  const distinctObjects = new Set(cases.map(item => item.object));
+  const body = {
+    schema: CONSTRUCTION_METHOD_SCHEMA,
+    methodId,
+    version,
+    technique,
+    contract: contract ?? {
+      input: 'measured construction defect',
+      output: 'preserved source features',
+      verification: 'independent featureReport and coverage'
+    },
+    preconditions: preconditionsFromCases(technique, cases),
+    verifiedCases: cases,
+    knownFailures: (Array.isArray(knownFailures) ? knownFailures : []).slice(0, 8).map(item => ({
+      reason: String(item?.reason ?? 'failed').slice(0, 80),
+      object: typeof item?.object === 'string' ? item.object.slice(0, 63) : null
+    })),
+    quality: {
+      coveragePercent: Number.isFinite(quality?.coveragePercent) ? quality.coveragePercent : null,
+      preserved: quality?.preserved === true
+    },
+    cost: {
+      vertices: Number.isFinite(cost?.vertices) ? cost.vertices : null,
+      elapsedMs: Number.isFinite(cost?.elapsedMs) ? cost.elapsedMs : null
+    },
+    origin: {
+      missionId: origin?.missionId ?? null,
+      runId: origin?.runId ?? null
+    },
+    environmentDigest,
+    storedAt: new Date(storedAt).toISOString(),
+    grantsPermission: false,
+    generalSkillVerified: false,
+    distinctObjects: distinctObjects.size
+  };
+  return Object.freeze({ ...body, identity: digestValue(identityBody(body)) });
+}
+
+export function assessConstructionMethodReuse(record, {
+  situation = null, environmentDigest = null, revoked = false, now = Date.now()
+} = {}) {
+  if (!isRecord(record) || record.schema !== CONSTRUCTION_METHOD_SCHEMA) return refuse('CONSTRUCTION_METHOD_INVALID');
+  if (revoked) return refuse('CONSTRUCTION_METHOD_REVOKED');
+  if (digestValue(identityBody(record)) !== record.identity) return refuse('CONSTRUCTION_METHOD_TAMPERED');
+  if (record.grantsPermission !== false || record.generalSkillVerified !== false) return refuse('CONSTRUCTION_METHOD_INVALID');
+  if (!SHA256.test(environmentDigest ?? '') || environmentDigest !== record.environmentDigest) {
+    return refuse('CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
+  }
+  const storedAt = Date.parse(record.storedAt ?? '');
+  if (!Number.isFinite(storedAt) || now - storedAt > CONSTRUCTION_METHOD_MAX_AGE_MS) return refuse('CONSTRUCTION_METHOD_STALE');
+  const objects = new Set((record.verifiedCases ?? []).map(item => item.object));
+  if (objects.size < CONSTRUCTION_METHOD_MIN_CASES) return refuse('CONSTRUCTION_METHOD_INSUFFICIENT_CASES');
+  const current = situationFromMeasurement(situation ?? {});
+  const needed = record.preconditions ?? {};
+  if (needed.defectClass && current.defectClass !== needed.defectClass) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  if (needed.requiresThinWall && current.thinWall !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  if (needed.requiresCavity && current.cavity !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  if (Number.isFinite(needed.minRemainingVertices) &&
+      (current.remainingVertices == null || current.remainingVertices < needed.minRemainingVertices)) {
+    return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  }
+  if ((record.knownFailures ?? []).some(item => item.object && item.object === current.object)) {
+    return refuse('CONSTRUCTION_METHOD_KNOWN_FAILURE');
+  }
+  return Object.freeze({
+    reusable: true,
+    reason: null,
+    identity: record.identity,
+    technique: record.technique,
+    nextAction: TECHNIQUES[record.technique],
+    verifiedCases: objects.size,
+    grantsPermission: false
+  });
+}
+
+function measuredSamples(rows) {
+  const samples = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
+    if (row.output?.status && row.output.status !== 'ok') continue;
+    const operations = Array.isArray(row.input?.operations) ? row.input.operations : [];
+    const results = Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+    for (const item of results) {
+      const output = item?.output ?? {};
+      if (typeof output.name !== 'string' || !output.name) continue;
+      const requested = operations.find(operation => operation?.args?.name === output.name) ?? operations.find(operation => operation?.op === item.op);
+      const lostFeatures = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures : [];
+      const coveragePercent = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
+      if (coveragePercent == null && !lostFeatures.length && output.featureReport?.preserved !== false) continue;
+      samples.push({
+        op: item.op,
+        object: output.name,
+        situation: situationFromMeasurement({
+          object: output.name,
+          lostFeatures,
+          coveragePercent,
+          vertices: Number.isFinite(output.vertices) ? output.vertices : requested?.args?.maxVertices ?? null,
+          maxVertices: Number.isFinite(output.tradeoff?.maxVertices) ? output.tradeoff.maxVertices
+            : Number.isFinite(requested?.args?.maxVertices) ? requested.args.maxVertices : null,
+          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95),
+          thinWall: output.featureReport?.thinWalls?.lost === true || Number.isFinite(output.featureReport?.thinWalls?.fieldMinThickness),
+          cavity: output.featureReport?.cavities?.lostCavity === true || (output.featureReport?.cavities?.enclosedCavitySamples ?? 0) > 0
+        }),
+        quality: {
+          coveragePercent,
+          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0
+        },
+        cost: {
+          vertices: Number.isFinite(output.vertices) ? output.vertices : null,
+          elapsedMs: Number.isFinite(output.meshingElapsedMs) ? output.meshingElapsedMs : null
+        }
+      });
+    }
+  }
+  return samples;
+}
+
+export function verifiedCasesFromReceipts(rows = []) {
+  const pending = new Map();
+  const cases = [];
+  for (const sample of measuredSamples(rows)) {
+    const current = pending.get(sample.object);
+    if (sample.situation.defectClass !== 'none' && sample.situation.preserved !== true) {
+      pending.set(sample.object, { defect: sample, technique: sample.op === 'refine_local' ? 'local_refine' : current?.technique ?? null });
+      continue;
+    }
+    if (sample.op === 'refine_local' && current) {
+      pending.set(sample.object, { ...current, technique: 'local_refine' });
+    } else if ((sample.op === 'add_sdf_mesh' || sample.op === 'edit_sdf_mesh') && current) {
+      pending.set(sample.object, { ...current, technique: current.technique ?? 'change_params' });
+    }
+    if (sample.quality.preserved === true && current?.defect) {
+      const technique = sample.op === 'refine_local' || current.technique === 'local_refine' ? 'local_refine'
+        : current.technique ?? 'change_params';
+      cases.push({
+        technique,
+        caseId: sample.object + ':' + sample.situation.defectClass + ':' + (sample.cost.vertices ?? 'na'),
+        object: sample.object,
+        situation: current.defect.situation,
+        quality: sample.quality,
+        cost: sample.cost
+      });
+      pending.delete(sample.object);
+    }
+  }
+  return cases;
+}
+
+export function createConstructionMethodLibrary({ projectMemoryStore, projectId, missionId = null, runId = null } = {}) {
+  if (!projectMemoryStore?.remember || !projectMemoryStore?.list) fail('CONSTRUCTION_METHOD_STORE_REQUIRED');
+  const methods = new Map();
+  const revoked = new Set();
+  const persist = (record, lifecycle) => projectMemoryStore.remember({
+    projectId, kind: 'lesson', by: 'agent',
+    text: ('Verified construction method ' + record.methodId + ' ' + record.identity.slice(0, 12)).slice(0, 400),
+    source: { missionId, runId },
+    metadata: {
+      schema: CONSTRUCTION_METHOD_SCHEMA, projectId, lifecycle,
+      method: { ...record }
+    }
+  });
+  return {
+    async hydrate() {
+      methods.clear();
+      revoked.clear();
+      for (const row of await projectMemoryStore.list({ projectId })) {
+        const method = row?.metadata?.method;
+        if (row?.status !== 'active' || row.metadata?.schema !== CONSTRUCTION_METHOD_SCHEMA || method?.schema !== CONSTRUCTION_METHOD_SCHEMA) continue;
+        if (row.metadata.lifecycle === 'revoked') revoked.add(method.identity);
+        methods.set(method.identity, method);
+      }
+      return this.list().length;
+    },
+    list() {
+      return [...methods.values()].filter(item => !revoked.has(item.identity));
+    },
+    get(identity) {
+      return methods.get(identity) ?? null;
+    },
+    async remember(record) {
+      if (record?.schema !== CONSTRUCTION_METHOD_SCHEMA) fail('CONSTRUCTION_METHOD_INVALID');
+      await persist(record, 'stored');
+      methods.set(record.identity, record);
+      return record;
+    },
+    async revoke(identity, reason = 'revoked') {
+      const record = methods.get(identity);
+      if (!record) fail('CONSTRUCTION_METHOD_MISSING');
+      await persist(record, 'revoked');
+      revoked.add(identity);
+      return { status: 'revoked', identity, reason: String(reason).slice(0, 80) };
+    },
+    assess(identity, context) {
+      return assessConstructionMethodReuse(methods.get(identity), { ...context, revoked: revoked.has(identity) });
+    },
+    select(situation, { environmentDigest, now = Date.now() } = {}) {
+      const ranked = this.list()
+        .map(record => ({ record, decision: this.assess(record.identity, { situation, environmentDigest, now }) }))
+        .filter(item => item.decision.reusable)
+        .sort((left, right) => (right.record.quality?.coveragePercent ?? 0) - (left.record.quality?.coveragePercent ?? 0));
+      return ranked[0]?.decision ?? refuse(this.list().length ? 'CONSTRUCTION_METHOD_PRECONDITION_FAILED' : 'CONSTRUCTION_METHOD_MISSING');
+    }
+  };
+}
+
+export async function ingestVerifiedConstructionCases(library, rows, { environmentDigest, origin = null } = {}) {
+  if (!library?.remember) fail('CONSTRUCTION_METHOD_STORE_REQUIRED');
+  await library.hydrate();
+  const grouped = new Map();
+  for (const item of verifiedCasesFromReceipts(rows)) {
+    const methodId = item.technique === 'local_refine' ? 'local_refine_sampling' : 'rebuild_structural_features';
+    const list = grouped.get(methodId) ?? [];
+    list.push(item);
+    grouped.set(methodId, list);
+  }
+  let stored = 0;
+  for (const [methodId, cases] of grouped) {
+    const existing = library.list().find(item => item.methodId === methodId && item.environmentDigest === environmentDigest);
+    const merged = [...(existing?.verifiedCases ?? [])];
+    for (const item of cases) {
+      if (!merged.some(prior => prior.object === item.object && prior.caseId === item.caseId)) merged.push(item);
+    }
+    const record = createConstructionMethodRecord({
+      methodId,
+      technique: cases[0].technique,
+      environmentDigest,
+      verifiedCases: merged,
+      knownFailures: existing?.knownFailures ?? [],
+      quality: cases.at(-1).quality,
+      cost: cases.at(-1).cost,
+      origin: origin ?? existing?.origin ?? null
+    });
+    if (!existing || existing.verifiedCases.length !== record.verifiedCases.length) {
+      await library.remember(record);
+      stored += 1;
+    }
+  }
+  return { stored, methods: library.list().length };
+}
