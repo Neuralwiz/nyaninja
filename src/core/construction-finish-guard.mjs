@@ -423,10 +423,16 @@ function measuredFeatureSamples(rows) {
       const coveragePercent = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
       const lostFeatures = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures : [];
       if (coveragePercent == null && !lostFeatures.length && output.featureReport?.preserved !== false) continue;
+      const vertices = Number.isFinite(output.vertices) ? output.vertices : null;
+      const maxVertices = Number.isFinite(output.tradeoff?.maxVertices) ? output.tradeoff.maxVertices
+        : Number.isFinite(requested?.args?.maxVertices) ? requested.args.maxVertices : null;
       samples.push({
         object: output.name,
         sampling,
-        vertices: Number.isFinite(output.vertices) ? output.vertices : null,
+        vertices,
+        maxVertices,
+        peakMemoryBytes: Number.isFinite(output.peakMemoryBytes) ? output.peakMemoryBytes
+          : Number.isFinite(output.tradeoff?.peakMemoryBytes) ? output.tradeoff.peakMemoryBytes : null,
         coveragePercent,
         lostFeatures,
         preserved: output.featureReport?.preserved !== false && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95)
@@ -441,13 +447,52 @@ function featureLossPersists(sample) {
     (Array.isArray(sample?.lostFeatures) && sample.lostFeatures.length > 0);
 }
 
-function nextFeatureAction(sample, persisted) {
-  if (persisted) return 'change_method_or_resolve_missing_prerequisite';
+function scoreFeatureActions(sample, persisted) {
   const lost = sample?.lostFeatures ?? [];
-  if (lost.includes('lost_cavity') || lost.includes('lost_thin_wall') || lost.includes('volume_mismatch')) {
-    return 'change_params_or_resolve_missing_prerequisite';
-  }
-  return 'local_refine_or_change_params';
+  const remaining = Number.isFinite(sample?.maxVertices) && Number.isFinite(sample?.vertices)
+    ? Math.max(0, sample.maxVertices - sample.vertices) : null;
+  const tightBudget = remaining != null && remaining < 128;
+  const coverageMiss = Number.isFinite(sample?.coveragePercent) && sample.coveragePercent < 95;
+  const structural = lost.includes('lost_cavity') || lost.includes('volume_mismatch') || lost.includes('lost_thin_wall') || coverageMiss;
+  const sampling = lost.includes('lost_sharp_edges') || lost.includes('small_details_below_sampling');
+  const candidates = [
+    {
+      action: 'observe_more',
+      expectedGain: sampling || coverageMiss ? 1 : 0.5,
+      cost: 1,
+      regressionRisk: 0,
+      uncertainty: sample?.coveragePercent == null || !lost.length ? 0.8 : 0.2
+    },
+    {
+      action: 'local_refine_or_change_params',
+      expectedGain: sampling && !tightBudget ? 3 : 1,
+      cost: tightBudget ? 4 : 2,
+      regressionRisk: 0.4,
+      uncertainty: 0.3
+    },
+    {
+      action: 'change_params_or_resolve_missing_prerequisite',
+      expectedGain: structural ? 3 : 1.5,
+      cost: 3,
+      regressionRisk: 0.6,
+      uncertainty: 0.4
+    },
+    {
+      action: 'change_method_or_resolve_missing_prerequisite',
+      expectedGain: persisted ? 4 : 1,
+      cost: 4,
+      regressionRisk: 0.8,
+      uncertainty: 0.5
+    }
+  ].map(item => Object.freeze({
+    ...item,
+    score: Number((item.expectedGain - item.cost * 0.4 - item.regressionRisk - item.uncertainty).toFixed(3))
+  })).sort((left, right) => right.score - left.score || left.action.localeCompare(right.action));
+  return Object.freeze(candidates);
+}
+
+function nextFeatureAction(sample, persisted) {
+  return scoreFeatureActions(sample, persisted)[0]?.action ?? 'local_refine_or_change_params';
 }
 
 /** Detect missed coverage or lost source features. Does not name a replacement method. */
@@ -475,9 +520,12 @@ export function measuredFeatureLoss(rows = []) {
         : (coverageMiss && !(latest.lostFeatures ?? []).length ? 'COVERAGE_MISS_MEASURED' : 'FEATURE_LOSS_MEASURED'),
       object,
       nextAction: nextFeatureAction(latest, persisted),
+      candidates: scoreFeatureActions(latest, persisted),
       measurements: Object.freeze({
         sampling: latest.sampling,
         vertices: latest.vertices,
+        maxVertices: latest.maxVertices,
+        peakMemoryBytes: latest.peakMemoryBytes,
         coveragePercent: latest.coveragePercent,
         lostFeatures: Object.freeze([...(latest.lostFeatures ?? [])])
       }),
