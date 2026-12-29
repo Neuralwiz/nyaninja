@@ -56,6 +56,10 @@ test('projected subject bounds keep the studio stage out of render measurements'
   assert.equal(compareVisualCandidates({ baseline: plain, candidate: framed }).reason, 'VISUAL_MEASUREMENT_METHOD_CHANGED');
   const beyondList = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [0.375, 0.25, 0.625, 0.75] }], subjectBounds: [0.375, 0.25, 1.2, 0.75], subjectCount: 17 });
   assert.equal(beyondList.views[0].cropped, true);
+  const flat = await encodePng({ width, height, data: new Uint8ClampedArray(width * height * 4).fill(150) });
+  const faint = await observeCreativeVisuals({ renders: [{ view: 'front', path: 'f.png', camera: { subjects: [{ object: 'Body', bounds: [0.3, 0.3, 0.7, 0.7] }] } }], readBytes: async () => flat });
+  assert.equal(faint.status, 'measured');
+  assert.deepEqual(faint.defects.map(item => item.kind), ['low_subject_contrast']);
   const slender = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [0.45, 0.1, 0.5, 0.9] }] });
   assert.ok(slender.views[0].occupancy < 0.04);
   assert.equal(slender.defects.some(item => item.kind === 'weak_silhouette'), false);

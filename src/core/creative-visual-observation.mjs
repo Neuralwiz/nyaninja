@@ -105,7 +105,10 @@ export async function measureRenderedView({
   const cropped = projected
     ? projected.union[0] < 0 || projected.union[1] < 0 || projected.union[2] > 1 || projected.union[3] > 1
     : edge > 0;
-  const empty = occupancy < 0.01;
+  const projectedArea = window ? Math.max(0, window.x1 - window.x0 + 1) * Math.max(0, window.y1 - window.y0 + 1) / pixels : 0;
+  // A projected subject that blends into the stage is low contrast, not absent.
+  const lowContrast = Boolean(projected) && occupancy < 0.01 && projectedArea >= 0.01;
+  const empty = occupancy < 0.01 && !lowContrast;
   const meanSubject = subject ? subjectLumaSum / subject : 0;
   const variance = subject ? Math.max(0, subjectLumaSq / subject - meanSubject * meanSubject) : 0;
   const silhouetteComplexity = subject ? boundary / Math.sqrt(subject) : 0;
@@ -127,6 +130,7 @@ export async function measureRenderedView({
     occupancy: Number(occupancy.toFixed(4)),
     cropped,
     empty,
+    ...(lowContrast ? { lowContrast } : {}),
     silhouetteComplexity: Number(silhouetteComplexity.toFixed(4)),
     internalVariation: Number(internalVariation.toFixed(3)),
     facetScore: Number(facetScore.toFixed(4)),
@@ -177,13 +181,15 @@ export async function observeCreativeVisuals({
     // A slender subject that already spans the frame is framed; scaling it up would crop it.
     const span = projectedSubjects(view.camera)?.union;
     const spansFrame = span && Math.max(span[2] - span[0], span[3] - span[1]) >= 0.6;
-    if (view.status === 'measured' && view.occupancy < 0.04 && !spansFrame) {
+    if (view.lowContrast) {
+      defects.push({ kind: 'low_subject_contrast', view: view.view, occupancy: view.occupancy, objects: meshNames.slice(0, 8) });
+    } else if (view.status === 'measured' && view.occupancy < 0.04 && !spansFrame) {
       defects.push({ kind: 'weak_silhouette', view: view.view, occupancy: view.occupancy });
     }
     if (view.status === 'measured' && view.meanLuma < 8) {
       defects.push({ kind: 'underexposed_presentation', view: view.view });
     }
-    if (view.status === 'measured' && view.silhouetteComplexity < 0.8) {
+    if (view.status === 'measured' && !view.lowContrast && view.silhouetteComplexity < 0.8) {
       defects.push({
         kind: 'low_silhouette_complexity',
         view: view.view,
@@ -194,7 +200,7 @@ export async function observeCreativeVisuals({
     if (view.status === 'measured' && view.facetScore > 0.22) {
       defects.push({ kind: 'faceted_surface', view: view.view, facetScore: view.facetScore, objects: meshNames.slice(0, 8) });
     }
-    if (view.status === 'measured' && view.internalVariation < 4) {
+    if (view.status === 'measured' && !view.lowContrast && view.internalVariation < 4) {
       defects.push({
         kind: 'flat_surface_response',
         view: view.view,
