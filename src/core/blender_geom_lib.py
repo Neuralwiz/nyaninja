@@ -1211,4 +1211,3 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj
-
