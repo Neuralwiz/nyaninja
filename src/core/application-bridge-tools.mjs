@@ -43,7 +43,7 @@ import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } 
 import { compareStructuralRevisions, proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently, creativeRenderCoverage } from './creative-visual-critic.mjs';
-import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
+import { formulateCreativeRepairHypothesis, judgeCreativeRevision } from './creative-revision-loop.mjs';
 import { projectCreativeMemory } from './creative-memory.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 
@@ -223,6 +223,29 @@ async function restoreBoundRenders({ previousVisual, projectCoordinator, localBl
     if (!restored || sha256(restored) !== item.sha256) return false;
   }
   return true;
+}
+
+function observedObjectIdentities(observation) {
+  return (Array.isArray(observation?.objects) ? observation.objects : [])
+    .filter(item => typeof item?.name === 'string' && ['MESH', 'ARMATURE', 'CURVE'].includes(item.type))
+    .slice(0, 32)
+    .map(item => ({
+      name: item.name,
+      identity: sha256(JSON.stringify([item.type, item.meshIdentity ?? null, item.worldBounds ?? null, item.materials ?? null,
+        item.modifiers ?? null, item.shadeSmooth ?? null, item.vertexGroups ?? null, item.shapeKeys ?? null]))
+    }));
+}
+
+function compareObjectIdentities(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return null;
+  const prior = new Map(before.map(item => [item.name, item.identity]));
+  const next = new Map(after.map(item => [item.name, item.identity]));
+  return Object.freeze({
+    preserved: Object.freeze([...prior.keys()].filter(name => next.get(name) === prior.get(name))),
+    changed: Object.freeze([...prior.keys()].filter(name => next.has(name) && next.get(name) !== prior.get(name))),
+    removed: Object.freeze([...prior.keys()].filter(name => !next.has(name))),
+    added: Object.freeze([...next.keys()].filter(name => !prior.has(name)))
+  });
 }
 
 async function writeVisualObservationRecord(projectCoordinator, localBlender, record, fence) {
@@ -1325,6 +1348,19 @@ export function createApplicationBridgeTools({
             dataUrl: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
           });
         }
+        const previousModelImages = [];
+        if (visualComparison.status === 'measured') {
+          for (const image of modelImages) {
+            const render = previousRenders.find(item => item.view === image.view);
+            const bytes = render ? await readBytes(render.path) : null;
+            if (!bytes || sha256(bytes) !== render.sha256) continue;
+            previousModelImages.push({
+              view: render.view,
+              sha256: render.sha256,
+              dataUrl: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
+            });
+          }
+        }
         let assessed = { assessment: null, assessorId: null, generatorId: 'operator' };
         if (!completeRenderSet || !creativeRenderCoverage(renders, modelImages)) {
           assessed = { ...assessed, reason: 'RENDER_IMAGE_COVERAGE_INCOMPLETE' };
@@ -1369,9 +1405,23 @@ export function createApplicationBridgeTools({
           observation,
           visual,
           animation,
-          previous: baselineMemory(invoked.result),
+          previous: previousVisual?.memory ?? baselineMemory(invoked.result),
           workspaceRevision
         });
+        const objectIdentities = observedObjectIdentities(observation);
+        const revisionJudgment = visualComparison.status === 'measured'
+          ? judgeCreativeRevision({
+            before: { ...previousVisual.visual, sceneDigest: previousVisual.sceneDigest, workspaceRevision: previousVisual.workspaceRevision },
+            after: { ...visual, sceneDigest: observation.sceneDigest, workspaceRevision },
+            independentBefore: previousVisual.critic ?? null,
+            independentAfter: critic
+          })
+          : null;
+        const preservation = visualComparison.status === 'measured' ? {
+          objects: compareObjectIdentities(previousVisual.objectIdentities, objectIdentities),
+          preservedDomains: memory.preserved ?? [],
+          changedDomains: memory.invalidated ?? []
+        } : null;
         if (visual.status === 'measured' && /^[a-f0-9]{64}$/.test(observation.sceneDigest ?? '')) {
           await writeVisualObservationRecord(projectCoordinator, localBlender, {
             schema: 'nyaninja/visual-observation-binding/v1',
@@ -1384,6 +1434,17 @@ export function createApplicationBridgeTools({
               status: visual.status,
               views: visual.views,
               defects: visual.defects
+            },
+            objectIdentities,
+            memory: {
+              schema: memory.schema, sceneDigest: memory.sceneDigest, identityDigest: memory.identityDigest,
+              domainDigests: memory.domainDigests, incompleteDomains: memory.incompleteDomains,
+              geometry: memory.geometry, materials: memory.materials, rig: memory.rig, animation: memory.animation
+            },
+            critic: {
+              visualQuality: critic.visualQuality, independentVisualAssessment: critic.independentVisualAssessment,
+              sceneDigest: critic.sceneDigest ?? null, workspaceRevision: critic.workspaceRevision ?? null,
+              renderSha256: critic.renderSha256 ?? []
             }
           }, fence());
         }
@@ -1393,6 +1454,8 @@ export function createApplicationBridgeTools({
           visualQuality: critic.visualQuality ?? 'not_run',
           independentVisualAssessment: critic.independentVisualAssessment,
           visualComparison,
+          revisionJudgment,
+          preservation,
           repair: combinedRepair,
           hypotheses,
           renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
@@ -1418,6 +1481,7 @@ export function createApplicationBridgeTools({
           memory,
           critic,
           modelImages,
+          previousModelImages,
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',
@@ -1438,29 +1502,63 @@ export function createApplicationBridgeTools({
       },
       toModelOutput: ({ output }) => {
         const images = Array.isArray(output?.modelImages) ? output.modelImages : [];
-        const { modelImages, ...summary } = output ?? {};
-        const attached = images.filter(item => typeof item?.dataUrl === 'string' && typeof item?.view === 'string' && typeof item?.sha256 === 'string').slice(0, 4);
+        const previousImages = Array.isArray(output?.previousModelImages) ? output.previousModelImages : [];
+        const { modelImages, previousModelImages, ...summary } = output ?? {};
+        const usable = item => typeof item?.dataUrl === 'string' && typeof item?.view === 'string' && typeof item?.sha256 === 'string';
+        const attached = images.filter(usable).slice(0, 4);
+        const previousAttached = previousImages.filter(usable).slice(0, 4);
+        const previousScene = summary.visualComparison?.previousSceneDigest;
         return [
           {
             type: 'input_text',
-            text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Pixel measurements are not visual quality. Independent assessment is ' +
+            text: 'Inspect the attached bound renders. Each image is labeled with its camera view, SHA-256 and scene digest. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
               JSON.stringify({
                 status: summary.status, reason: summary.reason, sceneDigest: summary.sceneDigest,
-                visualQuality: summary.visualQuality, visualComparison: summary.visualComparison, repair: summary.repair,
+                visualQuality: summary.visualQuality, visualComparison: summary.visualComparison,
+                revisionJudgment: summary.revisionJudgment, preservation: summary.preservation,
+                criticFindings: summary.critic?.findings?.length ? summary.critic.findings : undefined,
+                repair: summary.repair,
                 hypotheses: summary.hypotheses, renderConfig: summary.renderConfig, renderArtifactHashes: summary.renderArtifactHashes,
                 plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, ...summary
               }).slice(0, 12_000)
           },
+          ...previousAttached.flatMap(item => ([
+            { type: 'input_text', text: 'View previous/' + item.view + ' SHA-256 ' + item.sha256 + ' scene ' + previousScene },
+            { type: 'input_image', image_url: item.dataUrl }
+          ])),
           ...attached.flatMap(item => ([
-            { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 },
+            { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 + ' scene ' + summary.sceneDigest },
             { type: 'input_image', image_url: item.dataUrl }
           ]))
         ];
       },
+      // Reattach hash-checked renders that a checkpoint had to leave out.
+      restoreModelImages: async content => {
+        if (!Array.isArray(content)) return content;
+        const restored = [];
+        for (let index = 0; index < content.length; index += 1) {
+          const part = content[index];
+          const label = part?.type === 'input_text' ? /^View (previous\/)?([a-z_-]+) SHA-256 ([a-f0-9]{64}) scene [a-f0-9]{64}$/.exec(part.text ?? '') : null;
+          restored.push(part);
+          if (!label || !BLENDER_RENDER_VIEWS.includes(label[2])) continue;
+          const next = content[index + 1];
+          if (next?.type !== 'input_text' || !String(next.text ?? '').startsWith('[A bound construction render was left out')) continue;
+          const relative = label[1] ? archivedRenderPath(label[2]) : 'assets/application/renders/' + label[2] + '.png';
+          const bytes = await readPersistedRender(projectCoordinator, relative, localBlender);
+          if (!bytes || sha256(bytes) !== label[3]) continue;
+          restored.push({ type: 'input_image', image_url: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64') });
+          index += 1;
+        }
+        return restored;
+      },
       toReceiptOutput: ({ output }) => {
-        const { modelImages, ...summary } = output ?? {};
-        return { ...summary, modelImagesSupplied: Array.isArray(modelImages) ? modelImages.length : 0 };
+        const { modelImages, previousModelImages, ...summary } = output ?? {};
+        return {
+          modelImagesSupplied: Array.isArray(modelImages) ? modelImages.length : 0,
+          previousModelImagesSupplied: Array.isArray(previousModelImages) ? previousModelImages.length : 0,
+          ...summary
+        };
       }
     },
     {

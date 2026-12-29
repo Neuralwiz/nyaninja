@@ -8,6 +8,7 @@ import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-
 import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
 import { CREATIVE_CRITIC_DIMENSIONS } from '../src/core/creative-visual-critic.mjs';
 import { inspectChatAssetGlb } from '../src/core/chat-asset-doctor.mjs';
+import { checkpointMessages } from '../src/core/agent-checkpoint-runtime.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const blenderAvailable = await createLocalBlenderRunner({
@@ -145,6 +146,16 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(after.visualComparison.previousSceneDigest, stillFaceted.sceneDigest);
     assert.equal(after.visualComparison.visualQuality, 'not_run');
     assert.equal(after.visualComparison.previousRenders.some(item => item.view === 'front' && item.sha256 === stillFaceted.renderArtifactHashes[0]), true);
+    assert.equal(after.previousModelImages.some(item => item.view === 'front' && item.sha256 === stillFaceted.renderArtifactHashes[0] && item.dataUrl.startsWith('data:image/png;base64,')), true);
+    const compared = tools.application_visual_observe.toModelOutput({ output: after });
+    assert.equal(compared.some(part => part?.type === 'input_text' && part.text === 'View front SHA-256 ' + after.renderArtifactHashes[0] + ' scene ' + after.sceneDigest), true);
+    assert.equal(compared.some(part => part?.type === 'input_text' && part.text === 'View previous/front SHA-256 ' + stillFaceted.renderArtifactHashes[0] + ' scene ' + stillFaceted.sceneDigest), true);
+    assert.deepEqual(after.preservation.objects.changed, ['Shell']);
+    assert.equal(after.revisionJudgment.accepted, false);
+    const saved = checkpointMessages([{ role: 'tool', name: 'application_visual_observe', content: compared }], 0)[0].content;
+    const restored = await tools.application_visual_observe.restoreModelImages(saved);
+    assert.deepEqual(restored.filter(part => part.type === 'input_image'), compared.filter(part => part.type === 'input_image'));
+    assert.equal(compared.filter(part => part?.type === 'input_image').length, after.modelImages.length + after.previousModelImages.length);
 
     const stale = await tools.application_visual_observe.execute({
       views: ['front'],

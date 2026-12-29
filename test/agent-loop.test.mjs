@@ -1163,6 +1163,12 @@ test('checkpoints leave out screenshots and shrink step by step until they fit; 
  const brief=compacted.find(message=>typeof message.content==='string'&&message.content.startsWith('MISSION BRIEF'));
  assert.match(brief.content,/src\/cause.mjs/);
  assert.match(brief.content,/OBSERVATION WORKING SET/);
+ const visual=checkpointMessages([{
+  role:'tool', name:'application_visual_observe',
+  content:[{type:'input_text',text:'View front SHA-256 '+'a'.repeat(64)},{type:'input_image',image_url:'data:image/png;base64,AAAA'}]
+ }],0);
+ assert.equal(visual[0].content.some(part=>part.type==='input_image'), false);
+ assert.match(visual[0].content.find(part=>part.type==='input_text'&&/checkpoint/.test(part.text)).text, /application_visual_observe/);
 });
 
 test('oversized checkpoint context disables recovery without falsely failing the live run', async () => {
@@ -2053,4 +2059,25 @@ test('a timed-out identical call is not treated as a disproven strategy',async()
  assert.equal(result.status,'completed');
  assert.equal(executions,2);
  assert.equal(result.receipts.some(receipt=>receipt.output?.reason==='NEGATIVE_STRATEGY_DISPROVEN'),false);
+});
+
+test('a resumed checkpoint reattaches persisted tool images',async()=>{
+ const checkpoints=new Map();
+ const checkpointStore={
+  async get({runId}){const row=checkpoints.get(runId);return row?structuredClone(row):null;},
+  async save({runId,checkpoint}){const version=(checkpoints.get(runId)?.version??0)+1;checkpoints.set(runId,{version,checkpoint:structuredClone(checkpoint),integrity:'verified'});return {saved:true,version};},
+  async clear({runId}){checkpoints.delete(runId);return {cleared:true};}
+ };
+ const image={type:'input_image',image_url:'data:image/png;base64,AAAA'};
+ const registry=new ToolRegistry().register({
+  name:'application_visual_observe',description:'Observe',risk:'write',execute:async()=>({status:'ok'}),
+  toModelOutput:()=>[{type:'input_text',text:'View front'},image],
+  restoreModelImages:async content=>content.map(part=>String(part.text??'').startsWith('[A bound construction render')?image:part)
+ });
+ const idempotency=memoryIdempotencyStore();
+ const base={runId:'restore-images',goal:'Observe the scene',registry,authorizeTool:allow,answerPolicy,idempotency,checkpointStore};
+ await runAgent({...base,policy:runPolicy({maxSteps:1}),model:{complete:async()=>({kind:'tool_calls',calls:[{id:'v1',name:'application_visual_observe',arguments:{}}]})}});
+ let seen=null;
+ await runAgent({...base,policy:runPolicy({maxSteps:3}),model:{complete:async({messages})=>{seen=messages;return {kind:'final',text:'Done.'};}}});
+ assert.ok(seen?.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='input_image')));
 });
