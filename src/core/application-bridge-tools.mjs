@@ -302,12 +302,14 @@ async function currentWorkspaceRevision(projectCoordinator) {
   return null;
 }
 
-async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence) {
+const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
+
+async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true) {
   if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return { rejected: [] };
   const isolated = isolateApplicationWorkspaceFiles(result.workspaceFiles);
   const prior = new Map((snapshot?.files ?? []).map(file => [file.path, file]));
   for (const file of isolated.files) {
-    if (!file || typeof file.path !== 'string' || typeof file.content !== 'string') continue;
+    if (!file || typeof file.path !== 'string' || typeof file.content !== 'string' || !allow(file.path)) continue;
     const previous = prior.get(file.path);
     if (previous?.sha256 === file.sha256) continue;
     await projectCoordinator.writeWorkspaceFile({
@@ -477,7 +479,8 @@ export function createApplicationBridgeTools({
     return executionAgent.observeComputer(fence());
   };
 
-  const runBlender = async request => {
+  // persistence 'trial' keeps only trial renders; 'commit' persists only a successful run.
+  const runBlender = async (request, persistence = 'all') => {
     if (typeof localBlender?.run === 'function') return localBlender.run(request);
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
@@ -494,7 +497,12 @@ export function createApplicationBridgeTools({
       session: false,
       capturePaths: ['/workspace/' + RESULT_PATH]
     }, snapshot, Array.isArray(binaryAssets) ? binaryAssets : [], fence());
-    await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
+    if (persistence === 'trial') {
+      const renders = request.operations.some(item => item.op === 'render_views');
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file => renders && isTrialRenderPath(file));
+    } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
+    }
     if (result?.timedOut === true || result?.exitCode === 124) {
       return {
         status: 'unknown',
@@ -693,7 +701,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -718,7 +726,23 @@ export function createApplicationBridgeTools({
           expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           useDiscoveredComposition: { type: 'boolean' },
           rollbackOnRegression: { type: 'boolean' },
-          rollbackOnVisualRegression: { type: 'boolean' }
+          rollbackOnVisualRegression: { type: 'boolean' },
+          changeScope: {
+            type: 'object',
+            properties: {
+              objects: { type: 'array', maxItems: 64, items: { type: 'string', minLength: 1, maxLength: 63 } },
+              region: { type: 'object', properties: {
+                center: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'number' } },
+                radius: { type: ['number', 'array'], items: { type: 'number' } }
+              }, required: ['center', 'radius'], additionalProperties: false },
+              preserve: { type: 'array', maxItems: 7, items: { type: 'string', enum: ['topology', 'bounds', 'materials', 'rig', 'uv', 'placement', 'animation'] } },
+              boundsTolerance: { type: 'number', minimum: 0, maximum: 100 },
+              allowAdded: { type: 'boolean' },
+              allowRemoved: { type: 'boolean' }
+            },
+            required: ['objects'],
+            additionalProperties: false
+          }
         },
         required: ['applicationId'],
         additionalProperties: false
@@ -727,7 +751,7 @@ export function createApplicationBridgeTools({
       execute: async (rawInput) => {
         const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
         const {
-          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression, rollbackOnVisualRegression
+          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression, rollbackOnVisualRegression, changeScope
         } = normalizedInput;
         let {
           resumeBlend, resetScene, expectedSceneDigest, saveBlend
@@ -866,13 +890,15 @@ export function createApplicationBridgeTools({
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         let expectedCommitSceneDigest = null;
         let acceptedVisualRevision = null;
-        if (rollbackOnRegression === true || rollbackOnVisualRegression === true) {
+        let acceptedScope = null;
+        const guarded = rollbackOnRegression === true || rollbackOnVisualRegression === true || changeScope != null;
+        if (guarded) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
           if (!resumed || isolateVerification === true ||
               (rollbackOnRegression === true && !String(missionRequirements ?? '').trim())) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
           }
-          if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend', 'run_isolated_script'].includes(item.op))) {
+          if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend'].includes(item.op))) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_OPERATION_UNSUPPORTED' };
           }
           const previousVisual = rollbackOnVisualRegression === true
@@ -926,8 +952,10 @@ export function createApplicationBridgeTools({
           }
           const trial = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
-            operations: trialOperations
-          });
+            operations: trialOperations,
+            ...(changeScope != null ? { changeScope } : {}),
+            trial: true
+          }, 'trial');
           if (trial.status !== 'ok') {
             if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
             return trial;
@@ -964,18 +992,24 @@ export function createApplicationBridgeTools({
           }
           const visualRejected = visualRevision && (visualRevision.status !== 'measured' ||
             visualRevision.regressed === true || visualRevision.comparableFraming === false);
-          if (revision?.status === 'regressed' || revision?.status === 'not_run' || visualRejected) {
+          const scopeReport = changeScope != null
+            ? (trial.result.changeScope ?? { status: 'not_run', violations: [{ reason: 'SCOPE_NOT_MEASURED' }] })
+            : null;
+          const scopeRejected = scopeReport && scopeReport.status !== 'preserved';
+          if (scopeRejected || revision?.status === 'regressed' || revision?.status === 'not_run' || visualRejected) {
             const restoreVerified = previousVisual
               ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
               : null;
             if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
             return {
               status: 'rolled_back',
-              reason: revision?.status === 'regressed' || revision?.status === 'not_run' ? revision.reason
+              reason: scopeRejected ? 'CHANGE_SCOPE_VIOLATED'
+                : revision?.status === 'regressed' || revision?.status === 'not_run' ? revision.reason
                 : visualRevision.regressed === true ? 'VISUAL_MEASUREMENT_REGRESSED'
                   : visualRevision.comparableFraming === false ? 'VISUAL_FRAMING_NOT_COMPARABLE'
                     : visualRevision.reason ?? 'VISUAL_COMPARISON_NOT_RUN',
               ...(restoreVerified === null ? {} : { restoreVerified }),
+              ...(scopeReport ? { changeScope: scopeReport } : {}),
               ...(revision ? { structuralRevision: revision } : {}),
               ...(visualRevision ? { visualRevision } : {}),
               sceneDigest: baseObservation.sceneDigest,
@@ -985,6 +1019,7 @@ export function createApplicationBridgeTools({
             };
           }
           acceptedVisualRevision = visualRevision;
+          acceptedScope = scopeReport;
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
@@ -1002,8 +1037,9 @@ export function createApplicationBridgeTools({
           ...(resumeBlend || autoResume ? { resumeBlend: resumeBlend || BLEND_PATH } : {}),
           operations: requestOps,
           ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
-          ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {})
-        });
+          ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {}),
+          ...(acceptedScope ? { changeScope } : {})
+        }, guarded ? 'commit' : 'all');
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
         const importReceipts = ran.result.receipts.filter(item => item.op === 'import_mesh');
@@ -1094,6 +1130,7 @@ export function createApplicationBridgeTools({
         return {
           status: 'ok',
           structuralRevision,
+          ...(acceptedScope ? { changeScope: ran.result.changeScope ?? acceptedScope } : {}),
           ...(acceptedVisualRevision ? { visualRevision: acceptedVisualRevision } : {}),
           ...(operationResults.length ? { operationResults } : {}),
           ...(usedMethods.length ? { usedMethods } : {}),

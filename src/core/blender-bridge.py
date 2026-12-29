@@ -179,7 +179,7 @@ def bounds_payload():
     }
 
 
-def scene_domains():
+def scene_domains(only=None):
     """Fingerprint source data separately from the bounded model-facing summary."""
     hashes = {key: hashlib.sha256() for key in
               ("geometry", "uv", "materials", "rig", "animation", "placement", "presentation")}
@@ -241,7 +241,7 @@ def scene_domains():
 
     scene = bpy.context.scene
     seen_materials = set()
-    for obj in sorted(scene.objects, key=lambda o: o.name):
+    for obj in sorted(scene.objects if only is None else only, key=lambda o: o.name):
         pose_key = "presentation" if obj.type in {"CAMERA", "LIGHT"} else "placement"
         add(pose_key, obj.name, obj.type, value(obj.matrix_world), obj.hide_render)
         if obj.type in {"CAMERA", "LIGHT"}:
@@ -286,6 +286,8 @@ def scene_domains():
                 seen_materials.add(mat.name)
                 add("materials", mat.name, value(mat.diffuse_color), mat.metallic, mat.roughness, mat.use_nodes)
                 graph(mat.node_tree, "materials")
+    if only is not None:
+        return {key: h.hexdigest() for key, h in hashes.items()}, sorted(incomplete)
     if scene.world:
         add("presentation", value(scene.world.color))
         graph(scene.world.node_tree, "presentation")
@@ -570,6 +572,17 @@ def op_open_blend(args, workspace):
     path = workspace_path(workspace, rel, suffix=".blend")
     if not path.is_file():
         path = restore_blend_from_chunks(workspace, rel)
+    else:
+        manifest_path = workspace / BLEND_PERSIST_DIR / "blend-manifest.json"
+        if manifest_path.is_file():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except ValueError:
+                manifest = None
+            # The persisted chunks are authoritative over a binary left in the container.
+            if isinstance(manifest, dict) and manifest.get("blendPath") == path.relative_to(workspace).as_posix() \
+                    and manifest.get("blendSha256") != digest_path(path):
+                path = restore_blend_from_chunks(workspace, rel)
     bpy.ops.wm.open_mainfile(filepath=str(path))
 
 
@@ -2548,9 +2561,37 @@ def op_simplify_mesh(args):
 
 def op_deform_region(args):
     obj = _editable_mesh(args)
-    if args.get("center") is None or args.get("offset") is None:
+    mode = args.get("mode", "offset")
+    if args.get("center") is None:
         fail("BLENDER_GEOMETRY_ARGS_INVALID")
-    return geom.deform_region(obj, vec3(args["center"]), _bounded(args, "radius", 0.001, 100.0), vec3(args["offset"]))
+    center = vec3(args["center"])
+    radius = args.get("radius")
+    if isinstance(radius, list) and mode != "offset":
+        radius = [_bounded({"r": value}, "r", 0.001, 100.0) for value in vec3(radius)]
+    else:
+        radius = _bounded(args, "radius", 0.001, 100.0)
+    if mode == "offset":
+        if args.get("offset") is None:
+            fail("BLENDER_GEOMETRY_ARGS_INVALID")
+        return geom.deform_region(obj, center, radius, vec3(args["offset"]))
+    if mode == "refine":
+        return geom.refine_region(obj, center, radius, int(_bounded(args, "cuts", 1, 3, 1)))
+    if mode == "scale":
+        factor = args.get("factor")
+        factor = [_bounded({"f": value}, "f", 0.05, 10.0) for value in vec3(factor)] if isinstance(factor, list) \
+            else _bounded(args, "factor", 0.05, 10.0)
+        return geom.shape_region(obj, center, radius, mode, factor=factor)
+    if mode == "inflate":
+        return geom.shape_region(obj, center, radius, mode, amount=_bounded(args, "amount", -10.0, 10.0))
+    if mode == "smooth":
+        return geom.shape_region(obj, center, radius, mode, amount=_bounded(args, "amount", 0.0, 1.0, 0.5),
+                                 iterations=int(_bounded(args, "iterations", 1, 20, 2)))
+    if mode == "noise":
+        return geom.shape_region(obj, center, radius, mode, amount=_bounded(args, "amount", -1.0, 1.0),
+                                 frequency=_bounded(args, "frequency", 0.01, 1000.0, 8.0),
+                                 octaves=int(_bounded(args, "octaves", 1, 8, 3)),
+                                 seed=int(_bounded(args, "seed", 0, 100000, 0)))
+    fail("BLENDER_GEOMETRY_ARGS_INVALID")
 
 
 def op_repair_mesh(args):
@@ -2642,6 +2683,7 @@ def op_add_sdf_mesh(args):
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
             "components": topology.get("components"),
+            "nonManifoldEdges": topology.get("nonManifoldEdges"),
             "deviation": report.get("deviation"),
             "refinementLevels": report.get("refinementLevels", 0),
             "missedPrimitives": report.get("missedPrimitives", [])}
@@ -2925,6 +2967,173 @@ OPS = {
 }
 
 
+SCOPE_DOMAINS = ("topology", "bounds", "materials", "rig", "uv", "placement", "animation")
+
+
+def _scope_points(obj):
+    return [tuple(round(c, 5) for c in obj.matrix_world @ v.co) for v in obj.data.vertices]
+
+
+def _scope_bounds(points):
+    if not points:
+        return None
+    return [min(p[i] for p in points) for i in range(3)] + [max(p[i] for p in points) for i in range(3)]
+
+
+def _scope_material_content(obj):
+    rows = []
+    for slot in obj.material_slots:
+        mat = slot.material
+        if mat is None:
+            rows.append(None)
+            continue
+        nodes = []
+        if mat.use_nodes and mat.node_tree:
+            for node in sorted(mat.node_tree.nodes, key=lambda n: n.name):
+                values = []
+                for socket in node.inputs:
+                    default = getattr(socket, "default_value", None)
+                    try:
+                        default = [round(float(x), 6) for x in default]
+                    except TypeError:
+                        default = default if isinstance(default, (int, float, str, bool, type(None))) else str(default)
+                    values.append((socket.identifier, default))
+                image = getattr(node, "image", None)
+                nodes.append((node.name, node.bl_idname, values, image.name if image else None,
+                              [digest_bytes(p.packed_file.data) for p in image.packed_files] if image else None))
+            links = sorted((l.from_node.name, l.from_socket.identifier, l.to_node.name, l.to_socket.identifier) for l in mat.node_tree.links)
+        else:
+            links = []
+        rows.append((mat.name, [round(c, 6) for c in mat.diffuse_color], mat.metallic, mat.roughness, nodes, links))
+    return digest_bytes(json.dumps(rows, default=str).encode())
+
+
+def _scope_snapshot(scope):
+    bpy.context.view_layer.update()
+    objects = {}
+    for obj in bpy.context.scene.objects:
+        domains, incomplete = scene_domains([obj])
+        row = {"domains": domains, "incomplete": incomplete,
+               "extra": digest_bytes(json.dumps([obj.type, obj.parent.name if obj.parent else None, bool(obj.hide_get()),
+                                                 obj.get("semanticId") if isinstance(obj.get("semanticId"), str) else None]).encode())}
+        if obj.type == "MESH" and obj.name in scope["objects"]:
+            points = _scope_points(obj)
+            row.update(points=points, bounds=_scope_bounds(points), topology=geom.analyze_topology(obj),
+                       materialContent=_scope_material_content(obj),
+                       rigNames=([g.name for g in obj.vertex_groups], [(m.type, m.object.name if getattr(m, "object", None) else None)
+                                                                       for m in obj.modifiers if m.type == "ARMATURE"]),
+                       uvNames=[layer.name for layer in obj.data.uv_layers])
+        objects[obj.name] = row
+    domains, incomplete = scene_domains()
+    return {"objects": objects, "domains": domains, "incomplete": incomplete}
+
+
+def parse_change_scope(scope):
+    if not isinstance(scope, dict):
+        fail("BLENDER_SCOPE_INVALID")
+    objects = scope.get("objects", [])
+    if not isinstance(objects, list) or len(objects) > 64 or any(not isinstance(n, str) or not n for n in objects):
+        fail("BLENDER_SCOPE_INVALID")
+    preserve = scope.get("preserve", [])
+    if not isinstance(preserve, list) or any(item not in SCOPE_DOMAINS for item in preserve):
+        fail("BLENDER_SCOPE_INVALID")
+    region = scope.get("region")
+    if region is not None:
+        if not isinstance(region, dict) or region.get("center") is None:
+            fail("BLENDER_SCOPE_INVALID")
+        radius = region.get("radius")
+        radii = list(vec3(radius)) if isinstance(radius, list) else [_bounded(region, "radius", 0.001, 100.0)] * 3
+        if any(r <= 0 for r in radii):
+            fail("BLENDER_SCOPE_INVALID")
+        region = {"center": list(vec3(region["center"])), "radii": radii}
+    return {"objects": list(objects), "preserve": list(preserve), "region": region,
+            "allowAdded": scope.get("allowAdded") is True, "allowRemoved": scope.get("allowRemoved") is True,
+            "boundsTolerance": _bounded(scope, "boundsTolerance", 0.0, 100.0, 0.0)}
+
+
+def evaluate_change_scope(scope, before):
+    after = _scope_snapshot(scope)
+    allowed = set(scope["objects"])
+    violations, changed = [], []
+    old, new = before["objects"], after["objects"]
+    added = sorted(set(new) - set(old))
+    removed = sorted(set(old) - set(new))
+    if added and not scope["allowAdded"]:
+        violations += [{"object": n, "reason": "OBJECT_ADDED"} for n in added]
+    for n in removed:
+        if n not in allowed or not scope["allowRemoved"]:
+            violations.append({"object": n, "reason": "OBJECT_REMOVED"})
+    for n in sorted(set(old) & set(new)):
+        a, b = old[n], new[n]
+        diffs = [k for k in a["domains"] if a["domains"][k] != b["domains"][k]]
+        if a["extra"] != b["extra"]:
+            diffs.append("object")
+        if not diffs:
+            continue
+        changed.append(n)
+        if n not in allowed:
+            violations.append({"object": n, "reason": "OUTSIDE_SCOPE", "domains": diffs})
+            continue
+        for domain in scope["preserve"]:
+            if domain in ("topology", "bounds", "animation"):
+                continue
+            if domain in a["incomplete"] or domain in b["incomplete"]:
+                violations.append({"object": n, "reason": "UNMEASURED", "domain": domain})
+            elif domain in diffs:
+                # Retopology rewrites per-face and per-vertex arrays; compare the bindings themselves.
+                retopo = "points" in a and len(a["points"]) != len(b["points"])
+                key = {"materials": "materialContent", "rig": "rigNames", "uv": "uvNames"}.get(domain)
+                if retopo and key and a[key] == b[key]:
+                    continue
+                violations.append({"object": n, "reason": "DOMAIN_CHANGED", "domain": domain})
+        if "points" not in a or "points" not in b:
+            continue
+        if "topology" in scope["preserve"]:
+            ta, tb = a["topology"], b["topology"]
+            worse = [k for k in ("nonManifoldEdges", "boundaryEdges", "inconsistentNormalEdges", "degenerateFaces", "looseVertices", "components")
+                     if (tb.get(k) or 0) > (ta.get(k) or 0)]
+            if ta.get("normalsOutward") is True and tb.get("normalsOutward") is not True:
+                worse.append("normalsOutward")
+            if worse:
+                violations.append({"object": n, "reason": "TOPOLOGY_REGRESSED", "metrics": worse})
+        if "bounds" in scope["preserve"] and a["bounds"] and b["bounds"]:
+            shift = max(abs(x - y) for x, y in zip(a["bounds"], b["bounds"]))
+            if shift > scope["boundsTolerance"] + 1e-5:
+                violations.append({"object": n, "reason": "BOUNDS_CHANGED", "shift": round(shift, 6)})
+        region = scope["region"]
+        if region:
+            def outside(points):
+                c, r = region["center"], region["radii"]
+                return collections.Counter(p for p in points if sum(((p[i] - c[i]) / r[i]) ** 2 for i in range(3)) >= 1.0)
+            prior, current = outside(a["points"]), outside(b["points"])
+            lost = sum((prior - current).values())
+            if lost:
+                violations.append({"object": n, "reason": "OUTSIDE_REGION", "vertices": lost})
+    if "animation" in scope["preserve"] and before["domains"]["animation"] != after["domains"]["animation"]:
+        violations.append({"object": None, "reason": "DOMAIN_CHANGED", "domain": "animation"})
+    return {"status": "violated" if violations else "preserved", "violations": violations[:16],
+            "changed": changed[:32], "added": added[:32], "removed": removed[:32],
+            "preservedObjects": len(set(old) & set(new)) - len(changed)}
+
+
+def _application_files(root):
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file() and not path.is_symlink()}
+
+
+def _restore_application_files(root, before, keep):
+    for path in [p for p in root.rglob("*") if p.is_file() and not p.is_symlink()]:
+        if keep(path):
+            continue
+        if path not in before:
+            path.unlink()
+        elif path.read_bytes() != before[path]:
+            path.write_bytes(before[path])
+    for path, data in before.items():
+        if not path.exists() and not keep(path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--request", required=True, type=Path)
@@ -2970,12 +3179,40 @@ def main():
     expected_commit = request.get("expectedCommitSceneDigest")
     if expected_commit is not None and (not isinstance(expected_commit, str) or len(expected_commit) != 64):
         fail("BLENDER_EXPECTED_SCENE_INVALID")
+    trial_root = workspace / "assets/application"
+    trial = request.get("trial") is True
+    trial_files = _application_files(trial_root) if trial or expected_commit is not None else None
+    finished = False
+    try:
+        _run_operations(request, operations, workspace, result_path, baseline, expected_commit)
+        finished = True
+    finally:
+        if trial_files is not None and (trial or not finished):
+            renders = trial_root / "renders"
+            rendered = any(isinstance(op, dict) and op.get("op") == "render_views" for op in operations)
+            _restore_application_files(trial_root, trial_files, lambda path: path == result_path or (
+                rendered and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
+
+
+def _run_operations(request, operations, workspace, result_path, baseline, expected_commit):
+    scope = scope_before = scope_report = None
+    if request.get("changeScope") is not None:
+        if baseline is None:
+            fail("BLENDER_SCOPE_INVALID")
+        scope = parse_change_scope(request["changeScope"])
+        scope_before = _scope_snapshot(scope)
     receipts = []
     artifacts = {}
     for index, operation in enumerate(operations):
         if not isinstance(operation, dict) or operation.get("op") not in OPS:
             fail("BLENDER_OPERATION_UNKNOWN")
         op_args = operation.get("args") if isinstance(operation.get("args"), dict) else {}
+        if scope_report is not None and operation["op"] not in ("save_blend", "render_views", "export_glb", "inspect", "measure_geometry", "sample_motion"):
+            fail("BLENDER_SCOPE_INVALID")
+        if scope is not None and scope_report is None and operation["op"] in ("save_blend", "render_views", "export_glb"):
+            scope_report = evaluate_change_scope(scope, scope_before)
+            if operation["op"] == "save_blend" and scope_report["status"] != "preserved":
+                fail("BLENDER_SCOPE_VIOLATED")
         if operation["op"] == "save_blend" and expected_commit is not None:
             bpy.context.view_layer.update()
             if scene_observation()["sceneDigest"] != expected_commit:
@@ -2985,8 +3222,11 @@ def main():
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
     observation = receipts[-1]["output"] if receipts[-1]["op"] == "inspect" else scene_observation()
+    if scope is not None and scope_report is None:
+        scope_report = evaluate_change_scope(scope, scope_before)
     result = {
         "baseline": baseline,
+        **({"changeScope": scope_report} if scope_report is not None else {}),
         "schema": "nyaninja/blender-bridge-result/v1",
         "status": "ok",
         "blenderVersion": bpy.app.version_string,
