@@ -19,7 +19,7 @@ const cup = [
 ];
 
 function receipt(ran, op) {
-  return ran.result?.receipts?.find(item => item.op === op)?.output ?? null;
+  return ran.result?.receipts?.findLast(item => item.op === op)?.output ?? null;
 }
 
 async function withRunner(fn) {

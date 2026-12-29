@@ -3312,7 +3312,9 @@ def _sdf_receipt(obj, resolution):
     report = geom.field_mesh_report(obj) or {}
     coverage = None
     if numpy_module is not None and isinstance(obj.get("nyaninjaSdfSource"), str):
-        coverage = geom.measure_surface_coverage(obj)
+        coverage = geom.measure_surface_coverage(obj, reuse=False)
+    feature_report = None if coverage is None else geom.measure_feature_report(obj, reuse=False)
+    reuse = geom.computation_reuse_stats() if numpy_module is not None else None
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
@@ -3320,7 +3322,9 @@ def _sdf_receipt(obj, resolution):
             "nonManifoldEdges": topology.get("nonManifoldEdges"),
             "deviation": report.get("deviation"),
             "coverage": coverage,
-            "featureReport": None if coverage is None else geom.measure_feature_report(obj),
+            "featureReport": feature_report,
+            "finalVerification": None if coverage is None else "full",
+            "computationReuse": reuse,
             "refinementLevels": report.get("refinementLevels", 0),
             "missedPrimitives": report.get("missedPrimitives", []),
             "estimatedExportBytes": len(obj.data.vertices) * 32 + len(obj.data.polygons) * 16}
