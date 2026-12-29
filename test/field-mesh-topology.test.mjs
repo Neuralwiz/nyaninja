@@ -184,3 +184,26 @@ test('edit_sdf_mesh extends one stored construction and refuses modified meshes'
   assert.notEqual(refused.status, 'ok');
   assert.match(JSON.stringify(refused), /BLENDER_SDF_SOURCE_MODIFIED/);
 });
+
+test('clearance is measured from both surfaces', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-clearance-'));
+  try {
+    const runner = createLocalBlenderRunner({ workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') });
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1', resetScene: true,
+      operations: [
+        { op: 'add_sdf_mesh', args: { name: 'Bracket', resolution: 28, smoothK: 0, primitives: [
+          { kind: 'box', center: [0, 0, 0.3], halfExtents: [0.4, 0.15, 0.2] },
+          { kind: 'cylinder', start: [0, -0.3, 0.3], end: [0, 0.3, 0.3], radius: 0.1, mode: 'subtract' }
+        ] } },
+        { op: 'add_primitive', args: { kind: 'cylinder', name: 'Pin', location: [0, 0, 0.3], rotation: [Math.PI / 2, 0, 0], scale: [0.085, 0.085, 0.3] } },
+        { op: 'measure_geometry', args: {} }
+      ]
+    });
+    assert.equal(ran.status, 'ok', ran.diagnostic);
+    const pair = ran.result.receipts.at(-1).output.pairs.find(row => row.kind === 'non_penetration');
+    assert.ok(pair.distance > 0.005 && pair.distance < 0.03, JSON.stringify(pair));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

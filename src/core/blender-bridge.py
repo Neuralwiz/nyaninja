@@ -1851,16 +1851,15 @@ def op_measure_geometry(args):
             tree_b = trees.get(right)
             overlap = bool(tree_a and tree_b and tree_a.overlap(tree_b))
             nearest = None
-            if tree_a and samples.get(right):
-                distances = []
-                sampled = samples[right]
+            # Both directions: a sparse mesh may have no vertex near the other surface.
+            for tree, sampled in ((tree_a, samples.get(right)), (tree_b, samples.get(left))):
+                if not tree or not sampled:
+                    continue
                 step = max(1, len(sampled) // 768)
                 for point in sampled[::step]:
-                    hit = tree_a.find_nearest(point)
-                    if hit and hit[3] is not None:
-                        distances.append(hit[3])
-                if distances:
-                    nearest = min(distances)
+                    hit = tree.find_nearest(point)
+                    if hit and hit[3] is not None and (nearest is None or hit[3] < nearest):
+                        nearest = hit[3]
             penetrating = overlap
             separated = nearest is None or nearest > contact
             pairs.append({
