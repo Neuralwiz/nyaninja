@@ -125,7 +125,9 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     args: {
       name: 'mesh name',
       tolerance: 'world-space edge length above which a region is refined',
-      maxVertices: 'integer 64-20000 vertex budget; refinement stops before exceeding it'
+      maxVertices: 'integer 64-20000 vertex budget; refinement stops before exceeding it',
+      center: 'optional world [x,y,z]; with radius, refine only that region of the same mesh',
+      radius: 'optional world-space sphere radius used with center'
     }
   }),
   repair_mesh: Object.freeze({ required: ['name'], args: { name: 'mesh name', mergeDistance: '0-0.1', fillHoles: 'boolean' } }),

@@ -3139,7 +3139,18 @@ def op_refine_local(args):
                 "name": other.name,
                 "meshIdentity": measured_mesh_identity(other)
             })
-    report = geom.refine_local(obj, float(tolerance), max_vertices)
+    center = args.get("center")
+    radius = args.get("radius")
+    if (center is None) != (radius is None):
+        fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    if center is not None:
+        center = vec3(center)
+        if isinstance(radius, list):
+            fail("BLENDER_GEOMETRY_ARGS_INVALID")
+        radius = float(radius)
+        if not math.isfinite(radius) or radius <= 0:
+            fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    report = geom.refine_local(obj, float(tolerance), max_vertices, center=center, radius=radius)
     unchanged = []
     for item in preserved:
         other = bpy.data.objects.get(item["name"])

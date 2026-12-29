@@ -2612,7 +2612,16 @@ def edit_region(obj, center, radius, transform):
             "maxDisplacement": round(float(displacement.max()), 6), "outsidePreserved": True}
 
 
-def refine_local(obj, tolerance, max_vertices, max_regions=4):
+def _outside_vertices_preserved(before, after, epsilon=1e-6):
+    if len(before) == 0:
+        return True
+    for point in before:
+        if float(np.min(np.linalg.norm(after - point, axis=1))) > epsilon:
+            return False
+    return True
+
+
+def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radius=None):
     """Subdivide only regions whose edges are longer than the requested tolerance."""
     if np is None:
         raise ValueError("BLENDER_NUMPY_REQUIRED")
@@ -2622,13 +2631,25 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
     max_vertices = int(max_vertices)
     if not math.isfinite(tolerance) or tolerance <= 0 or not 64 <= max_vertices <= FIELD_MESH_MAX_VERTICES:
         raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+    scoped = center is not None or radius is not None
+    if scoped:
+        if center is None or radius is None:
+            raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+        center = [float(value) for value in center]
+        radius = float(radius)
+        if len(center) != 3 or not all(math.isfinite(value) for value in center) or not math.isfinite(radius) or radius <= 0:
+            raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
     bpy.context.view_layer.update()
     _, world, _, _ = _world_mesh_arrays(obj)
     vertices_before = len(obj.data.vertices)
     faces_before = len(obj.data.polygons)
+    scope_mask = region_weights(world, center, radius) > 0 if scoped else np.ones(len(world), dtype=bool)
+    outside_before = world[~scope_mask].copy()
     candidates = []
     for edge in obj.data.edges:
         left, right = edge.vertices
+        if scoped and not (scope_mask[left] and scope_mask[right]):
+            continue
         length = float(np.linalg.norm(world[left] - world[right]))
         if length > tolerance:
             candidates.append((length, (world[left] + world[right]) * 0.5))
@@ -2639,9 +2660,12 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
             break
         if any(float(np.linalg.norm(midpoint - np.asarray(region["center"]))) <= region["radius"] for region in regions):
             continue
+        region_radius = max(length * 1.5, tolerance * 2.0)
+        if scoped:
+            region_radius = min(region_radius, radius)
         regions.append({
             "center": [round(float(value), 6) for value in midpoint],
-            "radius": round(max(length * 1.5, tolerance * 2.0), 6),
+            "radius": round(region_radius, 6),
             "longestEdge": round(length, 6)
         })
     refined = []
@@ -2669,7 +2693,11 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
         refined.append({**region, "refinedEdges": result["refinedEdges"], "verticesAfter": result["verticesAfter"]})
     vertices_after = len(obj.data.vertices)
     faces_after = len(obj.data.polygons)
-    return {
+    _, after_world, _, _ = _world_mesh_arrays(obj)
+    outside_preserved = _outside_vertices_preserved(outside_before, after_world)
+    if not outside_preserved:
+        raise ValueError("BLENDER_REFINEMENT_PRESERVATION_FAILED")
+    report = {
         "name": obj.name,
         "verticesBefore": vertices_before,
         "verticesAfter": vertices_after,
@@ -2677,6 +2705,8 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
         "facesAfter": faces_after,
         "regions": refined,
         "insufficientEdges": len(candidates),
+        "outsidePreserved": True,
+        "outsideVertices": int(len(outside_before)),
         "tradeoff": {
             "tolerance": tolerance,
             "maxVertices": max_vertices,
@@ -2688,6 +2718,9 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
             "visualQuality": "not_run"
         }
     }
+    if scoped:
+        report["region"] = {"center": [round(value, 6) for value in center], "radius": round(radius, 6)}
+    return report
 
 
 def refine_region(obj, center, radius, cuts=1):
