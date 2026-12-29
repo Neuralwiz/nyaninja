@@ -114,3 +114,73 @@ test('adaptive SDF meshing refines locally within budget and rejects degenerate 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+async function runOps(operations) {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-field-mesh-'));
+  try {
+    const runner = createLocalBlenderRunner({ workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') });
+    return await runner.run({ schema: 'nyaninja/blender-bridge-request/v1', resetScene: true, operations });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+const output = (ran, op, name) => ran.result.receipts.find(item => item.op === op && item.output?.name === name)?.output;
+
+test('SDF meshing keeps thin plates and hollow shells intact', { skip: !blenderAvailable }, async () => {
+  const plate = { name: 'Plate', resolution: 24, smoothK: 0.02, primitives: [
+    { kind: 'box', center: [0, 0, 0], halfExtents: [0.6, 0.4, 0.01] },
+    { kind: 'sphere', center: [0, 0, 0], radius: 0.12 }
+  ] };
+  const ran = await runOps([
+    { op: 'add_sdf_mesh', args: plate },
+    { op: 'add_sdf_mesh', args: { ...plate, name: 'PlateAgain' } },
+    { op: 'add_sdf_mesh', args: { name: 'Hollow', resolution: 24, smoothK: 0, primitives: [
+      { kind: 'sphere', center: [0, 3, 0], radius: 0.4 },
+      { kind: 'sphere', center: [0, 3, 0], radius: 0.37, mode: 'subtract' }
+    ] } },
+    { op: 'analyze_topology', args: { name: 'Plate' } },
+    { op: 'analyze_topology', args: { name: 'Hollow' } },
+    { op: 'inspect', args: {} }
+  ]);
+  assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 600));
+  const identity = name => ran.result.observation.objects.find(item => item.name === name).meshIdentity;
+  assert.equal(identity('PlateAgain'), identity('Plate'));
+  const plateTopo = output(ran, 'analyze_topology', 'Plate');
+  assert.equal(plateTopo.closed, true);
+  assert.equal(plateTopo.components, 1);
+  assert.ok(plateTopo.signedVolume > 0.023, JSON.stringify(plateTopo));
+  const hollow = output(ran, 'analyze_topology', 'Hollow');
+  assert.equal(hollow.closed, true);
+  assert.equal(hollow.components, 2);
+  const expected = (4 / 3) * Math.PI * (0.4 ** 3 - 0.37 ** 3);
+  assert.ok(Math.abs(hollow.signedVolume - expected) / expected < 0.08, JSON.stringify(hollow));
+});
+
+test('edit_sdf_mesh extends one stored construction and refuses modified meshes', { skip: !blenderAvailable }, async () => {
+  const base = { op: 'add_sdf_mesh', args: { name: 'Body', resolution: 24, smoothK: 0.05, primitives: [{ kind: 'sphere', center: [0, 0, 0.5], radius: 0.3 }] } };
+  const edit = { op: 'edit_sdf_mesh', args: { name: 'Body', primitives: [{ kind: 'capsule', start: [0.2, 0, 0.5], end: [0.7, 0, 0.6], radius: 0.08 }] } };
+  const ran = await runOps([
+    base,
+    { op: 'add_primitive', args: { kind: 'cube', name: 'Keeper', location: [2, 0, 0] } },
+    { op: 'add_material', args: { name: 'Clay', object: 'Body', color: [0.6, 0.4, 0.3] } },
+    { op: 'analyze_topology', args: { name: 'Body' } },
+    edit,
+    { op: 'analyze_topology', args: { name: 'Body' } },
+    { op: 'inspect', args: {} }
+  ]);
+  assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 600));
+  const edited = output(ran, 'edit_sdf_mesh', 'Body');
+  assert.equal(edited.primitives, 2);
+  assert.equal(edited.closed, true);
+  assert.equal(edited.components, 1);
+  const [before, after] = ran.result.receipts.filter(item => item.op === 'analyze_topology').map(item => item.output);
+  assert.ok(after.signedVolume > before.signedVolume);
+  const objects = ran.result.observation.objects;
+  assert.deepEqual(objects.map(item => item.name).sort(), ['Body', 'Keeper']);
+  assert.deepEqual(objects.find(item => item.name === 'Body').materials, ['Clay']);
+
+  const refused = await runOps([base, { op: 'deform_region', args: { name: 'Body', center: [0, 0, 0.8], radius: 0.2, offset: [0, 0, 0.05] } }, edit]);
+  assert.notEqual(refused.status, 'ok');
+  assert.match(JSON.stringify(refused), /BLENDER_SDF_SOURCE_MODIFIED/);
+});
