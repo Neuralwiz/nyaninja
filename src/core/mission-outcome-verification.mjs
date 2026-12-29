@@ -94,10 +94,13 @@ function collectIndependentVerifications(entries, ancestors = new Set()) {
     }
     // A recheck by the same independent verifier of the same delivered
     // artifact supersedes its earlier verdict. Different verifiers, artifacts,
-    // missions and revisions remain independent; a fresh unrelated pass must
+    // missions and revisions remain independent; missing required scope never
+    // proves two attempts identical. A fresh unrelated pass must
     // never erase a separate failed check. Unbound verification stays unique.
     const scopedVerification = item.kind === 'verification' &&
-      typeof entry?.name === 'string' && entry.name.trim() && item.resultDigest
+      typeof entry?.name === 'string' && entry.name.trim() &&
+      item.resultDigest && item.projectId && item.missionId &&
+      item.planDigest && item.revision
       ? 'verification:' + JSON.stringify([
           entry.name, item.projectId, item.missionId, item.planDigest,
           item.revision, item.resultDigest
