@@ -115,6 +115,14 @@ export function formatConstructionObservation(rows = []) {
     currentSceneDigest: current,
     observedSceneDigest: visual?.sceneDigest ?? null,
     observationCurrent: visual ? visual.sceneDigest === current : false,
+    rejected,
+    failed: tools.filter(row => row.name === 'application_invoke' && ['failed', 'blocked'].includes(row.output.status)).slice(-3)
+      .map(row => ({ reason: row.output.reason ?? null, operation: row.output.failedOperation?.op ?? null })),
+    methods: [...new Map(tools.flatMap(row => {
+      const method = row.name === 'algorithm_method_reuse' && row.output.status === 'passed' ? row.output
+        : row.name === 'algorithm_evaluate' && row.output.storedMethod?.status === 'stored' ? { ...row.output.storedMethod, algorithmId: row.output.algorithmId } : null;
+      return method?.identity ? [[method.identity, { identity: method.identity, algorithmId: method.algorithmId ?? null }]] : [];
+    })).values()].slice(-4),
     defects: list(visual?.grounded?.defects).slice(0, 6).map(item => ({ kind: item?.kind ?? null, object: item?.object ?? null, view: item?.view ?? null })),
     repair: list(visual?.repair?.operations).slice(0, 4),
     comparison: visual?.visualComparison ? {
@@ -123,8 +131,7 @@ export function formatConstructionObservation(rows = []) {
       regressed: visual.visualComparison.regressed ?? null
     } : null,
     revisionJudgment: visual?.revisionJudgment?.decision ?? null,
-    visualQuality: visual?.visualQuality ?? 'not_run',
-    rejected
+    visualQuality: visual?.visualQuality ?? 'not_run'
   };
   return 'CONSTRUCTION OBSERVATION (receipt-bound; not permission and not visual quality): ' + JSON.stringify(summary).slice(0, 2400);
 }
@@ -356,11 +363,14 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
   const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
   const candidate = state.candidate;
   const lastAttempt = rows.filter(r => r?.kind === 'tool' && (deliveryTools.has(r.name) || r.name === 'application_invoke')).at(-1);
-  const blenderInvokeFailed = lastAttempt?.name === 'application_invoke' && ['failed', 'blocked'].includes(lastAttempt.status);
+  const invokeFailed = row => row?.name === 'application_invoke' &&
+    (['failed', 'blocked'].includes(row.status) || ['failed', 'blocked', 'rolled_back'].includes(row.output?.status));
+  const blenderInvokeFailed = invokeFailed(lastAttempt);
   const deliveryFailed = lastAttempt && deliveryTools.has(lastAttempt.name) && lastAttempt.output?.status !== 'candidate_stored';
   const failure = blenderInvokeFailed || deliveryFailed
     ? {tool:lastAttempt.name, reason:String(lastAttempt.output?.failureCode ?? lastAttempt.output?.reason ?? lastAttempt.status ?? 'unknown').slice(0,160),
-       diagnostic:String(lastAttempt.output?.diagnostic ?? lastAttempt.output?.error ?? '').slice(0,500)} : null;
+       diagnostic:String(lastAttempt.output?.diagnostic ?? lastAttempt.output?.error ?? '').slice(-500),
+       ...(lastAttempt.output?.failedOperation?.op ? {operation:lastAttempt.output.failedOperation.op} : {})} : null;
   const available = new Set(availableTools);
   const revisions = new Map();
   for (const row of rows) {
@@ -378,11 +388,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
     scheduled:Math.min(24,schedule?.output?.selected?.length ?? 0),
     estimatedSpendMicros:schedule?.output?.estimatedSpendMicros ?? null,
     executionAuthorized:false};
-  const attempts = rows.filter(r => r?.kind === 'tool' && deliveryTools.has(r.name)).slice(-3);
+  const attempts = rows.filter(r => r?.kind === 'tool' && (deliveryTools.has(r.name) || r.name === 'application_invoke')).slice(-3);
   const repeatedFailure = Boolean(failure && attempts.length >= 2 &&
     attempts.slice(-2).every(r => r.name === failure.tool &&
-      r.output?.status !== 'candidate_stored' &&
-      String(r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
+      (r.name === 'application_invoke' ? invokeFailed(r) : r.output?.status !== 'candidate_stored') &&
+      String(r.output?.failureCode ?? r.output?.reason ?? r.status ?? 'unknown').slice(0,160) === failure.reason));
   const hasSuppliedViews = suppliedVisualInputs(state);
   const prerequisiteHints = productPrerequisiteToolHints(rows, availableTools, {
     physicalProof: structureRequiresObservation(goal)
@@ -407,8 +417,11 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       ? prerequisiteHints
     : constrained ? ['chat_asset_inspect']
     : [...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
+  const laboratory = !candidate && !constrained && (repeatedFailure || structureRequiresObservation(goal))
+    ? ['algorithm_method_reuse', 'algorithm_evaluate'] : [];
+  const hints = [...preferred, ...laboratory];
   return {schema:'nyaninja/construction-feedback/v1',
-    toolHints:preferred.filter((name,index) => available.has(name) && preferred.indexOf(name) === index),
+    toolHints:hints.filter((name,index) => available.has(name) && hints.indexOf(name) === index),
     repeatedFailure,
     evolution,
     selectionPolicy:'Hints are advisory only. The model chooses the next authorized tool from owner requirements, actual inputs, tool contracts and budget. Do not repeat an unchanged failed call.',
