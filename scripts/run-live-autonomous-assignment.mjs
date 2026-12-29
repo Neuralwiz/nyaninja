@@ -69,7 +69,7 @@ function parseDone(stream) {
 
 async function readHealth() {
   try {
-    const response = await fetch(healthUrl);
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(15_000) });
     const body = await response.json();
     return {
       ok: response.ok && body?.ok === true,
@@ -85,6 +85,9 @@ async function postChat({ message: text, missionId: id, clientMessageId, maxMiss
   const response = await fetch(chatUrl, {
     method: 'POST',
     redirect: 'manual',
+    // The invalid-cap request is a short no-model probe. Actual assignments
+    // are bounded rather than allowed to hang indefinitely on an SSE stream.
+    signal: AbortSignal.timeout(maxMissionCostUsd === 0 ? 15_000 : 20 * 60_000),
     headers: {
       'content-type': 'application/json',
       'x-nyaninja-project-key': projectKey,
@@ -201,7 +204,9 @@ async function preflight({ requireApproval = true } = {}) {
   if (!health.ok || health.tag !== expectedSha) return 'PRODUCTION_REVISION_MISMATCH';
   const history = new URL('/v1/projects/' + projectId + '/missions/' + encodeURIComponent(missionId) + '/chat', chatUrl);
   const existing = await fetch(history, {
-    redirect: 'manual', headers: { 'x-nyaninja-project-key': projectKey, ...accessServiceAuthHeaders() }
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15_000),
+    headers: { 'x-nyaninja-project-key': projectKey, ...accessServiceAuthHeaders() }
   }).catch(() => null);
   const existingBody = existing?.status === 404 ? await existing.json().catch(() => null) : null;
   if (existingBody?.error !== 'MISSION_NOT_FOUND') return 'FRESH_MISSION_REQUIRED';
