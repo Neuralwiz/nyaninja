@@ -11,6 +11,7 @@ on:
       - 'src/core/blender-operations.mjs'
       - 'src/core/creative-visual-repair.mjs'
       - 'src/core/application-bridge-tools.mjs'
+      - 'src/core/construction-candidates.mjs'
       - 'src/core/creative-structural-verification.mjs'
       - 'test/operator-geometry-construction.test.mjs'
       - 'test/creative-reality-loop.test.mjs'
