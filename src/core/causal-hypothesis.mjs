@@ -426,6 +426,74 @@ export function composeCausalHypothesisSet({
     });
   }
 
+  // Geometry measurements from application_invoke must reach the Hypothesis DAG.
+  for (const entry of rows) {
+    if (entry?.kind !== 'tool' || entry.name !== 'application_invoke' || entry.status !== 'ok') continue;
+    if (entry.output?.status && entry.output.status !== 'ok') continue;
+    const results = Array.isArray(entry.output?.operationResults) ? entry.output.operationResults : [];
+    const receiptId = entry.id ? clip(entry.id, 40) : null;
+    for (const item of results) {
+      if (!['add_sdf_mesh', 'edit_sdf_mesh', 'measure_coverage', 'measure_features'].includes(item?.op)) continue;
+      const output = isRecord(item.output) ? item.output : {};
+      const object = clip(output.name, 80);
+      if (!object) continue;
+      const lost = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures.filter(value => typeof value === 'string') : [];
+      const coverage = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
+      const preserved = output.featureReport?.preserved === true && lost.length === 0 && !(coverage != null && coverage < 95);
+      const defectId = 'geometry_feature_loss:' + object;
+      if (preserved) {
+        if (hypotheses.has(defectId)) {
+          upsert(hypotheses, {
+            id: defectId,
+            claim: object + ' no longer shows the previously measured coverage miss or lost features.',
+            status: 'refuted',
+            nextProbe: null,
+            revision: observations.identity.workspaceRevision,
+            commitSha: observations.identity.commitSha,
+            receiptIds: receiptId ? [receiptId] : []
+          });
+          for (const cause of ['undersampled_features', 'missing_source_surface', 'lost_cavity_or_volume', 'lost_thin_wall']) {
+            const causeId = 'geometry_cause:' + object + ':' + cause;
+            if (hypotheses.has(causeId)) {
+              upsert(hypotheses, { id: causeId, claim: hypotheses.get(causeId).claim, status: 'refuted', nextProbe: null, receiptIds: receiptId ? [receiptId] : [] });
+            }
+          }
+        }
+        continue;
+      }
+      if (!lost.length && !(coverage != null && coverage < 95) && output.featureReport?.preserved !== false) continue;
+      const reasons = [
+        ...(coverage != null && coverage < 95 ? ['coverage ' + coverage + '%'] : []),
+        ...lost
+      ];
+      upsert(hypotheses, {
+        id: defectId,
+        claim: object + ' has a measured construction defect: ' + reasons.join(', ') + '.',
+        status: 'investigating',
+        nextProbe: 'application_invoke',
+        revision: observations.identity.workspaceRevision,
+        commitSha: observations.identity.commitSha,
+        receiptIds: receiptId ? [receiptId] : []
+      });
+      const causes = [];
+      if (lost.includes('lost_sharp_edges') || lost.includes('small_details_below_sampling')) causes.push(['undersampled_features', 'The defect may come from undersampled or collapsed source features.']);
+      if (coverage != null && coverage < 95) causes.push(['missing_source_surface', 'The defect may come from source surface the mesh does not cover.']);
+      if (lost.includes('lost_cavity') || lost.includes('volume_mismatch')) causes.push(['lost_cavity_or_volume', 'The defect may come from a lost cavity or unexplained volume mismatch.']);
+      if (lost.includes('lost_thin_wall')) causes.push(['lost_thin_wall', 'The defect may come from a lost thin wall.']);
+      for (const [cause, claim] of causes) {
+        upsert(hypotheses, {
+          id: 'geometry_cause:' + object + ':' + cause,
+          claim,
+          status: 'open',
+          nextProbe: 'application_invoke',
+          revision: observations.identity.workspaceRevision,
+          commitSha: observations.identity.commitSha,
+          receiptIds: receiptId ? [receiptId] : []
+        });
+      }
+    }
+  }
+
   const ranked = [...hypotheses.values()].sort((left, right) => {
     const rank = status => ({ investigating: 0, open: 1, supported: 2, confirmed: 3, invalidated: 4, refuted: 5 }[status] ?? 6);
     return rank(left.status) - rank(right.status) || left.id.localeCompare(right.id);

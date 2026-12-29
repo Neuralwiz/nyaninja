@@ -131,7 +131,21 @@ export function formatConstructionObservation(rows = []) {
       regressed: visual.visualComparison.regressed ?? null
     } : null,
     revisionJudgment: visual?.revisionJudgment?.decision ?? null,
-    visualQuality: visual?.visualQuality ?? 'not_run'
+    visualQuality: visual?.visualQuality ?? 'not_run',
+    geometry: tools.flatMap(row => {
+      if (row.name !== 'application_invoke') return [];
+      return (Array.isArray(row.output?.operationResults) ? row.output.operationResults : []).flatMap(item => {
+        if (!['add_sdf_mesh', 'edit_sdf_mesh', 'measure_coverage', 'measure_features'].includes(item?.op)) return [];
+        const output = item.output ?? {};
+        if (typeof output.name !== 'string') return [];
+        return [{
+          object: output.name,
+          coveragePercent: Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null,
+          lostFeatures: Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures.slice(0, 6) : [],
+          preserved: output.featureReport?.preserved ?? null
+        }];
+      });
+    }).slice(-4)
   };
   return 'CONSTRUCTION OBSERVATION (receipt-bound; not permission and not visual quality): ' + JSON.stringify(summary).slice(0, 2400);
 }
