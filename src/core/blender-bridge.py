@@ -2479,7 +2479,26 @@ def _object_index(observation):
     return {item["name"]: item for item in observation.get("objects", [])}
 
 
-def _scene_effects(before, after):
+def _material_fingerprint(name):
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        return None
+    color = tuple(round(float(channel), 6) for channel in mat.diffuse_color)
+    nodes = []
+    if mat.use_nodes and mat.node_tree:
+        for node in mat.node_tree.nodes:
+            nodes.append((node.bl_idname, node.name))
+    return {
+        "name": mat.name,
+        "color": color,
+        "metallic": round(float(mat.metallic), 6),
+        "roughness": round(float(mat.roughness), 6),
+        "useNodes": bool(mat.use_nodes),
+        "nodes": nodes,
+    }
+
+
+def _scene_effects(before, after, before_fingerprints=None, after_fingerprints=None):
     previous = _object_index(before)
     current = _object_index(after)
     added = sorted(name for name in current if name not in previous)
@@ -2492,12 +2511,24 @@ def _scene_effects(before, after):
     after_materials = {name for item in current.values() for name in item.get("materials") or []}
     materials["added"] = sorted(after_materials - before_materials)
     materials["removed"] = sorted(before_materials - after_materials)
+    if before_fingerprints is None:
+        before_fingerprints = {name: _material_fingerprint(name) for name in before_materials}
+    if after_fingerprints is None:
+        after_fingerprints = {name: _material_fingerprint(name) for name in after_materials}
+    content_changed = {
+        name for name in before_materials & after_materials
+        if before_fingerprints.get(name) != after_fingerprints.get(name)
+    }
     for name in sorted(set(previous) & set(current)):
         left, right = previous[name], current[name]
+        material_changed = (
+            left.get("materials") != right.get("materials")
+            or any(item in content_changed for item in (left.get("materials") or []) + (right.get("materials") or []))
+        )
         identity_changed = (
             left.get("meshIdentity") != right.get("meshIdentity")
             or left.get("worldBounds") != right.get("worldBounds")
-            or left.get("materials") != right.get("materials")
+            or material_changed
             or left.get("location") != right.get("location")
             or left.get("rotationEuler") != right.get("rotationEuler")
             or left.get("scale") != right.get("scale")
@@ -2514,10 +2545,14 @@ def _scene_effects(before, after):
                     "meshIdentityBefore": left.get("meshIdentity"),
                     "meshIdentityAfter": right.get("meshIdentity"),
                 })
-            if left.get("materials") != right.get("materials"):
+            if material_changed:
                 materials["changed"].append(name)
         else:
             unchanged.append(name)
+    materials["changed"] = sorted(set(materials["changed"]) | {
+        item["name"] for item in current.values()
+        if any(name in content_changed for name in item.get("materials") or [])
+    })
     for name in added:
         item = current[name]
         if item.get("type") == "MESH":
@@ -2711,21 +2746,28 @@ def op_run_isolated_script(args, workspace):
         if not _hex_digest(expected_baseline) or baseline["sceneDigest"] != expected_baseline:
             fail("BLENDER_SCENE_DIGEST_MISMATCH")
     source_sha = digest_bytes(source.encode("utf-8"))
-    candidate_id = digest_bytes((source_sha + ":" + baseline["sceneDigest"]).encode("utf-8"))[:24]
-    root = _candidate_root(workspace, candidate_id)
+    inputs_sha = digest_bytes(json.dumps(args.get("inputs") if isinstance(args.get("inputs"), dict) else {}, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    staging_id = digest_bytes((source_sha + ":" + baseline["sceneDigest"] + ":" + inputs_sha + ":staging").encode("utf-8"))[:24]
+    root = _candidate_root(workspace, staging_id)
     root.mkdir(parents=True, exist_ok=True)
     baseline_blend = root / "baseline.blend"
     candidate_blend = root / "candidate.blend"
     _save_blend_copy(baseline_blend)
+    baseline_materials = {mat.name: _material_fingerprint(mat.name) for mat in bpy.data.materials}
     files_before = _workspace_inventory(workspace)
     temp_before = _temp_write_snapshot()
     script_result = None
+    candidate_id = staging_id
 
     def restore_baseline():
-        if original_filepath and Path(original_filepath).is_file():
-            _open_blend_file(Path(original_filepath))
-        elif baseline_blend.is_file():
-            _open_blend_file(baseline_blend)
+        if not baseline_blend.is_file():
+            return
+        _open_blend_file(baseline_blend)
+        if original_filepath:
+            target = Path(original_filepath)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _save_blend_copy(target)
+            _open_blend_file(target)
 
     try:
         _open_blend_file(baseline_blend)
@@ -2740,7 +2782,8 @@ def op_run_isolated_script(args, workspace):
         if leaked:
             for item in leaked:
                 leaked_path = Path(item)
-                if leaked_path.is_file() and not leaked_path.resolve().is_relative_to(workspace.resolve()):
+                created = str(leaked_path) not in temp_before and item not in files_before
+                if created and leaked_path.is_file() and not leaked_path.resolve().is_relative_to(workspace.resolve()):
                     try:
                         leaked_path.unlink()
                     except OSError:
@@ -2748,7 +2791,8 @@ def op_run_isolated_script(args, workspace):
             fail("BLENDER_SCRIPT_SIDE_EFFECT")
         bpy.context.view_layer.update()
         after = scene_observation()
-        effects = _scene_effects(baseline, after)
+        after_materials = {mat.name: _material_fingerprint(mat.name) for mat in bpy.data.materials}
+        effects = _scene_effects(baseline, after, baseline_materials, after_materials)
         preservation = _preserve_objects(effects, baseline, after, preserve)
         verification = _verify_candidate(after, effects)
         _save_blend_copy(candidate_blend)
@@ -2758,6 +2802,22 @@ def op_run_isolated_script(args, workspace):
         rebound = scene_observation()
         if rebound["contentDigest"] != after["contentDigest"]:
             fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+        candidate_id = digest_bytes((
+            source_sha + ":" + baseline["sceneDigest"] + ":" + inputs_sha + ":" + rebound["contentDigest"] + ":" + candidate_sha
+        ).encode("utf-8"))[:24]
+        final_root = _candidate_root(workspace, candidate_id)
+        if final_root != root:
+            final_root.mkdir(parents=True, exist_ok=True)
+            for name in ("baseline.blend", "candidate.blend"):
+                source_file = root / name
+                if source_file.is_file():
+                    (final_root / name).write_bytes(source_file.read_bytes())
+            root = final_root
+            baseline_blend = root / "baseline.blend"
+            candidate_blend = root / "candidate.blend"
+            _open_blend_file(candidate_blend)
+            bpy.context.view_layer.update()
+            rebound = scene_observation()
         sidecar = {
             "schema": "nyaninja/isolated-script-candidate/v1",
             "candidateId": candidate_id,

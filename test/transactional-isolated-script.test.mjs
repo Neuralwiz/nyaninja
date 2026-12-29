@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -107,6 +107,107 @@ test('isolated script blocks a disallowed external file write and restores the s
     assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
     assert.equal(objectNamed(inspected, 'Intruder'), null);
     assert.equal(objectNamed(inspected, 'Keeper') != null, true);
+  });
+});
+
+test('prepare restores in-batch mutations and keeps distinct candidate identities', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const seeded = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: seedScene
+    });
+    const prepared = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      expectedSceneDigest: seeded.result.observation.sceneDigest,
+      operations: [
+        { op: 'transform', args: { name: 'Keeper', location: [0, 1.5, 0.2] } },
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/noop.py',
+          transaction: 'prepare',
+          source: 'result = {"ok": True}\n'
+        } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(prepared.status, 'ok', JSON.stringify(prepared).slice(0, 500));
+    assert.equal(objectNamed(prepared, 'Keeper').location[1], 1.5);
+
+    const first = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/shift.py',
+          transaction: 'prepare',
+          inputs: { dx: 0.2 },
+          source: 'bpy.data.objects["Keeper"].location.x += inputs["dx"]\nresult = {"dx": inputs["dx"]}\n'
+        } }
+      ]
+    });
+    const second = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/shift.py',
+          transaction: 'prepare',
+          inputs: { dx: 0.4 },
+          source: 'bpy.data.objects["Keeper"].location.x += inputs["dx"]\nresult = {"dx": inputs["dx"]}\n'
+        } }
+      ]
+    });
+    const left = receipt(first, 'run_isolated_script');
+    const right = receipt(second, 'run_isolated_script');
+    assert.notEqual(left.candidateId, right.candidateId);
+    const committed = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/shift.py',
+          transaction: 'commit',
+          candidateId: left.candidateId,
+          expectedCandidateSha256: left.candidateSha256,
+          expectedBaselineSceneDigest: left.baselineSceneDigest
+        } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(committed.status, 'ok', JSON.stringify(committed).slice(0, 500));
+    assert.equal(committed.result.observation.sceneDigest, left.candidateSceneDigest);
+  });
+});
+
+test('material color edits are reported as changed effects', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const seeded = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        ...seedScene.slice(0, 2),
+        { op: 'add_material', args: { name: 'Clay', object: 'Keeper', color: [0.2, 0.2, 0.2] } },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/recolor.py',
+          source: 'mat = bpy.data.materials["Clay"]\nmat.diffuse_color = (0.9, 0.1, 0.1, 1.0)\n'
+        } }
+      ]
+    });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 500));
+    const script = receipt(ran, 'run_isolated_script');
+    assert.equal(script.effects.objects.changed.includes('Keeper'), true);
+    assert.equal(script.preservation.unchangedObjects.includes('Keeper'), false);
+    assert.equal(script.effects.materials.changed.includes('Keeper'), true);
+    void seeded;
   });
 });
 
@@ -250,6 +351,21 @@ test('commit loads the verified candidate artifact from a non-deterministic scri
     });
     const second = receipt(rerun, 'run_isolated_script');
     assert.notEqual(second.candidateSceneDigest, candidate.candidateSceneDigest);
+    const existing = path.join(tmpdir(), 'nyaninja-preexisting-' + Date.now() + '.blend');
+    await copyFile(path.join(runner.workspace, 'assets/application/scene.blend'), existing);
+    const opened = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/open-existing.py',
+          source: 'bpy.ops.wm.open_mainfile(filepath=' + JSON.stringify(existing) + ')\n'
+        } }
+      ]
+    });
+    assert.notEqual(opened.status, 'ok');
+    assert.equal(existsSync(existing), true);
+
     await writeFile(path.join(tmpdir(), 'nyaninja-txn-script-evidence.json'), JSON.stringify({
       baseline: seeded.result.observation.sceneDigest,
       prepared: candidate.candidateSceneDigest,
