@@ -10,7 +10,7 @@ import { isDeterministicHealthObservation } from '../src/runner/deterministic-st
 const SHA = 'a'.repeat(40);
 const PROJECT = 'b'.repeat(32);
 
-async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {}) {
+async function run({ env = {}, budget = 2_000_000, delivery = 'verified', construction = false, constructionEvidence = false } = {}) {
   const paid = [];
   const server = createServer(async (request, response) => {
     if (request.url === '/health') return response.end(JSON.stringify({ ok: true, version: { tag: SHA, id: 'v' } }));
@@ -21,13 +21,19 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {})
     let raw = '';
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
+    if (body.maxMissionCostUsd === 0) { response.statusCode = 400; return response.end(JSON.stringify({ error: 'CHAT_MISSION_COST_CAP_INVALID' })); }
     const probe = isDeterministicHealthObservation(body.message);
     if (!probe) paid.push(body);
     const done = {
       status: 'completed', answer: 'done', runId: 'chat-1', missionId: body.missionId, projectId: body.projectId,
       deliveryStatus: delivery, outcomeVerification: delivery === 'verified' ? 'passed' : 'not_run',
       chainIntegrity: 'verified', resultDigest: 'c'.repeat(64), planDigest: 'd'.repeat(64), independentReceiptId: 'r9',
-      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: probe ? 0 : 1000, remainingMicroUsd: budget - 1000 }
+      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: probe ? 0 : 1000, remainingMicroUsd: budget - 1000 },
+      ...(constructionEvidence ? {
+        receipts: ['algorithm_evaluate', 'application_invoke', 'application_visual_observe', 'chat_asset_import_engine_manifest']
+          .map(name => ({ kind: 'tool', name, status: 'ok' })),
+        chatAsset: { assetId: 'constructed-glb', sha256: 'e'.repeat(64) }
+      } : {})
     };
     response.setHeader('content-type', 'text/event-stream');
     response.end('data: ' + JSON.stringify(done) + '\n\n');
@@ -37,7 +43,7 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {})
   const dir = mkdtempSync(join(tmpdir(), 'live-assignment-'));
   try {
     const out = join(dir, 'out.json');
-    const child = spawn(process.execPath, ['scripts/run-live-autonomous-assignment.mjs'], {
+    const child = spawn(process.execPath, ['scripts/run-live-autonomous-assignment.mjs', ...(construction ? ['--construction'] : [])], {
       cwd: new URL('..', import.meta.url),
       env: { PATH: process.env.PATH, NYANINJA_CHAT_URL: origin + '/api/chat', NYANINJA_HEALTH_URL: origin + '/health',
         NYANINJA_PROJECT_ID: PROJECT, NYANINJA_PROJECT_KEY: 'e'.repeat(64), NYANINJA_ASSIGNMENT_OUT: out,
@@ -72,4 +78,18 @@ test('live assignment reports verified only with delivery evidence', async () =>
   const unverified = await run({ delivery: 'completed_unverified' });
   assert.equal(unverified.receipt.status, 'not_verified');
   assert.equal(unverified.code, 1);
+});
+
+
+test('construction acceptance refuses generic delivery without actual construction receipts', async () => {
+  const missing = await run({ construction: true });
+  assert.equal(missing.receipt.status, 'not_verified');
+  assert.equal(missing.code, 1);
+  assert.deepEqual(missing.receipt.observedTools, []);
+  assert.equal(missing.receipt.chatAsset, null);
+  const complete = await run({ construction: true, constructionEvidence: true });
+  assert.equal(complete.receipt.status, 'verified');
+  assert.equal(complete.code, 0);
+  assert.equal(complete.receipt.observedTools.length, 4);
+  assert.equal(complete.receipt.chatAsset.sha256, 'e'.repeat(64));
 });
