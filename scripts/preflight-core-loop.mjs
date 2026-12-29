@@ -48,8 +48,12 @@ if (process.argv.includes('--list')) {
   });
   const sha = revision.status === 0 && /^[a-f0-9]{40}$/.test(revision.stdout.trim())
     ? revision.stdout.trim() : null;
+  const worktree = spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+    cwd: root, encoding: 'utf8', timeout: 5000
+  });
+  const cleanWorktree = worktree.status === 0 && !worktree.stdout.trim();
   let execution = null;
-  if (!missing.length && sha) {
+  if (!missing.length && sha && cleanWorktree) {
     // All model credentials and live-spend approval are cleared for this process.
     // These are pre-existing, test-double-backed acceptance suites, not a live run.
     const env = {
@@ -79,11 +83,12 @@ if (process.argv.includes('--list')) {
     exitCode: execution?.status ?? null,
     error: execution?.error?.code ?? null
   };
-  const status = missing.length || !sha || execution?.status !== 0 ||
+  const status = missing.length || !sha || !cleanWorktree || execution?.status !== 0 ||
     tests.failed !== 0 || !Number.isSafeInteger(tests.passed) || tests.passed < 1
     ? 'blocked' : 'ready_for_live_test';
   const reason = missing.length ? 'REQUIRED_ACCEPTANCE_TEST_MISSING'
     : !sha ? 'SOURCE_REVISION_UNKNOWN'
+    : !cleanWorktree ? 'SOURCE_WORKTREE_DIRTY_OR_UNREADABLE'
     : status === 'blocked' ? 'CORE_LOOP_OFFLINE_ACCEPTANCE_FAILED' : null;
   const report = {
     ...base, status, reason, commitSha: sha,
