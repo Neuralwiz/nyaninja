@@ -92,8 +92,23 @@ function collectIndependentVerifications(entries, ancestors = new Set()) {
       item.key = 'task:' + JSON.stringify([item.projectId, item.missionId,
         ancestors.has(item.planDigest) ? 'lineage' : item.planDigest, item.taskId]);
     }
-    if (item.key.startsWith('task:')) latest.delete(item.key);
-    latest.set(item.key.startsWith('task:') ? item.key : Symbol(), item);
+    // A recheck by the same independent verifier of the same delivered
+    // artifact supersedes its earlier verdict. Different verifiers, artifacts,
+    // missions and revisions remain independent; missing required scope never
+    // proves two attempts identical. A fresh unrelated pass must
+    // never erase a separate failed check. Unbound verification stays unique.
+    const scopedVerification = item.kind === 'verification' &&
+      typeof entry?.name === 'string' && entry.name.trim() &&
+      item.resultDigest && item.projectId && item.missionId &&
+      item.planDigest && item.revision
+      ? 'verification:' + JSON.stringify([
+          entry.name, item.projectId, item.missionId, item.planDigest,
+          item.revision, item.resultDigest
+        ])
+      : null;
+    const key = item.kind === 'task' ? item.key : (scopedVerification ?? Symbol());
+    if (item.kind === 'task' || scopedVerification) latest.delete(key);
+    latest.set(key, item);
   }
   return [...latest.values()];
 }

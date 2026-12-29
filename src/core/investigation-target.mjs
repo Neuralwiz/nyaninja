@@ -487,7 +487,7 @@ function workspaceObservation(entry) {
     kind: 'workspace_file',
     tool: entry.name,
     path,
-    receiptId: clip(entry.id, 40),
+    receiptId: clip(entry.id, 200),
     sha256,
     version: Number.isSafeInteger(output.version) ? output.version : null,
     offset,
@@ -514,7 +514,7 @@ function githubObservation(entry) {
     tool: entry.name,
     path: path ?? null,
     query: query ?? null,
-    receiptId: clip(entry.id, 40),
+    receiptId: clip(entry.id, 200),
     repository,
     commitSha,
     startLine,
@@ -536,7 +536,7 @@ function searchObservation(entry) {
     tool: entry.name,
     path: null,
     query,
-    receiptId: clip(entry.id, 40),
+    receiptId: clip(entry.id, 200),
     workspaceRevision: Number.isSafeInteger(output.workspaceRevision) ? output.workspaceRevision : null,
     excerpt: observationExcerpt(output),
     identity: 'search:' + query + ':' + (clip(entry.input?.pathPrefix, 120) ?? '')
@@ -566,7 +566,7 @@ function opsObservation(entry) {
       matchedExpected,
       redirected: output.redirected === true || obs?.redirected === true,
       usedSecretsCount,
-      receiptId: clip(entry.id, 40),
+      receiptId: clip(entry.id, 200),
       excerpt: method + ' https://' + host + path + ' -> HTTP ' + (status ?? '?') + (expectedStatus !== null ? ' (expected ' + expectedStatus + ')' : ''),
       identity: 'ops:http:' + method + ':' + host + path + ':auth=' + (usedSecretsCount > 0 ? '1' : '0')
     };
@@ -583,7 +583,7 @@ function opsObservation(entry) {
       isWrite: OPS_CLOUDFLARE_WRITE_ACTIONS.has(action),
       count: Number.isInteger(output.count) ? output.count : (Number.isInteger(obs?.count) ? obs.count : null),
       activeVersionTag: clip(obs?.activeVersionTag, 64),
-      receiptId: clip(entry.id, 40),
+      receiptId: clip(entry.id, 200),
       excerpt: 'cloudflare_ops ' + action + (target ? ' (' + target + ')' : '') + (obs?.activeVersionTag ? ' version ' + obs.activeVersionTag : ''),
       identity: 'ops:cf:' + action + ':' + (target ?? 'account')
     };
@@ -600,7 +600,7 @@ function opsObservation(entry) {
       path: 'vault:secrets',
       count: readyNames.length,
       readyNames,
-      receiptId: clip(entry.id, 40),
+      receiptId: clip(entry.id, 200),
       excerpt: 'vault secrets ready: ' + readyNames.length + (readyNames.length ? ' [' + readyNames.slice(0, 8).join(', ') + ']' : ''),
       identity: 'ops:secrets:list'
     };
@@ -644,7 +644,7 @@ function terminalObservation(entry) {
     tool: entry.name,
     path: command,
     command,
-    receiptId: clip(entry.id, 40),
+    receiptId: clip(entry.id, 200),
     exitCode,
     failed: terminalFailed(entry),
     workspaceRevision,
