@@ -2612,6 +2612,75 @@ def edit_region(obj, center, radius, transform):
             "maxDisplacement": round(float(displacement.max()), 6), "outsidePreserved": True}
 
 
+def refine_local(obj, tolerance, max_vertices, max_regions=4):
+    """Subdivide only regions whose edges are longer than the requested tolerance."""
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    if obj.data.shape_keys:
+        raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
+    tolerance = float(tolerance)
+    max_vertices = int(max_vertices)
+    if not math.isfinite(tolerance) or tolerance <= 0 or not 64 <= max_vertices <= FIELD_MESH_MAX_VERTICES:
+        raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+    bpy.context.view_layer.update()
+    _, world, _, _ = _world_mesh_arrays(obj)
+    vertices_before = len(obj.data.vertices)
+    faces_before = len(obj.data.polygons)
+    candidates = []
+    for edge in obj.data.edges:
+        left, right = edge.vertices
+        length = float(np.linalg.norm(world[left] - world[right]))
+        if length > tolerance:
+            candidates.append((length, (world[left] + world[right]) * 0.5))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    regions = []
+    for length, midpoint in candidates:
+        if len(regions) >= max_regions:
+            break
+        if any(float(np.linalg.norm(midpoint - np.asarray(region["center"]))) <= region["radius"] for region in regions):
+            continue
+        regions.append({
+            "center": [round(float(value), 6) for value in midpoint],
+            "radius": round(max(length * 1.5, tolerance * 2.0), 6),
+            "longestEdge": round(length, 6)
+        })
+    refined = []
+    budget_reached = vertices_before >= max_vertices
+    for region in regions:
+        if len(obj.data.vertices) >= max_vertices:
+            budget_reached = True
+            break
+        _, current, _, _ = _world_mesh_arrays(obj)
+        inside = region_weights(current, region["center"], region["radius"]) > 0
+        edges = sum(1 for edge in obj.data.edges if inside[edge.vertices[0]] and inside[edge.vertices[1]])
+        if len(obj.data.vertices) + edges > max_vertices:
+            budget_reached = True
+            continue
+        result = refine_region(obj, region["center"], region["radius"], 1)
+        refined.append({**region, "refinedEdges": result["refinedEdges"], "verticesAfter": result["verticesAfter"]})
+    vertices_after = len(obj.data.vertices)
+    faces_after = len(obj.data.polygons)
+    return {
+        "name": obj.name,
+        "verticesBefore": vertices_before,
+        "verticesAfter": vertices_after,
+        "facesBefore": faces_before,
+        "facesAfter": faces_after,
+        "regions": refined,
+        "insufficientEdges": len(candidates),
+        "tradeoff": {
+            "tolerance": tolerance,
+            "maxVertices": max_vertices,
+            "growth": round(vertices_after / max(vertices_before, 1), 4),
+            "estimatedExportBytesBefore": vertices_before * 32 + faces_before * 16,
+            "estimatedExportBytesAfter": vertices_after * 32 + faces_after * 16,
+            "budgetReached": budget_reached or vertices_after >= max_vertices,
+            "precision": "edge length above tolerance",
+            "visualQuality": "not_run"
+        }
+    }
+
+
 def refine_region(obj, center, radius, cuts=1):
     """Subdivide only edges that lie inside a world region."""
     if np is None:
