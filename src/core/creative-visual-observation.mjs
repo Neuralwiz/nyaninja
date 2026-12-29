@@ -171,7 +171,10 @@ export async function observeCreativeVisuals({
       const outside = projectedSubjects(view.camera)?.rows.filter(({ bounds: b }) => b[0] < 0 || b[1] < 0 || b[2] > 1 || b[3] > 1).map(row => row.object);
       defects.push({ kind: 'cropped_presentation', view: view.view, objects: (outside?.length ? outside : meshNames).slice(0, 8) });
     }
-    if (view.status === 'measured' && view.occupancy < 0.04) {
+    // A slender subject that already spans the frame is framed; scaling it up would crop it.
+    const span = projectedSubjects(view.camera)?.union;
+    const spansFrame = span && Math.max(span[2] - span[0], span[3] - span[1]) >= 0.6;
+    if (view.status === 'measured' && view.occupancy < 0.04 && !spansFrame) {
       defects.push({ kind: 'weak_silhouette', view: view.view, occupancy: view.occupancy });
     }
     if (view.status === 'measured' && view.meanLuma < 8) {

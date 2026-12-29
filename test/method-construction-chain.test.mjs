@@ -51,6 +51,9 @@ test('projected subject bounds keep the studio stage out of render measurements'
   const clipped = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [-0.1, 0.25, 0.625, 0.75] }] });
   assert.deepEqual(clipped.defects.find(item => item.kind === 'cropped_presentation').objects, ['Body']);
   assert.equal(compareVisualCandidates({ baseline: plain, candidate: framed }).reason, 'VISUAL_MEASUREMENT_METHOD_CHANGED');
+  const slender = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [0.45, 0.1, 0.5, 0.9] }] });
+  assert.ok(slender.views[0].occupancy < 0.04);
+  assert.equal(slender.defects.some(item => item.kind === 'weak_silhouette'), false);
 });
 
 test('a stored method can be searched on reuse and a composition can expose intermediate outputs', { skip: !isolationAvailable }, async () => {
