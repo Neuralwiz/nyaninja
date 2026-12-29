@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
-import { composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
+import { composeMissionOutcomeVerification, missionPlanLineage } from '../src/core/mission-outcome-verification.mjs';
 import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
 import {
   PRODUCT_SOURCE_IDENTITY_SCRIPT,
@@ -526,16 +526,42 @@ test('saved-patch Laboratory chain delivers one independently verified repair of
   assert.equal(result.rows.some(row => row.status === 'unknown' && row.name === 'mission_laboratory_construct'), false);
   assert.equal(result.rows.some(row => row.output?.reason === 'EFFECT_RECONCILIATION_REQUIRED'), false);
   assert.ok(result.modelCalls <= 12, 'model turns ' + result.modelCalls);
+  const mission = await result.coordinator.getMission({ projectId: PROJECT_ID, missionId: MISSION_ID });
+  const runtimeOutcome = composeMissionOutcomeVerification({
+    receipts: result.rows,
+    executionStatus: result.done?.status,
+    projectId: PROJECT_ID,
+    missionId: MISSION_ID,
+    planDigest: mission.planDigest,
+    requiredTaskIds: mission.compiledPlan.tasks.map(task => task.id),
+    committedDelivery: true,
+    chainIntegrity: 'verified',
+    planLineage: missionPlanLineage(await result.coordinator.listMissionEvents({ projectId: PROJECT_ID, missionId: MISSION_ID }), mission.planDigest)
+  });
+  assert.equal(runtimeOutcome.outcomeVerification, 'passed');
+  assert.equal(runtimeOutcome.compositeDelivery, true);
+  assert.equal(result.done.deliveryStatus, 'verified');
+  assert.equal(result.done.outcomeVerification, 'passed');
+  assert.equal(result.done.planDigest, mission.planDigest);
+  assert.equal(result.done.missionId, MISSION_ID);
+  assert.equal(result.done.projectId, PROJECT_ID);
+  assert.equal(result.done.resultDigest, runtimeOutcome.resultDigest);
+  assert.equal(Number.isFinite(result.done.durationMs) && result.done.durationMs >= 0, true);
   t.diagnostic(JSON.stringify({
     modelCalls: result.modelCalls,
     toolCalls: result.rows.filter(row => row.kind === 'tool').length,
     patchSha256: saved.output.sha256,
     independentReceiptId: outcome.independentReceiptId,
-    compositeDelivery: outcome.compositeDelivery,
-    resultDigest: outcome.resultDigest,
-    deliveredResultDigest: outcome.deliveredResultDigest,
-    verifierResultDigest: outcome.verifierResultDigest,
-    status: result.done?.status
+    compositeDelivery: runtimeOutcome.compositeDelivery,
+    resultDigest: runtimeOutcome.resultDigest,
+    deliveredResultDigest: runtimeOutcome.deliveredResultDigest,
+    verifierResultDigest: runtimeOutcome.verifierResultDigest,
+    status: result.done?.status,
+    deliveryStatus: result.done?.deliveryStatus ?? null,
+    outcomeVerification: result.done?.outcomeVerification ?? null,
+    planDigest: result.done?.planDigest ?? null,
+    durationMs: result.done?.durationMs ?? null,
+    runCostUsd: result.done?.runCostUsd ?? null
   }));
 });
 
