@@ -17,6 +17,12 @@ test('organic briefs compile fused surfaces, branching curves and PBR instead of
   const primitive = compilePrimitiveConstructionOperations({ requirements: BRIEF, structure });
   const structured = compileConstructionOperations({ requirements: BRIEF, structure });
   const operations = structured.batches.flat();
+  const skeleton = operations.find(item => item.op === 'build_skeleton');
+  assert.ok(skeleton, 'explicitly described tapering limbs must produce geometry');
+  assert.equal(skeleton.args.segments.some(segment => segment.role === 'branch'), true);
+  assert.equal(skeleton.args.segments.some(segment => segment.role === 'support_limb'), false);
+  assert.equal(structured.reason, undefined);
+
   assert.equal(primitive.operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), true);
   assert.equal(operations.some(item => item.op === 'add_primitive' && item.args.kind === 'cube'), false);
   assert.equal(operations.some(item => item.op === 'build_skeleton' && Array.isArray(item.args.segments)), true);

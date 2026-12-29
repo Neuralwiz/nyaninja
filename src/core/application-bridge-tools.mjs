@@ -278,18 +278,9 @@ export function createApplicationBridgeTools({
     const structure = structureIndex >= 0 && receipts.slice(structureIndex + 1).every(item =>
       ['measure_geometry', 'sample_motion', 'inspect', 'save_blend', 'export_glb'].includes(item.op) &&
       (item.op !== 'sample_motion' || !item.output?.plantTrial)) ? receipts[structureIndex].output : null;
-    if (geometry && structure?.support_limbs) {
-      geometry.pairs = [
-        ...(Array.isArray(geometry.pairs) ? geometry.pairs : []),
-        ...structure.support_limbs.map(item => ({
-          kind: 'ground_contact',
-          subject: item.name,
-          object: 'ground',
-          gap: item.ground_gap_m,
-          contact: item.grounded === true,
-          measurement: 'support_footprint'
-        }))
-      ];
+    if (geometry && structure) {
+      // Footprint heuristics from verify_structure are diagnostic telemetry.
+      // They must not upgrade measure_geometry ground_contact to passed.
       geometry.structureVerification = structure;
     }
     const motion = currentMeasurement('sample_motion');

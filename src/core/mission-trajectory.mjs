@@ -72,8 +72,12 @@ export function analyzeMissionTrajectory({ receipts = [], verificationStatus = '
     recent[0].actionFingerprint === recent[2].actionFingerprint &&
     recent[1].actionFingerprint === recent[3].actionFingerprint &&
     recent[0].actionFingerprint !== recent[1].actionFingerprint;
-  const noVerifiedProgress = recent.length >= 3 && recent.slice(-3).every(item =>
-    ['success', 'failure', 'partial'].includes(item.outcome));
+  const identicalFailureRepeat = recent.length >= 2 &&
+    recent.at(-1)?.outcome === 'failure' && recent.at(-2)?.outcome === 'failure' &&
+    recent.at(-1)?.actionFingerprint === recent.at(-2)?.actionFingerprint;
+  const repeatedWithoutNewObservation = recent.length >= 3 && recent.slice(-3).every(item =>
+    item.repeated === true && ['success', 'failure', 'partial'].includes(item.outcome));
+  const noVerifiedProgress = identicalFailureRepeat || repeatedWithoutNewObservation || oscillation;
   const invalidCompletion = claimedComplete === true && verificationStatus !== 'passed';
   const findings = [];
   if (last?.repeatedRead) findings.push('repeated_reads');

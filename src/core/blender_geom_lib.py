@@ -862,6 +862,43 @@ def bake_pbr_for_export(obj, size=256):
         scene.render.engine = previous_engine
 
 
+def measure_component_grounding(obj, ground_z=0.0, contact=0.02):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    visited = set()
+    reports = []
+    matrix = obj.matrix_world
+    for vertex in bm.verts:
+        if vertex.index in visited:
+            continue
+        stack = [vertex]
+        visited.add(vertex.index)
+        min_z = (matrix @ vertex.co).z
+        count = 0
+        while stack:
+            current = stack.pop()
+            count += 1
+            z_value = (matrix @ current.co).z
+            if z_value < min_z:
+                min_z = z_value
+            for edge in current.link_edges:
+                other = edge.other_vert(current)
+                if other.index not in visited:
+                    visited.add(other.index)
+                    stack.append(other)
+        grounded = abs(min_z - ground_z) <= contact
+        reports.append({
+            "vertices": count,
+            "min_z_m": round(float(min_z), 4),
+            "ground_gap_m": round(float(min_z - ground_z), 4),
+            "grounded": grounded,
+            "floating": not grounded,
+        })
+    bm.free()
+    return reports
+
+
 def count_connected_components(obj):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
@@ -951,7 +988,8 @@ def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0
                 "ground_gap_m": round(float(abs(min_z - ground_z)), 4),
                 "contact_verts": len(contact_pts),
                 "footprint_area_m2": round(float(footprint_area), 4),
-                "grounded": abs(min_z - ground_z) <= 0.03 and len(contact_pts) >= 3,
+                "grounded": abs(min_z - ground_z) <= 0.02 and len(contact_pts) >= 3,
+                "footprintIsNotGroundingProof": True,
             })
         else:
             support_reports.append({
@@ -988,9 +1026,15 @@ def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0
             "payload_clearance_m": round(float(payload_clearance), 4),
             "lower_chain_clearance_m": round(float(lower_chain_clearance), 4),
             "anchor_attached": anchor_dist <= 0.12,
-            "zero_intersection": payload_clearance > 0.0 and lower_chain_clearance > 0.0,
+            "zero_intersection": payload_clearance >= 0.002 and lower_chain_clearance >= 0.002,
+            "clearanceIsNotAttachment": True,
         })
-    all_grounded = all(s["grounded"] for s in support_reports) if support_reports else True
+    component_grounding = measure_component_grounding(body_obj, ground_z=ground_z, contact=0.02)
+    floating_components = [item for item in component_grounding if item["floating"]]
+    all_grounded = (
+        (all(s["grounded"] for s in support_reports) if support_reports else True)
+        and not floating_components
+    )
     all_clear = all(s["zero_intersection"] and s["anchor_attached"] for s in suspension_reports) if suspension_reports else True
     return {
         "body": {
@@ -1002,6 +1046,8 @@ def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0
             "vertices": len(world_verts),
             "connected_components": components,
             "single_manifold": components == 1,
+            "floating_components": len(floating_components),
+            "component_grounding": component_grounding,
             "uv_layers": uv_layers,
             "uv_coverage_ratio": round(uv_covered, 4),
         },
@@ -1010,7 +1056,9 @@ def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0
         "summary_pass": {
             "single_body_manifold": components == 1,
             "all_supports_grounded": all_grounded,
+            "no_floating_components": not floating_components,
             "all_suspensions_attached_and_clear": all_clear,
             "uv_present": uv_layers > 0 and uv_covered > 0.9,
         },
+        "clampIsNotGroundingProof": True,
     }

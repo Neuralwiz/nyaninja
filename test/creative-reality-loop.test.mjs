@@ -100,7 +100,9 @@ test('revision judgment does not treat measured defects as visual quality', () =
     before: { defects: [{ kind: 'faceted_surface' }] },
     after: { defects: [] }
   });
-  assert.equal(measured.accepted, true);
+  assert.equal(measured.accepted, false);
+  assert.equal(measured.decision, 'measured_only');
+  assert.equal(measured.status, 'needs_human');
   assert.equal(measured.visualQuality, 'not_run');
   const significant = judgeCreativeRevision({
     before: { defects: [{ kind: 'faceted_surface' }] },

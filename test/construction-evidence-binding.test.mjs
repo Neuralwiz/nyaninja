@@ -22,7 +22,11 @@ const imported = { op: 'import_mesh', args: { path: 'assets/application/export.g
 const isolated = { applicationId: 'blender', isolateVerification: true, expectedCandidateSha256: sha, operations: [imported] };
 
 test('Operator scheduling, completion and guard use the same brief and candidate evidence', () => {
-  for (const bad of [evidence('not_run'), evidence('passed', 'Build a 3D model with two wheels'), evidence('passed', goal, 'b'.repeat(64))]) {
+  const unchecked = [candidate, evidence('not_run')];
+  assert.equal(constructionStructuralEvidence(unchecked, goal).status, 'not_run');
+  assert.equal(constructionCompletionLevels(unchecked, { goal }).structuralRequirements, 'not_run');
+  assert.equal(constructionFinishGuard(unchecked, { goal }).reason, 'MODEL_STRUCTURE_EVIDENCE_INCOMPLETE');
+  for (const bad of [evidence('passed', 'Build a 3D model with two wheels'), evidence('passed', goal, 'b'.repeat(64))]) {
     const rows = [candidate, bad];
     assert.equal(constructionStructuralEvidence(rows, goal), null);
     assert.equal(constructionCompletionLevels(rows, { goal }).structuralRequirements, 'not_run');

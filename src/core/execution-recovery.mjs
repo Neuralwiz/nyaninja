@@ -169,6 +169,38 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
       stopCurrentPath: false
     });
   }
+  // New stable codes are classified from their evidence suffix, not treated as
+  // unclassified merely because they are absent from a static set.
+  if (/(?:^|_)TIMEOUT$/.test(reason) || /(?:^|_)RATE_LIMITED$/.test(reason) || /TEMPORARILY_UNAVAILABLE$/.test(reason)) {
+    return Object.freeze({
+      category: 'transient_failure',
+      provider: reason.startsWith('GITHUB_') ? 'github' : null,
+      action: 'bounded_retry_or_alternative',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: false
+    });
+  }
+  if (/(?:RUNTIME_UNAVAILABLE|CAPABILITY_UNAVAILABLE|NOT_READY)$/.test(reason)) {
+    return Object.freeze({
+      category: 'capability_unavailable',
+      provider: null,
+      action: 'select_alternative_tool',
+      reason,
+      safeToRetry: false,
+      stopCurrentPath: false
+    });
+  }
+  if (/(?:ARGUMENTS_INVALID|ARGS_INVALID|ARGUMENT_INVALID)$/.test(reason)) {
+    return Object.freeze({
+      category: 'invalid_arguments',
+      provider: null,
+      action: 'correct_arguments',
+      reason,
+      safeToRetry: true,
+      stopCurrentPath: false
+    });
+  }
   return Object.freeze({
     category: 'unclassified_failure',
     provider: null,
@@ -179,12 +211,78 @@ export function classifyExecutionBlocker({ code, toolName = null, availabilityRe
   });
 }
 
-export function buildExecutionRecoveryInstruction({
+export const EXECUTION_RECOVERY_ENVELOPE_SCHEMA = 'nyaninja/execution-recovery-envelope/v1';
+export const EXECUTION_RECOVERY_ENVELOPE_PREFIX = 'EXECUTION RECOVERY ENVELOPE';
+export const STALL_RECOVERY_ENVELOPE_PREFIX = 'STALL RECOVERY ENVELOPE';
+
+function recoveryHint({ category, diagnosis, toolName, tools }) {
+  if (category === 'outcome_unknown') {
+    return 'Reconcile the exact prior operation using read-only evidence before any retry or equivalent mutation. An unknown outcome is not a failed operation.';
+  }
+  if (category === 'invalid_arguments') {
+    if (diagnosis?.reason === 'TERMINAL_CWD_OUTSIDE_WORKSPACE') {
+      return 'Allowed terminal cwd values are /workspace and /opt/nyaninja-source. After product_source_checkout, retry terminal_exec with cwd /opt/nyaninja-source. Laboratory verification uses mission_commit_plan then mission_laboratory_* or mission_execute_committed.';
+    }
+    return 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.';
+  }
+  if (category === 'blocked_before_side_effect') {
+    return diagnosis?.reason === 'GITHUB_RATE_LIMITED'
+      ? 'GitHub rate-limited this call before any write. Prefer an authorized GitHub identity for the same read. Do not treat this as an unknown write.'
+      : 'The tool failed before any side effect. A bounded retry or a materially different safe path is allowed.';
+  }
+  if (category === 'transient_failure') {
+    return diagnosis?.reason === 'GITHUB_RATE_LIMITED'
+      ? 'GitHub rate limits are not bypassed. Use an authorized identity for the same public read, or stop and report the rate-limit blocker.'
+      : 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.';
+  }
+  if (category === 'browser_session_failure') {
+    return 'Take a fresh browser_snapshot before any further click or navigation. Do not blindly repeat the previous action until the new observation confirms page state.';
+  }
+  if (category === 'capability_unavailable') {
+    return 'Do not call the same unavailable or failed tool again in this run. Choose a genuinely different available tool only if it can safely accomplish the same objective.';
+  }
+  if (category === 'authentication_required') {
+    return tools.includes('github_inspect_public_source')
+      ? 'Stop private GitHub operations. If the target repository is public, inspect it with github_inspect_public_source. Never ask for a password, token or secret in chat.'
+      : 'Stop private GitHub operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections. Never ask for a password, token or secret in chat.';
+  }
+  if (category === 'authorization_required') {
+    return 'Explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.';
+  }
+  if (category === 'integration_not_configured') {
+    return 'This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.';
+  }
+  if (category === 'user_selection_required') {
+    return 'Ask the owner to select the intended connected GitHub account in NyaNinja Connections. Do not guess which identity to use.';
+  }
+  if (toolName === 'terminal_exec') {
+    return 'Inspect the exact diagnostic. For NyaNinja’s own source, use product_source_checkout instead of cloning into /tmp or /workspace.';
+  }
+  return 'Do not blindly repeat the same failed action or arguments without new evidence. Inspect the diagnostic, then choose a materially different safe path or explain the blocker.';
+}
+
+function allowedActionsFor(category, diagnosis) {
+  if (category === 'outcome_unknown') return ['reconcile_operation'];
+  if (category === 'invalid_arguments') return ['correct_arguments'];
+  if (category === 'browser_session_failure') return ['recover_and_reobserve'];
+  if (category === 'capability_unavailable') return ['select_alternative_tool', 'explain_blocker'];
+  if (category === 'authentication_required') return [diagnosis?.action === 'connect' ? 'connect' : 'reconnect', 'inspect_public_source'];
+  if (category === 'authorization_required') return [diagnosis?.action === 'grant_repository' ? 'grant_repository' : 'grant_permissions'];
+  if (category === 'user_selection_required') return ['select_account'];
+  if (category === 'integration_not_configured') return ['configure_integration'];
+  if (category === 'blocked_before_side_effect' || category === 'transient_failure') {
+    return ['bounded_retry', 'select_alternative_tool'];
+  }
+  return ['inspect_evidence', 'select_alternative_tool'];
+}
+
+export function buildExecutionRecoveryEnvelope({
   toolName,
   diagnosis,
   availableTools = [],
   missingCapabilities = [],
-  runId = null
+  runId = null,
+  delta = null
 } = {}) {
   const tools = [...new Set((Array.isArray(availableTools) ? availableTools : [])
     .filter(name => typeof name === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(name) && name !== toolName))]
@@ -194,58 +292,65 @@ export function buildExecutionRecoveryInstruction({
     .slice(0, 12);
   const category = diagnosis?.category ?? 'unclassified_failure';
   const safeRunId = typeof runId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(runId) ? runId : null;
-  const lines = [
-    'EXECUTION RECOVERY DECISION (trusted runtime diagnosis, not permission):',
-    ...(safeRunId ? ['Run: ' + safeRunId] : []),
-    'Tool: ' + String(toolName || 'unknown').slice(0, 64),
-    'Reason: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
-    'Classification: ' + category,
-    category === 'outcome_unknown'
-      ? 'Reconcile the exact prior operation using read-only evidence before any retry or equivalent mutation. An unknown outcome is not a failed operation.'
-      : category === 'invalid_arguments'
-      ? 'Correct the arguments against the tool schema. A corrected call to this same tool is allowed; do not repeat the invalid payload.'
-      : category === 'blocked_before_side_effect'
-        ? (diagnosis?.reason === 'GITHUB_RATE_LIMITED'
-          ? 'GitHub rate-limited this call before any write. Exact error: GITHUB_RATE_LIMITED. Prefer an authorized GitHub identity for the same read. Do not treat this as an unknown write and do not lock later mutations.'
-          : 'The tool failed before any side effect. Exact error: ' + String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED') + '. A bounded retry or a materially different safe path is allowed.')
-      : category === 'transient_failure'
-        ? (diagnosis?.reason === 'GITHUB_RATE_LIMITED'
-          ? 'GitHub rate limits are not bypassed. Do not immediately repeat the same unauthenticated call. If an authorized project installation identity is connected, use that identity for the same public read. A missing private connection is not a public-read recovery path. If no authorized identity exists, stop and report the rate-limit blocker.'
-          : 'Do not retry immediately. Consider at most one bounded retry after a meaningful delay, or choose a materially different safe path.')
-        : category === 'browser_session_failure'
-          ? 'The browser session failed or was recovered. Take a fresh browser_snapshot before any further click or navigation. Do not blindly repeat the previous action until the new observation confirms page state. If the same session error repeats, stop retrying and report the blocker.'
-        : category === 'capability_unavailable' || category === 'authentication_required' || category === 'authorization_required' || category === 'user_selection_required' || category === 'integration_not_configured'
-          ? 'Do not call the same unavailable or failed tool again in this run. Do not blindly repeat the same failed action.'
-          : 'Do not blindly repeat the same failed action or arguments without new evidence. If the tool itself remains available, a materially different request may be appropriate after inspecting the diagnostic.',
-    'Use only tools actually listed in the current runtime tool catalog; tool names or capabilities you remember are not evidence of availability.'
-  ];
-  if (capabilities.length) lines.push('Missing capabilities: ' + capabilities.join(', '));
-  if (tools.length) lines.push('Currently available alternatives: ' + tools.join(', '));
-  else lines.push('No alternative tool is currently registered and authorized for this run.');
-  if (toolName === 'terminal_exec') {
-    lines.push('If Git reports an ambiguous revision, inspect whether the checkout is shallow or missing history before retrying. For NyaNinja’s own source, use product_source_checkout instead of cloning into /tmp or /workspace.');
-    if (diagnosis?.reason === 'TERMINAL_CWD_OUTSIDE_WORKSPACE') {
-      lines.push('Allowed terminal cwd values are /workspace and the verified product-source checkout at /opt/nyaninja-source. After product_source_checkout, retry terminal_exec with cwd /opt/nyaninja-source. For independent Laboratory verification, call mission_commit_plan then mission_laboratory_* or mission_execute_committed.');
+  const envelope = {
+    schema: EXECUTION_RECOVERY_ENVELOPE_SCHEMA,
+    code: String(diagnosis?.reason || 'TOOL_EXECUTION_FAILED').slice(0, 120),
+    category,
+    recoverable: diagnosis?.safeToRetry === true || category === 'invalid_arguments',
+    allowed_actions: allowedActionsFor(category, diagnosis),
+    model_chooses_tool: true,
+    hint: recoveryHint({ category, diagnosis, toolName, tools }),
+    tool: String(toolName || 'unknown').slice(0, 64),
+    ...(safeRunId ? { run_id: safeRunId } : {}),
+    ...(capabilities.length ? { missing_capabilities: capabilities } : {}),
+    ...(tools.length ? { available_alternatives: tools } : { available_alternatives: [] }),
+    ...(delta && typeof delta === 'object' ? { delta } : {})
+  };
+  return Object.freeze(envelope);
+}
+
+export function formatRecoveryEnvelopeMessage(envelope, prefix = EXECUTION_RECOVERY_ENVELOPE_PREFIX) {
+  return prefix + '\n' + JSON.stringify(envelope);
+}
+
+export function parseRecoveryEnvelopeMessage(content) {
+  if (typeof content !== 'string') return null;
+  if (content.startsWith(EXECUTION_RECOVERY_ENVELOPE_PREFIX) || content.startsWith(STALL_RECOVERY_ENVELOPE_PREFIX)) {
+    const json = content.slice(content.indexOf('\n') + 1).trim();
+    try {
+      const parsed = JSON.parse(json);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
     }
   }
-  if (category === 'capability_unavailable') {
-    lines.push('Choose a genuinely different available tool only if it can safely accomplish the same objective. Do not retry shell through another spelling or pretend a public web search can inspect private repository settings.');
-  } else if (category === 'authentication_required') {
-    lines.push(tools.includes('github_inspect_public_source')
-      ? 'Stop private GitHub operations. If the target repository is public, inspect it with github_inspect_public_source before asking the owner to connect GitHub. Never ask for a password, token or secret in chat.'
-      : 'Stop private GitHub operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections. Never ask for a password, token or secret in chat.');
-  } else if (category === 'authorization_required') {
-    lines.push(tools.includes('github_inspect_public_source')
-      ? 'The identity is not sufficient for private repository access. If the target is public, inspect it with github_inspect_public_source. Otherwise explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.'
-      : 'The identity is not sufficient for this repository or action. Explain the exact missing repository grant or permission; do not keep retrying and do not bypass the policy.');
-  } else if (category === 'integration_not_configured') {
-    lines.push('This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.');
-  } else if (category === 'user_selection_required') {
-    lines.push('Ask the owner to select the intended connected GitHub account in NyaNinja Connections. Do not guess which identity to use.');
-  } else if (category === 'integration_not_configured') {
-    lines.push('This is a server-side integration configuration problem, not a user login problem. Do not ask the owner to repeatedly sign in.');
-  } else if (category === 'transient_failure') {
-    lines.push('A retry is permitted only after a bounded delay or a materially different safe path; never loop immediately.');
-  }
-  return lines.join('\n');
+  if (!content.startsWith('EXECUTION RECOVERY DECISION')) return null;
+  return {
+    schema: 'nyaninja/execution-recovery-legacy/v1',
+    run_id: content.match(/^Run: ([A-Za-z0-9._:-]{1,128})$/m)?.[1] ?? null,
+    tool: content.match(/^Tool: ([a-z][a-z0-9_]{1,63})$/m)?.[1] ?? null,
+    code: content.match(/^Reason: ([A-Z0-9_:-]{1,120})$/m)?.[1] ?? null,
+    category: content.match(/^Classification: ([a-z_]{1,64})$/m)?.[1] ?? null
+  };
+}
+
+export function buildStallRecoveryEnvelope({
+  stalledSteps = 0, detail = '', nextAction = 'change_strategy'
+} = {}) {
+  return Object.freeze({
+    schema: 'nyaninja/stall-recovery-envelope/v1',
+    code: 'STALL_NO_PROGRESS',
+    category: 'stall',
+    recoverable: true,
+    allowed_actions: ['change_strategy', 'mark_blocked', 'explain_blocker'],
+    model_chooses_tool: true,
+    hint: 'Repeated identical failure fingerprints produced no new observation. Choose a materially different route, or mark the step blocked with the reason.',
+    stalled_steps: Number.isSafeInteger(stalledSteps) ? stalledSteps : 0,
+    detail: String(detail ?? '').slice(0, 240),
+    next_action: String(nextAction ?? 'change_strategy').slice(0, 64)
+  });
+}
+
+export function buildExecutionRecoveryInstruction(input = {}) {
+  return formatRecoveryEnvelopeMessage(buildExecutionRecoveryEnvelope(input));
 }

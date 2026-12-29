@@ -6,11 +6,12 @@ import {
   shouldIncludeGameProductionGuidance,
   shouldIncludeWebProductionGuidance
 } from '../src/runner/chat-system-prompt.mjs';
-import { gameProductionGuidance } from '../src/core/game-production-guidance.mjs';
+import { gameProductionGuidance, selectGameProductionGuidance } from '../src/core/game-production-guidance.mjs';
 import { webProductionGuidance } from '../src/core/web-production-guidance.mjs';
 
 const GAME_BIBLE = 'OPEN-VOCABULARY GAME DESIGN CONTRACT';
 const WEB_BIBLE = 'WEBSITES AND WEB APPS AT PREMIUM-STUDIO LEVEL';
+const BLENDER_PROCEDURE_WALL = 'every operations[] item is {op, args}';
 
 test('news and repository turns omit the large game and website production bibles', () => {
   assert.equal(shouldIncludeGameProductionGuidance({
@@ -39,7 +40,7 @@ test('news and repository turns omit the large game and website production bible
   assert.ok(news.length < gameProductionGuidance().length + webProductionGuidance().length);
 });
 
-test('game and website turns keep their specialist production contracts', () => {
+test('game and website turns keep compact specialist contracts without dumping the 65k bible', () => {
   assert.equal(shouldIncludeGameProductionGuidance({
     message: 'Build a multiplayer open-world game',
     newGameCreation: true
@@ -57,16 +58,29 @@ test('game and website turns keep their specialist production contracts', () => 
     productTurn: true
   }), true);
 
+  const selected = selectGameProductionGuidance({
+    message: 'Build a multiplayer open-world game',
+    newGame: true
+  });
+  assert.ok(selected.chunks.length >= 1 && selected.chunks.length <= 3);
+  assert.ok(selected.text.length <= 2000, 'selected game guidance bytes ' + selected.text.length);
+
   const game = composeChatOperatorSystemPrompt({
     promptScope: 'full',
     message: 'Build a multiplayer open-world game',
     policyMessage: 'Build a multiplayer open-world game',
     newGameCreation: true,
-    workspaceAvailable: true
+    workspaceAvailable: true,
+    executionReady: true
   });
-  assert.match(game, new RegExp(GAME_BIBLE));
-  assert.match(game, /NEW-GAME IDENTITY PROTOCOL/);
+  assert.match(game, /game_register_requirements/);
+  assert.match(game, /original title, fantasy, loop and art direction/);
+  assert.doesNotMatch(game, new RegExp(GAME_BIBLE));
+  assert.doesNotMatch(game, /NEW-GAME IDENTITY PROTOCOL/);
   assert.doesNotMatch(game, new RegExp(WEB_BIBLE));
+  assert.doesNotMatch(game, new RegExp(BLENDER_PROCEDURE_WALL));
+  assert.ok(game.length < 20_000, 'game prompt bytes ' + game.length);
+  assert.ok(game.length < gameProductionGuidance({ newGame: true }).length / 2);
 
   const web = composeChatOperatorSystemPrompt({
     promptScope: 'full',
@@ -96,6 +110,8 @@ test('a full operational turn compiles a decision-local prompt instead of the sp
   assert.doesNotMatch(prompt, new RegExp(GAME_BIBLE));
   assert.doesNotMatch(prompt, new RegExp(WEB_BIBLE));
   assert.doesNotMatch(prompt, /browser_site_audit/);
+  assert.doesNotMatch(prompt, new RegExp(BLENDER_PROCEDURE_WALL));
+  assert.match(prompt, /chat_asset_compile_graph/);
   assert.ok(prompt.length < 8_000, 'decision prompt bytes ' + prompt.length);
 
   const engineering = composeChatOperatorSystemPrompt({

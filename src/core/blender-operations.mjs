@@ -169,7 +169,7 @@ export function blenderInvokeRecovery({ code = 'BLENDER_OPERATION_UNKNOWN', oper
     requiredFields: Object.freeze(['applicationId', 'operations[].op', 'operations[].args']),
     argumentHints: BLENDER_OPERATION_HINTS,
     example: blenderOperationExample(),
-    next: 'Retry application_invoke with op set to one of validOperations. Do not switch to chat_asset_compile_graph for joined parts, ground contact or hanging supports. Isolated scripts may use geom primitives from blender_geom_lib.',
+    next: 'Retry application_invoke with op set to one of validOperations, or choose another authorized construction method if the brief and observations fit it. Isolated scripts may use geom primitives from blender_geom_lib. Joined parts, ground contact and hanging supports still need Blender measurement before those claims can pass.',
     recoverable: true
   });
 }

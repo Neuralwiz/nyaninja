@@ -170,7 +170,7 @@ export function createProgressLedger(state = null) {
     if (classified === 'unknown' && !failure) transition = 'INSUFFICIENT_EVIDENCE';
     else if (before?.failure && !failure && classified === 'success') transition = 'RESOLVED';
     else if (before && !before.failure && failure) transition = 'REGRESSED';
-    else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
+    else if (before?.failure && failure) transition = before.failure === failure || receipt.status === 'blocked' ? 'STAGNATED' : 'SHIFTED';
     // A first attempt that fails is not progress; only a new successful observation is.
     else transition = failure || classified !== 'success' || outcomes.has(outcome) || (evidenceKey&&evidence.has(evidenceKey)) ? 'STAGNATED' : 'PROGRESSED';
     if(evidenceKey){evidence.delete(evidenceKey);evidence.add(evidenceKey);}
@@ -195,6 +195,16 @@ export function createProgressLedger(state = null) {
    };
   }
  };
+}
+
+/** A step gained information when it resolved, progressed, shifted failure, or observed a new action. */
+export function stepHasNewObservation(transitions) {
+ return (Array.isArray(transitions) ? transitions : []).some(item =>
+  item?.transition === 'PROGRESSED' ||
+  item?.transition === 'RESOLVED' ||
+  item?.transition === 'SHIFTED' ||
+  item?.repeated !== true
+ );
 }
 
 /** One line for the model: what repeated without effect, so the next step can change route. */

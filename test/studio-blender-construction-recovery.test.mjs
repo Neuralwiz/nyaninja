@@ -242,7 +242,7 @@ test('Operator recovers from BLENDER_OPERATION_UNKNOWN onto the real Blender con
     if (!String(url).includes('api.x.ai')) return originalFetch(url, init);
     const body = JSON.parse(init.body);
     const serialized = JSON.stringify(body);
-    if (/BLENDER_OPERATION_UNKNOWN/.test(serialized) && /validOperations|BLENDER INVOKE RECOVERY|build_skeleton/.test(serialized)) sawRecovery = true;
+    if (/BLENDER_OPERATION_UNKNOWN/.test(serialized) && /validOperations|EXECUTION RECOVERY ENVELOPE|build_skeleton/.test(serialized)) sawRecovery = true;
     step += 1;
     const call = (name, args) => new Response('data: ' + JSON.stringify({
       type: 'response.completed',
