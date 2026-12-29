@@ -219,7 +219,7 @@ export function composeCognitiveDeltaFromReceipts({ receipts = [] } = {}) {
 
 function receiptMatchesDeltaId(receiptId, deltaId) {
   if (typeof receiptId !== 'string' || typeof deltaId !== 'string' || !receiptId || !deltaId) return false;
-  return receiptId === deltaId || deltaId.startsWith(receiptId) || receiptId.startsWith(deltaId);
+  return receiptId === deltaId;
 }
 
 /**
@@ -288,10 +288,8 @@ export function applyCognitiveDeltaToHypotheses(hypothesisSet, delta) {
   return Object.freeze({
     ...hypothesisSet,
     hypotheses: Object.freeze(hypotheses),
-    refutedIds: Object.freeze([
-      ...(hypothesisSet.refutedIds ?? []),
-      ...hypotheses.filter(item => item.status === 'invalidated').map(item => item.id)
-    ].filter((id, index, all) => all.indexOf(id) === index))
+    // Invalidation means evidence became stale, not that the claim was disproven.
+    refutedIds: hypothesisSet.refutedIds ?? Object.freeze([])
   });
 }
 
