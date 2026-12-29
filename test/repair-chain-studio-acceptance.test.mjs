@@ -473,11 +473,25 @@ test('Studio chat repairs a failed product-source candidate and delivers only th
   assert.ok(result.sandboxCalls.length >= 1);
   assert.equal(result.sandboxCalls.every(call => call.patchSha256 === saved.output.sha256), true);
   assert.equal(result.modelCalls > 0, true);
+  assert.equal(result.done.deliveryStatus, 'verified');
+  assert.equal(result.done.outcomeVerification, 'passed');
+  assert.equal(result.done.missionId, MISSION_ID);
+  assert.equal(result.done.projectId, PROJECT_ID);
+  assert.equal(/^[a-f0-9]{64}$/.test(result.done.planDigest ?? ''), true);
+  assert.equal(/^[a-f0-9]{64}$/.test(result.done.resultDigest ?? ''), true);
+  assert.equal(Number.isFinite(result.done.durationMs) && result.done.durationMs >= 0, true);
+  assert.equal(Number.isFinite(result.done.runCostUsd), true);
   t.diagnostic(JSON.stringify({
     modelCalls: result.modelCalls,
     paidModelCalls: 0,
     commands: result.computer.commands.length,
     status: result.done.status,
+    deliveryStatus: result.done.deliveryStatus,
+    outcomeVerification: result.done.outcomeVerification,
+    planDigest: result.done.planDigest,
+    resultDigest: result.done.resultDigest,
+    durationMs: result.done.durationMs,
+    runCostUsd: result.done.runCostUsd,
     patchSha256: saved.output.sha256
   }));
 });

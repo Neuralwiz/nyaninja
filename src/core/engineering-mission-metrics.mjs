@@ -34,10 +34,11 @@ export function projectEngineeringMissionMetrics({
   status = null,
   startedAt = null,
   endedAt = null,
-  costUsd = null
+  costUsd = null,
+  independentVerification = null
 } = {}) {
   const toolReceipts = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
-    isRecord(receipt) && (receipt.kind === 'tool' || typeof receipt.name === 'string')
+    isRecord(receipt) && (receipt.kind === 'tool' || (receipt.kind == null && typeof receipt.name === 'string'))
   );
   const toolCalls = toolReceipts.length;
   const failedTools = toolReceipts.filter(receipt =>
@@ -89,7 +90,8 @@ export function projectEngineeringMissionMetrics({
 
   const normalizedStatus = typeof status === 'string' && status ? status : null;
   const terminal = normalizedStatus ? TERMINAL_STATUSES.has(normalizedStatus) : false;
-  const success = normalizedStatus === 'completed';
+  const success = normalizedStatus === 'completed' &&
+    (independentVerification == null || independentVerification === 'passed');
   const partial = normalizedStatus === 'completed_with_caveat';
 
   const settledCost = Number.isFinite(costUsd) && costUsd >= 0
@@ -115,9 +117,11 @@ export function projectEngineeringMissionMetrics({
     stallCount,
     recoveryRequired,
     verification: Object.freeze({
-      // Callers must supply independent verifier outcomes separately when available.
-      independent: 'not_run',
-      note: 'Independent verification remains not_run until a verifier receipt is bound.'
+      independent: ['passed', 'failed', 'not_run'].includes(independentVerification)
+        ? independentVerification : 'not_run',
+      note: ['passed', 'failed'].includes(independentVerification)
+        ? 'Independent verification is bound from the Mission outcome snapshot.'
+        : 'Independent verification remains not_run until a verifier receipt is bound.'
     })
   });
 }

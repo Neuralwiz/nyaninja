@@ -44,3 +44,27 @@ test('missing evidence stays zeroed and verification stays not_run', () => {
   assert.equal(metrics.status, null);
   assert.equal(metrics.verification.independent, 'not_run');
 });
+
+test('bound independent verification is reported without inventing a pass', () => {
+  const passed = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'passed'
+  });
+  assert.equal(passed.verification.independent, 'passed');
+  const invented = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'verified'
+  });
+  assert.equal(invented.verification.independent, 'not_run');
+});
+
+test('only tool receipts count as tool calls and unverified completion is not success', () => {
+  const metrics = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'not_run',
+    receipts: [
+      { kind: 'model', name: 'complete', status: 'ok' },
+      { kind: 'mission', name: 'finish_guard', status: 'ok' },
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok' }
+    ]
+  });
+  assert.equal(metrics.toolCalls, 1);
+  assert.equal(metrics.success, false);
+});

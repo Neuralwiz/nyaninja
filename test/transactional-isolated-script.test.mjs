@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -337,6 +337,33 @@ test('commit loads the verified candidate artifact from a non-deterministic scri
     assert.equal(committed.result.observation.sceneDigest, candidate.candidateSceneDigest);
     const jitter = objectNamed(committed, 'Jitter');
     assert.equal(jitter != null, true);
+
+    const blendPath = path.join(runner.workspace, 'assets/application/candidates', candidate.candidateId, 'candidate.blend');
+    assert.equal(existsSync(blendPath + '.manifest.json'), true);
+    await unlink(blendPath);
+    const baselineAgain = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: seedScene
+    });
+    const restoredCommit = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      expectedSceneDigest: baselineAgain.result.observation.sceneDigest,
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/jitter.py',
+          transaction: 'commit',
+          candidateId: candidate.candidateId,
+          expectedCandidateSha256: candidate.candidateSha256,
+          expectedBaselineSceneDigest: baselineAgain.result.observation.sceneDigest
+        } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(restoredCommit.status, 'ok', JSON.stringify(restoredCommit).slice(0, 500));
+    assert.equal(receipt(restoredCommit, 'run_isolated_script').reexecuted, false);
+    assert.equal(objectNamed(restoredCommit, 'Jitter') != null, true);
 
     const rerun = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',

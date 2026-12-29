@@ -926,6 +926,16 @@ export class RepairCoordinator extends DurableObject {
     return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input));
   }
   recheckMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.recheckTask(input)); }
+  async reopenMissionTask(input) {
+    const mission = await this.getMission({ projectId: input?.projectId, missionId: input?.missionId });
+    const task = mission?.planDigest === input?.planDigest
+      ? mission.compiledPlan?.tasks?.find(item => item.id === input.taskId) : null;
+    if (!task || (input.reason === 'unknown_read_reconcile' &&
+        (task.risk !== 'read' || task.worker || task.requiresApproval === true))) {
+      return { reopened: false };
+    }
+    return this.withRunnerLifecycle(() => this.missionTaskStore.reopenTask(input));
+  }
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }

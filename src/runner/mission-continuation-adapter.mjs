@@ -3,7 +3,8 @@ import {
   commitCommanderMissionPlan,
   createCommanderMissionBridge,
   createCommanderMissionTaskAdapters,
-  createRegistryMissionVerifier
+  createRegistryMissionVerifier,
+  reopenInterruptedMissionTasks
 } from '../core/mission-commander-bridge.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import {
@@ -135,16 +136,6 @@ export async function executeCommittedMissionWithoutChat({
     }
   }
 
-  const requirementControl = await readMissionRequirementControl({ coordinator, projectId, missionId });
-  const dispatchGate = evaluateMissionExecutionGate(requirementControl);
-  if (!dispatchGate.allowed) {
-    return {
-      status: 'blocked',
-      reason: dispatchGate.reason,
-      missionId, projectId, planDigest: mission.planDigest
-    };
-  }
-
   const fence = () => currentFence(lease, missionId);
   const registry = new ToolRegistry();
   registerWorkspaceTools(registry, coordinator, fence);
@@ -185,6 +176,20 @@ export async function executeCommittedMissionWithoutChat({
   const runtime = await createProjectNyaNinjaRuntime({
     runId, coordinator, projectId, missionId, attemptId
   });
+  await reopenInterruptedMissionTasks({
+    coordinator, registry, bindings: bindings.executionBindings, projectId, missionId,
+    missionFence: fence(), journal: runtime.journal
+  });
+  const requirementControl = await readMissionRequirementControl({ coordinator, projectId, missionId });
+  const dispatchGate = evaluateMissionExecutionGate(requirementControl);
+  if (!dispatchGate.allowed) {
+    return {
+      status: 'blocked',
+      reason: dispatchGate.reason,
+      missionId, projectId, planDigest: mission.planDigest
+    };
+  }
+
   const verifier = createRegistryMissionVerifier({
     registry,
     verifierBindings: bindings.verifierBindings,

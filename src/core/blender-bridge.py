@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -567,11 +568,68 @@ def restore_glb_from_chunks(workspace, glb_rel):
     return target
 
 
+def persist_candidate_blend(path):
+    data = path.read_bytes()
+    chunk_dir = path.parent / (path.name + ".b64")
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    for stale in chunk_dir.glob("chunk-*.txt"):
+        stale.unlink()
+    chunks = []
+    for index, offset in enumerate(range(0, max(len(data), 1), BLEND_CHUNK_BYTES)):
+        encoded = base64.b64encode(data[offset:offset + BLEND_CHUNK_BYTES])
+        name = "chunk-%03d.txt" % index
+        (chunk_dir / name).write_bytes(encoded)
+        chunks.append({
+            "path": name,
+            "sha256": digest_bytes(encoded),
+        })
+    manifest = {
+        "schema": "nyaninja/application-candidate-blend-persist/v1",
+        "blendPath": path.name,
+        "blendSha256": digest_bytes(data),
+        "chunks": chunks,
+    }
+    manifest_path = path.parent / (path.name + ".manifest.json")
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    return manifest_path
+
+
+def restore_candidate_blend(path):
+    manifest_path = path.parent / (path.name + ".manifest.json")
+    if not manifest_path.is_file():
+        fail("BLENDER_FILE_MISSING")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != "nyaninja/application-candidate-blend-persist/v1":
+        fail("BLENDER_PERSIST_INVALID")
+    if manifest.get("blendPath") != path.name:
+        fail("BLENDER_PERSIST_INVALID")
+    parts = []
+    chunk_dir = path.parent / (path.name + ".b64")
+    for chunk in manifest.get("chunks") or []:
+        chunk_name = Path(str(chunk.get("path") or "")).name
+        chunk_path = chunk_dir / chunk_name
+        if not chunk_path.is_file():
+            fail("BLENDER_FILE_MISSING")
+        encoded = chunk_path.read_bytes()
+        if digest_bytes(encoded) != chunk.get("sha256"):
+            fail("BLENDER_PERSIST_HASH_MISMATCH")
+        parts.append(base64.b64decode(encoded, validate=True))
+    data = b"".join(parts)
+    if digest_bytes(data) != manifest.get("blendSha256"):
+        fail("BLENDER_PERSIST_HASH_MISMATCH")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
 def op_open_blend(args, workspace):
     rel = args.get("path") or "assets/application/scene.blend"
     path = workspace_path(workspace, rel, suffix=".blend")
     if not path.is_file():
-        path = restore_blend_from_chunks(workspace, rel)
+        if rel.startswith(CANDIDATE_DIR + "/"):
+            path = restore_candidate_blend(path)
+        else:
+            path = restore_blend_from_chunks(workspace, rel)
     else:
         manifest_path = workspace / BLEND_PERSIST_DIR / "blend-manifest.json"
         if manifest_path.is_file():
@@ -1170,7 +1228,8 @@ RENDER_CHUNK_BYTES = 180000
 
 def persist_render_b64(workspace, path):
     encoded = base64.b64encode(path.read_bytes())
-    persist = workspace / "assets/application/renders"
+    candidates = workspace / "assets/application/experiment-renders"
+    persist = path.parent if path.is_relative_to(candidates) else workspace / "assets/application/renders"
     persist.mkdir(parents=True, exist_ok=True)
     chunk_dir = persist / (path.name + ".b64")
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -2420,11 +2479,16 @@ def _candidate_root(workspace, candidate_id):
 def _save_blend_copy(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True)
+    if path.name != "baseline.blend" and CANDIDATE_DIR in path.parts:
+        persist_candidate_blend(path)
 
 
 def _open_blend_file(path):
     if not path.is_file():
-        fail("BLENDER_FILE_MISSING")
+        if CANDIDATE_DIR in path.as_posix():
+            restore_candidate_blend(path)
+        else:
+            fail("BLENDER_FILE_MISSING")
     bpy.ops.wm.open_mainfile(filepath=str(path))
 
 
@@ -2695,6 +2759,8 @@ def _commit_isolated_candidate(args, workspace):
     root = _candidate_root(workspace, candidate_id)
     blend_path = root / "candidate.blend"
     sidecar_path = root / "candidate.json"
+    if not blend_path.is_file():
+        restore_candidate_blend(blend_path)
     if not blend_path.is_file() or not sidecar_path.is_file():
         fail("BLENDER_FILE_MISSING")
     sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
@@ -2807,6 +2873,7 @@ def op_run_isolated_script(args, workspace):
         ).encode("utf-8"))[:24]
         final_root = _candidate_root(workspace, candidate_id)
         if final_root != root:
+            staging_root = root
             final_root.mkdir(parents=True, exist_ok=True)
             for name in ("baseline.blend", "candidate.blend"):
                 source_file = root / name
@@ -2815,6 +2882,8 @@ def op_run_isolated_script(args, workspace):
             root = final_root
             baseline_blend = root / "baseline.blend"
             candidate_blend = root / "candidate.blend"
+            persist_candidate_blend(candidate_blend)
+            shutil.rmtree(staging_root, ignore_errors=True)
             _open_blend_file(candidate_blend)
             bpy.context.view_layer.update()
             rebound = scene_observation()
@@ -2861,6 +2930,15 @@ def op_run_isolated_script(args, workspace):
         if restored["contentDigest"] != baseline["contentDigest"]:
             fail("BLENDER_SCENE_DIGEST_MISMATCH")
         receipt["committed"] = False
+    elif original_filepath:
+        target = Path(original_filepath)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _save_blend_copy(target)
+        _open_blend_file(target)
+        bpy.context.view_layer.update()
+        restored = scene_observation()
+        if restored["contentDigest"] != rebound["contentDigest"]:
+            fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
     return receipt
 
 
@@ -3595,9 +3673,12 @@ def main():
         if trial_files is not None and (trial or not finished):
             renders = trial_root / "renders"
             candidates = trial_root / "candidates"
-            rendered = any(isinstance(op, dict) and op.get("op") == "render_views" for op in operations)
+            render_op = next((op for op in operations if isinstance(op, dict) and op.get("op") == "render_views"), None)
+            output = (render_op.get("args") or {}).get("output") if render_op else None
+            if isinstance(output, str) and output.startswith("assets/application/experiment-renders/"):
+                renders = application_write_path(workspace, output)
             _restore_application_files(trial_root, trial_files, lambda path: path == result_path or path.is_relative_to(candidates) or (
-                rendered and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
+                render_op is not None and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
 def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None):
@@ -3609,9 +3690,24 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         scope_before = _scope_snapshot(scope)
     receipts = []
     artifacts = {}
+    candidate_saved = False
+
+    def save_measured_candidate():
+        nonlocal candidate_saved
+        candidate_save = request.get("saveCandidateBlend")
+        if candidate_save is None or candidate_saved:
+            return
+        candidate_path = application_write_path(workspace, candidate_save, suffix=".blend")
+        if not candidate_path.relative_to(workspace).as_posix().startswith(CANDIDATE_DIR + "/"):
+            fail("BLENDER_PATH_INVALID")
+        _save_blend_copy(candidate_path)
+        candidate_saved = True
+
     for index, operation in enumerate(operations):
         if not isinstance(operation, dict) or operation.get("op") not in OPS:
             fail("BLENDER_OPERATION_UNKNOWN")
+        if operation.get("op") == "render_views":
+            save_measured_candidate()
         op_args = operation.get("args") if isinstance(operation.get("args"), dict) else {}
         if scope_report is not None and operation["op"] not in ("save_blend", "render_views", "export_glb", "inspect", "measure_geometry", "sample_motion"):
             fail("BLENDER_SCOPE_INVALID")
@@ -3630,12 +3726,7 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
-    candidate_save = request.get("saveCandidateBlend")
-    if candidate_save is not None:
-        candidate_path = application_write_path(workspace, candidate_save, suffix=".blend")
-        if not candidate_path.relative_to(workspace).as_posix().startswith(CANDIDATE_DIR + "/"):
-            fail("BLENDER_PATH_INVALID")
-        _save_blend_copy(candidate_path)
+    save_measured_candidate()
     observation = receipts[-1]["output"] if receipts[-1]["op"] == "inspect" else scene_observation()
     if scope is not None and scope_report is None:
         scope_report = evaluate_change_scope(scope, scope_before)

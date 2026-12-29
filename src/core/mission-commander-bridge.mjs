@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 import { validateToolArguments } from './tool-registry.mjs';
+import { createReobservableTaskCheck } from './mission-task-dispatcher.mjs';
+import { createRemoteDurableObjectMissionTaskStore, reopenSafeMissionTasks } from './mission-task-scheduler.mjs';
 import { createEvidenceLedger } from './evidence-ledger.mjs';
 import { boundTaskArtifactDigest } from './requirement-coverage.mjs';
 import { createProductGenomeSnapshot, appendProductGenomeSnapshot } from './product-genome.mjs';
@@ -33,6 +35,31 @@ async function inspectMissionProjectProfiles(coordinator) {
     inspectProductExperience({ files, readFile })
   ]);
   return { projectProfile, experienceProfile, status: 'inspected_from_current_workspace' };
+}
+
+/** Reopen interrupted tasks that cannot have committed a side effect, before the dispatch gate reads them. */
+export async function reopenInterruptedMissionTasks({
+  coordinator, registry, bindings, projectId, missionId, missionFence = null, journal = null
+} = {}) {
+  if (typeof coordinator?.reopenMissionTask !== 'function' || typeof coordinator?.getMission !== 'function') return [];
+  const mission = await coordinator.getMission({ projectId, missionId });
+  if (!['planned', 'executing'].includes(mission?.state) ||
+      !verifyCompiledMissionPlan(mission.compiledPlan, { projectId, missionId }) ||
+      mission.planDigest !== mission.compiledPlan.planDigest) return [];
+  const planDigest = mission.planDigest;
+  return reopenSafeMissionTasks({
+    compiledPlan: mission.compiledPlan,
+    store: createRemoteDurableObjectMissionTaskStore({ coordinator }),
+    isReobservableTask: createReobservableTaskCheck({ registry, bindings }),
+    missionFence,
+    onReopened: async event => {
+      await journal?.append?.({
+        kind: 'mission', name: event.type, status: 'running',
+        input: { missionId, projectId, planDigest, taskId: event.taskId, ...(event.claimId ? { claimId: event.claimId } : {}) },
+        output: { reason: event.reason }
+      });
+    }
+  });
 }
 
 /** Commit a model-authored plan through the project's authoritative DO compiler. */
