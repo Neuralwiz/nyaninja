@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALGORITHM_METHOD_MAX_AGE_MS, assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord
+  ALGORITHM_METHOD_MAX_AGE_MS, assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord,
+  renderAlgorithmMethodSummary
 } from '../src/core/algorithm-method-library.mjs';
-import { evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
+import { createAlgorithmMethodTool, evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
 import { bubblewrapAvailable } from '../src/core/isolated-capability-runner.mjs';
 import { deriveEnvironmentDigest, sha256Text } from '../src/core/capability-identity.mjs';
 import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
@@ -91,6 +92,51 @@ test('project memory accepts a method record and keeps it available to a later m
   assert.equal(later.some(item => item.metadata?.schema === 'nyaninja/algorithm-method/v1' && item.metadata.method.identity === record.identity), true);
   const restored = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-b' });
   assert.equal(await restored.hydrate(), 1);
+});
+
+test('discover reports measured reuse history and keeps refusals separate', async () => {
+  const environmentDigest = deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: 'a'.repeat(64) });
+  const evaluation = {
+    status: 'passed', language: 'python', sourceDigest: sha256Text(source), fixtureDigest: 'f'.repeat(64),
+    logsDigest: '1'.repeat(64), evaluatorId: 'NyaNinjaRepairSandbox',
+    contract: { input: { type: 'object', fields: { values: 'array' } }, output: { type: 'object', fields: { total: 'number' } } }
+  };
+  const rows = [];
+  const store = {
+    async remember(record) {
+      const index = rows.findIndex(row => row.text === record.text);
+      if (index >= 0) rows[index] = { ...record, status: 'active' };
+      else rows.push({ ...record, status: 'active' });
+      return record;
+    },
+    async list() { return rows; }
+  };
+  const library = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId: 'p1', missionId: 'm1' });
+  const record = createAlgorithmMethodRecord({
+    algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest, storedAt: Date.now()
+  });
+  await library.remember(record);
+  await library.recordUse(record.identity, { status: 'failed', reason: 'ALGORITHM_FIXTURES_FAILED', fixtureDigest: '2'.repeat(64), applicability: 'sum' });
+  await library.recordUse(record.identity, { status: 'failed', reason: 'ALGORITHM_FIXTURES_FAILED', fixtureDigest: '2'.repeat(64) });
+  assert.equal(rows.length, 1);
+  const later = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId: 'p1', missionId: 'm2' });
+  const tool = createAlgorithmMethodTool({
+    library: later, environmentDigest,
+    getReceipts: () => [{
+      kind: 'tool', name: 'algorithm_method_reuse', status: 'ok',
+      output: { identity: record.identity, status: 'refused', reason: 'ALGORITHM_METHOD_NOT_APPLICABLE' }
+    }]
+  });
+  const discovered = await tool.execute({ action: 'discover' });
+  const evidence = discovered.methods[0].priorEvidence;
+  assert.equal(evidence.successfulReuses, 0);
+  assert.equal(evidence.failedReuses, 1);
+  assert.equal(evidence.lastReuseStatus, 'failed');
+  assert.equal(evidence.failedUses[0].reason, 'ALGORITHM_FIXTURES_FAILED');
+  assert.equal(evidence.refusals[0].reason, 'ALGORITHM_METHOD_NOT_APPLICABLE');
+  assert.equal(discovered.methods[0].reuse.reusable, true);
+  assert.equal(discovered.grantsPermission, false);
+  assert.match(renderAlgorithmMethodSummary(rows, { environmentDigest }), /reuse history: 0 passed, 1 failed/);
 });
 
 test('an unverified evaluation cannot be stored as a method', () => {

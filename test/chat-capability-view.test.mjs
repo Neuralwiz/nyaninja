@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeChatCapabilityView, formatChatCapabilityView, compileMissionCapabilities, environmentGenomeFromReceipts } from '../src/core/mission-capability-compile.mjs';
+import { composeChatCapabilityView, formatChatCapabilityView, compileMissionCapabilities, environmentGenomeFromReceipts, journalReceiptsForCapabilityCompile } from '../src/core/mission-capability-compile.mjs';
 import { classifyReusableTerminalCommand } from '../src/core/action-memory.mjs';
 import { composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
@@ -54,6 +54,23 @@ test('missing computer observation keeps environment not_run', () => {
   const view = composeChatCapabilityView({ receipts: [], goal: 'Create a GLB model' });
   assert.equal(view.environment.status, 'not_run');
   assert.equal(view.requiredTools.blender, 'not_run');
+});
+
+test('capability compile ignores mission activity events and uses journal observations', () => {
+  const events = [
+    { type: 'mission.agent_run_started', payload: { runId: 'run-1' } },
+    { type: 'mission.plan_commit_completed', payload: { planDigest: 'a'.repeat(64) } }
+  ];
+  assert.equal(composeChatCapabilityView({ receipts: events }).environment.status, 'not_run');
+  const receipts = journalReceiptsForCapabilityCompile({
+    journalEntries: [observation],
+    priorReceipts: events
+  });
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].name, 'computer_observe');
+  const view = composeChatCapabilityView({ receipts, goal: 'Create an original animated 3D model' });
+  assert.equal(view.environment.status === 'compatible' || view.environment.status === 'incomplete', true);
+  assert.equal(view.environment.blender, true);
 });
 
 test('mission intelligence reports a missing blender only after observation', () => {

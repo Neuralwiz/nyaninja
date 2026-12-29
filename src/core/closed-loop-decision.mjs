@@ -46,6 +46,7 @@ function receiptCacheIdentity(row) {
     row?.output?.reconciled === true,
     row?.output?.effectRisk ?? null,
     row?.output?.path ?? null,
+    row?.output?.nextQuestionId ?? null,
     row?.verifiedExperience === true,
     row?.historical === true,
     row?.priorRunId ?? null
@@ -313,6 +314,12 @@ export function composeMissionIntelligence({
   const historical = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' && row.kind === 'tool').slice(-80);
   const historicalVerification = prior.filter(row => row?.historical === true && typeof row.priorRunId === 'string' &&
     (row.kind === 'verification' || (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name)))).slice(-20);
+  const lastPulse = prior.findLast(row => row?.historical === true && typeof row.priorRunId === 'string' &&
+    row.kind === 'cognition' && row.name === 'intelligence.pulse') ?? null;
+  const priorPulseNextQuestionId = typeof lastPulse?.output?.nextQuestionId === 'string' && lastPulse.output.nextQuestionId
+    ? lastPulse.output.nextQuestionId.slice(0, 80) : null;
+  const priorPulseNextQuestion = priorPulseNextQuestionId && typeof lastPulse.output.nextQuestion === 'string'
+    ? lastPulse.output.nextQuestion.slice(0, 240) : null;
   const evidence = [...historical, ...receipts];
   // Historical verification is continuity evidence only. It cannot mark the current revision passed.
   const verification = verifierStatus(receipts, { workspaceRevision, repository, commitSha: sourceCommitSha });
@@ -479,7 +486,9 @@ export function composeMissionIntelligence({
       repeatedIdenticalReads: observations.radar.repeatedIdenticalReads,
       knowledgeGaps: observations.knowledgeGaps,
       priorVerifiedLessonCount: priorLessons.length,
-      priorVerificationCount: historicalVerification.length
+      priorVerificationCount: historicalVerification.length,
+      priorPulseNextQuestionId,
+      priorPulseNextQuestion
     },
     observations,
     observationBatch,
@@ -605,6 +614,11 @@ export function formatMissionIntelligence(snapshot) {
       : null,
     snapshot.learn.priorVerificationCount
       ? 'Prior independent verification: ' + snapshot.learn.priorVerification.map(item => item.status).join(', ') + '. Historical verification cannot prove the current revision.'
+      : null,
+    snapshot.observe.priorPulseNextQuestionId
+      ? 'Prior intelligence pulse left question ' + snapshot.observe.priorPulseNextQuestionId + ' unanswered' +
+        (snapshot.observe.priorPulseNextQuestion ? ': ' + snapshot.observe.priorPulseNextQuestion : '.') +
+        ' Treat it as a remaining information need, not as proof or permission.'
       : null,
     ...(Number.isFinite(snapshot.observe.remainingUsd)
       ? ['Remaining model budget: $' + snapshot.observe.remainingUsd.toFixed(4) + '. Reduce context, output or tool scope before stopping; never raise the owner ceiling.']
