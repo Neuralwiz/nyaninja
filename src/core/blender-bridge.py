@@ -17,7 +17,9 @@ import hashlib
 import json
 import math
 import resource
+import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -2608,6 +2610,80 @@ def _process_open_paths():
     return found
 
 
+def _external_artifact_opens(workspace):
+    found = set()
+    root = workspace.resolve()
+    for raw in _process_open_paths():
+        path = Path(raw)
+        suffix = path.suffix.lower()
+        raw_lower = str(path).lower()
+        if suffix not in BLEND_WRITE_SUFFIXES and not any(raw_lower.endswith(item + "@") for item in BLEND_WRITE_SUFFIXES):
+            continue
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved.is_relative_to(root):
+            continue
+        found.add(str(resolved))
+        if str(resolved).endswith("@"):
+            found.add(str(resolved)[:-1])
+    return found
+
+
+def _start_external_open_watch(workspace, log_path):
+    script = (
+        "import os, sys, time\n"
+        "pid, out, workspace = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+        "suffixes = {'.blend', '.glb', '.gltf', '.png', '.jpg', '.jpeg', '.obj', '.fbx', '.stl'}\n"
+        "seen = set()\n"
+        "fd_dir = '/proc/%s/fd' % pid\n"
+        "prefix = workspace.rstrip('/') + '/'\n"
+        "while os.path.exists(fd_dir):\n"
+        "    try:\n"
+        "        names = os.listdir(fd_dir)\n"
+        "    except OSError:\n"
+        "        break\n"
+        "    for name in names:\n"
+        "        try:\n"
+        "            target = os.path.realpath(os.path.join(fd_dir, name))\n"
+        "        except OSError:\n"
+        "            continue\n"
+        "        lower = target.lower()\n"
+        "        matched = None\n"
+        "        for suffix in suffixes:\n"
+        "            if lower.endswith(suffix) or lower.endswith(suffix + '@'):\n"
+        "                matched = target[:-1] if lower.endswith('@') else target\n"
+        "                break\n"
+        "        if matched is None or target.startswith(prefix) or matched.startswith(prefix):\n"
+        "            continue\n"
+        "        seen.add(target)\n"
+        "        seen.add(matched)\n"
+        "    handle = open(out, 'w')\n"
+        "    handle.write('\\n'.join(sorted(seen)))\n"
+        "    handle.close()\n"
+        "    time.sleep(0.002)\n"
+    )
+    return subprocess.Popen(
+        [sys.executable, "-c", script, str(os.getpid()), str(log_path), str(workspace.resolve())],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+
+
+def _stop_external_open_watch(watcher, log_path):
+    if watcher.poll() is None:
+        watcher.terminate()
+        try:
+            watcher.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            watcher.kill()
+    seen = set()
+    if log_path.is_file():
+        seen.update(line for line in log_path.read_text(encoding="utf-8").splitlines() if line)
+    return seen
+
+
 def _new_temp_writes(before):
     """Flag a new temp artifact only when this process wrote or opened it.
 
@@ -2949,9 +3025,22 @@ def op_run_isolated_script(args, workspace):
 
     try:
         _open_blend_file(baseline_blend)
-        script_result = _execute_isolated_source(path, source, args.get("inputs"))
+        baseline_digest = digest_path(baseline_blend)
+        watch_log = root / "external-opens.txt"
+        watcher = _start_external_open_watch(workspace, watch_log)
+        deadline = time.time() + 1.0
+        while not watch_log.is_file() and time.time() < deadline:
+            time.sleep(0.01)
+        try:
+            script_result = _execute_isolated_source(path, source, args.get("inputs"))
+        finally:
+            opened_external = _stop_external_open_watch(watcher, watch_log)
+            opened_external.update(_external_artifact_opens(workspace))
         leaked = _inventory_delta(files_before, _workspace_inventory(workspace))
         leaked.extend(_new_temp_writes(temp_before))
+        leaked.extend(sorted(opened_external))
+        if baseline_blend.is_file() and digest_path(baseline_blend) != baseline_digest:
+            leaked.append(str(baseline_blend))
         current_file = bpy.data.filepath or ""
         if current_file:
             resolved = Path(current_file).resolve()
@@ -2961,11 +3050,17 @@ def op_run_isolated_script(args, workspace):
             for item in leaked:
                 leaked_path = Path(item)
                 created = str(leaked_path) not in temp_before and item not in files_before
-                if created and leaked_path.is_file() and not leaked_path.resolve().is_relative_to(workspace.resolve()):
-                    try:
-                        leaked_path.unlink()
-                    except OSError:
-                        pass
+                if created and not leaked_path.resolve().is_relative_to(workspace.resolve()):
+                    candidates = [leaked_path]
+                    if str(leaked_path).endswith("@"):
+                        candidates.append(Path(str(leaked_path)[:-1]))
+                    for candidate in candidates:
+                        if not candidate.is_file():
+                            continue
+                        try:
+                            candidate.unlink()
+                        except OSError:
+                            pass
             fail("BLENDER_SCRIPT_SIDE_EFFECT")
         bpy.context.view_layer.update()
         after = scene_observation()
