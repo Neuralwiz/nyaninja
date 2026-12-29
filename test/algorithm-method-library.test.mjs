@@ -169,3 +169,52 @@ test('superseded, stale and tampered methods are refused', () => {
     assert.equal(library.assess(next.identity, { source, environmentDigest, now: 1 }).reusable, true);
   })();
 });
+
+test('a revoked method stays revoked when its revocation note is removed', async () => {
+  const environmentDigest = deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: 'a'.repeat(64) });
+  const evaluation = {
+    status: 'passed', language: 'python', sourceDigest: sha256Text(source), fixtureDigest: 'f'.repeat(64),
+    logsDigest: '1'.repeat(64), evaluatorId: 'NyaNinjaRepairSandbox'
+  };
+  const projectId = 'c'.repeat(32);
+  const removals = {
+    forget: (store, note) => store.forget({ projectId, id: note.id, by: 'agent' }),
+    resolve: (store, note) => store.resolve({ projectId, id: note.id, by: 'agent' }),
+    supersede: (store, note) => store.remember({ projectId, kind: 'lesson', text: 'Replaced note', by: 'agent', supersedes: note.id }),
+    erase: store => store.eraseMission({ projectId, missionId: 'mission-b' })
+  };
+  for (const legacy of [false, true]) {
+    for (const [name, remove] of Object.entries(removals)) {
+      const rows = new Map();
+      const store = createDurableObjectProjectMemoryStore({ storage: {
+        kv: {
+          get: key => structuredClone(rows.get(key)),
+          put: (key, value) => rows.set(key, structuredClone(value)),
+          delete: key => rows.delete(key),
+          list: ({ prefix = '' } = {}) => [...rows.entries()].filter(([key]) => key.startsWith(prefix))[Symbol.iterator]()
+        },
+        transactionSync: callback => callback()
+      } });
+      const record = createAlgorithmMethodRecord({ algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest });
+      const library = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-a', runId: 'chat-a' });
+      await library.remember(record);
+      const later = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-b' });
+      await later.hydrate();
+      await later.recordUse(record.identity, { status: 'passed', fixtureDigest: '2'.repeat(64) });
+      await later.hydrate();
+      assert.deepEqual(later.provenance(record.identity).origin, { missionId: 'mission-a', runId: 'chat-a' });
+      await later.revoke(record.identity);
+      if (legacy) {
+        for (const [key, row] of rows) {
+          if (row.source.missionId === 'mission-a') rows.set(key, { ...row, metadata: { ...row.metadata, lifecycle: 'stored' } });
+        }
+      }
+      const note = (await store.list({ projectId })).find(row => row.source.missionId === 'mission-b');
+      await remove(store, note);
+      const after = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-c' });
+      assert.equal(await after.hydrate(), 0, name);
+      assert.equal(after.assess(record.identity, { source, environmentDigest }).reason, 'ALGORITHM_METHOD_REVOKED');
+      await assert.rejects(after.remember(record), /PROJECT_MEMORY_ALGORITHM_METHOD_REVOKED/);
+    }
+  }
+});

@@ -1074,6 +1074,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         ...(item.measured ? { measured: item.measured } : {}),
         ...(item.composition ? { composition: item.composition } : {}),
         reuse: assess(item),
+        provenance: library.provenance(item.identity),
         priorEvidence: priorAlgorithmEvidence(library.usage(item.identity), receipts, item)
       })).sort((left, right) => Number(right.reuse.reusable) - Number(left.reuse.reusable) ||
         algorithmUsageRank(library.usage(right.identity)) - algorithmUsageRank(library.usage(left.identity)));
@@ -1194,6 +1195,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         algorithmId: method.algorithmId,
         version: method.version,
         language: method.language,
+        provenance: library.provenance(method.identity),
         usage,
         applied,
         ...(searched ? { search: searched } : {}),

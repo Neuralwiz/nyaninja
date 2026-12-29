@@ -870,6 +870,7 @@ test('U: an interrupted DAG resume keeps the same run and does not rewrite a ver
     await journal.hydrate();
     assert.equal(await journal.verify(), true);
     assert.equal(resumed.done.chainIntegrity, 'verified');
+    assert.equal(resumed.done.coworkerEvaluation.metrics.resumeCount, 1);
     assert.ok(journal.entries.some(row => row.name === 'mission.task_reopened' && row.input?.taskId === 'read-b'));
     assert.equal(journal.entries.filter(row => row.name === 'mission.task_started' && row.input?.taskId === 'write-a').length, 1);
     const budget = await coordinator.getMissionModelCostBudget({ missionId });

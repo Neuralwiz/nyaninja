@@ -11,7 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { accessServiceAuthHeaders, classifyProductionHttpFailure } from '../src/runner/production-http.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = resolve(ROOT, 'artifacts/live-autonomous-assignment.json');
+const OUT = process.env.NYANINJA_ASSIGNMENT_OUT || resolve(ROOT, 'artifacts/live-autonomous-assignment.json');
+const MAX_BUDGET_MICRO_USD = 2_000_000;
+const expectedSha = process.env.NYANINJA_EXPECTED_SHA || '';
+const approved = process.env.NYANINJA_APPROVE_LIVE_SPEND === '2USD';
+const BUDGET_PROBE = 'Kan du läsa /health och säga vilken version.tag som är live?';
 const chatUrl = process.env.NYANINJA_CHAT_URL || 'https://nyaninja.cryptchat.chat/api/chat';
 const healthUrl = process.env.NYANINJA_HEALTH_URL || 'https://nyaninja.cryptchat.chat/health';
 const projectId = process.env.NYANINJA_PROJECT_ID || '';
@@ -119,10 +123,12 @@ const base = {
   missionId,
   assignmentDigest: createHash('sha256').update(message).digest('hex'),
   writeback: 'owner_approval_required',
+  expectedSha: expectedSha || null,
+  maxBudgetMicroUsd: MAX_BUDGET_MICRO_USD,
   startedAt: new Date(started).toISOString()
 };
 
-if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd') {
+if (construction && !approved) {
   await writeReceipt({
     ...base,
     status: 'not_run',
@@ -131,7 +137,7 @@ if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd
     budgetUsd: CONSTRUCTION_BUDGET_USD,
     message,
     expectedTools: CONSTRUCTION_CHECKS,
-    command: 'NYANINJA_APPROVE_PAID_RUN=construction-2usd NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... node scripts/run-live-autonomous-assignment.mjs --construction',
+    command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... NYANINJA_EXPECTED_SHA=... NYANINJA_APPROVE_LIVE_SPEND=2USD node scripts/run-live-autonomous-assignment.mjs --construction',
     elapsedMs: Date.now() - started
   });
 } else if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
@@ -147,15 +153,68 @@ if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd
       message,
       continuation: 'If the first turn ends with remaining plan, send fortsätt in the same Mission. NyaNinja resumes the saved run, original goal, journal and checkpoint.',
       writeback: 'github_writeback_prepare then owner-approved github_writeback_publish; never the default branch',
-      command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... npm run mission:live-assignment'
+      command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... NYANINJA_EXPECTED_SHA=... NYANINJA_APPROVE_LIVE_SPEND=2USD npm run mission:live-assignment'
     },
     elapsedMs: Date.now() - started
   });
   process.exitCode = 2;
-} else if (construction && !(await serverEnforcesCostCap())) {
-  await writeReceipt({ ...base, status: 'blocked', liveModelAutonomy: 'not_run', reason: 'MISSION_COST_CAP_UNSUPPORTED', budgetUsd: CONSTRUCTION_BUDGET_USD, elapsedMs: Date.now() - started });
-  process.exitCode = 2;
 } else {
+  const refusal = await preflight();
+  if (refusal) {
+    await writeReceipt({ ...base, status: 'blocked', liveModelAutonomy: 'not_run', reason: refusal, elapsedMs: Date.now() - started });
+    process.exitCode = 2;
+  } else {
+    await runAssignment();
+  }
+}
+
+// Nothing paid starts before the owner approves, the intended revision is live
+// and the Mission budget is confirmed to be at most 2 USD.
+async function preflight() {
+  if (!approved) return 'LIVE_SPEND_NOT_APPROVED';
+  if (!/^[a-f0-9]{40}$/.test(expectedSha)) return 'EXPECTED_SHA_REQUIRED';
+  if (!health.ok || health.tag !== expectedSha) return 'PRODUCTION_REVISION_MISMATCH';
+  const history = new URL('/v1/projects/' + projectId + '/missions/' + encodeURIComponent(missionId) + '/chat', chatUrl);
+  const existing = await fetch(history, {
+    redirect: 'manual', headers: { 'x-nyaninja-project-key': projectKey, ...accessServiceAuthHeaders() }
+  }).catch(() => null);
+  const existingBody = existing?.status === 404 ? await existing.json().catch(() => null) : null;
+  if (existingBody?.error !== 'MISSION_NOT_FOUND') return 'FRESH_MISSION_REQUIRED';
+  const probe = await postChat({
+    message: BUDGET_PROBE, missionId: 'live-probe-' + randomUUID(), clientMessageId: 'live-probe-' + randomUUID()
+  }).catch(() => null);
+  const budget = probe?.done?.missionBudget;
+  if (!Number.isSafeInteger(budget?.budgetMicroUsd) || budget.spentMicroUsd !== 0) return 'MISSION_BUDGET_UNCONFIRMED';
+  if (budget.budgetMicroUsd > MAX_BUDGET_MICRO_USD) return 'MISSION_BUDGET_ABOVE_LIMIT';
+  if (construction && !(await serverEnforcesCostCap())) return 'MISSION_COST_CAP_UNSUPPORTED';
+  return null;
+}
+
+function turnEvidence(done) {
+  const metrics = done?.engineeringMetrics ?? done?.coworkerEvaluation?.metrics ?? null;
+  return {
+    runId: done?.runId ?? null,
+    missionId: done?.missionId ?? null,
+    status: done?.status ?? null,
+    deliveryStatus: done?.deliveryStatus ?? null,
+    outcomeVerification: done?.outcomeVerification ?? null,
+    planDigest: done?.planDigest ?? null,
+    resultDigest: done?.resultDigest ?? null,
+    independentReceiptId: done?.independentReceiptId ?? null,
+    chainIntegrity: done?.chainIntegrity ?? null,
+    durationMs: done?.durationMs ?? null,
+    modelCalls: done?.progress?.modelCalls ?? null,
+    runCostUsd: Number.isFinite(done?.runCostUsd) ? done.runCostUsd : null,
+    toolCalls: Array.isArray(done?.receipts) ? done.receipts.filter(row => row?.kind === 'tool').length : null,
+    repeatedIdenticalCalls: metrics?.repeatedIdenticalCalls ?? null,
+    failedTools: metrics?.failedTools ?? null,
+    recoveryRequired: metrics?.recoveryRequired ?? null,
+    missionBudget: done?.missionBudget ?? null,
+    remainingLimitations: done?.remainingLimitations ?? []
+  };
+}
+
+async function runAssignment() {
   const first = await postChat({
     message,
     missionId,
@@ -163,25 +222,35 @@ if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd
     ...(construction ? { maxMissionCostUsd: CONSTRUCTION_BUDGET_USD } : {})
   });
   let done = first.done;
+  const turns = [turnEvidence(done)];
   let continued = false;
-  if (!construction && first.response.ok && done?.status === 'completed_with_caveat' && done.missionId) {
+  const budget = done?.missionBudget;
+  if (!construction && first.response.ok && done?.status === 'completed_with_caveat' && done.deliveryStatus !== 'verified' &&
+      done.missionId === missionId && budget?.remainingMicroUsd > 0 && budget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD) {
     continued = true;
     const second = await postChat({
       message: 'fortsätt',
-      missionId: done.missionId,
+      missionId,
       clientMessageId: 'live-assignment-continue-' + randomUUID()
     });
-    done = second.done ?? done;
+    done = second.done;
+    turns.push(turnEvidence(done));
   }
-  const live = Boolean(done && ['completed', 'completed_with_caveat'].includes(done.status));
+  const live = Boolean(done && ['completed', 'completed_with_caveat', 'awaiting_approval'].includes(done.status));
+  const spent = done?.missionBudget?.spentMicroUsd;
+  const verified = live && done.missionId === missionId && done.projectId === projectId &&
+    done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
+    done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
+    /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
+    Number.isSafeInteger(spent) && spent <= MAX_BUDGET_MICRO_USD;
   await writeReceipt({
     ...base,
-    status: live ? done.status : 'blocked',
-    liveModelAutonomy: live ? 'attempted' : 'not_run',
+    status: verified ? 'verified' : live ? 'not_verified' : 'blocked',
+    liveModelAutonomy: verified ? 'verified_delivery' : done ? 'attempted' : 'not_run',
     httpStatus: first.response.status,
     continued,
     runId: done?.runId ?? null,
-    missionId: done?.missionId ?? missionId,
+    turns,
     progress: done?.progress ?? null,
     ...(construction ? {
       budgetUsd: CONSTRUCTION_BUDGET_USD,
@@ -191,10 +260,10 @@ if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd
       chatAsset: done?.chatAsset ? { assetId: done.chatAsset.assetId ?? null, sha256: done.chatAsset.sha256 ?? null } : null,
       deliveryStatus: done?.deliveryStatus ?? null
     } : {}),
-    runCostUsd: Number.isFinite(done?.runCostUsd) ? done.runCostUsd : done?.progress?.costUsd ?? null,
+    spentMicroUsd: Number.isSafeInteger(spent) ? spent : null,
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
-    reason: live ? null : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
+    reason: verified ? null : live ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
     elapsedMs: Date.now() - started
   });
-  if (!live) process.exitCode = 1;
+  if (!verified) process.exitCode = 1;
 }

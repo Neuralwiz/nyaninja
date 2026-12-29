@@ -183,6 +183,11 @@ const server = createServer(async (req, res) => {
       handoffResponse = res;
       return;
     }
+    if (scenario === 'next-step') {
+      return sse(res, [['session', { missionId: payload.missionId }], ['done', { status: 'completed', answer: 'Pull requesten är öppnad.', missionId: payload.missionId,
+        deliveryStatus: 'completed_unverified', outcomeVerification: 'not_run', receiptCount: 2,
+        projectOutcome: { status: 'not_applicable', reason: null, gameRequired: false, nextStep: 'review_pull_request' } }]]);
+    }
     if (scenario === 'followup') {
       return sse(res, [['done', { status: 'completed', answer: 'Okej, jag lät bli.', missionId: 'm-appr' }]]);
     }
@@ -609,6 +614,14 @@ check('superseded permit declined on server', log.includes('deny'));
 const oldTurn = await page.evaluate(() => document.querySelector('.approval-card').closest('.chat-message').querySelector('.turn-label').textContent);
 check('old turn no longer claims to wait', oldTurn === 'Inte utfört', oldTurn);
 await page.screenshot({ path: resolve(OUTPUT, 'superseded.png') });
+
+scenario = 'next-step';
+await page.evaluate(() => startNewMission());
+await send('Publicera den godkända ändringen');
+await page.waitForFunction(() => [...document.querySelectorAll('.turn-label')].some(node => node.textContent.includes('Pull request väntar på granskning')), null, { timeout: 5000 }).catch(() => {});
+const nextStepLabel = await page.evaluate(() => [...document.querySelectorAll('.turn-label')].at(-1)?.textContent ?? '');
+check('turn shows the next step', nextStepLabel === 'Klart men inte oberoende verifierat · Pull request väntar på granskning', nextStepLabel);
+await page.screenshot({ path: resolve(OUTPUT, 'next-step.png') });
 
 // 3b. Approving continues the same owner goal with a verified continuation, not a new prompt.
 scenario = 'approval-continue';
