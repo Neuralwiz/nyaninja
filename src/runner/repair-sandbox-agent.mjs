@@ -1,7 +1,7 @@
 import { Agent } from "agents";
 import { createHash, randomUUID } from "node:crypto";
 import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-scope.mjs";
-import { bindCandidateVerificationEvidence, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
+import { bindCandidateVerificationEvidence, extractLaboratoryReport, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
 import {
   REVISION_APPLY_SCRIPT, REVISION_COPY_SCRIPT, REVISION_EXTRACT_MAX_BYTES, REVISION_EXTRACT_MAX_FILES,
   REVISION_EXTRACT_SCRIPT, REVISION_FILE_MAX_BYTES, REVISION_PATCH_MAX_BYTES, REVISION_TREE_SCRIPT,
@@ -478,6 +478,7 @@ export class NyaNinjaRepairSandbox extends Agent {
         logsDigest,
         testPassed: evidence.testPassed,
         verification: bound,
+        report: bound.status === "accepted" ? extractLaboratoryReport(testRun.stdout) : null,
         sandbox: {
           networkPolicy: NETWORK_POLICY,
           boundaryProbe,

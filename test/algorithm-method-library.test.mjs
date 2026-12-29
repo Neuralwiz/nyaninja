@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord
+  ALGORITHM_METHOD_MAX_AGE_MS, assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord
 } from '../src/core/algorithm-method-library.mjs';
 import { evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
 import { bubblewrapAvailable } from '../src/core/isolated-capability-runner.mjs';
-import { deriveEnvironmentDigest } from '../src/core/capability-identity.mjs';
+import { deriveEnvironmentDigest, sha256Text } from '../src/core/capability-identity.mjs';
 import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
 
 const source = 'def solve(data):\n    values = data.get("values")\n    if not isinstance(values, list):\n        raise ValueError("values")\n    return {"total": sum(values)}\n';
@@ -99,4 +99,27 @@ test('an unverified evaluation cannot be stored as a method', () => {
     evaluation: { status: 'failed', sourceDigest: 'a'.repeat(64) },
     environmentDigest: 'b'.repeat(64)
   }), /ALGORITHM_METHOD_EVIDENCE_REQUIRED/);
+});
+
+test('superseded, stale and tampered methods are refused', () => {
+  const environmentDigest = 'e'.repeat(64);
+  const evaluation = {
+    status: 'passed', language: 'python', sourceDigest: sha256Text(source), fixtureDigest: 'f'.repeat(64),
+    logsDigest: '1'.repeat(64), evaluatorId: 'NyaNinjaRepairSandbox',
+    contract: { input: { type: 'object', fields: { values: 'array' } }, output: { type: 'object', fields: { total: 'number' } } }
+  };
+  const record = createAlgorithmMethodRecord({ algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest, storedAt: 0 });
+  assert.equal(assessAlgorithmMethodReuse(record, { source, environmentDigest, now: 1 }).reusable, true);
+  assert.equal(assessAlgorithmMethodReuse(record, { source, environmentDigest, now: ALGORITHM_METHOD_MAX_AGE_MS + 1 }).reason, 'ALGORITHM_METHOD_STALE');
+  assert.equal(assessAlgorithmMethodReuse({ ...record, applicability: ['anything'] }, { source, environmentDigest, now: 1 }).reason, 'ALGORITHM_METHOD_TAMPERED');
+  assert.equal(assessAlgorithmMethodReuse(record, { source, environmentDigest, now: 1, input: { other: 1 } }).reason, 'ALGORITHM_CONTRACT_MISMATCH');
+  return (async () => {
+    const library = createAlgorithmMethodLibrary({ projectMemoryStore: memory(), projectId: 'p1' });
+    await library.remember(record);
+    assert.equal(library.nextVersion('sum_values'), '1.1.0');
+    const next = createAlgorithmMethodRecord({ algorithmId: 'sum_values', version: '1.1.0', language: 'python', source, evaluation, environmentDigest, storedAt: 0 });
+    await library.remember(next);
+    assert.equal(library.assess(record.identity, { source, environmentDigest, now: 1 }).reason, 'ALGORITHM_METHOD_SUPERSEDED');
+    assert.equal(library.assess(next.identity, { source, environmentDigest, now: 1 }).reusable, true);
+  })();
 });
