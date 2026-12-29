@@ -152,3 +152,18 @@ test('Chromium workflows no longer start from unrelated Worker or package change
   }
   assert.doesNotMatch(files[2], /demo\/studio\/\*\*/);
 });
+
+
+test('core-loop readiness changes always trigger real Mission acceptance in CI', () => {
+  for (const path of [
+    'scripts/preflight-core-loop.mjs',
+    'scripts/run-live-autonomous-assignment.mjs',
+    'test/core-loop-readiness-gate.test.mjs',
+    'test/core-loop-zero-cost-preflight.test.mjs',
+    'test/live-autonomous-assignment.test.mjs'
+  ]) {
+    const scope = classifyVerificationScope([path]);
+    assert.equal(scope.missionAcceptance, true, path);
+    assert.equal(scope.verify, true, path);
+  }
+});
