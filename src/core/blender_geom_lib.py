@@ -3848,6 +3848,13 @@ def measure_fused_transitions(obj):
             span = axis.length
             if span < 0.05 or span > 0.95:
                 continue
+            midpoint = (left["center"] + right["center"]) * 0.5
+            if any(
+                other["name"] not in {left["name"], right["name"]}
+                and (other["center"] - midpoint).length < min(left["radius"], right["radius"]) * 1.6
+                for other in parts
+            ):
+                continue
             direction = axis / span
             band = max(span * 0.08, 0.02)
             samples = [
@@ -3879,6 +3886,92 @@ def measure_fused_transitions(obj):
         "pairs": pairs,
         "hardTransitions": hard,
         "minNeckRatio": None if not ratios else min(ratios),
+        "form": measure_form_definition(obj),
         "vertices": len(obj.data.vertices),
+        "visualQuality": "not_run"
+    }
+
+
+def measure_form_definition(obj):
+    """Measure whether named parts still read as distinct forms."""
+    parts = []
+    for item in _fused_part_records(obj):
+        points = item.get("points") if isinstance(item, dict) else None
+        if not isinstance(points, list) or not points or not isinstance(points[0], (list, tuple)) or len(points[0]) < 3:
+            continue
+        size = item.get("size") if isinstance(item.get("size"), list) and len(item.get("size")) == 3 else None
+        parts.append({
+            "name": str(item.get("name") or item.get("semanticId") or "part")[:63],
+            "center": Vector((float(points[0][0]), float(points[0][1]), float(points[0][2]))),
+            "size": [float(value) for value in size] if size else None
+        })
+    if obj is None or obj.type != "MESH" or not obj.data.vertices:
+        return {"status": "not_run", "reason": "FORM_MESH_MISSING"}
+    world = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    prominences = []
+    for part in parts:
+        reach = max(0.22, (max(part["size"]) * 0.7) if part["size"] else 0.22)
+        nearby = [point for point in world if (point - part["center"]).length <= reach]
+        radius = max(((point - part["center"]).length for point in nearby), default=0.0)
+        extent = None
+        if part["size"]:
+            extent = max(part["size"])
+        prominences.append({
+            "name": part["name"],
+            "radius": round(radius, 4),
+            "extent": None if extent is None else round(extent, 4)
+        })
+    concavities = []
+    for index, left in enumerate(parts):
+        for right in parts[index + 1:]:
+            axis = right["center"] - left["center"]
+            span = axis.length
+            if span < 0.05 or span > 0.95:
+                continue
+            direction = axis / span
+            neck = _section_radius(world, left["center"] + direction * (span * 0.5), direction, max(span * 0.08, 0.02))
+            left_r = next((item["radius"] for item in prominences if item["name"] == left["name"]), 0.0)
+            right_r = next((item["radius"] for item in prominences if item["name"] == right["name"]), 0.0)
+            if neck is None:
+                continue
+            concavities.append({
+                "a": left["name"],
+                "b": right["name"],
+                "depth": round(max(left_r, right_r) - neck, 4)
+            })
+    mesh = obj.data
+    neighbors = {vertex.index: [] for vertex in mesh.vertices}
+    for edge in mesh.edges:
+        a, b = edge.vertices
+        neighbors[a].append(b)
+        neighbors[b].append(a)
+    scores = []
+    for vertex in mesh.vertices:
+        linked = neighbors[vertex.index]
+        if not linked:
+            scores.append(0.0)
+            continue
+        deviation = 0.0
+        for index in linked:
+            deviation += 1.0 - max(-1.0, min(1.0, vertex.normal.dot(mesh.vertices[index].normal)))
+        scores.append(deviation / len(linked))
+    mean = sum(scores) / len(scores)
+    variance = sum((score - mean) ** 2 for score in scores) / len(scores)
+    xs = [point.x for point in world]
+    ys = [point.y for point in world]
+    asymmetry = abs((max(xs) + min(xs)) / 2) + abs((max(ys) + min(ys)) / 2)
+    depths = [item["depth"] for item in concavities]
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "prominences": prominences,
+        "concavities": concavities,
+        "meanConcavity": None if not depths else round(sum(depths) / len(depths), 4),
+        "minConcavity": None if not depths else round(min(depths), 4),
+        "curvatureContrast": round(variance ** 0.5, 6),
+        "meanCurvature": round(mean, 6),
+        "asymmetry": round(asymmetry, 4),
+        "asymmetric": asymmetry >= 0.012,
+        "vertices": len(world),
         "visualQuality": "not_run"
     }

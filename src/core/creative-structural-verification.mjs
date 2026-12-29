@@ -872,7 +872,8 @@ function assemblyFuseRepair(observation, defect) {
     semanticId: object.semanticId ?? object.name,
     points: [worldPoint(object).map(round3)],
     radii: [Math.max(...measuredBox(object).size) / 2],
-    size: measuredBox(object).size.map(round3)
+    size: measuredBox(object).size.map(round3),
+    role: object.semanticId ?? object.name
   }));
   const remove = meshes.map(object => object.name);
   return [
@@ -917,6 +918,100 @@ function relocatedOrigin(object, target) {
   const origin = Array.isArray(object?.worldLocation) ? object.worldLocation : (object?.parent ? null : object?.location);
   if (!center || !Array.isArray(origin) || origin.length !== 3) return target;
   return target.map((value, axis) => Number((origin[axis] + (value - center[axis])).toFixed(3)));
+}
+
+export function measureFormDefinition(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions?.form
+    ?? observation?.transitions?.form
+    ?? observation?.form
+    ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', prominences: Object.freeze([]), concavities: Object.freeze([]) });
+  }
+  return Object.freeze({
+    status: 'measured',
+    object: measured.object ?? null,
+    prominences: Object.freeze(measured.prominences ?? []),
+    concavities: Object.freeze(measured.concavities ?? []),
+    meanConcavity: Number.isFinite(measured.meanConcavity) ? measured.meanConcavity : null,
+    minConcavity: Number.isFinite(measured.minConcavity) ? measured.minConcavity : null,
+    curvatureContrast: Number.isFinite(measured.curvatureContrast) ? measured.curvatureContrast : null,
+    asymmetry: Number.isFinite(measured.asymmetry) ? measured.asymmetry : null,
+    asymmetric: measured.asymmetric === true,
+    vertices: Number.isFinite(measured.vertices) ? measured.vertices : null,
+    visualQuality: 'not_run'
+  });
+}
+
+export function assessFormPreservation({
+  before = null,
+  after = null,
+  beforeTransitions = null,
+  afterTransitions = null
+} = {}) {
+  if (before?.status !== 'measured' || after?.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', preserved: false, reason: 'FORM_NOT_MEASURED' });
+  }
+  const drops = [];
+  for (const prior of before.prominences ?? []) {
+    const next = (after.prominences ?? []).find(item => item.name === prior.name);
+    if (!next || !Number.isFinite(prior.radius) || prior.radius <= 0) continue;
+    if (next.radius < prior.radius * 0.82) drops.push({ name: prior.name, before: prior.radius, after: next.radius });
+  }
+  const concavityLost = Number.isFinite(before.meanConcavity) && Number.isFinite(after.meanConcavity)
+    && before.meanConcavity > 0.02
+    && after.meanConcavity < before.meanConcavity * 0.55;
+  const contrastLost = Number.isFinite(before.curvatureContrast) && Number.isFinite(after.curvatureContrast)
+    && before.curvatureContrast > 0.004
+    && after.curvatureContrast < before.curvatureContrast * 0.45
+    && Number.isFinite(before.meanConcavity) && Number.isFinite(after.meanConcavity)
+    && after.meanConcavity < before.meanConcavity * 0.7;
+  const overfilled = Number.isFinite(afterTransitions?.minNeckRatio) && afterTransitions.minNeckRatio > 1.28;
+  if (drops.length) {
+    return Object.freeze({ status: 'refused', preserved: false, reason: 'FORM_DEFINITION_PROMINENCE_LOST', drops });
+  }
+  if (concavityLost) {
+    return Object.freeze({
+      status: 'refused',
+      preserved: false,
+      reason: 'FORM_DEFINITION_CONCAVITY_LOST',
+      before: before.meanConcavity,
+      after: after.meanConcavity
+    });
+  }
+  if (contrastLost) {
+    return Object.freeze({
+      status: 'refused',
+      preserved: false,
+      reason: 'FORM_DEFINITION_CONTRAST_LOST',
+      before: before.curvatureContrast,
+      after: after.curvatureContrast
+    });
+  }
+  if (overfilled) {
+    return Object.freeze({
+      status: 'refused',
+      preserved: false,
+      reason: 'FORM_DEFINITION_OVERFILLED_JOIN',
+      minNeckRatio: afterTransitions.minNeckRatio
+    });
+  }
+  return Object.freeze({
+    status: 'preserved',
+    preserved: true,
+    reason: null,
+    beforeNeckRatio: beforeTransitions?.minNeckRatio ?? null,
+    afterNeckRatio: afterTransitions?.minNeckRatio ?? null
+  });
+}
+
+function joinFillet(left, right, neighbor) {
+  const role = String(left?.semanticId ?? left?.name ?? '') + ' ' + String(right?.semanticId ?? right?.name ?? '');
+  const factor = /(?:stilt|leg|support|pillar|column|hull|deck|slab)/i.test(role) ? 0.7
+    : /(?:lobe|fin|fluke)/i.test(role) ? 1.05
+      : 1.45;
+  const cap = factor < 1 ? 0.08 : 0.12;
+  return Math.max(0.04, Math.min(cap, neighbor * factor));
 }
 
 export function measureAssemblyTransitions(observation = null) {
@@ -972,8 +1067,8 @@ function assemblyTransitionRepair(observation, transitions) {
     const right = parts.find(part => part.name === join.b);
     if (!left || !right) continue;
     const neighbor = Number.isFinite(join.neighborRadius) ? join.neighborRadius : 0.08;
-    const radius = Math.max(0.04, neighbor * 0.86);
-    const smoothK = Math.max(0.18, radius * 1.8);
+    const radius = Math.max(0.04, neighbor * 0.94);
+    const smoothK = joinFillet(left, right, neighbor);
     primitives.push({
       kind: 'capsule',
       start: left.points[0].map(round3),
@@ -982,13 +1077,14 @@ function assemblyTransitionRepair(observation, transitions) {
       smoothK: round3(smoothK)
     });
   }
-  const smoothK = Math.max(0.18, ...primitives.map(item => item.smoothK ?? 0.18));
+  const smoothK = Math.min(0.12, Math.max(0.04, ...primitives.map(item => item.smoothK ?? 0.06)));
   const fusedParts = parts.map(part => ({
     name: part.name,
     semanticId: part.semanticId ?? part.name,
     points: part.points,
     radii: part.radii,
-    size: part.size
+    size: part.size,
+    semanticId: part.semanticId ?? part.name
   }));
   const operations = [
     {

@@ -359,23 +359,47 @@ function round3(value) {
   return Number(Number(value).toFixed(3));
 }
 
+function roleFillet(role, neighbor) {
+  const factor = /(?:stilt|leg|support|pillar|column|hull|deck|slab)/i.test(role) ? 0.7
+    : /(?:lobe|fin|fluke)/i.test(role) ? 1.05
+      : 1.35;
+  const cap = factor < 1 ? 0.08 : 0.11;
+  return round3(Math.max(0.03, Math.min(cap, neighbor * factor)));
+}
+
 function smoothAssemblyPlan(geometry) {
   const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
   if (parts.length < 2) return null;
   const core = parts[0];
   const slab = /(?:hull|deck|platform|base)/i.test(core.role);
   const keel = /(?:keel|spine|beam)/i.test(core.role);
-  const coreCenter = slab ? [0, 0, 0.42] : keel ? [0, 0, 0.28] : [0, 0, 0.46];
+  const coreCenter = slab ? [0, 0, 0.42] : keel ? [0.02, -0.015, 0.3] : [0.015, -0.02, 0.46];
   const primitives = [];
   const fusedParts = [];
+  const joins = [];
   if (slab) {
-    primitives.push({ kind: 'box', center: coreCenter, halfExtents: [0.4, 0.2, 0.1], smoothK: 0.2 });
+    primitives.push({
+      kind: 'polyline',
+      points: [[-0.38, 0.02, 0.4], [-0.12, -0.03, 0.43], [0.16, 0.025, 0.41], [0.4, -0.01, 0.39]],
+      radii: [0.09, 0.13, 0.12, 0.08],
+      smoothK: 0.05
+    });
     fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.4], size: [0.8, 0.4, 0.2] });
   } else if (keel) {
-    primitives.push({ kind: 'ellipsoid', center: coreCenter, radii: [0.38, 0.12, 0.1], smoothK: 0.2 });
+    primitives.push({
+      kind: 'polyline',
+      points: [[-0.4, 0.015, 0.28], [-0.16, -0.035, 0.31], [0.1, 0.03, 0.3], [0.36, -0.01, 0.27]],
+      radii: [0.07, 0.12, 0.11, 0.065],
+      smoothK: 0.055
+    });
     fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.38], size: [0.76, 0.24, 0.2] });
   } else {
-    primitives.push({ kind: 'ellipsoid', center: coreCenter, radii: [0.26, 0.2, 0.22], smoothK: 0.2 });
+    primitives.push({
+      kind: 'polyline',
+      points: [[-0.08, 0.02, 0.34], [0.0, -0.025, 0.46], [0.06, 0.03, 0.58]],
+      radii: [0.16, 0.22, 0.14],
+      smoothK: 0.06
+    });
     fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.26], size: [0.52, 0.4, 0.44] });
   }
   for (const part of parts.slice(1)) {
@@ -384,46 +408,48 @@ function smoothAssemblyPlan(geometry) {
     const lobe = /(?:lobe|fin|fluke)/i.test(part.role);
     for (let index = 0; index < count; index += 1) {
       const name = instanceName(part.role, index, count);
-      const angle = count === 2 ? (index === 0 ? 0 : Math.PI) : (index / count) * Math.PI * 2;
+      const angle = count === 2 ? (index === 0 ? 0.18 : Math.PI + 0.08) : (index / count) * Math.PI * 2 + 0.17;
       const center = support
         ? [round3(Math.cos(angle) * 0.26), round3(Math.sin(angle) * 0.14), 0.16]
         : lobe
-          ? [round3((index - (count - 1) / 2) * 0.18), round3(index % 2 === 0 ? 0.34 : -0.34), 0.3]
-          : [round3(Math.cos(angle) * 0.58), round3(Math.sin(angle) * 0.08), 0.46];
+          ? [round3((index - (count - 1) / 2) * 0.16 + 0.03), round3(index % 2 === 0 ? 0.33 : -0.29), 0.31]
+          : [round3(Math.cos(angle) * 0.56), round3(Math.sin(angle) * 0.1), 0.46];
       if (support) {
         primitives.push({
           kind: 'capsule',
           start: [center[0], center[1], 0.08],
           end: [center[0], center[1], 0.28],
           radius: 0.045,
-          smoothK: 0.16
+          smoothK: 0.04
         });
         fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.1], size: [0.09, 0.09, 0.2] });
       } else if (lobe) {
-        primitives.push({ kind: 'ellipsoid', center, radii: [0.1, 0.08, 0.07], smoothK: 0.18 });
-        fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.1], size: [0.2, 0.16, 0.14] });
+        primitives.push({ kind: 'ellipsoid', center, radii: [0.11, 0.075, 0.065], smoothK: 0.05 });
+        fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.11], size: [0.22, 0.15, 0.13] });
       } else {
         primitives.push({
           kind: 'capsule',
           start: [center[0], center[1], center[2] - 0.16],
           end: [center[0], center[1], center[2] + 0.16],
           radius: 0.08,
-          smoothK: 0.18
+          smoothK: 0.055
         });
         fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.16], size: [0.16, 0.16, 0.32] });
       }
       const neighbor = support ? 0.045 : lobe ? 0.07 : 0.08;
+      const fillet = roleFillet(part.role + ' ' + core.role, neighbor);
       primitives.push({
         kind: 'capsule',
         start: coreCenter,
         end: center,
-        radius: round3(neighbor * (lobe ? 0.78 : 0.9)),
-        smoothK: lobe ? 0.14 : 0.2
+        radius: round3(neighbor * 0.88),
+        smoothK: fillet
       });
+      joins.push(center);
     }
   }
   if (primitives.length < 2 || primitives.length > 16) return null;
-  return { primitives, fusedParts, smoothK: 0.2, resolution: 32 };
+  return { primitives, fusedParts, joins, coreCenter, smoothK: 0.06, resolution: 32 };
 }
 
 function compileSmoothTransitionOperations(geometry, selected, lod) {
@@ -471,6 +497,22 @@ function compileSmoothTransitionOperations(geometry, selected, lod) {
       }
     },
     { op: 'shade_smooth', args: { name: 'Assembly' } },
+    {
+      op: 'deform_region',
+      args: {
+        name: 'Assembly',
+        mode: 'noise',
+        center: plan.coreCenter,
+        radius: 0.42,
+        amount: 0.018,
+        frequency: 3.4,
+        seed: 17
+      }
+    },
+    ...plan.joins.slice(0, 3).map(center => ({
+      op: 'refine_local',
+      args: { name: 'Assembly', tolerance: 0.02, maxVertices: 10000, center, radius: 0.16 }
+    })),
     { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
     { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
     { op: 'measure_geometry', args: {} },

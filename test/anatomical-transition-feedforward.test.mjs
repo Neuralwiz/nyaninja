@@ -132,8 +132,9 @@ test('a connected fused assembly can still fail anatomical transition measuremen
     const joinBlends = sdf.args.primitives.filter(item => item.kind === 'capsule' && item.start && item.end && Math.abs(item.start[0] - item.end[0]) > 0.2);
     assert.equal(joinBlends.length >= 2, true, JSON.stringify(sdf.args.primitives));
     assert.equal(new Set(joinBlends.map(item => item.smoothK)).size >= 1, true);
-    assert.equal(sdf.args.smoothK < 0.16, true, 'repair must not apply one wide global blend');
+    assert.equal(sdf.args.smoothK <= 0.12, true, 'repair must not apply one wide global blend');
     assert.equal(joinBlends.every(item => item.smoothK <= 0.12), true, JSON.stringify(joinBlends));
+    assert.equal(joinBlends.every(item => item.smoothK >= 0.04), true, JSON.stringify(joinBlends));
     const repaired = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',
       resumeBlend: 'assets/application/scene.blend',
