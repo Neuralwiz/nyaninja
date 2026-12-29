@@ -64,9 +64,20 @@ function intelligenceCacheKey(input) {
     stalledSteps: input.stalledSteps ?? 0,
     workspaceRevision: input.workspaceRevision ?? null,
     engineeringNext: input.engineering?.next ?? null,
-    continuation: input.continuation?.status ?? null,
+    continuation: input.continuation && typeof input.continuation === 'object'
+      ? [input.continuation.status ?? null, input.continuation.reason ?? null]
+      : null,
     remainingUsd: input.remainingUsd ?? null,
-    capabilityNext: input.capability?.nextAction ?? null,
+    capability: input.capability && typeof input.capability === 'object'
+      ? [
+          input.capability.nextAction ?? null,
+          input.capability.cheapestDiagnostic ?? null,
+          Array.isArray(input.capability.blockers) ? input.capability.blockers.length : 0
+        ]
+      : null,
+    declaredDependencies: Array.isArray(input.declaredDependencies)
+      ? input.declaredDependencies.map(edge => [edge?.from ?? null, edge?.to ?? null])
+      : [],
     repository: input.repository ?? null,
     sourceCommitSha: input.sourceCommitSha ?? null,
     lessons: (Array.isArray(input.priorVerifiedLessons) ? input.priorVerifiedLessons : []).map(lesson => lesson?.resultDigest ?? lesson?.metadata?.resultDigest ?? lesson?.conclusion ?? null),
@@ -300,12 +311,13 @@ export function composeMissionIntelligence({
   goal = '',
   projectId = null,
   missionId = null,
-  runId = null
+  runId = null,
+  declaredDependencies = []
 } = {}) {
   const cacheKey = intelligenceCacheKey({
     receipts, openPlanSteps, stalledSteps, workspaceRevision, engineering, continuation,
     remainingUsd, capability, repository, sourceCommitSha, priorVerifiedLessons, priorReceipts,
-    goal, projectId, missionId, runId
+    goal, projectId, missionId, runId, declaredDependencies
   });
   const cached = intelligenceCache.get(cacheKey);
   if (cached) {
@@ -338,7 +350,7 @@ export function composeMissionIntelligence({
   })) : [];
   const engineeringNext = text(engineering?.next, 40);
   const stalled = Number.isSafeInteger(stalledSteps) ? Math.max(0, stalledSteps) : 0;
-  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence });
+  const cognitiveDelta = composeCognitiveDeltaFromReceipts({ receipts: evidence, declaredDependencies });
   const observations = applyCognitiveDeltaToWorkingSet(composeObservationWorkingSet({
     receipts: evidence, workspaceRevision, repository, sourceCommitSha
   }), cognitiveDelta);
