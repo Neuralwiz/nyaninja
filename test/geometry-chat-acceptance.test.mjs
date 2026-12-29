@@ -188,7 +188,7 @@ test('Blender refuses to save a scene other than the measured candidate', { skip
       operations: [{ op: 'add_primitive', args: { kind: 'cube', name: 'Core' } }, { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }]
     });
     assert.equal(ran.status, 'failed');
-    assert.match(ran.terminal.stderr, /BLENDER_COMMIT_SCENE_MISMATCH/);
+    assert.match(ran.terminal.stdout + ran.terminal.stderr, /BLENDER_COMMIT_SCENE_MISMATCH/);
     assert.equal(await runner.blendExists(), false);
   } finally {
     rmSync(workspace, { recursive: true, force: true });

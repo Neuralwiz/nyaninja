@@ -382,10 +382,13 @@ export function createApplicationBridgeTools({
       };
     }
     if (result?.exitCode !== 0) {
+      // Blender 3.x reports Python failures on stdout; later versions use stderr.
+      const streams = [result?.stderr, result?.stdout].filter(Boolean).map(String);
+      const failure = streams.find(stream => /BLENDER_[A-Z_]+|Traceback/.test(stream)) ?? streams[0] ?? '';
       return {
         status: 'failed',
         reason: 'BLENDER_EXECUTION_FAILED',
-        diagnostic: String(result?.stderr || result?.stdout || '').slice(-400)
+        diagnostic: failure.slice(-400)
       };
     }
     const parsed = capturedJson(result, RESULT_PATH);
