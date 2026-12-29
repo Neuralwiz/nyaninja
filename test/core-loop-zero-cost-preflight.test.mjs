@@ -12,7 +12,7 @@ const projectId = 'b'.repeat(32);
 const projectKey = 'c'.repeat(64);
 const script = fileURLToPath(new URL('../scripts/run-live-autonomous-assignment.mjs', import.meta.url));
 
-async function withFakeProduction(fn) {
+async function withFakeProduction(fn, { incompleteStream = false } = {}) {
   const calls = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -29,6 +29,12 @@ async function withFakeProduction(fn) {
     } else if (req.url === '/api/chat' && req.method === 'POST' && parsed?.message === '' && parsed?.maxMissionCostUsd === 0) {
       res.statusCode = 400;
       res.end(JSON.stringify({ ok: false, error: 'CHAT_MISSION_COST_CAP_INVALID' }));
+    } else if (incompleteStream && req.url === '/api/chat' && req.method === 'POST' &&
+      typeof parsed?.message === 'string' && parsed.message.trim() && parsed.maxMissionCostUsd === 2) {
+      res.setHeader('content-type', 'text/event-stream');
+      res.end('event: status\ndata: ' + JSON.stringify({
+        status: 'completed', answer: 'Status text is not verified delivery', missionId: 'live-test'
+      }) + '\n\n');
     } else {
       res.statusCode = 500;
       res.end(JSON.stringify({ error: 'PAID_OR_UNEXPECTED_REQUEST' }));
@@ -37,7 +43,7 @@ async function withFakeProduction(fn) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   const dir = await mkdtemp(join(tmpdir(), 'nyaninja-core-preflight-'));
-  const invoke = async (overrides = {}) => {
+  const invoke = async (overrides = {}, { liveAttempt = false } = {}) => {
     const out = join(dir, 'receipt-' + calls.length + '.json');
     const env = {
       ...process.env,
@@ -50,8 +56,8 @@ async function withFakeProduction(fn) {
       NYANINJA_ASSIGNMENT_OUT: out,
       ...overrides
     };
-    delete env.NYANINJA_APPROVE_LIVE_SPEND;
-    const child = spawn(process.execPath, [script, '--preflight-only'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (!liveAttempt) delete env.NYANINJA_APPROVE_LIVE_SPEND;
+    const child = spawn(process.execPath, liveAttempt ? [script] : [script, '--preflight-only'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     child.stdout.on('data', chunk => chunks.push(chunk));
     child.stderr.on('data', chunk => chunks.push(chunk));
@@ -87,4 +93,14 @@ test('wrong deployed SHA stops preflight before any chat request', async () => {
     assert.equal(receipt.reason, 'PRODUCTION_REVISION_MISMATCH');
     assert.equal(calls.filter(call => call.url === '/api/chat').length, 0);
   });
+});
+
+test('a stream without an explicit done event is not treated as a finished Mission', async () => {
+  await withFakeProduction(async ({ calls, invoke }) => {
+    const { code, receipt } = await invoke({ NYANINJA_APPROVE_LIVE_SPEND: '2USD' }, { liveAttempt: true });
+    assert.equal(code, 1);
+    assert.equal(receipt.status, 'blocked');
+    assert.equal(receipt.liveModelAutonomy, 'not_run');
+    assert.equal(calls.filter(call => call.url === '/api/chat' && call.body?.message?.trim()).length, 1);
+  }, { incompleteStream: true });
 });
