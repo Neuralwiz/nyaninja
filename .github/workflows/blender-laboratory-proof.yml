@@ -75,12 +75,18 @@ jobs:
         env:
           NYANINJA_MODEL_MODE: fixture
         run: |
+          # Nested Bubblewrap needs user namespaces inside this network-less proof container.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           docker run --rm --network none \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
             -e NYANINJA_MODEL_MODE=fixture \
             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
             --workdir /workspace nyaninja-blender-proof:ci \
             bash -euo pipefail -c '
               blender --background --factory-startup --version
+              bwrap --unshare-user --unshare-pid --unshare-net --disable-userns --ro-bind / / /bin/true
               node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/geometry-rig-reconcile.test.mjs test/geometry-chat-acceptance.test.mjs test/adaptive-geometry-intelligence.test.mjs test/field-mesh-topology.test.mjs test/thin-lattice-benchmark.test.mjs test/local-construction-scope.test.mjs test/transactional-isolated-script.test.mjs test/procedural-material-graph.test.mjs test/progressive-local-refinement.test.mjs test/application-bridge-tools.test.mjs test/construction-closure-chat.test.mjs test/method-construction-chain.test.mjs
               node scripts/run-algorithmic-construction-experiments.mjs
             '
