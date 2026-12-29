@@ -3595,11 +3595,8 @@ def main():
         if trial_files is not None and (trial or not finished):
             renders = trial_root / "renders"
             candidates = trial_root / "candidates"
-            scripts = trial_root / "scripts"
             rendered = any(isinstance(op, dict) and op.get("op") == "render_views" for op in operations)
-            _restore_application_files(trial_root, trial_files, lambda path: path == result_path or (
-                path.is_relative_to(candidates) or path.is_relative_to(scripts)
-            ) or (
+            _restore_application_files(trial_root, trial_files, lambda path: path == result_path or path.is_relative_to(candidates) or (
                 rendered and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
