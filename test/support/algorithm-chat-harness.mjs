@@ -18,7 +18,9 @@ export const PROJECT_ID = 'a7'.repeat(16);
 const PROJECT_KEY = 'b'.repeat(64);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-export const isolationAvailable = spawnSync('bwrap', ['--version']).status === 0 &&
+export const isolationAvailable = spawnSync('bwrap', [
+  '--unshare-user', '--unshare-pid', '--unshare-net', '--disable-userns', '--ro-bind', '/', '/', '/bin/true'
+]).status === 0 &&
   spawnSync('python3', ['--version']).status === 0 && spawnSync('timeout', ['--version']).status === 0;
 
 function nodeRoot() {
@@ -130,9 +132,10 @@ export async function localExecution({ blender = false } = {}) {
         for (const entry of await readdir(dir, { withFileTypes: true })) {
           const relative = prefix ? prefix + '/' + entry.name : entry.name;
           const absolute = path.join(dir, entry.name);
-          if (entry.isDirectory()) await walk(absolute, relative);
+          if (entry.isDirectory()) { if (entry.name !== '__pycache__') await walk(absolute, relative); }
           else {
             const content = await readFile(absolute);
+            if (content.includes(0) || content.length > 256 * 1024) continue;
             workspaceFiles.push({ path: relative, content: content.toString('utf8'), sha256: sha256(content) });
           }
         }

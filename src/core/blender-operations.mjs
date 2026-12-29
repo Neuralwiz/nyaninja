@@ -14,7 +14,17 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
   'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
-  'add_sdf_mesh'
+  'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
+]);
+
+/** Modules an isolated Blender script may import. */
+export const BLENDER_SCRIPT_IMPORTS = Object.freeze([
+  'bpy', 'bmesh', 'math', 'blender_geom_lib', 'numpy', 'bisect', 'collections', 'functools', 'heapq', 'itertools', 'operator', 'random', 'statistics'
+]);
+
+/** Operations whose own output the Operator needs to read. */
+export const BLENDER_REPORTED_OPS = Object.freeze([
+  'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -76,19 +86,26 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     required: ['name', 'primitives'],
     args: {
       name: 'string',
-      primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule, start, end, radius}, each with optional mode union|subtract|intersect and smoothK',
+      primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
       resolution: 'integer 8-40',
       smoothK: 'number',
       semanticId: 'optional string'
     }
   }),
+  add_mesh: Object.freeze({ required: ['name', 'vertices', 'faces'], args: { name: 'string', vertices: '[[x,y,z],...] within the 8000-character args limit; compute larger meshes with geom.build_mesh in run_isolated_script', faces: '[[i,j,k,...],...]', semanticId: 'optional string' } }),
+  analyze_topology: Object.freeze({ required: ['name'], args: { name: 'mesh name; reports manifoldness, holes, normals, area and volume' } }),
+  simplify_mesh: Object.freeze({ required: ['name', 'ratio'], args: { name: 'mesh name', ratio: '0.05-1', maxDeviation: 'optional world-space limit; the original mesh is kept when exceeded' } }),
+  deform_region: Object.freeze({ required: ['name', 'center', 'radius', 'offset'], args: { name: 'mesh name', center: 'world [x,y,z]', radius: 'number', offset: 'world [x,y,z]' } }),
+  repair_mesh: Object.freeze({ required: ['name'], args: { name: 'mesh name', mergeDistance: '0-0.1', fillHoles: 'boolean' } }),
   solve_ground_contact: Object.freeze({ required: ['name'], args: { name: 'mesh name', groundZ: 'number' } }),
   unify_manifold: Object.freeze({ required: ['name'], args: { name: 'mesh name', voxelSize: 'number' } }),
   run_isolated_script: Object.freeze({
     required: ['path'],
     args: {
       path: 'assets/application/scripts/<name>.py',
-      source: 'optional script body; geom primitives and preloaded numpy (when installed) are available without importing host modules'
+      source: 'optional script body; geom primitives and preloaded numpy (when installed) are available without importing host modules',
+      inputs: 'optional object exposed to the script as inputs; assign result to return bounded JSON',
+      methodIdentity: 'optional identity of a stored Python algorithm method; its solve(inputs) is loaded into the script'
     }
   })
 });
@@ -102,6 +119,9 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'procedural PBR and emissive materials' }),
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
   Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
+  Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds' }),
+  Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
+  Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
 ]);
 
@@ -261,6 +281,8 @@ export function validateIsolatedScriptArgs(args) {
   if (typeof args.source === 'string' && Buffer.byteLength(args.source, 'utf8') > 24000) {
     throw new Error('BLENDER_SCRIPT_TOO_LARGE');
   }
+  if (args.inputs != null && !isRecord(args.inputs)) throw new Error('BLENDER_SCRIPT_INPUTS_INVALID');
+  if (args.methodIdentity != null && !/^[a-f0-9]{64}$/.test(args.methodIdentity)) throw new Error('BLENDER_SCRIPT_METHOD_INVALID');
   return true;
 }
 

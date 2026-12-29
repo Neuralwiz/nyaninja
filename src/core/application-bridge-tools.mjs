@@ -17,9 +17,12 @@ import {
   blenderOperationCatalog,
   normalizeBlenderInvokeArguments,
   attachBlenderRecovery,
-  BLENDER_BRIDGE_OPS
+  BLENDER_BRIDGE_OPS,
+  BLENDER_REPORTED_OPS,
+  BLENDER_SCRIPT_IMPORTS
 } from './blender-operations.mjs';
 import { BLENDER_BRIDGE_SCRIPT } from './blender-bridge-source.mjs';
+import { matchesAlgorithmShape } from './algorithm-method-library.mjs';
 import { BLENDER_GEOM_LIB_SCRIPT } from './blender-geom-lib-source.mjs';
 import {
   projectApplicationState,
@@ -211,7 +214,8 @@ export function createApplicationBridgeTools({
   creativeComputeAvailable = false,
   getRemainingUsd = null,
   missionRequirements = '',
-  assessVisuals = null
+  assessVisuals = null,
+  resolveVerifiedMethod = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
   // Per-run cache of the latest measured scene; only reused when the resumed
@@ -267,6 +271,28 @@ export function createApplicationBridgeTools({
         workspaceRevision: measured.workspaceRevision,
         missionId: missionBinding().missionId
       })
+    };
+  };
+
+  const constructionSummary = (observation, structural) => {
+    const verification = structural.structuralVerification;
+    return {
+      sceneDigest: observation.sceneDigest,
+      objects: (observation.objects ?? []).filter(item => item.type === 'MESH').slice(0, 12).map(item => ({
+        name: item.name, vertices: item.vertices ?? null,
+        min: item.worldBounds?.min ?? null, max: item.worldBounds?.max ?? null
+      })),
+      structure: verification ? {
+        status: verification.status,
+        reason: verification.reason,
+        missing: (verification.missing ?? []).slice(0, 8),
+        unsatisfied: (verification.unsatisfied ?? []).slice(0, 8).map(item => ({
+          kind: item.kind ?? null, reason: item.reason ?? null, subject: item.subject ?? item.part ?? null,
+          instance: item.instance ?? null, object: item.object ?? null
+        })),
+        unchecked: (verification.unchecked ?? []).slice(0, 8).map(item => item.reason ?? item.kind ?? null)
+      } : null,
+      repairOperations: (structural.structuralRepair?.operations ?? []).slice(0, 6).map(item => ({ op: item.op, args: { ...item.args } }))
     };
   };
 
@@ -356,10 +382,13 @@ export function createApplicationBridgeTools({
       };
     }
     if (result?.exitCode !== 0) {
+      // Blender 3.x reports Python failures on stdout; later versions use stderr.
+      const streams = [result?.stderr, result?.stdout].filter(Boolean).map(String);
+      const failure = streams.find(stream => /BLENDER_[A-Z_]+|Traceback/.test(stream)) ?? streams[0] ?? '';
       return {
         status: 'failed',
         reason: 'BLENDER_EXECUTION_FAILED',
-        diagnostic: String(result?.stderr || result?.stdout || '').slice(0, 400)
+        diagnostic: failure.slice(-400)
       };
     }
     const parsed = capturedJson(result, RESULT_PATH);
@@ -542,7 +571,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -565,7 +594,8 @@ export function createApplicationBridgeTools({
           saveBlend: { type: 'boolean' },
           isolateVerification: { type: 'boolean' },
           expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
-          useDiscoveredComposition: { type: 'boolean' }
+          useDiscoveredComposition: { type: 'boolean' },
+          rollbackOnRegression: { type: 'boolean' }
         },
         required: ['applicationId'],
         additionalProperties: false
@@ -574,7 +604,7 @@ export function createApplicationBridgeTools({
       execute: async (rawInput) => {
         const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
         const {
-          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition
+          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression
         } = normalizedInput;
         let {
           resumeBlend, resetScene, expectedSceneDigest, saveBlend
@@ -634,8 +664,34 @@ export function createApplicationBridgeTools({
           throw attachBlenderRecovery(error, { operations });
         }
         const validated = validateBlenderOperations(operations);
+        const resolvedOps = [];
+        const usedMethods = [];
+        for (const item of validated) {
+          if (item.op !== 'run_isolated_script' || item.args.methodIdentity == null) {
+            resolvedOps.push({ op: item.op, args: item.args });
+            continue;
+          }
+          const { methodIdentity, ...args } = item.args;
+          const method = typeof resolveVerifiedMethod === 'function' ? await resolveVerifiedMethod(methodIdentity) : null;
+          if (!method || method.language !== 'python') {
+            return { status: 'blocked', reason: 'ALGORITHM_METHOD_NOT_REVERIFIED', methodIdentity: String(methodIdentity).slice(0, 64),
+              next: 'Re-verify this Python method with algorithm_method_reuse action reuse in the current run.' };
+          }
+          const missing = (method.dependencies ?? []).filter(name => !BLENDER_SCRIPT_IMPORTS.includes(name));
+          if (missing.length) {
+            return { status: 'blocked', reason: 'ALGORITHM_DEPENDENCY_UNAVAILABLE', methodIdentity, missing,
+              next: 'Apply the method with algorithm_method_reuse inputs and pass its output to Blender.' };
+          }
+          if (!matchesAlgorithmShape(method.contract?.input, args.inputs ?? {})) {
+            return { status: 'blocked', reason: 'ALGORITHM_CONTRACT_MISMATCH', methodIdentity, contract: method.contract?.input ?? null };
+          }
+          const source = method.source + '\n' + (typeof args.source === 'string' && args.source ? args.source : 'result = solve(inputs)\n');
+          validateBlenderOperations([{ op: 'run_isolated_script', args: { ...args, source } }]);
+          usedMethods.push({ identity: method.identity, algorithmId: method.algorithmId, version: method.version, sourceDigest: method.sourceDigest });
+          resolvedOps.push({ op: item.op, args: { ...args, source } });
+        }
         if (validated.length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
-        const requestOps = validated.map(item => ({ op: item.op, args: item.args }));
+        const requestOps = resolvedOps;
         const readOnlyMeasurement = item => ['measure_geometry', 'sample_motion', 'inspect'].includes(item.op) &&
           !(item.op === 'sample_motion' && item.args?.plantTrial === true);
         if (isolateVerification !== true && saveBlend !== false && !requestOps.some(item => item.op === 'save_blend')) {
@@ -685,12 +741,69 @@ export function createApplicationBridgeTools({
         }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+        let expectedCommitSceneDigest = null;
+        if (rollbackOnRegression === true) {
+          const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
+          if (!resumed || isolateVerification === true || !String(missionRequirements ?? '').trim()) {
+            return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
+          }
+          if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend', 'run_isolated_script'].includes(item.op))) {
+            return { status: 'blocked', reason: 'ROLLBACK_GUARD_OPERATION_UNSUPPORTED' };
+          }
+          const measure = [{ op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} }];
+          const base = await runBlender({ schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, operations: measure });
+          if (base.status !== 'ok') return base;
+          const baseObservation = base.result.observation;
+          if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
+            return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
+          }
+          const baseExtras = measurementExtras(base, baseObservation);
+          const baseVerification = structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification;
+          const trial = await runBlender({
+            schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
+            operations: requestOps.filter(item => item.op !== 'save_blend')
+          });
+          if (trial.status !== 'ok') return trial;
+          const trialObservation = trial.result.observation;
+          const trialExtras = measurementExtras(trial, trialObservation);
+          const trialVerification = structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification;
+          const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
+          const revision = compareStructuralRevisions({
+            before: baseVerification, after: trialVerification,
+            beforeObservation: baseObservation,
+            afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
+            targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
+          });
+          if (revision.status === 'regressed' || revision.status === 'not_run') {
+            lastMeasured = { observation: baseObservation, verification: baseVerification };
+            return {
+              status: 'rolled_back',
+              reason: revision.reason,
+              structuralRevision: revision,
+              sceneDigest: baseObservation.sceneDigest,
+              candidateSceneDigest: trialObservation.sceneDigest,
+              observation: { ...baseObservation, geometryMeasurements: baseExtras.geometryMeasurements },
+              visualQuality: 'not_run'
+            };
+          }
+          lastMeasured = { observation: baseObservation, verification: baseVerification };
+          expectedSceneDigest = baseObservation.sceneDigest;
+          // Save last, and only the exact candidate that was measured.
+          const saves = requestOps.filter(item => item.op === 'save_blend');
+          if (saves.length) {
+            const kept = requestOps.filter(item => item.op !== 'save_blend');
+            kept.splice(kept.findLastIndex(item => !readOnlyMeasurement(item)) + 1, 0, saves.at(-1));
+            requestOps.splice(0, requestOps.length, ...kept);
+            expectedCommitSceneDigest = trialObservation.sceneDigest;
+          }
+        }
         const ran = await runBlender({
           schema: 'nyaninja/blender-bridge-request/v1',
           resetScene: resetScene === true,
           ...(resumeBlend || autoResume ? { resumeBlend: resumeBlend || BLEND_PATH } : {}),
           operations: requestOps,
-          ...(expectedSceneDigest ? { expectedSceneDigest } : {})
+          ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
+          ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {})
         });
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
@@ -776,8 +889,15 @@ export function createApplicationBridgeTools({
           }
           if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
         }
+        const operationResults = ran.result.receipts.filter(item => BLENDER_REPORTED_OPS.includes(item.op))
+          .slice(0, 16).map(item => ({ index: item.index, op: item.op, output: item.output }));
+        // Lead with the decision-relevant evidence so context compaction keeps it.
         return {
           status: 'ok',
+          structuralRevision,
+          ...(operationResults.length ? { operationResults } : {}),
+          ...(usedMethods.length ? { usedMethods } : {}),
+          constructionSummary: constructionSummary(observation, structural),
           applicationState: state,
           environment,
           mission: missionBinding(),
@@ -796,7 +916,6 @@ export function createApplicationBridgeTools({
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
           ...structural,
-          structuralRevision,
           glbSha256: boundGlbSha256,
           isolateVerification: isolateVerification === true,
           importedSha256: imported?.sha256 ?? null,

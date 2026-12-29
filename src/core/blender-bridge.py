@@ -4,6 +4,14 @@ This is not a second agent, not an MCP server, and not a creature generator.
 Operations are explicit. Unknown or unsafe requests fail closed.
 """
 import argparse
+import bisect
+import collections
+import functools
+import heapq
+import itertools
+import operator
+import random
+import statistics
 import base64
 import hashlib
 import json
@@ -2397,9 +2405,38 @@ def op_run_isolated_script(args, workspace):
         "setattr": setattr, "sorted": sorted, "reversed": reversed, "sum": sum,
         "any": any, "all": all, "print": print, "round": round,
     }, **allowed}
+    def preloaded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        module = importable.get(name)
+        if level or module is None:
+            raise ImportError("BLENDER_SCRIPT_IMPORT_FORBIDDEN")
+        return module
+
+    importable = {name: allowed[name] for name in ("bpy", "bmesh", "math", "blender_geom_lib", "numpy")}
+    importable.update({module.__name__: module for module in (bisect, collections, functools, heapq, itertools, operator, random, statistics)})
+
+    namespace["__builtins__"].update({
+        "__import__": preloaded_import, "ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
+        "Exception": Exception, "set": set, "map": map, "filter": filter, "pow": pow,
+        "IndexError": IndexError, "ZeroDivisionError": ZeroDivisionError, "RuntimeError": RuntimeError,
+        "ArithmeticError": ArithmeticError, "AssertionError": AssertionError, "StopIteration": StopIteration,
+        "next": next, "iter": iter, "divmod": divmod, "slice": slice, "frozenset": frozenset,
+        "callable": callable, "repr": repr, "complex": complex, "issubclass": issubclass, "object": object,
+    })
+    namespace["__name__"] = "isolated_script"
+    namespace["inputs"] = args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
     exec(compile(source, str(path), "exec"), namespace)
     ensure_object_budget()
-    return {"path": rel, "isolated": True}
+    result = {"path": rel, "isolated": True, "sourceSha256": digest_bytes(source.encode("utf-8"))}
+    output = namespace.get("result")
+    if output is not None:
+        try:
+            encoded = json.dumps(output, allow_nan=False, default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value))
+        except (TypeError, ValueError):
+            fail("BLENDER_SCRIPT_RESULT_INVALID")
+        if len(encoded) > 8000:
+            fail("BLENDER_SCRIPT_RESULT_TOO_LARGE")
+        result["result"] = json.loads(encoded)
+    return result
 
 
 def _points(value, minimum=2, maximum=16):
@@ -2473,6 +2510,60 @@ def op_add_tube(args):
     return {"name": obj.name, "vertices": len(obj.data.vertices), "points": points}
 
 
+def _bounded(args, key, low, high, default=None):
+    value = args.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+        fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    return float(value)
+
+
+def _editable_mesh(args, mutate=True):
+    obj = mesh_required(args.get("name"))
+    bpy.context.view_layer.update()
+    if mutate and obj.data.users > 1:
+        obj.data = obj.data.copy()
+    return obj
+
+
+def op_analyze_topology(args):
+    return geom.analyze_topology(_editable_mesh(args, mutate=False))
+
+
+def op_simplify_mesh(args):
+    obj = _editable_mesh(args)
+    ratio = _bounded(args, "ratio", 0.05, 1.0)
+    limit = None if args.get("maxDeviation") is None else _bounded(args, "maxDeviation", 0.0, 100.0)
+    return geom.simplify_mesh(obj, ratio, limit)
+
+
+def op_deform_region(args):
+    obj = _editable_mesh(args)
+    if args.get("center") is None or args.get("offset") is None:
+        fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    return geom.deform_region(obj, vec3(args["center"]), _bounded(args, "radius", 0.001, 100.0), vec3(args["offset"]))
+
+
+def op_repair_mesh(args):
+    obj = _editable_mesh(args)
+    before = geom.analyze_topology(obj)
+    after = geom.repair_mesh(obj, _bounded(args, "mergeDistance", 0.0, 0.1, 0.0001), args.get("fillHoles", True) is not False)
+    return {"name": obj.name, "before": before, "after": after}
+
+
+def op_add_mesh(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name or len(name) > 63:
+        fail("BLENDER_NAME_INVALID")
+    vertices, faces = args.get("vertices"), args.get("faces")
+    if not isinstance(vertices, list) or not isinstance(faces, list):
+        fail("BLENDER_MESH_INVALID")
+    obj = geom.build_mesh(name, vertices, faces)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args["semanticId"][:63]
+    ensure_object_budget()
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "faces": len(obj.data.polygons)}
+
+
 def op_add_sdf_mesh(args):
     name = args.get("name")
     primitives = args.get("primitives")
@@ -2505,8 +2596,21 @@ def op_add_sdf_mesh(args):
             item.update(center=point(spec.get("center")), radius=number(spec.get("radius"), 0.001, 50.0))
         elif kind == "box":
             item.update(center=point(spec.get("center")), halfExtents=[number(v, 0.001, 50.0) for v in point(spec.get("halfExtents"))])
-        elif kind == "capsule":
+        elif kind in ("capsule", "cylinder"):
             item.update(start=point(spec.get("start")), end=point(spec.get("end")), radius=number(spec.get("radius"), 0.001, 50.0))
+            if kind == "cylinder" and item["start"] == item["end"]:
+                fail("BLENDER_SDF_INVALID")
+        elif kind == "torus":
+            item.update(center=point(spec.get("center")), majorRadius=number(spec.get("majorRadius"), 0.001, 50.0),
+                        minorRadius=number(spec.get("minorRadius"), 0.001, 50.0))
+        elif kind == "ellipsoid":
+            item.update(center=point(spec.get("center")), radii=[number(v, 0.001, 50.0) for v in point(spec.get("radii"))])
+        elif kind == "polyline":
+            points = _points(spec.get("points"), 2, 24)
+            radii = spec.get("radii")
+            if not isinstance(radii, list) or len(radii) != len(points):
+                fail("BLENDER_SDF_INVALID")
+            item.update(points=[point(v) for v in points], radii=[number(v, 0.001, 50.0) for v in radii])
         else:
             fail("BLENDER_SDF_INVALID")
         cleaned.append(item)
@@ -2789,6 +2893,11 @@ OPS = {
     "apply_surface_material": lambda args, workspace: op_apply_surface_material(args),
     "verify_structure": lambda args, workspace: op_verify_structure(args),
     "add_sdf_mesh": lambda args, workspace: op_add_sdf_mesh(args),
+    "add_mesh": lambda args, workspace: op_add_mesh(args),
+    "analyze_topology": lambda args, workspace: op_analyze_topology(args),
+    "simplify_mesh": lambda args, workspace: op_simplify_mesh(args),
+    "deform_region": lambda args, workspace: op_deform_region(args),
+    "repair_mesh": lambda args, workspace: op_repair_mesh(args),
 }
 
 
@@ -2834,12 +2943,19 @@ def main():
         baseline = {k: prior[k] for k in ("sceneDigest", "domainDigests", "incompleteDomains")}
     elif expected_scene_digest is not None:
         fail("BLENDER_EXPECTED_SCENE_INVALID")
+    expected_commit = request.get("expectedCommitSceneDigest")
+    if expected_commit is not None and (not isinstance(expected_commit, str) or len(expected_commit) != 64):
+        fail("BLENDER_EXPECTED_SCENE_INVALID")
     receipts = []
     artifacts = {}
     for index, operation in enumerate(operations):
         if not isinstance(operation, dict) or operation.get("op") not in OPS:
             fail("BLENDER_OPERATION_UNKNOWN")
         op_args = operation.get("args") if isinstance(operation.get("args"), dict) else {}
+        if operation["op"] == "save_blend" and expected_commit is not None:
+            bpy.context.view_layer.update()
+            if scene_observation()["sceneDigest"] != expected_commit:
+                fail("BLENDER_COMMIT_SCENE_MISMATCH")
         output = OPS[operation["op"]](op_args, workspace)
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):

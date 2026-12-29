@@ -729,6 +729,21 @@ function connectionRepair(observation, defect) {
   const left = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, { name: defect.subject }));
   const right = objects.find(item => item.name === defect.object) ?? objects.find(item => matchesPart(item, { name: defect.object || defect.via }));
   if (!left || !right) return null;
+  const a = measuredBox(left);
+  const b = measuredBox(right);
+  const worldOrigin = Array.isArray(left.worldLocation) ? left.worldLocation : (left.parent ? null : left.location);
+  if (defect.kind === 'connected' && a && b && Array.isArray(worldOrigin) && worldOrigin.length === 3) {
+    // Pairwise contact is measured directly, so move the part until the bounds meet.
+    const delta = [0, 1, 2].map(axis => a.max[axis] < b.min[axis] ? b.min[axis] - a.max[axis]
+      : a.min[axis] > b.max[axis] ? b.max[axis] - a.min[axis] : 0);
+    if (delta.some(value => Math.abs(value) > 1e-4)) {
+      return {
+        op: 'transform',
+        args: { name: left.name, space: 'world', location: worldOrigin.map((value, axis) => Number((value + delta[axis]).toFixed(4))) },
+        measuredGap: Number.isFinite(defect.distance) ? defect.distance : Number(Math.hypot(...delta).toFixed(4))
+      };
+    }
+  }
   const from = nearestSurfacePoint(left, null);
   const to = nearestSurfacePoint(right, null);
   if (!from || !to) return null;

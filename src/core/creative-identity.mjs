@@ -262,6 +262,10 @@ function extractConstraints(text, parts) {
       kind: 'non_penetration'
     },
     {
+      re: /\b([\p{L}][\p{L}-]{2,})\s+(?:must|should|shall|ska|skall)\s+(?:be\s+|stay\s+|remain\s+|vara\s+)?(?:connected|attached|joined|ansluten|kopplad|fäst|fast)\s+(?:to|with|till|med)\s+(?:the\s+|a\s+|an\s+)?([\p{L}][\p{L}-]{2,})\b/giu,
+      kind: 'connected_pair'
+    },
+    {
       re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected to|ska sitta ihop med|smälta ihop|smalta ihop|sammanhängande|sammanhangande)\b/giu,
       kind: 'connected'
     },
@@ -339,6 +343,13 @@ function extractConstraints(text, parts) {
           relation: 'separated_from',
           object
         }));
+        continue;
+      }
+      if (pattern.kind === 'connected_pair') {
+        const subject = named(match[1]);
+        const object = named(match[2]);
+        if (!isPartNoun(subject) || !isPartNoun(object) || subject === object) continue;
+        constraints.push(Object.freeze({ kind: 'connected', subject, relation: 'connected', object }));
         continue;
       }
       if (pattern.kind === 'connected') {
@@ -461,11 +472,24 @@ function normalizeStructuredRequirements(input) {
   });
 }
 
+/** Follow-up turns refine the owner's brief; only explicit additions extend its requirements. */
+export function composeConstructionRequirements(ownerGoal = '', message = '') {
+  const goal = typeof ownerGoal === 'string' ? ownerGoal.trim() : '';
+  const turn = typeof message === 'string' ? message.trim() : '';
+  if (!goal || goal === turn) return goal || turn;
+  const followUp = deriveStructuralRequirements(turn);
+  const adds = /\b(?:add|include|also|lägg till|lagg till|även|också)\b/i.test(turn) ||
+    followUp.constraints.length > 0 ||
+    (followUp.parts.length > 0 && deriveStructuralRequirements(goal).parts.length === 0);
+  return adds ? goal + '\n' + turn : goal;
+}
+
 export function deriveStructuralRequirements(requirements = '') {
   if (requirements && typeof requirements === 'object' && !Array.isArray(requirements)) {
     return normalizeStructuredRequirements(requirements);
   }
-  const text = String(requirements ?? '').slice(0, 4000);
+  // The authoring tool is not a part of the construction.
+  const text = String(requirements ?? '').slice(0, 4000).replace(/\b(?:in|with|using|via|i|med)\s+blender\b/gi, ' ');
   const body = structuralBody(text);
   const prefix = body === text ? '' : text.slice(0, text.length - body.length);
   const extractedRaw = [

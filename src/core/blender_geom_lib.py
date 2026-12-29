@@ -1094,8 +1094,58 @@ def sdf_smooth_union(left, right, k):
     return min(left, right) - h * h * k * 0.25
 
 
+def sdf_cylinder(point, start, end, radius):
+    a, b, p = Vector(start), Vector(end), Vector(point)
+    axis = b - a
+    length = axis.length
+    if length <= 1e-9:
+        raise ValueError("BLENDER_SDF_INVALID")
+    direction = axis / length
+    rel = p - (a + b) * 0.5
+    along = rel.dot(direction)
+    radial = (rel - direction * along).length - radius
+    axial = abs(along) - length * 0.5
+    return min(max(radial, axial), 0.0) + math.hypot(max(radial, 0.0), max(axial, 0.0))
+
+
+def sdf_torus(point, center, major_radius, minor_radius):
+    x, y, z = (point[i] - center[i] for i in range(3))
+    return math.hypot(math.hypot(x, y) - major_radius, z) - minor_radius
+
+
+def sdf_ellipsoid(point, center, radii):
+    q = [(point[i] - center[i]) / radii[i] for i in range(3)]
+    k0 = math.sqrt(sum(v * v for v in q))
+    k1 = math.sqrt(sum((q[i] / radii[i]) ** 2 for i in range(3)))
+    if k1 <= 1e-12:
+        return -min(radii)
+    return k0 * (k0 - 1.0) / k1
+
+
+def sdf_polyline(point, points, radii):
+    best = None
+    for index in range(len(points) - 1):
+        a, b = Vector(points[index]), Vector(points[index + 1])
+        segment = b - a
+        denom = segment.length_squared
+        rel = Vector(point) - a
+        t = 0.0 if denom <= 1e-12 else max(0.0, min(1.0, rel.dot(segment) / denom))
+        radius = radii[index] + (radii[index + 1] - radii[index]) * t
+        value = (rel - segment * t).length - radius
+        best = value if best is None else min(best, value)
+    return best
+
+
 def _sdf_primitive(point, spec):
     kind = spec.get("kind")
+    if kind == "cylinder":
+        return sdf_cylinder(point, spec["start"], spec["end"], float(spec["radius"]))
+    if kind == "torus":
+        return sdf_torus(point, spec["center"], float(spec["majorRadius"]), float(spec["minorRadius"]))
+    if kind == "ellipsoid":
+        return sdf_ellipsoid(point, spec["center"], spec["radii"])
+    if kind == "polyline":
+        return sdf_polyline(point, spec["points"], spec["radii"])
     if kind == "sphere":
         return sdf_sphere(point, spec["center"], float(spec["radius"]))
     if kind == "box":
@@ -1136,6 +1186,19 @@ def _sdf_bounds(primitives, pad=0.2):
         elif spec.get("kind") == "capsule":
             radius = float(spec["radius"])
             corners = [(min(spec["start"][i], spec["end"][i]) - radius, max(spec["start"][i], spec["end"][i]) + radius) for i in range(3)]
+        elif spec.get("kind") == "cylinder":
+            radius = float(spec["radius"])
+            corners = [(min(spec["start"][i], spec["end"][i]) - radius, max(spec["start"][i], spec["end"][i]) + radius) for i in range(3)]
+        elif spec.get("kind") == "torus":
+            center, major, minor = spec["center"], float(spec["majorRadius"]), float(spec["minorRadius"])
+            half = (major + minor, major + minor, minor)
+            corners = [(center[i] - half[i], center[i] + half[i]) for i in range(3)]
+        elif spec.get("kind") == "ellipsoid":
+            center, radii = spec["center"], spec["radii"]
+            corners = [(center[i] - radii[i], center[i] + radii[i]) for i in range(3)]
+        elif spec.get("kind") == "polyline":
+            radius = max(spec["radii"])
+            corners = [(min(p[i] for p in spec["points"]) - radius, max(p[i] for p in spec["points"]) + radius) for i in range(3)]
         else:
             raise ValueError("BLENDER_SDF_INVALID")
         for i in range(3):
@@ -1149,14 +1212,25 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
     if not primitives:
         raise ValueError("BLENDER_SDF_INVALID")
     mins, maxs = _sdf_bounds(primitives)
+    return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
+
+
+def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
+    """Polygonize any signed field function; negative values are inside."""
+    mins, maxs = [float(v) for v in mins], [float(v) for v in maxs]
     n = int(resolution)
+    if len(mins) != 3 or len(maxs) != 3 or not 8 <= n <= 48 or any(not (maxs[i] > mins[i]) for i in range(3)):
+        raise ValueError("BLENDER_SDF_INVALID")
     step = [(maxs[i] - mins[i]) / max(1, n - 1) for i in range(3)]
     field = [[[0.0 for _ in range(n)] for _ in range(n)] for _ in range(n)]
     for ix in range(n):
         for iy in range(n):
             for iz in range(n):
                 point = (mins[0] + ix * step[0], mins[1] + iy * step[1], mins[2] + iz * step[2])
-                field[ix][iy][iz] = evaluate_sdf(point, primitives, smooth_k)
+                value = float(field_fn(point))
+                if not math.isfinite(value):
+                    raise ValueError("BLENDER_SDF_INVALID")
+                field[ix][iy][iz] = value
     verts = []
     faces = []
     cell_vertex = {}
@@ -1221,3 +1295,142 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj
+
+
+def build_mesh(name, vertices, faces):
+    """Create a mesh from explicit vertices and faces, for example a computed surface."""
+    if not 3 <= len(vertices) <= 20000 or not 1 <= len(faces) <= 40000:
+        raise ValueError("BLENDER_MESH_INVALID")
+    points = [tuple(float(c) for c in v) for v in vertices]
+    if any(len(v) != 3 or not all(math.isfinite(c) for c in v) for v in points):
+        raise ValueError("BLENDER_MESH_INVALID")
+    polygons = [tuple(int(i) for i in f) for f in faces]
+    if any(len(f) < 3 or len(set(f)) != len(f) or min(f) < 0 or max(f) >= len(points) for f in polygons):
+        raise ValueError("BLENDER_MESH_INVALID")
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(points, [], polygons)
+    mesh.validate()
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def analyze_topology(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    boundary = sum(1 for e in bm.edges if e.is_boundary)
+    non_manifold = sum(1 for e in bm.edges if not e.is_manifold)
+    loose = sum(1 for v in bm.verts if not v.link_edges)
+    degenerate = sum(1 for f in bm.faces if f.calc_area() <= 1e-10)
+    inconsistent = sum(1 for e in bm.edges if e.is_manifold and not e.is_contiguous)
+    area = sum(f.calc_area() for f in bm.faces)
+    closed = bool(bm.faces) and non_manifold == 0
+    volume = bm.calc_volume(signed=True) if closed else None
+    report = {
+        "name": obj.name,
+        "vertices": len(bm.verts),
+        "edges": len(bm.edges),
+        "faces": len(bm.faces),
+        "boundaryEdges": boundary,
+        "nonManifoldEdges": non_manifold,
+        "looseVertices": loose,
+        "degenerateFaces": degenerate,
+        "inconsistentNormalEdges": inconsistent,
+        "closed": closed,
+        "surfaceArea": round(area, 6),
+        "signedVolume": None if volume is None else round(volume, 6),
+        "normalsOutward": None if volume is None else volume > 0,
+    }
+    bm.free()
+    report["components"] = count_connected_components(obj)
+    return report
+
+
+def _world_bvh(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    tree = BVHTree.FromBMesh(bm)
+    points = [v.co.copy() for v in bm.verts]
+    bm.free()
+    return tree, points
+
+
+def surface_deviation(points, obj):
+    tree, _ = _world_bvh(obj)
+    step = max(1, len(points) // 2000)
+    worst = 0.0
+    for point in points[::step]:
+        hit = tree.find_nearest(point)
+        if not hit or hit[3] is None:
+            return math.inf
+        worst = max(worst, hit[3])
+    return worst
+
+
+def simplify_mesh(obj, ratio, max_deviation=None):
+    """Reduce face count; restore the original mesh when deviation exceeds the limit."""
+    if obj.data.shape_keys:
+        raise ValueError("BLENDER_SIMPLIFY_SHAPE_KEYS_UNSUPPORTED")
+    _, original_points = _world_bvh(obj)
+    backup = obj.data.copy()
+    before = len(obj.data.polygons)
+    modifier = obj.modifiers.new("Simplify", "DECIMATE")
+    modifier.ratio = ratio
+    _select_only(obj)
+    try:
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    except RuntimeError:
+        obj.modifiers.remove(modifier)
+        bpy.data.meshes.remove(backup)
+        raise ValueError("BLENDER_SIMPLIFY_FAILED")
+    deviation = surface_deviation(original_points, obj)
+    accepted = math.isfinite(deviation) and (max_deviation is None or deviation <= max_deviation)
+    if accepted:
+        bpy.data.meshes.remove(backup)
+    else:
+        reduced = obj.data
+        obj.data = backup
+        bpy.data.meshes.remove(reduced)
+    return {"name": obj.name, "accepted": accepted, "facesBefore": before, "facesAfter": len(obj.data.polygons),
+            "maxDeviation": round(deviation, 6) if math.isfinite(deviation) else None}
+
+
+def deform_region(obj, center, radius, offset):
+    """Move vertices inside a world-space sphere with smooth falloff."""
+    center, offset = Vector(center), Vector(offset)
+    to_world = obj.matrix_world
+    to_local = to_world.inverted()
+    moved = 0
+    for vertex in obj.data.vertices:
+        world = to_world @ vertex.co
+        distance = (world - center).length
+        if distance >= radius:
+            continue
+        t = 1.0 - distance / radius
+        weight = t * t * (3.0 - 2.0 * t)
+        vertex.co = to_local @ (world + offset * weight)
+        moved += 1
+    obj.data.update()
+    return {"name": obj.name, "movedVertices": moved}
+
+
+def repair_mesh(obj, merge_distance=0.0001, fill_holes=True):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge_distance)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=merge_distance)
+    loose = [v for v in bm.verts if not v.link_faces]
+    if loose:
+        bmesh.ops.delete(bm, geom=loose, context="VERTS")
+    if fill_holes:
+        boundary = [e for e in bm.edges if e.is_boundary]
+        if boundary:
+            bmesh.ops.holes_fill(bm, edges=boundary, sides=0)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return analyze_topology(obj)
