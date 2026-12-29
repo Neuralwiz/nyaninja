@@ -249,6 +249,77 @@ test('unknown or undeclared domain dependencies make impact incomplete', () => {
   assert.ok(declared.transitiveDependents.includes('pkg/use.py'));
 });
 
+test('transitive and configuration impact still invalidate dependent observations', () => {
+  const files = [
+    { path: 'a.mjs', content: "import './b.mjs'; export const a = 1;" },
+    { path: 'b.mjs', content: "import './c.mjs'; export const b = 1;" },
+    { path: 'c.mjs', content: 'export const c = 1;' }
+  ];
+  const evidence = files.map(file => ({
+    id: 'obs-' + file.path, kind: 'observation', path: file.path,
+    contentSha256: sha256(file.content), verificationStatus: 'passed'
+  }));
+  const transitive = applyCognitiveDelta({
+    files,
+    edits: [{ path: 'c.mjs', op: 'replace', content: 'export const c = 2;' }],
+    evidence
+  });
+  assert.equal(transitive.preserved.includes('obs-a.mjs'), false);
+  assert.equal(transitive.invalidated.includes('obs-a.mjs'), true);
+
+  const configured = applyCognitiveDelta({
+    files: [
+      { path: 'package.json', content: '{"name":"x"}' },
+      { path: 'a.mjs', content: 'export const a = 1;' }
+    ],
+    edits: [{ path: 'package.json', op: 'replace', content: '{"name":"y"}' }],
+    evidence: [{ id: 'obs-a', kind: 'observation', path: 'a.mjs', contentSha256: sha256('export const a = 1;'), verificationStatus: 'passed' }]
+  });
+  assert.equal(configured.preserved.includes('obs-a'), false);
+  assert.equal(configured.invalidated.includes('obs-a'), true);
+});
+
+test('deleting an unread imported file does not preserve the importer observation', () => {
+  const a = "import './b.mjs'; export const a = 1;";
+  const delta = composeCognitiveDeltaFromReceipts({
+    receipts: [
+      readReceipt('read-a', 'a.mjs', a),
+      { id: 'del-b', kind: 'tool', name: 'workspace_delete_file', status: 'ok', input: { path: 'b.mjs' }, output: { path: 'b.mjs' } }
+    ]
+  });
+  assert.notEqual(delta.status, 'computed');
+  assert.equal(delta.preserved?.includes('read-a') ?? false, false);
+});
+
+test('a rejected declared dependency keeps domain impact incomplete', () => {
+  const impact = analyzeMissionDependencyImpact({
+    files: [
+      { path: 'pkg/mod.py', content: 'VALUE = 1\n' },
+      { path: 'pkg/use.py', content: 'from pkg.mod import VALUE\n' }
+    ],
+    edits: [{ path: 'pkg/mod.py', op: 'replace', content: 'VALUE = 2\n' }],
+    declaredDependencies: [{ from: 'missing.py', to: 'pkg/mod.py' }]
+  });
+  assert.equal(impact.impactComplete, false);
+});
+
+test('historical namespaced receipt ids still invalidate truncated working-set observations', () => {
+  const runId = 'mission-123e4567-e89b-12d3-a456-426614174000';
+  const a = "import './b.mjs'; export const a = 1;";
+  const b = 'export const b = 1;';
+  const snapshot = composeMissionIntelligence({
+    priorReceipts: [
+      { id: runId + ':r1', historical: true, priorRunId: runId, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'a.mjs' }, output: { path: 'a.mjs', content: a, sha256: sha256(a), offset: 0, workspaceRevision: 1 } },
+      { id: runId + ':r2', historical: true, priorRunId: runId, kind: 'tool', name: 'workspace_read_file', status: 'ok', input: { path: 'b.mjs' }, output: { path: 'b.mjs', content: b, sha256: sha256(b), offset: 0, workspaceRevision: 1 } }
+    ],
+    receipts: [
+      { id: 'w1', kind: 'tool', name: 'workspace_write_file', status: 'ok', input: { path: 'b.mjs', content: 'export const b = 2;' }, output: { path: 'b.mjs' } }
+    ],
+    workspaceRevision: 2
+  });
+  assert.equal(snapshot.observations.retained.some(item => item.path === 'a.mjs'), false);
+});
+
 test('intelligence cache identity includes receipt environment, scene and method version', () => {
   resetMissionIntelligenceCache();
   const receipt = {

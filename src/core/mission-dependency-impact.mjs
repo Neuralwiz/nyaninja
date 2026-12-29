@@ -89,17 +89,27 @@ function undeclaredDomainPath(path) {
 }
 
 function applyDeclaredDependencies(graph, files, declaredDependencies) {
-  if (!Array.isArray(declaredDependencies)) return;
+  const accepted = [];
+  let rejected = false;
+  if (!Array.isArray(declaredDependencies)) return { accepted, rejected };
   for (const edge of declaredDependencies) {
-    if (!isRecord(edge) || typeof edge.from !== 'string' || typeof edge.to !== 'string') continue;
+    if (!isRecord(edge) || typeof edge.from !== 'string' || typeof edge.to !== 'string') {
+      rejected = true;
+      continue;
+    }
     const from = safePath(edge.from);
     const to = safePath(edge.to);
-    if (!files.has(from) || !files.has(to)) continue;
+    if (!files.has(from) || !files.has(to)) {
+      rejected = true;
+      continue;
+    }
     if (!graph.imports.has(from)) graph.imports.set(from, new Set());
     graph.imports.get(from).add(to);
     if (!graph.importedBy.has(to)) graph.importedBy.set(to, new Set());
     graph.importedBy.get(to).add(from);
+    accepted.push({ from, to });
   }
+  return { accepted, rejected };
 }
 
 export function buildMissionDependencyGraph(files = [], { declaredDependencies = [] } = {}) {
@@ -132,7 +142,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [], declare
   }
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 24) throw new Error('MISSION_IMPACT_EDITS_INVALID');
   const beforeGraph = graphFor(base);
-  applyDeclaredDependencies(beforeGraph, base, declaredDependencies);
+  const beforeDeclared = applyDeclaredDependencies(beforeGraph, base, declaredDependencies);
   const changedPaths = [];
   for (const edit of edits) {
     if (!isRecord(edit) || !['create', 'replace', 'delete'].includes(edit.op)) throw new Error('MISSION_IMPACT_EDIT_INVALID');
@@ -147,7 +157,7 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [], declare
   }
   if (new Set(changedPaths).size !== changedPaths.length) throw new Error('MISSION_IMPACT_DUPLICATE_EDIT');
   const graph = graphFor(base), direct = new Set(), transitive = new Set();
-  applyDeclaredDependencies(graph, base, declaredDependencies);
+  const afterDeclared = applyDeclaredDependencies(graph, base, declaredDependencies);
   const dependentsOf = target => new Set([...(beforeGraph.importedBy.get(target) ?? []), ...(graph.importedBy.get(target) ?? [])]);
   const configurationChanged = changedPaths.some(path => path === 'package.json' || path.endsWith('/package.json') || path.endsWith('.json'));
   if (configurationChanged) {
@@ -170,10 +180,10 @@ export function analyzeMissionDependencyImpact({ files = [], edits = [], declare
     .filter(path => /(?:^|\/)(?:test|tests)\/|\.test\.[cm]?[jt]sx?$/i.test(path)).sort();
   const unresolvedImports = graph.unresolvedImports.filter(item =>
     configurationChanged || changedPaths.includes(item.from) || transitive.has(item.from) || String(item.reason ?? '').startsWith('dynamic'));
-  const declaredPaths = new Set((Array.isArray(declaredDependencies) ? declaredDependencies : [])
-    .flatMap(edge => [edge?.from, edge?.to]).filter(path => typeof path === 'string'));
+  const declaredPaths = new Set([...(beforeDeclared.accepted ?? []), ...(afterDeclared.accepted ?? [])]
+    .flatMap(edge => [edge.from, edge.to]));
   const undeclaredDomainChange = changedPaths.some(path => undeclaredDomainPath(path) && !declaredPaths.has(path));
-  const impactComplete = !undeclaredDomainChange &&
+  const impactComplete = !beforeDeclared.rejected && !afterDeclared.rejected && !undeclaredDomainChange &&
     unresolvedImports.every(item => !INCOMPLETE_REASONS.has(item.reason));
   const body = {
     schema: MISSION_DEPENDENCY_IMPACT_SCHEMA,

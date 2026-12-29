@@ -82,21 +82,14 @@ export function applyCognitiveDelta({ files = [], edits = [], evidence = [], dec
   const nextFiles = [...byPath.values()];
   const affected = new Set([...impact.changedPaths, ...impact.transitiveDependents]);
   const conservative = impact.unresolvedImports.length > 0 || impact.impactComplete === false;
-  const preserved = [];
-  const invalidated = [];
-  for (const record of before.records) {
-    const touched = conservative || affected.has(record.path) || impact.changedPaths.includes(record.path);
-    if (!touched && record.present && record.verificationStatus === 'passed') preserved.push(record);
-    else invalidated.push({ ...record, reason: conservative ? 'unresolved_dependency' : touched ? 'dependency_changed' : 'evidence_not_reusable' });
-  }
   const clean = projectEvidenceState({
     files: nextFiles,
     evidence,
     declaredDependencies
   });
-  // Reuse is decided against the clean after-state. An observation of the
-  // current bytes may remain even if that path was edited earlier. A dependent
-  // whose slice changed is not reusable merely because its own bytes match.
+  // Reuse requires a current observation, an unchanged dependency slice, and
+  // no transitive or configuration impact. An observation of the current bytes
+  // may remain even if that path was edited earlier in the same reconstruction.
   const beforeById = new Map(before.records.map(record => [record.id, record]));
   const preservedIds = [];
   const invalidatedIds = [];
@@ -105,7 +98,11 @@ export function applyCognitiveDelta({ files = [], edits = [], evidence = [], dec
     const current = record.present === true && record.verificationStatus === 'passed';
     const unchangedSlice = prior?.present === true && prior.sliceDigest === record.sliceDigest;
     const observedCurrentAfterBaseline = prior?.present !== true;
-    const reusable = !conservative && current && (unchangedSlice || observedCurrentAfterBaseline);
+    const touched = conservative || affected.has(record.path) || impact.changedPaths.includes(record.path);
+    const reusable = current && (
+      (!touched && unchangedSlice) ||
+      (!conservative && observedCurrentAfterBaseline && !impact.transitiveDependents.includes(record.path))
+    );
     if (reusable) preservedIds.push(record.id);
     else invalidatedIds.push(record.id);
   }
@@ -169,6 +166,7 @@ function applyNamedMutation(current, entry) {
   const path = receiptPath(entry);
   if (!path) return { error: 'COGNITIVE_DELTA_MUTATION_UNNAMED' };
   if (entry.name === 'workspace_delete_file') {
+    if (!current.has(path)) return { error: 'COGNITIVE_DELTA_FILES_INCOMPLETE' };
     current.delete(path);
     return {};
   }
