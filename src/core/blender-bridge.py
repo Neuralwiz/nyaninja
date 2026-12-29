@@ -1036,7 +1036,9 @@ def ensure_preview_stage():
             if light and light.data and hasattr(light.data, "size"):
                 light.data.size = size
     if bpy.data.objects.get("NinjaStudioGround") is None:
-        lowest = center.z - radius
+        lowest = min(((obj.matrix_world @ Vector(corner)).z for obj in scene.objects
+                      if obj.type == "MESH" and not is_studio_stage_object(obj) for corner in obj.bound_box),
+                     default=center.z - radius)
         ground = _ensure_studio_mesh(
             "NinjaStudioGround",
             "plane",
@@ -1134,6 +1136,56 @@ def restore_inspection_presentation(state):
         scene.world = None
 
 
+def projected_subjects(scene, camera):
+    """Image-space bounds of each visible mesh, normalized with y down."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    width, height = scene.render.resolution_x, scene.render.resolution_y
+    projection = camera.calc_matrix_camera(depsgraph, x=width, y=height,
+                                           scale_x=scene.render.pixel_aspect_x, scale_y=scene.render.pixel_aspect_y)
+    matrix = projection @ camera.matrix_world.inverted()
+    rows = []
+    for obj in scene.objects:
+        if obj.type != "MESH" or is_studio_stage_object(obj) or obj.hide_render:
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        points = []
+        for corner in evaluated.bound_box:
+            clip = matrix @ (evaluated.matrix_world @ Vector(corner)).to_4d()
+            if clip.w <= 1e-6:
+                points = []
+                break
+            points.append(((clip.x / clip.w + 1) / 2, (1 - clip.y / clip.w) / 2))
+        if not points:
+            return None
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        rows.append({"object": obj.name, "bounds": [round(v, 4) for v in (min(xs), min(ys), max(xs), max(ys))]})
+    return rows or None
+
+
+def subject_projection(scene, camera):
+    subjects = projected_subjects(scene, camera)
+    if not subjects:
+        return {"subjects": None}
+    boxes = [row["bounds"] for row in subjects]
+    union = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+    return {"subjects": subjects[:16], "subjectBounds": union, "subjectCount": len(subjects)}
+
+
+def fit_overview_camera(scene, camera, target, margin=0.04):
+    """Pull an overview camera back until every projected mesh fits the frame."""
+    for _ in range(4):
+        bpy.context.view_layer.update()
+        subjects = projected_subjects(scene, camera)
+        if not subjects:
+            return
+        extent = max(max(abs(v - 0.5) for v in row["bounds"]) for row in subjects)
+        limit = 0.5 - margin
+        if extent <= limit:
+            return
+        offset = camera.location - target
+        camera.location = target + offset * min(4.0, extent / limit * 1.02)
+
+
 def op_render_views(args, workspace):
     output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
@@ -1212,7 +1264,10 @@ def op_render_views(args, workspace):
                     apply_neutral_mode()
                     key = "neutral"
                 camera.location = center + offsets[key]
-                look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
+                target = Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z))
+                look_at(camera, target)
+                if view not in {"closeup", "material", "ground", "support"}:
+                    fit_overview_camera(scene, camera, target)
                 path = output / (view + ".png")
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
@@ -1234,6 +1289,7 @@ def op_render_views(args, workspace):
                 "camera": {
                     "location": [round(v, 6) for v in camera.location],
                     "lens": float(camera.data.lens),
+                    **({} if sheet else subject_projection(scene, camera)),
                 },
                 "persist": persist,
             })
@@ -1911,16 +1967,15 @@ def op_measure_geometry(args):
             tree_b = trees.get(right)
             overlap = bool(tree_a and tree_b and tree_a.overlap(tree_b))
             nearest = None
-            if tree_a and samples.get(right):
-                distances = []
-                sampled = samples[right]
+            # Both directions: a sparse mesh may have no vertex near the other surface.
+            for tree, sampled in ((tree_a, samples.get(right)), (tree_b, samples.get(left))):
+                if not tree or not sampled:
+                    continue
                 step = max(1, len(sampled) // 768)
                 for point in sampled[::step]:
-                    hit = tree_a.find_nearest(point)
-                    if hit and hit[3] is not None:
-                        distances.append(hit[3])
-                if distances:
-                    nearest = min(distances)
+                    hit = tree.find_nearest(point)
+                    if hit and hit[3] is not None and (nearest is None or hit[3] < nearest):
+                        nearest = hit[3]
             penetrating = overlap
             separated = nearest is None or nearest > contact
             pairs.append({
@@ -2497,10 +2552,10 @@ def _candidate_root(workspace, candidate_id):
     return root
 
 
-def _save_blend_copy(path):
+def _save_blend_copy(path, persist=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True)
-    if path.name != "baseline.blend" and CANDIDATE_DIR in path.parts:
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True, compress=True)
+    if persist:
         persist_candidate_blend(path)
 
 
@@ -2831,6 +2886,8 @@ def op_run_isolated_script(args, workspace):
     bpy.context.view_layer.update()
     baseline = scene_observation()
     original_filepath = bpy.data.filepath or ""
+    if original_filepath and Path(original_filepath).resolve().is_relative_to((workspace / CANDIDATE_DIR).resolve()):
+        original_filepath = ""
     expected_baseline = args.get("expectedBaselineSceneDigest")
     if expected_baseline is not None:
         if not _hex_digest(expected_baseline) or baseline["sceneDigest"] != expected_baseline:
@@ -2906,7 +2963,6 @@ def op_run_isolated_script(args, workspace):
             root = final_root
             baseline_blend = root / "baseline.blend"
             candidate_blend = root / "candidate.blend"
-            persist_candidate_blend(candidate_blend)
             shutil.rmtree(staging_root, ignore_errors=True)
             _open_blend_file(candidate_blend)
             bpy.context.view_layer.update()
@@ -2928,6 +2984,7 @@ def op_run_isolated_script(args, workspace):
         (root / "candidate.json").write_text(json.dumps(sidecar, sort_keys=True), encoding="utf-8")
     except Exception:
         restore_baseline()
+        shutil.rmtree(root, ignore_errors=True)
         raise
     receipt = {
         "path": rel,
@@ -2949,6 +3006,7 @@ def op_run_isolated_script(args, workspace):
     if script_result is not None:
         receipt["result"] = script_result
     if transaction == "prepare":
+        persist_candidate_blend(candidate_blend)
         restore_baseline()
         restored = scene_observation()
         if restored["contentDigest"] != baseline["contentDigest"]:
@@ -2963,6 +3021,9 @@ def op_run_isolated_script(args, workspace):
         restored = scene_observation()
         if restored["contentDigest"] != rebound["contentDigest"]:
             fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+    if transaction == "apply":
+        # An applied candidate is already the live scene; keeping it would fill the workspace.
+        shutil.rmtree(root, ignore_errors=True)
     return receipt
 
 
@@ -3822,7 +3883,7 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         candidate_path = application_write_path(workspace, candidate_save, suffix=".blend")
         if not candidate_path.relative_to(workspace).as_posix().startswith(CANDIDATE_DIR + "/"):
             fail("BLENDER_PATH_INVALID")
-        _save_blend_copy(candidate_path)
+        _save_blend_copy(candidate_path, persist=True)
         candidate_saved = True
 
     for index, operation in enumerate(operations):

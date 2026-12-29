@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectCreativeAcceptanceLevels } from '../src/core/creative-acceptance-levels.mjs';
-import { deriveCreativeIdentity, deriveCreativeRequirements, projectCreativeProductionIntent } from '../src/core/creative-identity.mjs';
+import { deriveCreativeIdentity, deriveCreativeRequirements, deriveStructuralRequirements, projectCreativeProductionIntent } from '../src/core/creative-identity.mjs';
 import { selectCreativeConstructionMethod, selectGeometryAlgorithms, constructionMethodUsesRecipe } from '../src/core/creative-construction-method.mjs';
 import { discoverNeuralGeometryProviders, selectNeuralGeometryProvider } from '../src/core/neural-geometry-provider.mjs';
 import { composeCreativeProductionPreflight } from '../src/core/creative-production-preflight.mjs';
@@ -375,4 +375,15 @@ test('unparsed creative briefs do not silently become default primitive geometry
   });
   assert.ok(authored.parts.length > 0);
   assert.ok(authored.parts.every(part => part.part !== null));
+});
+
+
+test('method language must not erase a later physical non-penetration constraint', () => {
+  const sameSentence = deriveStructuralRequirements('Build a base and a bracket using an algorithm, and the bracket must not intersect the base.');
+  const separately = deriveStructuralRequirements('Build a base and a bracket. The bracket must not intersect the base.');
+  const isNonPenetration = row => row.kind === 'non_penetration' && row.subject === 'bracket' && row.object === 'base';
+  assert.equal(sameSentence.constraints.some(isNonPenetration), true);
+  assert.equal(separately.constraints.some(isNonPenetration), true);
+  assert.equal(sameSentence.parts.some(part => part.name === 'base'), true);
+  assert.equal(sameSentence.parts.some(part => part.name === 'bracket'), true);
 });

@@ -48,7 +48,7 @@ export function createDurableObjectMissionCostBudgetStore({
   const validateRecord = record => {
     if (record?.schema !== 'nyaninja/mission-model-cost/v1' ||
         !validMicro(record.budgetMicroUsd) || !validMicro(record.spentMicroUsd) ||
-        !validMicro(record.reservedMicroUsd) || !record.reservations ||
+        !validMicro(record.reservedMicroUsd) || (record.capMicroUsd !== undefined && (!validMicro(record.capMicroUsd) || record.capMicroUsd < 1)) || !record.reservations ||
         typeof record.reservations !== 'object' || Array.isArray(record.reservations)) {
       throw new Error('MISSION_COST_BUDGET_RECORD_INVALID');
     }
@@ -164,6 +164,21 @@ export function createDurableObjectMissionCostBudgetStore({
       return structuredClone(result);
     },
 
+    // An owner may lower a Mission ceiling. The cap is durable and cannot be raised again.
+    cap({ missionId, capMicroUsd } = {}) {
+      if (!validMicro(capMicroUsd) || capMicroUsd < 1) throw new Error('MISSION_COST_CAP_INVALID');
+      const key = keyFor(missionId);
+      let result;
+      storage.transactionSync(() => {
+        const record = validateRecord(storage.kv.get(key) ?? empty());
+        record.capMicroUsd = Math.min(record.capMicroUsd ?? capMicroUsd, capMicroUsd);
+        record.budgetMicroUsd = Math.min(record.budgetMicroUsd, record.capMicroUsd);
+        storage.kv.put(key, record);
+        result = snapshot(record);
+      });
+      return structuredClone(result);
+    },
+
     get({ missionId } = {}) {
       const key = keyFor(missionId);
       let result;
@@ -196,7 +211,7 @@ export function createDurableObjectMissionCostBudgetStore({
           return;
         }
         // Owner continuation may migrate an older ceiling, never accumulate new slices.
-        const nextBudget = Math.max(record.budgetMicroUsd, budgetMicroUsd);
+        const nextBudget = Math.min(Math.max(record.budgetMicroUsd, budgetMicroUsd), record.capMicroUsd ?? Infinity);
         if (nextBudget <= record.budgetMicroUsd) {
           if (expired) storage.kv.put(key, record);
           result = { raised: false, reason: 'MISSION_COST_CEILING_CAP', budget: snapshot(record) };

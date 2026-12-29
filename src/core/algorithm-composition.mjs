@@ -291,7 +291,7 @@ function methodContract(method, inputFields, outputFields) {
   });
 }
 
-function pythonComposition(stages) {
+function pythonComposition(stages, expose = []) {
   const lines = [];
   stages.forEach(({ method }, index) => {
     if (/'''|"""/.test(method.source) || /^\s*(?:global|from\s+__future__)\b/m.test(method.source)) fail('ALGORITHM_COMPOSITION_SOURCE_UNSUPPORTED');
@@ -309,11 +309,12 @@ function pythonComposition(stages) {
       '    if output.get("rejected") is True:', '        return output',
       '    carried.update(output)');
   });
-  lines.push('    return output', '');
+  if (expose.length) lines.push('    return {**output, ' + expose.map(key => JSON.stringify(key) + ': carried[' + JSON.stringify(key) + ']').join(', ') + '}', '');
+  else lines.push('    return output', '');
   return lines.join('\n');
 }
 
-function javascriptComposition(stages) {
+function javascriptComposition(stages, expose = []) {
   const lines = [];
   stages.forEach(({ method }, index) => {
     const body = method.source.replace(/\bexport\s+\{\s*solve\s*\}\s*;?/, '').replace(/\bexport\s+((?:async\s+)?function\s+solve\b)/, '$1');
@@ -329,7 +330,8 @@ function javascriptComposition(stages) {
       "  if (!output || typeof output !== 'object' || Array.isArray(output)) throw new TypeError('composition stage " + index + "');",
       '  if (output.rejected === true) return output;', '  Object.assign(carried, output);');
   });
-  lines.push('  return output;', '}', '');
+  if (expose.length) lines.push('  return { ...output, ' + expose.map(key => JSON.stringify(key) + ': carried[' + JSON.stringify(key) + ']').join(', ') + ' };', '}', '');
+  else lines.push('  return output;', '}', '');
   return lines.join('\n');
 }
 
@@ -338,7 +340,7 @@ function javascriptComposition(stages) {
  * original input plus earlier outputs, optionally renamed by `bind`. The
  * result is an unverified candidate that must pass its own evaluation.
  */
-export function composeAlgorithmMethods(steps = [], { provided = {} } = {}) {
+export function composeAlgorithmMethods(steps = [], { provided = {}, expose = [] } = {}) {
   if (!Array.isArray(steps) || steps.length < 2 || steps.length > 4) fail('ALGORITHM_COMPOSITION_STEPS_INVALID');
   const language = steps[0]?.method?.language;
   const stages = steps.map(({ method, bind = {} }) => {
@@ -349,6 +351,11 @@ export function composeAlgorithmMethods(steps = [], { provided = {} } = {}) {
     return { method, bind: Object.fromEntries(Object.entries(bind).sort(([a], [b]) => a.localeCompare(b))) };
   });
   if (Object.keys(stages[0].bind).length) fail('ALGORITHM_COMPOSITION_BINDING_INVALID');
+  const intermediate = new Set(stages.slice(0, -1).flatMap(({ method }) => Object.keys(method.contract.output.fields)));
+  const final = stages.at(-1).method.contract.output.fields;
+  if (!Array.isArray(expose) || expose.length > 8 || new Set(expose).size !== expose.length ||
+      expose.some(key => !FIELD.test(key ?? '') || !intermediate.has(key) || Object.hasOwn(final, key))) fail('ALGORITHM_COMPOSITION_EXPOSE_INVALID');
+  const exposed = [...expose].sort();
   let carried = { ...provided, ...stages[0].method.contract.input.fields };
   const planned = stages.map(({ method, bind }, index) => {
     const required = method.contract.input.fields;
@@ -370,10 +377,11 @@ export function composeAlgorithmMethods(steps = [], { provided = {} } = {}) {
   });
   const plannedBody = { ...planAlgorithmComposition({ steps: planned }) };
   delete plannedBody.compositionDigest;
-  const source = language === 'python' ? pythonComposition(stages) : javascriptComposition(stages);
+  const source = language === 'python' ? pythonComposition(stages, exposed) : javascriptComposition(stages, exposed);
   const body = {
     ...plannedBody,
     bindings: stages.map(({ bind }) => bind),
+    ...(exposed.length ? { expose: exposed } : {}),
     sourceDigest: sha256Text(source)
   };
   const plan = Object.freeze({ ...body, compositionDigest: digestValue(body) });

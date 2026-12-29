@@ -20,8 +20,16 @@ const chatUrl = process.env.NYANINJA_CHAT_URL || 'https://nyaninja.cryptchat.cha
 const healthUrl = process.env.NYANINJA_HEALTH_URL || 'https://nyaninja.cryptchat.chat/health';
 const projectId = process.env.NYANINJA_PROJECT_ID || '';
 const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
-const missionId = process.env.NYANINJA_MISSION_ID || ('live-self-' + randomUUID());
-const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE ||
+const construction = process.argv.includes('--construction');
+const missionId = process.env.NYANINJA_MISSION_ID || ((construction ? 'live-construction-' : 'live-self-') + randomUUID());
+const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracket. The bracket must be connected to the base. ' +
+  'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
+  'search for the lightest cross-section with at most 4 mm deflection, construct exactly that candidate, ' +
+  'inspect the rendered views, repair any measured defect, and deliver the GLB.';
+const CONSTRUCTION_CHECKS = {
+  algorithm_evaluate: 'passed', application_invoke: 'ok', application_visual_observe: 'ok', chat_asset_import_engine_manifest: 'candidate_stored'
+};
+const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE || (construction ? CONSTRUCTION_MESSAGE : null) ||
   'Inspect NyaNinja’s own codebase Neuralwiz/nyaninja, identify one real bounded defect, repair it in an isolated workspace, run the relevant tests, and stop before GitHub writeback so the owner can approve publication.';
 
 function redact(value) {
@@ -61,7 +69,7 @@ async function readHealth() {
   }
 }
 
-async function postChat({ message: text, missionId: id, clientMessageId }) {
+async function postChat({ message: text, missionId: id, clientMessageId, maxMissionCostUsd }) {
   const response = await fetch(chatUrl, {
     method: 'POST',
     redirect: 'manual',
@@ -78,7 +86,8 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
       history: [],
       images: [],
       webSearch: false,
-      stream: true
+      stream: true,
+      ...(maxMissionCostUsd !== undefined ? { maxMissionCostUsd } : {})
     })
   });
   const stream = await response.text();
@@ -89,6 +98,16 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
     redirected: response.redirected === true
   });
   return { response, done: accessFailure ? null : parseDone(stream), stream: accessFailure ? '' : stream, accessFailure };
+}
+
+// An empty message is rejected by every server version, so this probe spends nothing.
+async function serverEnforcesCostCap() {
+  try {
+    const probe = await postChat({ message: '', missionId, clientMessageId: 'live-cap-probe-' + randomUUID(), maxMissionCostUsd: 0 });
+    return probe.response.status === 400 && JSON.parse(probe.stream).error === 'CHAT_MISSION_COST_CAP_INVALID';
+  } catch {
+    return false;
+  }
 }
 
 const started = Date.now();
@@ -108,7 +127,18 @@ const base = {
   startedAt: new Date(started).toISOString()
 };
 
-if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
+if (construction && !approved) {
+  await writeReceipt({
+    ...base,
+    status: 'not_run',
+    liveModelAutonomy: 'not_run',
+    reason: 'LIVE_SPEND_NOT_APPROVED',
+    message,
+    expectedTools: Object.keys(CONSTRUCTION_CHECKS),
+    command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... NYANINJA_EXPECTED_SHA=... NYANINJA_APPROVE_LIVE_SPEND=2USD node scripts/run-live-autonomous-assignment.mjs --construction',
+    elapsedMs: Date.now() - started
+  });
+} else if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
   await writeReceipt({
     ...base,
     status: 'blocked',
@@ -154,6 +184,7 @@ async function preflight() {
   const budget = probe?.done?.missionBudget;
   if (!Number.isSafeInteger(budget?.budgetMicroUsd) || budget.spentMicroUsd !== 0) return 'MISSION_BUDGET_UNCONFIRMED';
   if (budget.budgetMicroUsd > MAX_BUDGET_MICRO_USD) return 'MISSION_BUDGET_ABOVE_LIMIT';
+  if (construction && !(await serverEnforcesCostCap())) return 'MISSION_COST_CAP_UNSUPPORTED';
   return null;
 }
 
@@ -185,10 +216,23 @@ async function runAssignment() {
   const first = await postChat({
     message,
     missionId,
-    clientMessageId: 'live-assignment-' + randomUUID()
+    clientMessageId: 'live-assignment-' + randomUUID(),
+    maxMissionCostUsd: MAX_BUDGET_MICRO_USD / 1e6
   });
   let done = first.done;
   const turns = [turnEvidence(done)];
+  const tools = new Set();
+  let deliveredSha = null;
+  let asset = null;
+  const noteTools = turn => {
+    for (const item of turn?.receipts ?? []) {
+      if (item?.kind !== 'tool' || item.status !== 'ok' || !Object.hasOwn(CONSTRUCTION_CHECKS, item.name) || CONSTRUCTION_CHECKS[item.name] !== item.outputStatus) continue;
+      tools.add(item.name);
+      if (item.name === 'chat_asset_import_engine_manifest') deliveredSha = item.assetSha256 ?? null;
+    }
+    if (turn?.chatAsset) asset = turn.chatAsset;
+  };
+  noteTools(done);
   let continued = false;
   const budget = done?.missionBudget;
   if (first.response.ok && done?.status === 'completed_with_caveat' && done.deliveryStatus !== 'verified' &&
@@ -197,14 +241,20 @@ async function runAssignment() {
     const second = await postChat({
       message: 'fortsätt',
       missionId,
-      clientMessageId: 'live-assignment-continue-' + randomUUID()
+      clientMessageId: 'live-assignment-continue-' + randomUUID(),
+      maxMissionCostUsd: MAX_BUDGET_MICRO_USD / 1e6
     });
     done = second.done;
     turns.push(turnEvidence(done));
+    noteTools(done);
   }
   const live = Boolean(done && ['completed', 'completed_with_caveat', 'awaiting_approval'].includes(done.status));
   const spent = done?.missionBudget?.spentMicroUsd;
-  const verified = live && done.missionId === missionId && done.projectId === projectId &&
+  const observedTools = Object.keys(CONSTRUCTION_CHECKS).filter(name => tools.has(name));
+  const constructed = !construction || (observedTools.length === Object.keys(CONSTRUCTION_CHECKS).length &&
+    typeof asset?.assetId === 'string' && asset.assetId.length > 0 && /^[a-f0-9]{64}$/.test(asset.sha256 ?? '') && asset.sha256 === deliveredSha &&
+    Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) && done.missionBudget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD);
+  const verified = live && constructed && done.missionId === missionId && done.projectId === projectId &&
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
@@ -219,8 +269,12 @@ async function runAssignment() {
     turns,
     progress: done?.progress ?? null,
     spentMicroUsd: Number.isSafeInteger(spent) ? spent : null,
+    ...(construction ? {
+      observedTools,
+      chatAsset: asset ? { assetId: asset.assetId ?? null, sha256: asset.sha256 ?? null } : null
+    } : {}),
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
-    reason: verified ? null : live ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
+    reason: verified ? null : live ? (constructed ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : 'CONSTRUCTION_EVIDENCE_MISSING') : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
     elapsedMs: Date.now() - started
   });
   if (!verified) process.exitCode = 1;

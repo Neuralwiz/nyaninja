@@ -35,7 +35,7 @@ import { admitMcpTools, mcpCannotOverrideOperatorPolicy, parseMcpServerConfig } 
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { proposeApplicationTechnique, proposeCreativeTechnique } from './application-learning.mjs';
 import { isolateApplicationWorkspaceFiles } from './application-workspace.mjs';
-import { deriveCreativeIdentity } from './creative-identity.mjs';
+import { deriveCreativeIdentity, deriveStructuralRequirements } from './creative-identity.mjs';
 import { compareVisualCandidates, observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
@@ -376,7 +376,8 @@ export function createApplicationBridgeTools({
   getRemainingUsd = null,
   missionRequirements = '',
   assessVisuals = null,
-  resolveVerifiedMethod = null
+  resolveVerifiedMethod = null,
+  resolveSearchedCandidate = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
   // Per-run cache of the latest measured scene; only reused when the resumed
@@ -435,10 +436,13 @@ export function createApplicationBridgeTools({
     };
   };
 
+  const methodInstructions = typeof missionRequirements === 'string' && missionRequirements
+    ? deriveStructuralRequirements(missionRequirements).methodInstructions ?? [] : [];
   const constructionSummary = (observation, structural) => {
     const verification = structural.structuralVerification;
     return {
       sceneDigest: observation.sceneDigest,
+      ...(methodInstructions.length ? { uncheckedMethodInstructions: methodInstructions } : {}),
       objects: (observation.objects ?? []).filter(item => item.type === 'MESH').slice(0, 12).map(item => ({
         name: item.name, vertices: item.vertices ?? null,
         min: item.worldBounds?.min ?? null, max: item.worldBounds?.max ?? null
@@ -899,11 +903,14 @@ export function createApplicationBridgeTools({
         const resolvedOps = [];
         const usedMethods = [];
         for (const item of validated) {
+          if (item.op === 'run_isolated_script' && item.args.selectedDigest != null && item.args.methodIdentity == null) {
+            return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_UNBOUND', selectedDigest: String(item.args.selectedDigest).slice(0, 64) };
+          }
           if (item.op !== 'run_isolated_script' || item.args.methodIdentity == null) {
             resolvedOps.push({ op: item.op, args: item.args });
             continue;
           }
-          const { methodIdentity, ...args } = item.args;
+          const { methodIdentity, selectedDigest, ...args } = item.args;
           const method = typeof resolveVerifiedMethod === 'function' ? await resolveVerifiedMethod(methodIdentity) : null;
           if (!method || method.language !== 'python') {
             return { status: 'blocked', reason: 'ALGORITHM_METHOD_NOT_REVERIFIED', methodIdentity: String(methodIdentity).slice(0, 64),
@@ -914,12 +921,27 @@ export function createApplicationBridgeTools({
             return { status: 'blocked', reason: 'ALGORITHM_DEPENDENCY_UNAVAILABLE', methodIdentity, missing,
               next: 'Apply the method with algorithm_method_reuse inputs and pass its output to Blender.' };
           }
+          if (selectedDigest != null) {
+            // A commit opens an earlier candidate, so these inputs would not be executed.
+            if (args.transaction === 'commit') return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_UNBOUND', methodIdentity, selectedDigest };
+            const searched = typeof resolveSearchedCandidate === 'function' ? resolveSearchedCandidate(selectedDigest) : null;
+            if (!searched || searched.sourceDigest !== method.sourceDigest) {
+              return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_UNBOUND', methodIdentity, selectedDigest: String(selectedDigest).slice(0, 64),
+                next: 'Run search on this method in the current run and pass the returned search.selectedDigest.' };
+            }
+            const supplied = args.inputs ?? {};
+            if (Object.entries(supplied).some(([key, value]) => !Object.hasOwn(searched.inputs, key) || JSON.stringify(searched.inputs[key]) !== JSON.stringify(value))) {
+              return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_OVERRIDDEN', methodIdentity, selectedDigest };
+            }
+            args.inputs = { ...searched.inputs };
+          }
           if (!matchesAlgorithmShape(method.contract?.input, args.inputs ?? {})) {
             return { status: 'blocked', reason: 'ALGORITHM_CONTRACT_MISMATCH', methodIdentity, contract: method.contract?.input ?? null };
           }
           const source = method.source + '\n' + (typeof args.source === 'string' && args.source ? args.source : 'result = solve(inputs)\n');
           validateBlenderOperations([{ op: 'run_isolated_script', args: { ...args, source } }]);
-          usedMethods.push({ identity: method.identity, algorithmId: method.algorithmId, version: method.version, sourceDigest: method.sourceDigest });
+          usedMethods.push({ identity: method.identity, algorithmId: method.algorithmId, version: method.version, sourceDigest: method.sourceDigest,
+            ...(selectedDigest != null ? { selectedDigest, inputs: args.inputs, searchedMetrics: resolveSearchedCandidate(selectedDigest).metrics } : {}) });
           resolvedOps.push({ op: item.op, args: { ...args, source } });
         }
         if (validated.length > 60) throw new Error('BLENDER_OPERATIONS_INVALID');
@@ -984,6 +1006,7 @@ export function createApplicationBridgeTools({
         let candidateImages = [];
         if (experiment != null) {
           const plan = normalizeConstructionExperiment(experiment);
+          if (usedMethods.some(item => item.selectedDigest)) return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_OVERRIDDEN' };
           if (isolateVerification === true ||
               requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend'].includes(item.op))) {
             return { status: 'blocked', reason: 'CANDIDATE_EXPERIMENT_OPERATION_UNSUPPORTED' };
@@ -1429,6 +1452,14 @@ export function createApplicationBridgeTools({
           ...(acceptedVisualRevision ? { visualRevision: acceptedVisualRevision } : {}),
           ...(operationResults.length ? { operationResults } : {}),
           ...(usedMethods.length ? { usedMethods } : {}),
+          delivery: packaged?.status === 'packaged' ? {
+            manifestPath: packaged.manifestPath ?? null,
+            manifestSha256: packaged.manifestSha256 ?? null,
+            glbSha256: packaged.glbSha256 ?? glb?.sha256 ?? null,
+            sceneDigest: observation.sceneDigest,
+            blendSha256: blend?.sha256 ?? null,
+            next: 'chat_asset_import_engine_manifest'
+          } : null,
           constructionSummary: constructionSummary(observation, structural),
           applicationState: state,
           environment,
@@ -1455,14 +1486,6 @@ export function createApplicationBridgeTools({
           blend,
           glb,
           packaged,
-          delivery: packaged?.status === 'packaged' ? {
-            manifestPath: packaged.manifestPath ?? null,
-            manifestSha256: packaged.manifestSha256 ?? null,
-            glbSha256: packaged.glbSha256 ?? glb?.sha256 ?? null,
-            sceneDigest: observation.sceneDigest,
-            blendSha256: blend?.sha256 ?? null,
-            next: 'chat_asset_import_engine_manifest'
-          } : null,
           renders,
           doctor,
           motionEvidence,
@@ -1808,6 +1831,8 @@ export function createApplicationBridgeTools({
           visualComparison,
           revisionJudgment,
           preservation,
+          objectRegions: (visual.views ?? []).flatMap(view => (Array.isArray(view.camera?.subjects) ? view.camera.subjects.slice(0, 6) : [])
+            .map(item => ({ view: view.view, object: item.object, bounds: item.bounds }))).slice(0, 16),
           repair: combinedRepair,
           hypotheses,
           renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
@@ -1870,6 +1895,7 @@ export function createApplicationBridgeTools({
                 visualQuality: summary.visualQuality, visualComparison: summary.visualComparison,
                 revisionJudgment: summary.revisionJudgment, preservation: summary.preservation,
                 criticFindings: summary.critic?.findings?.length ? summary.critic.findings : undefined,
+                objectRegions: summary.objectRegions?.length ? summary.objectRegions : undefined,
                 repair: summary.repair,
                 hypotheses: summary.hypotheses, renderConfig: summary.renderConfig, renderArtifactHashes: summary.renderArtifactHashes,
                 plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, ...summary

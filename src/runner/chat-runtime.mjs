@@ -968,6 +968,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
   const reverifiedAlgorithmMethods = new Map();
+  const searchedAlgorithmCandidates = new Map();
+  const rememberSearchedCandidate = candidate => searchedAlgorithmCandidates.set(candidate.selectedDigest, candidate);
   const boundedExternalRead = isPublicResearchRequest(body.message) || isReadOnlyUrlInquiry(body.message) || isIndependentWebMission(body.message);
   const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message) || boundedExternalRead;
   const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true &&
@@ -2334,6 +2336,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
 
   if (executionAgent && projectCoordinator) {
     for (const tool of createApplicationBridgeTools({
+      resolveSearchedCandidate: digest => searchedAlgorithmCandidates.get(digest) ?? null,
       resolveVerifiedMethod: async identity => {
         const method = reverifiedAlgorithmMethods.get(identity);
         if (!method) return null;
@@ -4493,11 +4496,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       emit,
       methodLibrary: algorithmMethodLibrary,
       environmentDigest: algorithmEnvironmentDigest,
-      evaluateCandidate: evaluateAlgorithmCandidate
+      evaluateCandidate: evaluateAlgorithmCandidate,
+      onVerified: method => reverifiedAlgorithmMethods.set(method.identity, method),
+      onSearched: rememberSearchedCandidate
     }));
     registry.register(createAlgorithmMethodTool({
       library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest, evaluateCandidate: evaluateAlgorithmCandidate, emit,
       onVerified: method => reverifiedAlgorithmMethods.set(method.identity, method),
+      onSearched: rememberSearchedCandidate,
       getReceipts: () => [
         ...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []),
         ...(runtime.journal?.entries ?? [])
