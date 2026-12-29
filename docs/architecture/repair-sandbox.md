@@ -21,7 +21,7 @@ The owner-authenticated endpoint is:
 
 `POST /v1/projects/:projectId/repair-sandbox/probe`
 
-`POST /v1/projects/:projectId/repair-sandbox/python-probe` runs the real Python algorithm runner and harness inside the same Bubblewrap namespace and checks that this kernel enforces the runner's Landlock restrictions. It reports the Landlock ABI, whether an undeclared read and a write are blocked, the NumPy version and the evaluation result.
+`POST /v1/projects/:projectId/repair-sandbox/python-probe` runs the real Python algorithm runner and harness inside the same Bubblewrap namespace and checks that the runner's filesystem confinement is enforced. Landlock is used when the kernel ABI is available. If Landlock cannot be applied, the runner falls back to a measured seccomp filter that denies further `open`/`openat` after computational modules are preloaded. The probe reports the Landlock ABI and errno, the confinement engine, whether an undeclared read and a write are blocked, the NumPy version and the evaluation result. Python evaluation fails closed when neither confinement engine is proven.
 
 The Worker first verifies the existing project owner key, then addresses the dedicated sandbox Durable Object by that project ID.
 

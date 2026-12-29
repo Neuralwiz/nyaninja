@@ -51,7 +51,7 @@ Blender memory is `not_run` unless a separate measurement is recorded. CI withou
 
 ## Operator algorithm evaluation and method reuse
 
-`algorithm_evaluate` (`src/core/algorithm-evaluate.mjs`) runs a declared JavaScript or Python `solve(input)` through the existing repair sandbox. Each fixture runs in a confined child process that cannot read the staged fixtures: Node's permission model for JavaScript and Landlock for Python. Python fails closed when Landlock is unavailable.
+`algorithm_evaluate` (`src/core/algorithm-evaluate.mjs`) runs a declared JavaScript or Python `solve(input)` through the existing repair sandbox. Each fixture runs in a confined child process that cannot read the staged fixtures: Node's permission model for JavaScript, and Landlock for Python when the kernel provides it. If Landlock is unavailable, Python uses a measured seccomp open-deny fallback after preloading the computational modules the source filter still allows. Python fails closed when neither confinement engine is proven.
 
 - Evaluation requires two acceptance fixtures, one holdout and one negative control with distinct inputs. `properties` makes the evaluator generate unseen inputs from a recorded seed and check declared invariants: finite output, determinism, output variation, permutation invariance, translation invariance and scale equivariance. The candidate never sees the generated cases and cannot supply their expected answers. A method is stored only after these generated checks pass. `alternatives` are tried in order until one passes. `baseline` is evaluated on the same fixtures.
 - `search` samples a bounded parameter space in one sandbox run, rejects samples that violate any declared invariant, and replays the winner. Visual quality stays `not_run`.
