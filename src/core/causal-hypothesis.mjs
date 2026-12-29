@@ -21,6 +21,60 @@ const STATUSES = new Set(['open', 'investigating', 'supported', 'refuted', 'conf
 const clip = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : null;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+function experimentFingerprint(entry) {
+  return JSON.stringify({
+    operations: entry?.input?.operations ?? null,
+    experiment: entry?.input?.experiment ?? null,
+    sceneDigest: entry?.output?.sceneDigest ?? entry?.input?.expectedSceneDigest ?? null
+  });
+}
+
+function geometryExperiments(object, lost, coverage) {
+  const experiments = [
+    {
+      id: 'measure_features:' + object,
+      probe: 'application_invoke',
+      discriminates: ['undersampled_features', 'lost_cavity_or_volume', 'lost_thin_wall'],
+      cost: 1,
+      informationValue: 3,
+      confirms: 'featureReport.preserved === false',
+      refutes: 'featureReport.preserved === true'
+    },
+    {
+      id: 'measure_coverage:' + object,
+      probe: 'application_invoke',
+      discriminates: ['missing_source_surface'],
+      cost: 1,
+      informationValue: coverage != null && coverage < 95 ? 3 : 2,
+      confirms: 'coverage.percent < 95',
+      refutes: 'coverage.percent >= 95'
+    }
+  ];
+  if (lost.includes('small_details_below_sampling') || lost.includes('lost_sharp_edges') || lost.includes('lost_thin_wall')) {
+    experiments.push({
+      id: 'local_refine:' + object,
+      probe: 'application_invoke',
+      discriminates: ['undersampled_features'],
+      cost: 3,
+      informationValue: 4,
+      confirms: 'lost features remain after local refinement',
+      refutes: 'lost features clear after local refinement'
+    });
+  }
+  if (lost.includes('lost_cavity') || lost.includes('volume_mismatch') || (coverage != null && coverage < 95)) {
+    experiments.push({
+      id: 'rebuild_or_change_params:' + object,
+      probe: 'application_invoke',
+      discriminates: ['lost_cavity_or_volume', 'missing_source_surface'],
+      cost: 4,
+      informationValue: 4,
+      confirms: 'coverage or cavity loss remains after a parameter change',
+      refutes: 'coverage and cavity measurements recover after a parameter change'
+    });
+  }
+  return experiments.sort((left, right) => (right.informationValue / right.cost) - (left.informationValue / left.cost));
+}
+
 const checkFailed = entry => classifyEngineeringCheck(entry) === 'failed';
 const checkPassed = entry => classifyEngineeringCheck(entry) === 'passed';
 
@@ -473,7 +527,9 @@ export function composeCausalHypothesisSet({
         nextProbe: 'application_invoke',
         revision: observations.identity.workspaceRevision,
         commitSha: observations.identity.commitSha,
-        receiptIds: receiptId ? [receiptId] : []
+        receiptIds: receiptId ? [receiptId] : [],
+        observation: reasons.join(', '),
+        experiments: geometryExperiments(object, lost, coverage)
       });
       const causes = [];
       if (lost.includes('lost_sharp_edges') || lost.includes('small_details_below_sampling')) causes.push(['undersampled_features', 'The defect may come from undersampled or collapsed source features.']);
@@ -500,9 +556,17 @@ export function composeCausalHypothesisSet({
   }).slice(0, 6);
   const active = ranked.find(item => ['investigating', 'open', 'supported'].includes(item.status)) ?? ranked[0] ?? null;
   const refuted = ranked.filter(item => item.status === 'refuted').map(item => item.id);
+  const invokeRows = rows.filter(entry => entry?.kind === 'tool' && entry.name === 'application_invoke' && entry.status === 'ok');
+  const fingerprints = invokeRows.map(experimentFingerprint);
+  const repeatedExperiment = fingerprints.length >= 2 && fingerprints.at(-1) === fingerprints.at(-2);
+  const nextExperiment = active?.experiments?.[0]
+    ? Object.freeze({ ...active.experiments[0], repeated: repeatedExperiment })
+    : (repeatedExperiment ? Object.freeze({ id: 'repeated_application_invoke', repeated: true }) : null);
   const nextProbe = repeatedFailedChecks >= 1 && active?.status !== 'confirmed'
     ? 'change_strategy'
-    : (active?.nextProbe ?? null);
+    : repeatedExperiment
+      ? 'change_strategy'
+      : (active?.nextProbe ?? null);
 
   return Object.freeze({
     schema: CAUSAL_HYPOTHESIS_SCHEMA,
@@ -511,6 +575,7 @@ export function composeCausalHypothesisSet({
     activeId: active?.id ?? null,
     refutedIds: Object.freeze(refuted),
     nextProbe,
+    nextExperiment,
     repeatedFailedChecks,
     twin: twinChallenge(rows),
     perspective: perspectiveChallenge(rows),
@@ -536,6 +601,11 @@ export function formatCausalHypothesisSet(set) {
     rows,
     set.refutedIds.length ? 'Refuted: ' + set.refutedIds.join(', ') + '. Do not reuse a refuted path or patch as the current cause.' : 'Refuted: none.',
     set.nextProbe ? 'Next probe: ' + set.nextProbe + '.' : null,
+    set.nextExperiment
+      ? 'Next experiment: ' + set.nextExperiment.id + ' cost ' + (set.nextExperiment.cost ?? 'unknown') +
+        ' information ' + (set.nextExperiment.informationValue ?? 'unknown') +
+        (set.nextExperiment.repeated ? '. The last experiment was repeated under the same conditions; change strategy.' : '.')
+      : null,
     set.twin ? 'Mission Twin snapshot: ' + set.twin + '. Twin support is not independent confirmation.' : null,
     set.perspective ? 'Perspective review: ' + set.perspective + '. Advisory only.' : null,
     'A changed revision or commit invalidates supported or confirmed conclusions. Confirmation requires independent verification.'

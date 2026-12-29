@@ -230,6 +230,38 @@ test('measured geometry feature loss becomes a revision-bound hypothesis', () =>
   assert.equal(recovered.hypotheses.find(item => item.id === 'geometry_feature_loss:Body')?.status, 'refuted');
 });
 
+test('geometry hypotheses expose discriminating experiments and refuse a repeated identical trial', () => {
+  const first = {
+    id: 'g1', seq: 1, kind: 'tool', name: 'application_invoke', status: 'ok',
+    input: { operations: [{ op: 'add_sdf_mesh', args: { name: 'Body', resolution: 24 } }] },
+    output: {
+      status: 'ok',
+      sceneDigest: 'a'.repeat(64),
+      operationResults: [{
+        op: 'add_sdf_mesh',
+        output: {
+          name: 'Body',
+          coverage: { percent: 100 },
+          featureReport: { preserved: false, lostFeatures: ['small_details_below_sampling'] }
+        }
+      }]
+    }
+  };
+  const set = composeCausalHypothesisSet({ receipts: [first], workspaceRevision: 5 });
+  const defect = set.hypotheses.find(item => item.id === 'geometry_feature_loss:Body');
+  assert.ok(Array.isArray(defect?.experiments) && defect.experiments.length >= 2, JSON.stringify(defect));
+  assert.ok(defect.experiments.every(item => Number.isFinite(item.cost) && Number.isFinite(item.informationValue)));
+  assert.ok(defect.experiments.some(item => item.confirms && item.refutes));
+  assert.equal(set.nextExperiment?.repeated, false);
+  const repeated = composeCausalHypothesisSet({
+    receipts: [first, { ...first, id: 'g2', seq: 2 }],
+    workspaceRevision: 5
+  });
+  assert.equal(repeated.nextExperiment?.repeated, true);
+  assert.equal(repeated.nextProbe, 'change_strategy');
+  assert.match(formatCausalHypothesisSet(repeated), /repeated under the same conditions/);
+});
+
  test('a passing check on an older revision cannot support the current repair', () => {
   const receipts = [
     { id: 't1', seq: 1, kind: 'tool', name: 'run_tests', status: 'ok', output: { exitCode: 1, status: 'failed' } },
