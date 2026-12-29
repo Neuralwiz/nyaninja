@@ -284,7 +284,10 @@ async function runAssignment() {
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
-    Number.isSafeInteger(spent) && spent <= MAX_BUDGET_MICRO_USD;
+    Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) &&
+    done.missionBudget.budgetMicroUsd > 0 &&
+    done.missionBudget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD &&
+    Number.isSafeInteger(spent) && spent >= 0 && spent <= MAX_BUDGET_MICRO_USD;
   await writeReceipt({
     ...base,
     status: verified ? 'verified' : live ? 'not_verified' : 'blocked',
