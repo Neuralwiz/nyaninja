@@ -163,7 +163,7 @@ import {
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
-import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -197,7 +197,9 @@ import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
-import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, reopenInterruptedMissionTasks, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import { createReobservableTaskCheck } from '../core/mission-task-dispatcher.mjs';
+import { safeTaskReopenReason } from '../core/mission-task-scheduler.mjs';
 import {
   compiledPlanOmitsAllRequirementIds,
   compiledPlanUsesOnlyFallbackRequirement,
@@ -579,6 +581,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
   let attemptId = randomUUID();
+  const runStartedAtMs = Date.now();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const continuationOwned = Boolean(hostedRun === true && missionContinuation &&
     missionContinuation.projectId === requestedProjectId &&
@@ -5977,6 +5980,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               missionId
             };
           }
+          try {
+            await reopenInterruptedMissionTasks({
+              coordinator: projectCoordinator, registry, bindings: executionBindings, projectId, missionId,
+              missionFence: currentMissionRunFence(), journal: runtime.journal
+            });
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_SAFE_TASK_RECONCILE_FAILED',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
           // Enforce the persisted requirement decision at the dispatch boundary as well
           // as in the model prompt. A read failure must never become permission to run.
           let requirementControl;
@@ -6083,6 +6099,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             taskStates: result.taskStates ?? {},
             deliveryDigest: result.deliveryDigest ?? null,
             subninjaReview
+          };
+        },
+        // The durable task store records what an interrupted dispatch did.
+        // Settle that dispatch only when no ambiguous side effect remains.
+        reconcile: async (_args, { operationId }) => {
+          const mission = await projectCoordinator.getMission({ projectId, missionId });
+          if (!mission?.compiledPlan || mission.planDigest !== mission.compiledPlan.planDigest) {
+            return { status: 'unknown', evidence: { operationId, state: 'plan_unavailable' } };
+          }
+          const states = await projectCoordinator.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+          const reobservable = createReobservableTaskCheck({ registry, bindings: executionBindings });
+          const ambiguous = mission.compiledPlan.tasks.filter(task => {
+            const state = states?.[task.id];
+            return state?.status === 'running' ||
+              (state?.status === 'unknown' && !safeTaskReopenReason(task, state, reobservable));
+          });
+          if (ambiguous.length) {
+            return { status: 'unknown', evidence: { operationId, state: 'ambiguous_tasks', taskIds: ambiguous.map(task => task.id) } };
+          }
+          const completedTaskIds = mission.compiledPlan.tasks.filter(task => states?.[task.id]?.status === 'completed').map(task => task.id);
+          return {
+            status: 'completed',
+            output: { status: 'reconciled', missionId, planDigest: mission.planDigest, completedTaskIds },
+            evidence: { operationId, state: 'task_store_settled', planDigest: mission.planDigest, completedTaskIds }
           };
         }
       });
@@ -6595,6 +6635,28 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       }) : ''
     ].filter(Boolean).join(' ');
   }
+  let resumeCommittedMission = false;
+  const resumeJournal = runtime?.journal?.entries ?? [];
+  const lastDispatchIndex = resumeJournal.findLastIndex(row =>
+    row.kind === 'tool' && row.name === 'mission_execute_committed' && row.status !== 'duplicate');
+  const lastDispatch = resumeJournal[lastDispatchIndex];
+  const interruptedDispatch = ['unknown', 'in_progress'].includes(lastDispatch?.status) ||
+    resumeJournal.slice(lastDispatchIndex + 1).some(row => row.kind === 'mission' && row.name === 'mission.task_started' &&
+      !resumeJournal.slice(lastDispatchIndex + 1).some(other => other.kind === 'tool' && String(other.name).startsWith('mission_laboratory_')));
+  if (missionContext?.resumed === true && !missionContinuationAuthorization && !agentGrant &&
+      missionExecutionReady && projectCoordinator && missionId && registry.get('mission_execute_committed') &&
+      interruptedDispatch) {
+    try {
+      const mission = await projectCoordinator.getMission({ projectId, missionId });
+      if (mission?.compiledPlan && ['planned', 'executing'].includes(mission.state)) {
+        const states = await projectCoordinator.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+        resumeCommittedMission = mission.compiledPlan.tasks.some(task =>
+          states?.[task.id]?.status !== 'completed' || states[task.id].verification?.status !== 'passed');
+      }
+    } catch (error) {
+      emit({ type: 'mission.resume_dispatch_failed', reason: String(error?.message ?? 'MISSION_RESUME_DISPATCH_FAILED').slice(0, 120) });
+    }
+  }
   let result;
   const clarificationAnswer = ownerClarificationAnswer(missionContext?.workUnderstanding);
   const priorVerifiedLessons = (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []).filter(record =>
@@ -6637,6 +6699,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionMemory: resourcePlan.promptScope !== 'simple',
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
+    resumeDispatch: resumeCommittedMission ? { name: 'mission_execute_committed', arguments: {} } : null,
     getToolInputDigest: async ({ tool, arguments: args }) => {
       if (tool === 'terminal_exec') {
         let cwd = typeof args?.cwd === 'string' ? args.cwd : null;
@@ -7151,6 +7214,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let planDigest = null;
   let requiredTaskIds = null;
   let committedDelivery = false;
+  let planLineage = [];
   if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function') {
     try {
       const mission = await projectCoordinator.getMission({ projectId, missionId });
@@ -7159,7 +7223,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ? mission.compiledPlan.tasks.map(task => task.id).filter(id => typeof id === 'string')
         : null;
       committedDelivery = Boolean(mission?.compiledPlan);
-    } catch {}
+      if (planDigest && (result.receipts ?? []).some(row => row?.kind === 'mission' &&
+          ['mission.task_completed', 'mission.task_reverified'].includes(row.name) &&
+          typeof row.input?.planDigest === 'string' && row.input.planDigest !== planDigest)) {
+        planLineage = missionPlanLineage(await projectCoordinator.listMissionEvents({ projectId, missionId }), planDigest);
+      }
+    } catch {
+      // Unreadable Mission state cannot prove a committed delivery.
+      if ((result.receipts ?? []).some(row => row?.kind === 'mission' && row.name === 'mission.task_completed')) {
+        committedDelivery = true;
+        planDigest = null;
+      }
+    }
   }
   const constructionGoal = ownerGoal || policyMessage;
   const constructionGuard = constructionFinishGuard(result.receipts ?? [], {
@@ -7195,7 +7270,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
     missionId, planDigest, revision: result.workspaceRevision ?? null,
-    chainIntegrity, requiredTaskIds, committedDelivery,
+    chainIntegrity, requiredTaskIds, committedDelivery, planLineage,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
@@ -7250,8 +7325,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     executionStatus: result.status,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null),
     costUsd: accruedRunCostUsd(result),
+    durationMs: Date.now() - runStartedAtMs,
     humanInterventions: result.status === 'awaiting_approval' || result.status === 'awaiting_input' ||
-      result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0
+      result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0,
+    outcomeSnapshot
   });
   const compactEvaluation = compactCoworkerEvaluation(coworkerEvaluation);
   let missionResponsePersisted = false;
@@ -7270,7 +7347,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           message: result.answer, runId, status: result.status,
           ownerApprovals: ownerApprovalRequests.slice(0, 12),
           ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [],
-          outcomeVerification: compactEvaluation?.outcomeVerification ?? outcomeSnapshot.outcomeVerification,
+          outcomeVerification: outcomeSnapshot.outcomeVerification,
           deliveryStatus,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
@@ -7310,7 +7387,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       toolCalls: Array.isArray(result?.receipts) ? result.receipts.filter(row => row.kind === 'tool').length : null,
       repeatedReads: null,
       cacheHits: null,
-      durationMs: null,
+      durationMs: Date.now() - runStartedAtMs,
       costUsd: Number.isFinite(result?.progress?.costUsd) ? result.progress.costUsd : (Number.isFinite(result?.runCostUsd) ? result.runCostUsd : null)
     }
   });
@@ -7322,9 +7399,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ...(Array.isArray(result.events) ? result.events : [])
       ],
       status: result.status,
-      startedAt: missionContext?.startedAt ?? null,
+      startedAt: missionContext?.startedAt ?? new Date(runStartedAtMs).toISOString(),
       endedAt: new Date().toISOString(),
-      costUsd: accruedRunCostUsd(result)
+      costUsd: accruedRunCostUsd(result),
+      independentVerification: outcomeSnapshot.outcomeVerification
     })
     : null;
   let missionBudget = null;
@@ -7335,6 +7413,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ...result,
     missionBudget,
     projectOutcome,
+    outcomeSnapshot,
+    durationMs: Date.now() - runStartedAtMs,
+    remainingLimitations: [
+      ...(outcomeSnapshot.outcomeVerification === 'passed' ? [] : ['independent_verification_' + outcomeSnapshot.outcomeVerification]),
+      ...(outcomeSnapshot.recoveryNeeded === true ? ['recovery_needed'] : []),
+      ...(result.progress?.openPlanSteps > 0 ? ['open_plan_steps'] : []),
+      ...outcomeSnapshot.scopeConflicts.map(scope => 'scope_conflict_' + scope)
+    ],
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
     routingMeasurement,
     coworkerEvaluation,

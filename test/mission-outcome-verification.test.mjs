@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { composeMissionDeliveryStatus, composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { composeCompositeDeliveryManifest } from '../src/core/composite-delivery-manifest.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, missionPlanLineage } from '../src/core/mission-outcome-verification.mjs';
 
 test('completed execution without independent verification is not a verified outcome', () => {
   const result = composeMissionOutcomeVerification({
@@ -92,4 +94,159 @@ test('substantial engineering without passed verification is completed_unverifie
   assert.equal(composeMissionDeliveryStatus({
     executionStatus: 'completed', outcomeVerification: 'not_run', constructionIncomplete: true
   }), 'blocked');
+});
+
+const extendProfiles = [
+  { id: 'workspace.write', version: '1.0.0', permissions: ['workspace.write'], maxRisk: 'write' }
+];
+
+function extendPlan(tasks) {
+  return compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      projectId: 'project-extend',
+      missionId: 'mission-extend',
+      maxParallelism: 1,
+      tasks
+    },
+    capabilityProfiles: extendProfiles
+  });
+}
+
+const firstWave = extendPlan([{
+  id: 'write-api', goal: 'Write the API module',
+  capability: { id: 'workspace.write', version: '1.0.0' }, risk: 'write',
+  permissions: ['workspace.write'], dependsOn: [],
+  context: { toolArguments: { path: 'api.mjs' } },
+  resultSchema: 'nyaninja/mission-task-result/v1'
+}]);
+
+const extendedWave = extendPlan([
+  {
+    id: 'write-api', goal: 'Write the API module',
+    capability: { id: 'workspace.write', version: '1.0.0' }, risk: 'write',
+    permissions: ['workspace.write'], dependsOn: [],
+    context: { toolArguments: { path: 'api.mjs' } },
+    resultSchema: 'nyaninja/mission-task-result/v1'
+  },
+  {
+    id: 'write-ui', goal: 'Write the UI module',
+    capability: { id: 'workspace.write', version: '1.0.0' }, risk: 'write',
+    permissions: ['workspace.write'], dependsOn: ['write-api'],
+    context: { toolArguments: { path: 'ui.mjs' } },
+    resultSchema: 'nyaninja/mission-task-result/v1'
+  }
+]);
+
+function completedState(resultDigest) {
+  return {
+    status: 'completed',
+    result: { sha256: resultDigest },
+    resultDigest,
+    verification: { status: 'passed', evaluatorDigest: 'e'.repeat(64) }
+  };
+}
+
+test('plan extension keeps required-task receipts from the previous plan digest', () => {
+  const apiDigest = 'a'.repeat(64);
+  const uiDigest = 'b'.repeat(64);
+  const previous = composeCompositeDeliveryManifest({
+    compiledPlan: firstWave,
+    taskStates: { 'write-api': completedState(apiDigest) }
+  });
+  const current = composeCompositeDeliveryManifest({
+    compiledPlan: extendedWave,
+    taskStates: {
+      'write-api': completedState(apiDigest),
+      'write-ui': completedState(uiDigest)
+    }
+  });
+  assert.equal(previous.ok, true);
+  assert.equal(current.ok, true);
+  const receipts = [
+    {
+      kind: 'mission', name: 'mission.task_completed', status: 'completed',
+      projectId: 'project-extend', missionId: 'mission-extend',
+      input: { taskId: 'write-api', planDigest: firstWave.planDigest },
+      output: { verification: 'passed', resultDigest: apiDigest }
+    },
+    {
+      kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+      input: { planDigest: firstWave.planDigest, requiredTaskIds: previous.manifest.requiredTaskIds },
+      output: {
+        status: 'passed', resultDigest: previous.manifest.digest,
+        deliveryDigest: previous.manifest.digest, manifest: previous.manifest
+      }
+    },
+    {
+      kind: 'mission', name: 'mission.task_completed', status: 'completed',
+      projectId: 'project-extend', missionId: 'mission-extend',
+      input: { taskId: 'write-ui', planDigest: extendedWave.planDigest },
+      output: { verification: 'passed', resultDigest: uiDigest }
+    },
+    {
+      kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+      input: { planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds },
+      output: {
+        status: 'passed', resultDigest: current.manifest.digest,
+        deliveryDigest: current.manifest.digest, manifest: current.manifest
+      }
+    }
+  ];
+  const outcome = composeMissionOutcomeVerification({
+    receipts, executionStatus: 'completed', goal: 'Extend the committed plan',
+    chainIntegrity: 'verified', projectId: 'project-extend', missionId: 'mission-extend',
+    planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds,
+    committedDelivery: true,
+    planLineage: missionPlanLineage([{ type: 'mission.plan_extended',
+      payload: { planDigest: extendedWave.planDigest, previousPlanDigest: firstWave.planDigest } }], extendedWave.planDigest)
+  });
+  const unproven = composeMissionOutcomeVerification({
+    receipts, executionStatus: 'completed', goal: 'Extend the committed plan',
+    chainIntegrity: 'verified', projectId: 'project-extend', missionId: 'mission-extend',
+    planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds,
+    committedDelivery: true
+  });
+  assert.equal(unproven.outcomeVerification, 'not_run');
+  assert.ok(unproven.scopeConflicts.includes('plan'));
+  assert.equal(outcome.scopeConflicts.includes('plan'), false);
+  assert.equal(outcome.compositeDelivery, true);
+  assert.equal(outcome.outcomeVerification, 'passed');
+  assert.equal(outcome.resultDigest, current.manifest.digest);
+});
+
+test('a superseded plan cannot verify the current committed plan', () => {
+  const apiDigest = 'a'.repeat(64);
+  const previous = composeCompositeDeliveryManifest({
+    compiledPlan: firstWave,
+    taskStates: { 'write-api': completedState(apiDigest) }
+  });
+  const outcome = composeMissionOutcomeVerification({
+    receipts: [
+      {
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        projectId: 'project-extend', missionId: 'mission-extend',
+        input: { taskId: 'write-api', planDigest: firstWave.planDigest },
+        output: { verification: 'passed', resultDigest: apiDigest }
+      },
+      {
+        kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+        input: { planDigest: firstWave.planDigest },
+        output: {
+          status: 'passed', resultDigest: previous.manifest.digest,
+          deliveryDigest: previous.manifest.digest, manifest: previous.manifest
+        }
+      }
+    ],
+    executionStatus: 'completed',
+    chainIntegrity: 'verified',
+    projectId: 'project-extend',
+    missionId: 'mission-extend',
+    planDigest: extendedWave.planDigest,
+    requiredTaskIds: ['write-api', 'write-ui'],
+    committedDelivery: true,
+    planLineage: [firstWave.planDigest]
+  });
+  assert.equal(outcome.outcomeVerification, 'not_run');
+  assert.notEqual(outcome.compositeDelivery, true);
 });

@@ -94,6 +94,67 @@ function applyRecheck(row, input) {
   return { ...row, state: { ...state, verification, lastRecheckAt: new Date(input.now).toISOString(), verificationRetries: input.expectedRetries + 1 } };
 }
 
+const MAX_TASK_REOPENS = 2;
+
+/**
+ * Why an interrupted task may be dispatched again. A task cancelled before
+ * dispatch never ran. An unknown task may run again only when the trusted
+ * dispatcher proves its bound executor is a plain read. Unknown writes stay unknown.
+ */
+export function safeTaskReopenReason(task, state, isReobservableTask = null) {
+  if (!isRecord(task) || !isRecord(state)) return null;
+  if (state.status === 'cancelled' && state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH') {
+    return 'cancelled_before_dispatch';
+  }
+  if (state.status === 'unknown' && task.risk === 'read' && !task.worker && task.requiresApproval !== true &&
+      state.reason !== 'MISSION_RUN_FENCE_REJECTED' &&
+      typeof isReobservableTask === 'function' && isReobservableTask(task) === true) {
+    return 'unknown_read_reconcile';
+  }
+  return null;
+}
+
+function reopenedRow(row, input) {
+  const state = row?.state;
+  const reopens = Number.isSafeInteger(row?.reopens) ? row.reopens : 0;
+  const allowed = (input.reason === 'cancelled_before_dispatch' && state?.status === 'cancelled' &&
+      state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH') ||
+    (input.reason === 'unknown_read_reconcile' && state?.status === 'unknown' &&
+      state.reason !== 'MISSION_RUN_FENCE_REJECTED');
+  if (!allowed || reopens >= MAX_TASK_REOPENS) return null;
+  const priorClaimId = row.claimId ?? state.claimId ?? null;
+  if ((input.expectedClaimId ?? null) !== priorClaimId) return null;
+  return {
+    taskId: input.taskId, claimId: null, reopens: reopens + 1,
+    state: { status: 'pending', reopenedFrom: state.status, reopenReason: input.reason, priorClaimId }
+  };
+}
+
+/** Reopen safely repeatable interrupted tasks of one committed plan. */
+export async function reopenSafeMissionTasks({
+  compiledPlan, store, isReobservableTask = null, missionFence = null, now = () => Date.now(), onReopened = null
+} = {}) {
+  if (typeof store?.reopenTask !== 'function' || !verifyCompiledMissionPlan(compiledPlan)) return [];
+  const identity = { missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest };
+  const states = await store.getTaskStates(identity);
+  if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  const reopened = [];
+  for (const task of compiledPlan.tasks) {
+    const state = states[task.id];
+    const reason = safeTaskReopenReason(task, state, isReobservableTask);
+    if (!reason) continue;
+    const result = await store.reopenTask({
+      ...identity, taskId: task.id, reason, expectedClaimId: state.claimId ?? null, now: now(),
+      ...(missionFence ? { missionFence } : {})
+    });
+    if (result?.reopened !== true) continue;
+    const event = { type: 'mission.task_reopened', taskId: task.id, reason, claimId: state.claimId ?? null };
+    reopened.push(event);
+    await onReopened?.(event);
+  }
+  return reopened;
+}
+
 function validateStore(store) {
   for (const method of ['getTaskStates', 'claimTask', 'settleTask']) {
     if (typeof store?.[method] !== 'function') fail('MISSION_TASK_STORE_INVALID');
@@ -129,7 +190,8 @@ function collectVerifiedDependencyResults(task, states) {
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
   authorizeTask, getConcurrencyBudget = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
-  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null
+  leaseGraceMs = 15_000, ownerId = 'operator', missionFence = null, assertMissionRunFence = null,
+  isReobservableTask = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
@@ -149,6 +211,13 @@ export async function runMissionTaskGraph({
   const identity = { missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest };
   let states = await store.getTaskStates(identity);
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  if (typeof isReobservableTask === 'function' && !signal?.aborted &&
+      compiledPlan.tasks.some(task => safeTaskReopenReason(task, states[task.id], isReobservableTask))) {
+    await assertMissionRunFence?.();
+    await reopenSafeMissionTasks({ compiledPlan, store, isReobservableTask, missionFence, now, onReopened: emit });
+    states = await store.getTaskStates(identity);
+    if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  }
   // In-flight claims count against the same plan ceiling even before their async
   // authorization/claim writes become visible in the durable store.
   const inFlight = new Map();
@@ -547,7 +616,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
         }
         const prior = storage.kv.get(key);
-        if (prior !== undefined) {
+        if (prior !== undefined && prior.state?.status !== 'pending') {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
             storage.kv.put(key, { ...prior, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
             result = { claimed: false, reason: 'UNKNOWN' };
@@ -562,7 +631,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           } else active += 1;
         }
         if (active >= input.maxParallelism) { result = { claimed: false, reason: 'PARALLELISM_LIMIT' }; return; }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: {
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, ...(prior?.reopens ? { reopens: prior.reopens } : {}), state: {
           status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
         } });
         result = { claimed: true };
@@ -605,6 +674,22 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         storage.kv.put(key, applyRecheck(storage.kv.get(key), requireMissionFence ? { ...input, now: Date.now() } : input));
       });
     },
+    async reopenTask(input) {
+      const key = rowKey(input);
+      if (!Number.isFinite(input.now)) fail('MISSION_TASK_REOPEN_INVALID');
+      let reopened = false;
+      storage.transactionSync(() => {
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
+        const next = reopenedRow(storage.kv.get(key), input);
+        if (!next) return;
+        storage.kv.put(key, next);
+        reopened = true;
+      });
+      return { reopened };
+    },
     async settleTask(input) {
       const key = rowKey(input);
       if (!isRecord(input.state) || !['completed', 'failed', 'unknown', 'cancelled'].includes(input.state.status) ||
@@ -627,6 +712,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         // Preserve the claim identity in the state projection as well as the row envelope.
         // Downstream Runner evidence builders consume getTaskStates(), not raw storage rows.
         storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId,
+          ...(current.reopens ? { reopens: current.reopens } : {}),
           state: { ...clone(input.state), claimId: input.claimId } });
         settled = true;
       });
@@ -703,6 +789,9 @@ export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) 
     ...(typeof coordinator.recheckMissionTask === 'function' ? {
       async recheckTask(input) { return coordinator.recheckMissionTask(input); }
     } : {}),
+    ...(typeof coordinator.reopenMissionTask === 'function' ? {
+      async reopenTask(input) { return coordinator.reopenMissionTask(input); }
+    } : {}),
     async settleTask(input) { return coordinator.settleMissionTask(input); },
     async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); },
     ...(typeof coordinator.migrateMissionTaskPlanDigest === 'function' ? {
@@ -725,7 +814,7 @@ export function createMemoryMissionTaskStore() {
     async claimTask(input) {
       const key = keyOf(input);
       const prior = rows.get(key);
-      if (prior) {
+      if (prior && prior.state.status !== 'pending') {
         if (prior.state.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
           prior.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         }
@@ -739,7 +828,7 @@ export function createMemoryMissionTaskStore() {
         else active += 1;
       }
       if (active >= input.maxParallelism) return { claimed: false, reason: 'PARALLELISM_LIMIT' };
-      rows.set(key, { taskId: input.taskId, claimId: input.claimId, state: {
+      rows.set(key, { taskId: input.taskId, claimId: input.claimId, ...(prior?.reopens ? { reopens: prior.reopens } : {}), state: {
         status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
       } });
       return { claimed: true };
@@ -767,6 +856,13 @@ export function createMemoryMissionTaskStore() {
         copied += 1;
       }
       return { copied };
+    },
+    async reopenTask(input) {
+      const key = keyOf(input);
+      const next = reopenedRow(rows.get(key), input);
+      if (!next) return { reopened: false };
+      rows.set(key, next);
+      return { reopened: true };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));
