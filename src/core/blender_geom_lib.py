@@ -2491,6 +2491,140 @@ def surface_deviation(points, obj):
     return worst
 
 
+COVERAGE_MAX_SAMPLES = 8000
+COVERAGE_GRID_SAMPLES = 48
+
+
+def sdf_source_field(obj):
+    stored = obj.get("nyaninjaSdfSource")
+    if not isinstance(stored, str):
+        raise ValueError("BLENDER_SDF_SOURCE_MISSING")
+    spec = json.loads(stored)
+    primitives = spec.get("primitives")
+    if not isinstance(primitives, list) or not primitives:
+        raise ValueError("BLENDER_SDF_SOURCE_MISSING")
+    smooth_k = float(spec.get("smoothK", 0.08))
+    return spec, lambda points: evaluate_sdf_batch(points, primitives, smooth_k)
+
+
+def sample_sdf_zero_set(field, low, high, samples=COVERAGE_GRID_SAMPLES, max_points=COVERAGE_MAX_SAMPLES):
+    """Sample the field zero-set on an independent grid, not from mesh vertices."""
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    low = np.asarray(low, dtype=float)
+    high = np.asarray(high, dtype=float)
+    samples = int(samples)
+    if low.shape != (3,) or high.shape != (3,) or not (high > low).all() or not 8 <= samples <= 96:
+        raise ValueError("BLENDER_SDF_INVALID")
+    extent = float((high - low).max())
+    step = extent / (samples - 1)
+    shape = np.maximum(np.ceil((high - low) / step - 1e-9).astype(int) + 1, 3)
+    grid, _ = _sample_grid(field, low, shape, step)
+    hits = []
+    for axis in range(3):
+        first, second = [slice(None)] * 3, [slice(None)] * 3
+        first[axis], second[axis] = slice(0, -1), slice(1, None)
+        left, right = grid[tuple(first)], grid[tuple(second)]
+        crossing = (left < 0) != (right < 0)
+        index = np.argwhere(crossing)
+        if not len(index):
+            continue
+        va, vb = left[crossing], right[crossing]
+        denom = np.where(np.abs(vb - va) < 1e-12, 1.0, va - vb)
+        t = np.clip(va / denom, 0.0, 1.0)
+        points = low + index * step
+        points[:, axis] += t * step
+        hits.append(points)
+    if not hits:
+        return np.zeros((0, 3)), step
+    points = np.concatenate(hits)
+    if len(points) > max_points:
+        stride = int(math.ceil(len(points) / max_points))
+        points = points[::stride]
+    eps = max(step * 0.02, 1e-5)
+    points = _project_to_field(field, points, step * 0.5, eps, steps=3)
+    return points, step
+
+
+def _cluster_missed_regions(points, distances, bin_size, limit=8):
+    if not len(points):
+        return []
+    bins = {}
+    scale = max(float(bin_size), 1e-6)
+    keys = np.round(points / scale).astype(int)
+    for point, distance, key in zip(points, distances, keys):
+        bins.setdefault(tuple(int(v) for v in key.tolist()), []).append((point, float(distance)))
+    regions = []
+    for items in sorted(bins.values(), key=lambda group: -len(group))[:limit]:
+        cloud = np.stack([item[0] for item in items])
+        center = cloud.mean(0)
+        radius = float(_norm(cloud - center).max()) if len(cloud) > 1 else 0.0
+        regions.append({
+            "center": [round(float(value), 6) for value in center],
+            "radius": round(radius, 6),
+            "samples": len(items),
+            "missMax": round(max(item[1] for item in items), 6)
+        })
+    return regions
+
+
+def measure_surface_coverage(obj, tolerance=None, samples=None):
+    """Measure source-field to mesh coverage from independently sampled zero-set points."""
+    spec, field = sdf_source_field(obj)
+    report = field_mesh_report(obj) or {}
+    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(spec["primitives"], pad=0.05))
+    cell = float(report.get("cellSize") or 0.02)
+    if tolerance is None:
+        stored = spec.get("tolerance")
+        tolerance = float(stored) if isinstance(stored, (int, float)) and stored > 0 else cell
+    tolerance = float(tolerance)
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+    grid_samples = int(samples or max(32, min(COVERAGE_GRID_SAMPLES, int(obj.get("nyaninjaMeshingResolution", 24)))))
+    points, step = sample_sdf_zero_set(field, low, high, samples=grid_samples)
+    tree, _ = _world_bvh(obj)
+    distances = np.empty(len(points), dtype=float)
+    for index, point in enumerate(points):
+        hit = tree.find_nearest(Vector(point.tolist()))
+        distances[index] = float(hit[3]) if hit and hit[3] is not None else math.inf
+    missed = distances > tolerance
+    missed_points = points[missed]
+    missed_distances = distances[missed]
+    finite = distances[np.isfinite(distances)]
+    coverage = {
+        "percent": None if not len(distances) else round(100.0 * float((~missed).mean()), 3),
+        "missMean": None if not len(finite) else round(float(finite.mean()), 6),
+        "missP95": None if not len(finite) else round(float(np.percentile(finite, 95)), 6),
+        "missMax": None if not len(finite) else round(float(finite.max()), 6),
+        "samples": int(len(points)),
+        "missedSamples": int(missed.sum()),
+        "tolerance": round(tolerance, 6),
+        "sampleStep": round(float(step), 6),
+        "independentOfMeshVertices": True,
+        "missedRegions": _cluster_missed_regions(missed_points, missed_distances, max(tolerance * 4.0, step * 2.0))
+    }
+    return coverage
+
+
+def measure_mesh_to_field_deviation(obj):
+    spec, field = sdf_source_field(obj)
+    _, world, _, _ = _world_mesh_arrays(obj)
+    mesh = obj.data
+    if not mesh.polygons:
+        return None
+    centers = []
+    for poly in mesh.polygons:
+        centers.append(world[list(poly.vertices)].mean(0))
+    centers = np.asarray(centers, dtype=float)
+    sample = centers[::max(1, len(centers) // 4000)]
+    dist = _field_distance(field, sample, max(float((world.max(0) - world.min(0)).max()) * 0.001, 1e-5))
+    return {
+        "mean": round(float(dist.mean()), 6),
+        "p95": round(float(np.percentile(dist, 95)), 6),
+        "max": round(float(dist.max()), 6)
+    }
+
+
 def simplify_mesh(obj, ratio, max_deviation=None):
     """Reduce face count; restore the original mesh when deviation exceeds the limit."""
     if obj.data.shape_keys:

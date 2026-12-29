@@ -14,7 +14,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
   'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
-  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh'
+  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'measure_coverage', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh'
 ]);
 
 /** Modules an isolated Blender script may import. */
@@ -24,7 +24,7 @@ export const BLENDER_SCRIPT_IMPORTS = Object.freeze([
 
 /** Operations whose own output the Operator needs to read. */
 export const BLENDER_REPORTED_OPS = Object.freeze([
-  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh', 'run_isolated_script'
+  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'measure_coverage', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh', 'run_isolated_script'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -94,7 +94,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     args: {
       name: 'string',
       primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
-      resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features. Receipt tradeoff reports resolution, deviation p95, vertices, peak memory, meshing time and estimated export size',
+      resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features. Receipt tradeoff reports resolution, deviation p95, source-to-mesh coverage, vertices, peak memory, meshing time and estimated export size',
       tolerance: 'optional world-space surface deviation that triggers local refinement; 0 disables refinement',
       maxVertices: 'optional integer 64-20000 vertex budget for refinement',
       smoothK: 'number',
@@ -112,6 +112,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   }),
   add_mesh: Object.freeze({ required: ['name', 'vertices', 'faces'], args: { name: 'string', vertices: '[[x,y,z],...] within the 8000-character args limit; compute larger meshes with geom.build_mesh in run_isolated_script', faces: '[[i,j,k,...],...]', semanticId: 'optional string' } }),
   analyze_topology: Object.freeze({ required: ['name'], args: { name: 'mesh name; reports manifoldness, holes, normals, area and volume' } }),
+  measure_coverage: Object.freeze({ required: ['name'], args: { name: 'SDF mesh name; samples the stored source zero-set independently of mesh vertices and reports coverage percent, miss p95/max and missed regions', tolerance: 'optional world-space miss distance; defaults to the stored meshing cell size' } }),
   simplify_mesh: Object.freeze({ required: ['name', 'ratio'], args: { name: 'mesh name', ratio: '0.05-1', maxDeviation: 'optional world-space limit; the original mesh is kept when exceeded' } }),
   deform_region: Object.freeze({ required: ['name', 'center', 'radius'], args: {
     name: 'mesh name', center: 'world [x,y,z]', radius: 'number, or [x,y,z] ellipsoid for modes other than offset',
@@ -170,6 +171,7 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'refine_local', via: 'refine_local', use: 'find edges longer than tolerance and subdivide only those regions within maxVertices; receipt tradeoff reports remaining edge length, vertices, memory and export size' }),
   Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
   Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
+  Object.freeze({ name: 'measure_surface_coverage', via: 'measure_coverage', use: 'sample the stored SDF zero-set independently of mesh vertices and report coverage percent, miss distance and missed regions' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
 ]);
 

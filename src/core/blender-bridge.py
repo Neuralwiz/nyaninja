@@ -3117,6 +3117,25 @@ def op_analyze_topology(args):
     return geom.analyze_topology(_editable_mesh(args, mutate=False))
 
 
+def op_measure_coverage(args):
+    obj = _editable_mesh(args, mutate=False)
+    if not isinstance(obj.get("nyaninjaSdfSource"), str):
+        fail("BLENDER_SDF_SOURCE_MISSING")
+    tolerance = args.get("tolerance")
+    if tolerance is not None:
+        if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool) or not math.isfinite(tolerance) or not 0.0 < float(tolerance) <= 10.0:
+            fail("BLENDER_GEOMETRY_ARGS_INVALID")
+        tolerance = float(tolerance)
+    coverage = geom.measure_surface_coverage(obj, tolerance=tolerance)
+    deviation = geom.measure_mesh_to_field_deviation(obj)
+    return {
+        "name": obj.name,
+        "coverage": coverage,
+        "deviation": deviation,
+        "visualQuality": "not_run"
+    }
+
+
 def op_simplify_mesh(args):
     obj = _editable_mesh(args)
     ratio = _bounded(args, "ratio", 0.05, 1.0)
@@ -3279,12 +3298,16 @@ def _sdf_resolution(args, default=24):
 def _sdf_receipt(obj, resolution):
     topology = geom.analyze_topology(obj)
     report = geom.field_mesh_report(obj) or {}
+    coverage = None
+    if numpy_module is not None and isinstance(obj.get("nyaninjaSdfSource"), str):
+        coverage = geom.measure_surface_coverage(obj)
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
             "components": topology.get("components"),
             "nonManifoldEdges": topology.get("nonManifoldEdges"),
             "deviation": report.get("deviation"),
+            "coverage": coverage,
             "refinementLevels": report.get("refinementLevels", 0),
             "missedPrimitives": report.get("missedPrimitives", []),
             "estimatedExportBytes": len(obj.data.vertices) * 32 + len(obj.data.polygons) * 16}
@@ -3321,6 +3344,8 @@ def op_add_sdf_mesh(args):
         "maxVertices": max_vertices,
         "vertices": receipt["vertices"],
         "deviationP95": None if not isinstance(receipt.get("deviation"), dict) else receipt["deviation"].get("p95"),
+        "coveragePercent": None if not isinstance(receipt.get("coverage"), dict) else receipt["coverage"].get("percent"),
+        "coverageMissP95": None if not isinstance(receipt.get("coverage"), dict) else receipt["coverage"].get("missP95"),
         "peakMemoryBytes": receipt["peakMemoryBytes"],
         "meshingElapsedMs": receipt["meshingElapsedMs"],
         "estimatedExportBytes": receipt["estimatedExportBytes"],
@@ -3623,6 +3648,7 @@ OPS = {
     "edit_sdf_mesh": lambda args, workspace: op_edit_sdf_mesh(args),
     "add_mesh": lambda args, workspace: op_add_mesh(args),
     "analyze_topology": lambda args, workspace: op_analyze_topology(args),
+    "measure_coverage": lambda args, workspace: op_measure_coverage(args),
     "simplify_mesh": lambda args, workspace: op_simplify_mesh(args),
     "deform_region": lambda args, workspace: op_deform_region(args),
     "refine_local": lambda args, workspace: op_refine_local(args),
