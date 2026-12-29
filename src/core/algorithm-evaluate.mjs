@@ -37,7 +37,7 @@ const JS_RUNNER = [
 export const ALGORITHM_PYTHON_PRELOAD = Object.freeze([
   'math', 'cmath', 'json', 'statistics', 'decimal', 'fractions', 'itertools', 'functools',
   'collections', 'collections.abc', 'heapq', 'bisect', 'array', 're', 'copy', 'numbers',
-  'operator', 'typing', 'dataclasses', 'enum', 'string', 'hashlib', 'random', 'struct', 'numpy'
+  'operator', 'typing', 'dataclasses', 'enum', 'string', 'hashlib', 'random', 'struct', 'io', 'numpy'
 ]);
 
 export const ALGORITHM_PYTHON_CONFINEMENT = [

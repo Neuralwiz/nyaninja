@@ -7,6 +7,8 @@ import path from 'node:path';
 import { ALGORITHM_PYTHON_RUNNER, evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
 import { bubblewrapAvailable } from '../src/core/isolated-capability-runner.mjs';
 
+const numpyAvailable = spawnSync('python3', ['-c', 'import numpy'], { encoding: 'utf8', timeout: 5000 }).status === 0;
+
 const fixtures = {
   fixtures: [
     { id: 'high', input: { values: [3, 1, 2] }, expected: { total: 6 } },
@@ -65,14 +67,24 @@ test('Landlock remains the preferred Python confinement when the kernel provides
   assert.equal(passed.status, 'passed', JSON.stringify(passed));
 });
 
-test('seccomp fallback still computes and can import NumPy and JSON', () => {
+test('seccomp fallback still computes and can import JSON', () => {
   const { ran, payload } = runForcedFallback(
-    'import json, numpy\n\ndef solve(data):\n    values = data.get("values")\n    if not isinstance(values, list):\n        raise ValueError("values")\n    return {"total": int(numpy.sum(numpy.asarray(values, dtype=int))) if values else 0, "encoded": json.dumps(values)}\n',
+    'import json\n\ndef solve(data):\n    values = data.get("values")\n    if not isinstance(values, list):\n        raise ValueError("values")\n    return {"total": sum(values), "encoded": json.dumps(values)}\n',
     { values: [1, 2, 3] }
   );
   assert.equal(ran.status, 0, ran.stderr + ran.stdout);
   assert.equal(payload?.kind, 'output', JSON.stringify({ payload, stderr: ran.stderr }));
   assert.deepEqual(JSON.parse(payload.output), { encoded: '[1, 2, 3]', total: 6 });
+});
+
+test('seccomp fallback can still use NumPy when it is installed', { skip: !numpyAvailable }, () => {
+  const { ran, payload } = runForcedFallback(
+    'import numpy\n\ndef solve(data):\n    values = data.get("values")\n    if not isinstance(values, list):\n        raise ValueError("values")\n    return {"total": int(numpy.sum(numpy.asarray(values, dtype=int))) if values else 0}\n',
+    { values: [1, 2, 3] }
+  );
+  assert.equal(ran.status, 0, ran.stderr + ran.stdout);
+  assert.equal(payload?.kind, 'output', JSON.stringify({ payload, stderr: ran.stderr }));
+  assert.deepEqual(JSON.parse(payload.output), { total: 6 });
 });
 
 test('seccomp fallback blocks a candidate that tries to read a sibling secret', () => {
