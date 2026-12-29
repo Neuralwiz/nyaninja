@@ -2653,7 +2653,7 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
         _, current, _, _ = _world_mesh_arrays(obj)
         inside = region_weights(current, region["center"], region["radius"]) > 0
         edges = sum(1 for edge in obj.data.edges if inside[edge.vertices[0]] and inside[edge.vertices[1]])
-        filled_faces = sum(1 for poly in obj.data.polygons if len(poly.vertices) >= 3 and all(inside[index] for index in poly.vertices))
+        filled_faces = sum(1 for poly in obj.data.polygons if len(poly.vertices) > 3 and all(inside[index] for index in poly.vertices))
         if len(obj.data.vertices) + edges + filled_faces > max_vertices:
             budget_reached = True
             continue

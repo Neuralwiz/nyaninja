@@ -112,3 +112,34 @@ test('local refinement never exceeds maxVertices when faces add interior vertice
     assert.equal(objectNamed(tight, 'Body').vertices, report.verticesAfter);
   });
 });
+
+test('local refinement still subdivides a triangle that fits the remaining vertex budget', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
+    for (let index = 0; index < 61; index += 1) vertices.push([10 + index, 10, 0]);
+    const built = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'add_mesh', args: { name: 'Sheet', vertices, faces: [[0, 1, 2]] } },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 400));
+    const before = objectNamed(built, 'Sheet').vertices;
+    assert.equal(before, 64);
+    const refined = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'refine_local', args: { name: 'Sheet', tolerance: 0.5, maxVertices: 67 } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(refined.status, 'ok', JSON.stringify(refined).slice(0, 600));
+    const report = receipt(refined, 'refine_local');
+    assert.equal(report.verticesAfter, 67, JSON.stringify(report));
+    assert.equal(objectNamed(refined, 'Sheet').vertices, 67);
+  });
+});
