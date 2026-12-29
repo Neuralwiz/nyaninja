@@ -5,6 +5,8 @@
 const AXES = { x: 0, y: 1, z: 2 };
 const TOPOLOGY_FIELDS = new Set(['vertices', 'faces', 'boundaryEdges', 'nonManifoldEdges', 'looseVertices', 'degenerateFaces',
   'inconsistentNormalEdges', 'closed', 'surfaceArea', 'signedVolume', 'normalsOutward', 'components']);
+const DEVIATION_FIELDS = new Set(['p95', 'max', 'mean']);
+const COST_FIELDS = new Set(['vertices', 'peakMemoryBytes', 'meshingElapsedMs', 'estimatedExportBytes']);
 
 const fail = code => { throw new Error(code); };
 
@@ -16,9 +18,20 @@ export function parseCandidateMetric(metric) {
     (kind === 'distance' && a && b) ||
     (kind === 'result' && a && b === undefined) ||
     (kind === 'structure' && a === 'unsatisfied' && b === undefined) ||
-    (kind === 'visual' && a === 'defects' && b === undefined);
+    (kind === 'visual' && a === 'defects' && b === undefined) ||
+    (kind === 'deviation' && a && DEVIATION_FIELDS.has(b)) ||
+    (kind === 'cost' && a && COST_FIELDS.has(b));
   if (!valid) fail('CANDIDATE_METRIC_INVALID');
   return { metric, kind, a, b };
+}
+
+function parseTieBreakers(tieBreakers) {
+  if (tieBreakers == null) return [];
+  if (!Array.isArray(tieBreakers) || tieBreakers.length > 3) fail('CANDIDATE_TIEBREAK_INVALID');
+  return tieBreakers.map(item => {
+    if (!['minimize', 'maximize'].includes(item?.direction)) fail('CANDIDATE_TIEBREAK_INVALID');
+    return { metric: parseCandidateMetric(item.metric).metric, direction: item.direction };
+  });
 }
 
 export function normalizeConstructionExperiment(experiment) {
@@ -33,13 +46,19 @@ export function normalizeConstructionExperiment(experiment) {
   if (!['minimize', 'maximize'].includes(experiment.objective?.direction)) fail('CANDIDATE_OBJECTIVE_INVALID');
   const invariants = experiment.invariants ?? [];
   if (invariants.some(rule => !['lte', 'gte', 'eq'].includes(rule?.op) || !Number.isFinite(rule.value))) fail('CANDIDATE_INVARIANT_INVALID');
-  const metrics = [...new Set([experiment.objective.metric, ...invariants.map(rule => rule.metric)])].map(parseCandidateMetric);
+  const tieBreakers = parseTieBreakers(experiment.tieBreakers);
+  const metrics = [...new Set([
+    experiment.objective.metric,
+    ...invariants.map(rule => rule.metric),
+    ...tieBreakers.map(item => item.metric)
+  ])].map(parseCandidateMetric);
   const views = experiment.views ?? [];
   if (metrics.some(item => item.kind === 'visual') && !views.length) fail('CANDIDATE_VISUAL_METRIC_REQUIRES_VIEWS');
   return {
     candidates: candidates.map(item => ({ id: item.id, parameters: { ...item.parameters } })),
     objective: { metric: experiment.objective.metric, direction: experiment.objective.direction },
     invariants: invariants.map(({ metric, op, value }) => ({ metric, op, value })),
+    tieBreakers,
     metrics,
     views,
     commit: experiment.commit !== false,
@@ -66,6 +85,12 @@ export function bindCandidateOperations(operations, parameters) {
 
 const numeric = value => typeof value === 'boolean' ? Number(value) : Number.isFinite(value) ? value : null;
 
+function constructionReceipt(receipts, name) {
+  return receipts.findLast(item =>
+    (item.op === 'add_sdf_mesh' || item.op === 'edit_sdf_mesh' || item.op === 'refine_local') &&
+    (!name || item.output?.name === name))?.output ?? null;
+}
+
 export function measureCandidate(metrics, { receipts = [], observation, geometry, verification, visual }) {
   const object = name => observation?.objects?.find(item => item.name === name);
   const output = (op, name) => receipts.findLast(item => item.op === op && (!name || item.output?.name === name))?.output;
@@ -81,6 +106,14 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
       value = verification && ['passed', 'failed'].includes(verification.status)
         ? (verification.unsatisfied?.length ?? 0) + (verification.missing?.length ?? 0) : null;
     } else if (kind === 'visual') value = visual?.status === 'measured' ? (visual.defects?.length ?? 0) : null;
+    else if (kind === 'deviation') {
+      const receipt = constructionReceipt(receipts, a);
+      value = receipt?.deviation?.[b] ?? (b === 'p95' ? receipt?.tradeoff?.deviationP95 : null);
+    } else if (kind === 'cost') {
+      const receipt = constructionReceipt(receipts, a);
+      if (b === 'vertices') value = receipt?.tradeoff?.vertices ?? receipt?.vertices ?? receipt?.verticesAfter;
+      else value = receipt?.tradeoff?.[b] ?? receipt?.[b];
+    }
     return [metric, numeric(value)];
   }));
 }
@@ -96,7 +129,17 @@ export function judgeCandidate(experiment, metrics) {
 }
 
 export function selectCandidate(experiment, rows) {
-  const key = experiment.objective.metric;
-  const sign = experiment.objective.direction === 'minimize' ? 1 : -1;
-  return rows.filter(row => row.feasible).sort((left, right) => sign * (left.metrics[key] - right.metrics[key]))[0] ?? null;
+  const ranked = [
+    { metric: experiment.objective.metric, direction: experiment.objective.direction },
+    ...(experiment.tieBreakers ?? [])
+  ];
+  return rows.filter(row => row.feasible).sort((left, right) => {
+    for (const rule of ranked) {
+      const leftValue = left.metrics[rule.metric];
+      const rightValue = right.metrics[rule.metric];
+      if (!Number.isFinite(leftValue) || !Number.isFinite(rightValue) || leftValue === rightValue) continue;
+      return (rule.direction === 'minimize' ? 1 : -1) * (leftValue - rightValue);
+    }
+    return 0;
+  })[0] ?? null;
 }

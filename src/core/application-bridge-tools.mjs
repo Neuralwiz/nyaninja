@@ -770,7 +770,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded except the verified candidate blend, which commit opens without re-executing the script. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded except the verified candidate blend, which commit opens without re-executing the script. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate by opening that candidate blend. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects, deviation:<object>:p95|max|mean, cost:<object>:vertices|peakMemoryBytes|meshingElapsedMs|estimatedExportBytes. Optional tieBreakers rank remaining feasible candidates. rollbackOnVisualRegression:true can reject experiment candidates whose bound pixel defects increase. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -806,6 +806,7 @@ export function createApplicationBridgeTools({
               objective: { type: 'object', properties: { metric: { type: 'string', maxLength: 160 }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false },
               invariants: { type: 'array', maxItems: 8, items: { type: 'object', properties: { metric: { type: 'string', maxLength: 160 }, op: { type: 'string', enum: ['lte', 'gte', 'eq'] }, value: { type: 'number' } }, required: ['metric', 'op', 'value'], additionalProperties: false } },
               views: { type: 'array', maxItems: 2, items: { type: 'string', enum: [...BLENDER_RENDER_VIEWS] } },
+              tieBreakers: { type: 'array', maxItems: 3, items: { type: 'object', properties: { metric: { type: 'string', maxLength: 160 }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false } },
               commit: { type: 'boolean' }
             },
             required: ['candidates', 'objective'],
@@ -983,13 +984,15 @@ export function createApplicationBridgeTools({
         let candidateImages = [];
         if (experiment != null) {
           const plan = normalizeConstructionExperiment(experiment);
-          if (isolateVerification === true || rollbackOnVisualRegression === true ||
+          if (isolateVerification === true ||
               requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend'].includes(item.op))) {
             return { status: 'blocked', reason: 'CANDIDATE_EXPERIMENT_OPERATION_UNSUPPORTED' };
           }
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
           if (!resumed && resetScene !== true) return { status: 'blocked', reason: 'CANDIDATE_EXPERIMENT_REQUIRES_SCENE' };
-          if ((changeScope != null || rollbackOnRegression === true) && !resumed) return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
+          if ((changeScope != null || rollbackOnRegression === true || rollbackOnVisualRegression === true) && !resumed) {
+            return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
+          }
           if (rollbackOnRegression === true && !String(missionRequirements ?? '').trim()) return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
           let baseObservation = null;
           let baseVerification = null;
@@ -1003,6 +1006,28 @@ export function createApplicationBridgeTools({
             }
             if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
               return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
+            }
+          }
+          const previousVisual = rollbackOnVisualRegression === true
+            ? boundVisualObservation(await readVisualObservationRecord(projectCoordinator, localBlender))
+            : null;
+          if (rollbackOnVisualRegression === true && !previousVisual) {
+            return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
+          }
+          if (previousVisual && previousVisual.sceneDigest !== baseObservation.sceneDigest) {
+            return { status: 'blocked', reason: 'VISUAL_ROLLBACK_BASELINE_STALE', sceneDigest: baseObservation.sceneDigest };
+          }
+          const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
+          const previousSettings = previousVisual?.renderConfig ?? {};
+          if (previousVisual) {
+            if (!previousViews.length || previousViews.length !== previousVisual.renders.length ||
+                !['width', 'height', 'samples'].every(key => Number.isInteger(previousSettings[key])) ||
+                !['preview', 'final'].includes(previousSettings.quality)) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
+            }
+            const archived = await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() });
+            if (archived.length !== previousViews.length) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_BASELINE_RENDERS_MISSING', sceneDigest: baseObservation.sceneDigest };
             }
           }
           const template = requestOps.filter(item => item.op !== 'save_blend' && !readOnlyMeasurement(item));
@@ -1020,7 +1045,6 @@ export function createApplicationBridgeTools({
               continue;
             }
             const bound = bindCandidateOperations(template, candidate.parameters);
-            const candidateHasScript = bound.some(item => item.op === 'run_isolated_script');
             const trialCandidatePath = 'assets/application/candidates/experiment-' + index + '.blend';
             for (const item of validated) {
               if (item.op !== 'run_isolated_script' || item.args.methodIdentity == null) continue;
@@ -1030,8 +1054,17 @@ export function createApplicationBridgeTools({
               }
             }
             const operationsForTrial = [...bound, ...measure];
-            if (plan.views.length) {
-              operationsForTrial.push({ op: 'render_views', args: {
+            const trialViews = previousVisual ? previousViews : plan.views;
+            if (trialViews.length) {
+              operationsForTrial.push({ op: 'render_views', args: previousVisual ? {
+                views: previousViews,
+                width: previousSettings.width,
+                height: previousSettings.height,
+                samples: previousSettings.samples,
+                quality: previousSettings.quality,
+                ...(Number.isInteger(previousSettings.frame) ? { frame: previousSettings.frame } : {}),
+                output: CANDIDATE_RENDER_ROOT + index
+              } : {
                 views: plan.views, width: 256, height: 192, samples: 8, quality: 'preview', output: CANDIDATE_RENDER_ROOT + index
               } });
             }
@@ -1042,7 +1075,7 @@ export function createApplicationBridgeTools({
               ...(resumed ? { resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest } : { resetScene: true }),
               operations: operationsForTrial,
               ...(changeScope != null ? { changeScope } : {}),
-              ...(candidateHasScript ? { saveCandidateBlend: trialCandidatePath } : {}),
+              saveCandidateBlend: trialCandidatePath,
               trial: true
             }, 'trial');
             if (trial.status !== 'ok') {
@@ -1062,9 +1095,19 @@ export function createApplicationBridgeTools({
               before: baseVerification, after: verification, beforeObservation: baseObservation,
               afterObservation: { ...observation, geometryMeasurements: extras.geometryMeasurements }, targetedObjects: null
             }) : null;
+            const visualRevision = previousVisual
+              ? (!previousViews.every(view => visual?.views?.some(item => item.view === view && item.status === 'measured')) || visual?.status !== 'measured'
+                ? { status: 'not_run', reason: 'VISUAL_MEASUREMENT_INCOMPLETE', visualQuality: 'not_run' }
+                : { ...compareVisualCandidates({ baseline: previousVisual.visual, candidate: visual }), previousSceneDigest: previousVisual.sceneDigest, currentSceneDigest: observation.sceneDigest })
+              : null;
+            const visualRejected = visualRevision && (visualRevision.status !== 'measured' ||
+              visualRevision.regressed === true || visualRevision.comparableFraming === false);
             const verdict = scope && scope.status !== 'preserved' ? { feasible: false, reason: 'CHANGE_SCOPE_VIOLATED' }
               : revision?.status === 'regressed' || revision?.status === 'not_run' ? { feasible: false, reason: revision.reason ?? 'STRUCTURAL_REGRESSION' }
-                : judgeCandidate(plan, metrics);
+                : visualRejected ? { feasible: false, reason: visualRevision.regressed === true ? 'VISUAL_MEASUREMENT_REGRESSED'
+                  : visualRevision.comparableFraming === false ? 'VISUAL_FRAMING_NOT_COMPARABLE'
+                    : visualRevision.reason ?? 'VISUAL_COMPARISON_NOT_RUN' }
+                  : judgeCandidate(plan, metrics);
             const comparison = visual && baselineVisual ? compareVisualCandidates({ baseline: baselineVisual, candidate: visual }) : null;
             if (visual && !baselineVisual) baselineVisual = visual;
             for (const render of renders) {
@@ -1077,53 +1120,46 @@ export function createApplicationBridgeTools({
             rows.push({
               ...candidate, ...verdict, metrics, sceneDigest: observation.sceneDigest, durationMs: Date.now() - started,
               structure: verification?.status ?? 'not_run',
-              ...(candidateHasScript ? { candidateBlend: trialCandidatePath, contentDigest: observation.contentDigest ?? null } : {}),
+              candidateBlend: trialCandidatePath,
+              contentDigest: observation.contentDigest ?? null,
               ...(scriptReceipt ? { scriptReceipt } : {}),
               ...(scope ? { changeScope: scope } : {}),
               ...(renders.length ? { renders: renders.map(item => ({ view: item.view, path: item.path, sha256: item.sha256 })) } : {}),
-              ...(comparison ? { visualComparison: { status: comparison.status, regressed: comparison.regressed ?? null, baselineDefects: comparison.baselineDefects ?? null, candidateDefects: comparison.candidateDefects ?? null } } : {})
+              ...(comparison ? { visualComparison: { status: comparison.status, regressed: comparison.regressed ?? null, baselineDefects: comparison.baselineDefects ?? null, candidateDefects: comparison.candidateDefects ?? null } } : {}),
+              ...(visualRevision ? { visualRevision: { status: visualRevision.status, regressed: visualRevision.regressed ?? null, reason: visualRevision.reason ?? null } } : {})
             });
-            if (candidateHasScript) {
-              const leading = selectCandidate(plan, rows);
-              await pruneExperimentCandidateFiles(projectCoordinator, localBlender, leading?.candidateBlend ?? null, fence());
-            }
+            const leading = selectCandidate(plan, rows);
+            await pruneExperimentCandidateFiles(projectCoordinator, localBlender, leading?.candidateBlend ?? null, fence());
           }
           const selected = selectCandidate(plan, rows);
           experimentReport = {
             schema: 'nyaninja/construction-experiment/v1',
             status: selected ? 'selected' : 'no_feasible_candidate',
             baseSceneDigest: baseObservation?.sceneDigest ?? null,
-            objective: plan.objective, invariants: plan.invariants,
+            objective: plan.objective, invariants: plan.invariants, tieBreakers: plan.tieBreakers,
             selected: selected?.id ?? null, candidates: rows, visualQuality: 'not_run'
           };
           candidateImages = candidateImages.slice(0, 8);
           if (!selected || !plan.commit) {
+            if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
             return { status: selected ? 'measured' : 'rolled_back', reason: selected ? 'CANDIDATE_NOT_COMMITTED' : 'NO_FEASIBLE_CANDIDATE',
               experiment: experimentReport, sceneDigest: baseObservation?.sceneDigest ?? null, candidateImages, visualQuality: 'not_run' };
           }
           const bound = bindCandidateOperations(template, selected.parameters);
-          if (bound.some(item => item.op === 'run_isolated_script')) {
-            if (typeof selected.candidateBlend !== 'string' || !/^[a-f0-9]{64}$/.test(selected.contentDigest ?? '')) {
-              return { status: 'failed', reason: 'CANDIDATE_IDENTITY_UNBOUND', experiment: experimentReport, visualQuality: 'not_run' };
-            }
-            authoredScripts = bound.filter(item => item.op === 'run_isolated_script');
-            if (selected.scriptReceipt) trialScriptReceipts = [selected.scriptReceipt];
-            requestOps.splice(0, requestOps.length,
-              { op: 'open_blend', args: { path: selected.candidateBlend } },
-              { op: 'save_blend', args: { path: BLEND_PATH } },
-              { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
-            expectedCommitContentDigest = selected.contentDigest;
-          } else {
-            requestOps.splice(0, requestOps.length, ...bound, { op: 'save_blend', args: { path: BLEND_PATH } },
-              { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
-            expectedCommitSceneDigest = selected.sceneDigest;
+          if (typeof selected.candidateBlend !== 'string' || !/^[a-f0-9]{64}$/.test(selected.contentDigest ?? '')) {
+            return { status: 'failed', reason: 'CANDIDATE_IDENTITY_UNBOUND', experiment: experimentReport, visualQuality: 'not_run' };
           }
+          authoredScripts = bound.filter(item => item.op === 'run_isolated_script');
+          if (selected.scriptReceipt) trialScriptReceipts = [selected.scriptReceipt];
+          requestOps.splice(0, requestOps.length,
+            { op: 'open_blend', args: { path: selected.candidateBlend } },
+            { op: 'save_blend', args: { path: BLEND_PATH } },
+            { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
+          expectedCommitContentDigest = selected.contentDigest;
           expectedSceneDigest = baseObservation?.sceneDigest ?? undefined;
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           if (changeScope != null) acceptedScope = selected.changeScope;
-          if (bound.some(item => item.op === 'run_isolated_script')) {
-            await pruneExperimentCandidateFiles(projectCoordinator, localBlender, selected.candidateBlend ?? null, fence());
-          }
+          await pruneExperimentCandidateFiles(projectCoordinator, localBlender, selected.candidateBlend ?? null, fence());
         }
         if (guarded && !experimentReport) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
