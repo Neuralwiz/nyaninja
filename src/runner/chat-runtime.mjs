@@ -129,7 +129,7 @@ import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemo
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep, needsClosingEngineeringRetest, independentLaboratoryVerification } from './engineering-proof-integration.mjs';
 import { isProductSourceCheckCwd } from '../core/engineering-check.mjs';
 import { createMissionRepositoryObserveTool, createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
-import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools } from './mission-laboratory-bindings.mjs';
+import { createLaboratoryMissionTools, createLaboratoryMissionVerifierTools, findVerifiedLaboratoryPatch, revisionEvaluationPassed } from './mission-laboratory-bindings.mjs';
 import { createRevisionVerificationContract, normalizeAcceptanceTests } from '../core/laboratory-revision-verification.mjs';
 import { prepareGitHubWriteback } from './github-writeback.mjs';
 import { projectEngineeringMissionMetrics } from '../core/engineering-mission-metrics.mjs';
@@ -1873,6 +1873,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       missionId,
       loadConnection: accountId => loadGitHubConnection(projectCoordinator, projectId, accountId, env),
       readPatch,
+      writebackVerification: identity =>
+        String(identity.repository ?? '').toLowerCase() === PRODUCT_REPOSITORY.toLowerCase()
+          ? findVerifiedLaboratoryPatch({ coordinator: projectCoordinator, projectId, missionId, ...identity, journal: runtime.journal })
+          : null,
       readBudget: githubSourceReadBudget,
       env,
       ownerDirectAccess
@@ -2192,13 +2196,17 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               acceptanceTests,
               verificationScope: 'focused'
             });
+            const accepted = revisionEvaluationPassed(evaluated, { commitSha: source.commitSha, patchSha256: source.patchSha256 });
+            const rejected = evaluated?.status === 'passed' ? 'failed' : (evaluated?.status ?? 'failed');
             return {
-              status: evaluated?.status === 'passed' || evaluated?.testPassed === true ? 'ok' : (evaluated?.status ?? 'failed'),
+              status: accepted ? 'ok' : rejected,
               contractDigest: evaluated?.contractDigest ?? null,
               evaluation: evaluated,
               verification: {
-                status: evaluated?.status === 'passed' || evaluated?.testPassed === true ? 'accepted' : (evaluated?.status ?? 'failed'),
+                status: accepted ? 'accepted' : rejected,
                 independent: true,
+                revisionBound: accepted,
+                contractDigest: evaluated?.contractDigest ?? null,
                 patchSha256: source.patchSha256,
                 commitSha: source.commitSha
               },
@@ -5569,7 +5577,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { repository: probe.repository, commitSha: probe.commitSha };
       };
       const evaluateCandidate = evaluateRevisionLaboratoryCandidate;
-      const prepareWriteback = async ({ accountId, repository, ref, patchPath }) => {
+      const prepareWriteback = async ({ accountId, repository, ref, patchPath, patchSha256 }) => {
+        const verified = await findVerifiedLaboratoryPatch({
+          coordinator: projectCoordinator, projectId, missionId, repository,
+          commitSha: ref, patchSha256, journal: runtime.journal
+        });
+        if (verified.status !== 'passed') {
+          const error = new Error(verified.status === 'failed' ? 'GITHUB_WRITEBACK_VERIFICATION_FAILED' : 'GITHUB_WRITEBACK_VERIFICATION_REQUIRED');
+          error.sideEffect = 'none';
+          throw error;
+        }
         if (typeof projectCoordinator.projectConnectionVaultAvailable !== 'function' ||
             typeof projectCoordinator.listProjectConnections !== 'function') {
           throw new Error('GITHUB_WRITEBACK_UNAVAILABLE');
@@ -5607,7 +5624,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
         projectCoordinator,
-        evaluateCandidate
+        evaluateCandidate,
+        getMissionFence: currentMissionRunFence
       })) registry.register(tool);
     }
   }
@@ -5700,6 +5718,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       try {
         const gate = await authorizeGitHubWriteback({
           coordinator: projectCoordinator, projectId, missionId, arguments: args,
+          // Self-engineering of NyaNinja's own source must be independently verified first.
+          verifyPatch: String(args?.repository ?? '').toLowerCase() === PRODUCT_REPOSITORY.toLowerCase()
+            ? identity => findVerifiedLaboratoryPatch({
+              coordinator: projectCoordinator, projectId, missionId, ...identity, journal: runtime.journal
+            })
+            : null,
           readPatch: async path => {
             let offset = 0;
             let content = '';
@@ -7410,6 +7434,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
     try { missionBudget = await projectCoordinator.getMissionModelCostBudget({ missionId }); } catch { missionBudget = null; }
   }
+  const writeback = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.status === 'ok' &&
+    ['github_writeback_publish', 'github_writeback_verify'].includes(row.name) && row.output?.status === 'published')?.output;
   return {
     ...result,
     missionBudget,
@@ -7420,6 +7446,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       ...(outcomeSnapshot.outcomeVerification === 'passed' ? [] : ['independent_verification_' + outcomeSnapshot.outcomeVerification]),
       ...(outcomeSnapshot.recoveryNeeded === true ? ['recovery_needed'] : []),
       ...(result.progress?.openPlanSteps > 0 ? ['open_plan_steps'] : []),
+      ...(writeback ? ['pull_request_awaiting_review',
+        ...(writeback.checks?.status === 'passed' ? [] : ['github_checks_' + (writeback.checks?.status ?? 'not_run')])] : []),
       ...outcomeSnapshot.scopeConflicts.map(scope => 'scope_conflict_' + scope)
     ],
     ...(engineeringMetrics ? { engineeringMetrics } : {}),

@@ -14,6 +14,12 @@ export function checkInputsDigest(files) {
   return createHash('sha256').update(JSON.stringify(inputs.map(file => [file.path, file.sha256]).sort())).digest('hex');
 }
 
+function engineeringMutation(row) {
+  if (projectMutation(row)) return true;
+  return row?.kind === 'tool' && row.name === 'mission_laboratory_construct' &&
+    (row.status === 'unknown' || (row.status === 'ok' && row.output?.status === 'applied'));
+}
+
 function sessionCwd(row) {
   return row?.output?.session?.cwd ?? row?.input?.cwd ?? row?.output?.cwd ?? null;
 }
@@ -24,7 +30,7 @@ function productSourceCheck(row) {
 
 function savedPatchIdentity(rows) {
   const saved = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
-    row?.kind === 'tool' && row.name === 'product_source_save_patch' && row.status === 'ok' &&
+    row?.kind === 'tool' && ['product_source_save_patch', 'mission_laboratory_export'].includes(row.name) && row.status === 'ok' &&
     row.output?.status === 'saved' && SHA256.test(row.output?.sha256 ?? ''));
   return saved ? { patchSha256: saved.output.sha256, commitSha: saved.output.commitSha ?? null, path: saved.output.path ?? null } : null;
 }
@@ -179,10 +185,15 @@ export function engineeringFeedback(rows, revision) {
   const checks = new Map();
   let changed = false, uncertain = false;
   for (const row of rows) {
-    if (projectMutation(row)) {
+    if (engineeringMutation(row)) {
       changed = true;
       if (row.status === 'unknown') uncertain = true;
-      for (const item of checks.values()) item.stale = true;
+      const savedDigest = row.name === 'product_source_save_patch' && row.status === 'ok' ? row.output?.sha256 : null;
+      for (const item of checks.values()) {
+        // Saving the exact patch a check already ran against does not change that candidate.
+        if (item.productSource && savedDigest && item.patchSha256 === savedDigest) continue;
+        item.stale = true;
+      }
     }
     const result = checkResult(row);
     if (!result) continue;
@@ -220,7 +231,7 @@ export function engineeringGuard(feedback, rows) {
   if (!feedback || feedback.next === 'review_diff' || feedback.next === 'reconcile') return null;
   const reason = 'ENGINEERING_' + feedback.next.toUpperCase();
   // One correction per evidence boundary, including after checkpoint recovery.
-  if (rows.slice(rows.findLastIndex(r => projectMutation(r) || checkResult(r)) + 1)
+  if (rows.slice(rows.findLastIndex(r => engineeringMutation(r) || checkResult(r)) + 1)
     .some(r => r.kind === 'mission' && r.name === 'finish_guard' && r.output?.reason === reason)) return null;
   const message = feedback.next === 'diagnose'
     ? 'Inspect the failing assertion and its callers. Test a different hypothesis, make a scoped correction and repeat the same check. Report an environment blocker explicitly.'
@@ -258,7 +269,7 @@ export async function finishEngineeringStep(rows, revision, getSnapshot) {
   const sourceRetest = productSourceCheck(prior ?? {});
   if (!prior || checkResult(prior)?.status !== 'failed' || !allowedRetestCwd(prior.input?.cwd) ||
       (!sourceRetest && prior.output.workspaceRevision >= revision) ||
-      !rows.slice(rows.lastIndexOf(prior) + 1).some(projectMutation)) return guard;
+      !rows.slice(rows.lastIndexOf(prior) + 1).some(engineeringMutation)) return guard;
   let snapshot;
   try { snapshot = await getSnapshot(); } catch { return guard; }
   if (snapshot?.revision !== revision || !Array.isArray(snapshot.files)) return guard;

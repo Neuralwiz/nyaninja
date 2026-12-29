@@ -47,6 +47,21 @@ function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
+const WRITE_LEVELS = new Set(['write', 'admin']);
+
+// GitHub reports App permissions on the installation. A repository's own
+// permissions object only describes what the signed-in user may do there.
+function installationGrant(installation, repositoryPermissions) {
+  const app = installation?.permissions ?? {};
+  const user = repositoryPermissions ?? {};
+  const level = (name) => {
+    const granted = typeof app[name] === 'string' ? app[name] : typeof user[name] === 'string' ? user[name] : null;
+    if (WRITE_LEVELS.has(granted) && typeof user.push === 'boolean' && user.push !== true) return 'read';
+    return granted;
+  };
+  return { contents: level('contents'), metadata: level('metadata'), pullRequests: level('pull_requests') };
+}
+
 export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch, publicAccess = false } = {}) {
   if (typeof fetchImpl !== 'function' ||
       (publicAccess !== true && (typeof accessToken !== 'string' || accessToken.length < 8 || accessToken.length > 16_384)) ||
@@ -110,15 +125,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
         const batch = Array.isArray(result?.repositories) ? result.repositories : [];
         for (const repo of batch) {
           if (!validRepository(repo?.full_name)) continue;
+          const grant = installationGrant(installation, repo.permissions);
           repositories.set(repo.full_name.toLowerCase(), {
             id: repo.id, fullName: repo.full_name, name: repo.name,
             owner: repo.owner?.login ?? repo.full_name.split('/')[0],
             defaultBranch: repo.default_branch ?? 'main',
             private: repo.private === true,
-            permissions: {
-              contents: repo.permissions?.contents ?? null,
-              metadata: repo.permissions?.metadata ?? null
-            }
+            permissions: { contents: grant.contents, metadata: grant.metadata }
           });
           if (repositories.size > MAX_REPOSITORIES) fail('GITHUB_REPOSITORY_LIMIT_EXCEEDED');
         }
@@ -457,19 +470,42 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch,
     return '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
   }
 
+  async function findInstallation(repository) {
+    const wanted = repository.toLowerCase();
+    const owner = wanted.split('/')[0];
+    for (let page = 1; page <= 5; page += 1) {
+      const result = await api('/user/installations?per_page=100&page=' + page);
+      const batch = Array.isArray(result?.installations) ? result.installations : [];
+      for (const installation of batch) {
+        if (!Number.isSafeInteger(installation?.id) || installation.id < 1 || installation.suspended_at) continue;
+        const account = installation.account?.login;
+        if (typeof account === 'string' && account.toLowerCase() !== owner) continue;
+        for (let repoPage = 1; repoPage <= 5; repoPage += 1) {
+          const listed = await api('/user/installations/' + installation.id + '/repositories?per_page=100&page=' + repoPage);
+          const repos = Array.isArray(listed?.repositories) ? listed.repositories : [];
+          if (repos.some(item => String(item?.full_name ?? '').toLowerCase() === wanted)) return installation;
+          if (repos.length < 100) break;
+        }
+      }
+      if (batch.length < 100) break;
+    }
+    return null;
+  }
+
   async function readRepositoryGrant(repository) {
     const metadata = await api(repositoryBase(repository));
     if (!validRepository(metadata?.full_name)) fail('GITHUB_REPOSITORY_NAME_INVALID');
-    const contents = metadata.permissions?.contents ?? null;
+    const installation = await findInstallation(metadata.full_name);
+    const { contents, pullRequests } = installation
+      ? installationGrant(installation, metadata.permissions)
+      : { contents: null, pullRequests: null };
     return Object.freeze({
       repository: metadata.full_name,
       private: metadata.private === true,
       defaultBranch: metadata.default_branch ?? 'main',
-      permissions: Object.freeze({
-        contents,
-        pullRequests: metadata.permissions?.pull_requests ?? null
-      }),
-      contentsWrite: contents === 'write' || contents === 'admin'
+      permissions: Object.freeze({ contents, pullRequests }),
+      contentsWrite: WRITE_LEVELS.has(contents),
+      pullRequestWrite: WRITE_LEVELS.has(pullRequests)
     });
   }
 

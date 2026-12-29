@@ -198,7 +198,7 @@ export async function prepareGitHubWriteback({
     pullRequestUrl: existing?.pullRequestUrl ?? null
   });
   return {
-    status: grant.contentsWrite ? record.status : 'write_unavailable',
+    status: grant.contentsWrite && grant.pullRequestWrite !== false ? record.status : 'write_unavailable',
     writebackId,
     repository: grant.repository,
     baseSha: base.sha,
@@ -296,6 +296,9 @@ export async function publishGitHubWriteback({
 
   const grant = await provider.readRepositoryGrant(repository);
   if (grant.contentsWrite !== true) fail('GITHUB_CONTENTS_WRITE_UNAVAILABLE');
+  if (grant.pullRequestWrite === false) {
+    fail('GITHUB_PULL_REQUEST_WRITE_UNAVAILABLE');
+  }
   const remoteBase = await provider.readCommit(repository, grant.defaultBranch);
   if (remoteBase.sha !== baseSha) fail('GITHUB_BASE_STALE');
   const pinned = await provider.readCommit(repository, baseSha);
@@ -381,7 +384,7 @@ export async function verifyGitHubWriteback({ provider, coordinator, projectId, 
   };
 }
 
-export async function authorizeGitHubWriteback({ coordinator, projectId, missionId, arguments: args, readPatch } = {}) {
+export async function authorizeGitHubWriteback({ coordinator, projectId, missionId, arguments: args, readPatch, verifyPatch = null } = {}) {
   if (typeof missionId !== 'string' || !missionId ||
       typeof coordinator?.createOwnerPermit !== 'function' ||
       typeof coordinator?.getGitHubWriteback !== 'function' ||
@@ -410,6 +413,15 @@ export async function authorizeGitHubWriteback({ coordinator, projectId, mission
   } catch (error) {
     return { decision: { allowed: false, reason: String(error?.message ?? 'GITHUB_WRITEBACK_ACTION_INVALID') } };
   }
+  let verification = null;
+  if (typeof verifyPatch === 'function') {
+    verification = await verifyPatch({ repository: args.repository, commitSha: args.baseSha, patchSha256: loaded.patchSha256 });
+    if (verification !== null && (verification?.status !== 'passed' ||
+        verification.commitSha !== args.baseSha || verification.patchSha256 !== loaded.patchSha256)) {
+      return { decision: { allowed: false, reevaluate: true, reason: verification?.status === 'failed'
+        ? 'GITHUB_WRITEBACK_VERIFICATION_FAILED' : 'GITHUB_WRITEBACK_VERIFICATION_REQUIRED' } };
+    }
+  }
   const permitId = githubWritebackPermitId({ projectId, missionId, action });
   const permit = await coordinator.createOwnerPermit({
     permitId, projectId, missionId, ownerId: projectId, action
@@ -429,7 +441,8 @@ export async function authorizeGitHubWriteback({ coordinator, projectId, mission
       expiresAt: permit.expiresAt,
       status: permit.status,
       summary: 'Publicera ' + args.repository + ' @ ' + String(args.baseSha).slice(0, 12) +
-        ' till grenen ' + headBranch
+        ' till grenen ' + headBranch +
+        (verification ? ' (oberoende verifierad patch ' + loaded.patchSha256.slice(0, 12) + ')' : '')
     }
   };
 }

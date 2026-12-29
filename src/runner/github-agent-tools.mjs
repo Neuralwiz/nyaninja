@@ -604,7 +604,8 @@ export function createGitHubAgentTools({
   readPatch = null,
   readBudget = null,
   env = {},
-  ownerDirectAccess = false
+  ownerDirectAccess = false,
+  writebackVerification = null
 } = {}) {
   validateInput({ coordinator, projectId, loadConnection, providerFactory });
   const sourceCaches = new Map();
@@ -927,7 +928,7 @@ export function createGitHubAgentTools({
     }));
     tools.push(Object.freeze({
       name: 'github_writeback_publish',
-      description: 'After owner approval, apply one saved patch onto a new mission branch and open or reuse a pull request. Never updates the default branch, never force-pushes, and fails closed when contents write is missing, the base commit moved, the branch diverged, or the patch touches a protected path. A resumed publish reuses the existing branch and pull request.',
+      description: 'After owner approval, apply one saved patch onto a new mission branch and open or reuse a pull request. Never updates the default branch, never force-pushes, and fails closed when contents write is missing, the base commit moved, the branch diverged, or the patch touches a protected path. Neuralwiz/nyaninja patches also need a passed independent Laboratory verification of the exact patch and base commit in this Mission. A resumed publish reuses the existing branch and pull request.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ['github.writeback'],
@@ -949,6 +950,8 @@ export function createGitHubAgentTools({
       },
       execute: async ({ accountId, repository, baseSha, patchPath, patchSha256, title, body } = {}) => {
         const { provider } = await resolveConnection(accountId);
+        const laboratory = typeof writebackVerification === 'function'
+          ? await writebackVerification({ repository, commitSha: baseSha, patchSha256 }) : null;
         const result = await publishGitHubWriteback({
           provider, coordinator, projectId, missionId, repository, baseSha, patchPath, patchSha256, title, body, readPatch
         });
@@ -961,7 +964,7 @@ export function createGitHubAgentTools({
             // The writeback receipt is the authority. A consume failure must not hide a published pull request.
           }
         }
-        return result;
+        return laboratory?.status === 'passed' ? { ...result, laboratoryVerification: laboratory } : result;
       }
     }));
     tools.push(Object.freeze({

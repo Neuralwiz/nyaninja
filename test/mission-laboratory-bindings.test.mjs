@@ -562,3 +562,26 @@ test('writeback prepare rejects a candidate that changed after export', async ()
     patchSha256: exported.sha256
   }, committedContext('prepare')), /GITHUB_WRITEBACK_CANDIDATE_CHANGED/);
 });
+
+test('Laboratory verifiers inspect the checkout leased to the current Mission', async () => {
+  const fixture = laboratoryFixture({ dirtyFiles: 1 });
+  const registry = new ToolRegistry();
+  registerLaboratory(registry, fixture);
+  const exported = await registry.get('mission_laboratory_export').execute({ commitSha: COMMIT }, committedContext('export'));
+  const fence = { missionId: 'mission-lab' };
+  const inspect = fixture.executionAgent.inspectProductSource.bind(fixture.executionAgent);
+  const seen = [];
+  fixture.executionAgent.inspectProductSource = async received => {
+    seen.push(received);
+    return received === fence ? inspect(received) : { status: 'missing' };
+  };
+  const verifier = createLaboratoryMissionVerifierTools({
+    executionAgent: fixture.executionAgent, projectCoordinator: fixture.projectCoordinator, getMissionFence: () => fence
+  }).find(item => item.name === 'mission_verify_laboratory_export');
+  const verdict = await verifier.execute({
+    task: { id: 'export', context: { toolArguments: { commitSha: COMMIT } } },
+    result: exported, resultDigest: digest(exported), missionId: 'mission-lab', projectId: 'a'.repeat(32), planDigest: 'f'.repeat(64)
+  }, committedContext('export'));
+  assert.equal(verdict.status, 'passed');
+  assert.deepEqual(seen, [fence]);
+});
