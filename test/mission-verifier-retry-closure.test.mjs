@@ -7,11 +7,14 @@ import {
 
 const resultDigest = 'a'.repeat(64);
 const scope = { projectId: 'project-repair', missionId: 'mission-repair' };
+const planDigest = 'c'.repeat(64);
+const revision = 'd'.repeat(40);
 
 function verification(id, name, status, digest = resultDigest) {
   return {
     id, kind: 'verification', name, status, ...scope,
-    output: { status, resultDigest: digest }
+    input: { planDigest },
+    output: { status, resultDigest: digest, commitSha: revision }
   };
 }
 
@@ -59,4 +62,13 @@ test('different result digests are never collapsed into the same verifier retry'
   ];
   assert.equal(latestIndependentVerification(receipts).status, 'failed',
     'different artifacts require an explicit scope transition, not implicit replacement');
+});
+
+test('unbound historical checks cannot be consolidated merely because the verifier and digest match', () => {
+  const first = verification('first', 'independent.regression', 'failed');
+  const second = verification('second', 'independent.regression', 'passed');
+  delete first.input.planDigest;
+  delete second.input.planDigest;
+  assert.equal(latestIndependentVerification([first, second]).status, 'failed',
+    'missing plan scope must remain unknown rather than equivalent');
 });
