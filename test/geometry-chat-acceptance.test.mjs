@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { composeConstructionRequirements, deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
 import { boundedPayload } from '../src/core/journal.mjs';
+import { formatConstructionObservation } from '../src/core/construction-finish-guard.mjs';
 import {
   isolationAvailable, localCoordinator, localExecution, localRepairSandbox, repoRoot, runFixtureChat
 } from './support/algorithm-chat-harness.mjs';
@@ -263,6 +264,11 @@ test('chat rejects a visually worse candidate and keeps the previous constructio
     assert.deepEqual(improved.visualComparison.previousRenders.map(item => item.sha256), baseline.renderArtifactHashes);
     assert.equal(repaired.visualRevision.regressed, false);
     assert.ok(built.run.outputs.some(item => JSON.stringify(item.value).includes('previousRenders')), 'the model sees the before/after comparison');
+    assert.equal(improved.previousModelImagesSupplied, 2);
+    const comparedInput = built.run.inputs.find(input => JSON.stringify(input).includes('View previous/front SHA-256 ' + baseline.renderArtifactHashes[0] + ' scene ' + baseline.sceneDigest));
+    assert.ok(comparedInput, 'the model sees the previous renders');
+    const comparedOutput = comparedInput.findLast(entry => entry?.type === 'function_call_output').output;
+    assert.equal(comparedOutput.filter(part => part?.type === 'input_image').length, 4);
     assert.equal(improved.visualQuality, 'not_run');
     assert.equal(improved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
     assert.equal(rejected.status, 'rolled_back', JSON.stringify(rejected).slice(0, 400));
@@ -273,6 +279,9 @@ test('chat rejects a visually worse candidate and keeps the previous constructio
       () => ({ name: 'application_observe', args: {} })
     ]);
     assert.equal(resumed.results[0].sceneDigest, improved.sceneDigest);
+    const brief = formatConstructionObservation(built.run.receipts);
+    assert.ok(brief.includes(improved.sceneDigest));
+    assert.ok(brief.includes('VISUAL_MEASUREMENT_REGRESSED'));
   } finally {
     context.execution.cleanup();
   }
