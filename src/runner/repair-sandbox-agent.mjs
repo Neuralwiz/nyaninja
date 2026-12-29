@@ -67,6 +67,27 @@ const KERNEL_LANDLOCK_SOURCE = [
   "print(json.dumps({'landlockAbi': abi, 'landlockErrno': 0 if abi >= 0 else ctypes.get_errno(), 'kernel': os.uname().release, 'machine': os.uname().machine}))"
 ].join("\n");
 
+const SECCOMP_CHILD = [
+  "import ctypes, json",
+  "libc = ctypes.CDLL(None, use_errno=True)",
+  "out = {'noNewPrivs': False, 'installed': False, 'errno': None}",
+  "if libc.prctl(38, 1, 0, 0, 0) == 0:",
+  "    out['noNewPrivs'] = True",
+  "    class Filter(ctypes.Structure):",
+  "        _fields_ = [('code', ctypes.c_ushort), ('jt', ctypes.c_ubyte), ('jf', ctypes.c_ubyte), ('k', ctypes.c_uint)]",
+  "    class Fprog(ctypes.Structure):",
+  "        _fields_ = [('len', ctypes.c_ushort), ('filter', ctypes.POINTER(Filter))]",
+  "    filt = Filter(0x06, 0, 0, 0x7FFF0000)",
+  "    prog = Fprog(1, ctypes.pointer(filt))",
+  "    if libc.prctl(22, 2, ctypes.byref(prog)) == 0:",
+  "        out['installed'] = True",
+  "    else:",
+  "        out['errno'] = ctypes.get_errno()",
+  "else:",
+  "    out['errno'] = ctypes.get_errno()",
+  "print(json.dumps(out))"
+].join("\n");
+
 const PYTHON_LANDLOCK_PROBE_SOURCE = [
   "import ctypes, json, os, subprocess, sys",
   "libc = ctypes.CDLL(None, use_errno=True)",
@@ -100,6 +121,12 @@ const PYTHON_LANDLOCK_PROBE_SOURCE = [
   "os.close(read_fd)",
   "result['runnerExit'] = runner.returncode",
   "result['runnerReported'] = '\"probe\": 14' in reported.replace(' ', '') or 'probe' in reported and '14' in reported",
+  "result['landlockErrno'] = result['landlockErrno']",
+  "seccomp_child = subprocess.run([sys.executable, '-I', '-c', " + JSON.stringify(SECCOMP_CHILD) + "], capture_output=True, text=True)",
+  "try:",
+  "    result['seccomp'] = json.loads(seccomp_child.stdout.strip().splitlines()[-1])",
+  "except Exception:",
+  "    result['seccomp'] = {'installed': False, 'errno': None}",
   "print(json.dumps(result, separators=(',', ':')))"
 ].join("\n");
 
