@@ -190,3 +190,31 @@ test('region-scoped refinement leaves the rest of the same mesh unchanged', { sk
     assert.deepEqual(receipt(refined, 'run_isolated_script').result, before);
   });
 });
+
+test('region-scoped refinement does not subdivide edges outside the caller sphere', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const source = [
+      'import blender_geom_lib as geom',
+      'obj = geom.build_mesh("Sheet", [',
+      '  [0.8,-0.2,0],[0.8,0.2,0],[0.6,0.0,0.2],',
+      '  [1.1,-0.1,0],[1.1,0.1,0],[1.3,0.0,0.2]',
+      '], [[0,1,2],[3,4,5]])',
+      'report = geom.refine_local(obj, 0.1, 64, center=[0,0,0], radius=1.0)',
+      'outside_new = [tuple(round(c, 6) for c in v.co) for v in obj.data.vertices',
+      '  if (v.co.x ** 2 + v.co.y ** 2 + v.co.z ** 2) > 1.0 + 1e-9',
+      '  and tuple(round(c, 6) for c in v.co) not in {(1.1,-0.1,0),(1.1,0.1,0),(1.3,0.0,0.2)}]',
+      'result = {"after": len(obj.data.vertices), "outsideNew": outside_new, "regions": report["regions"]}'
+    ].join('\n');
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'run_isolated_script', args: { path: 'assets/application/scripts/scope.py', source } }
+      ]
+    });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 600));
+    const result = receipt(ran, 'run_isolated_script').result;
+    assert.deepEqual(result.outsideNew, [], JSON.stringify(result));
+    assert.ok(result.after > 6, JSON.stringify(result));
+  });
+});

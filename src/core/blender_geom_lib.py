@@ -2676,13 +2676,15 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
             break
         _, current, _, _ = _world_mesh_arrays(obj)
         inside = region_weights(current, region["center"], region["radius"]) > 0
+        if scoped:
+            inside = inside & (region_weights(current, center, radius) > 0)
         edges = sum(1 for edge in obj.data.edges if inside[edge.vertices[0]] and inside[edge.vertices[1]])
         filled_faces = sum(1 for poly in obj.data.polygons if len(poly.vertices) > 3 and all(inside[index] for index in poly.vertices))
         if len(obj.data.vertices) + edges + filled_faces > max_vertices:
             budget_reached = True
             continue
         backup = obj.data.copy()
-        result = refine_region(obj, region["center"], region["radius"], 1)
+        result = refine_region(obj, region["center"], region["radius"], 1, scope_center=center if scoped else None, scope_radius=radius if scoped else None)
         if len(obj.data.vertices) > max_vertices:
             refined_mesh = obj.data
             obj.data = backup
@@ -2695,6 +2697,9 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
     faces_after = len(obj.data.polygons)
     _, after_world, _, _ = _world_mesh_arrays(obj)
     outside_preserved = _outside_vertices_preserved(outside_before, after_world)
+    if scoped:
+        after_outside = after_world[region_weights(after_world, center, radius) <= 0]
+        outside_preserved = outside_preserved and len(after_outside) == len(outside_before)
     if not outside_preserved:
         raise ValueError("BLENDER_REFINEMENT_PRESERVATION_FAILED")
     report = {
@@ -2723,7 +2728,7 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
     return report
 
 
-def refine_region(obj, center, radius, cuts=1):
+def refine_region(obj, center, radius, cuts=1, scope_center=None, scope_radius=None):
     """Subdivide only edges that lie inside a world region."""
     if np is None:
         raise ValueError("BLENDER_NUMPY_REQUIRED")
@@ -2732,6 +2737,8 @@ def refine_region(obj, center, radius, cuts=1):
     bpy.context.view_layer.update()
     _, world, _, _ = _world_mesh_arrays(obj)
     inside = region_weights(world, center, radius) > 0
+    if scope_center is not None and scope_radius is not None:
+        inside = inside & (region_weights(world, scope_center, scope_radius) > 0)
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.verts.ensure_lookup_table()
