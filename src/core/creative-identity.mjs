@@ -161,7 +161,9 @@ function extractPartsFromText(text) {
     const headed = [...prefix, ...nearby].some(word => word === 'a' || word === 'an' || word === 'the' || word === 'en' || word === 'ett' || parseCount(word) != null);
     const plural = (rawNoun.endsWith('s') && !rawNoun.endsWith('ss')) || /(?:ar|er|or|arna|erna|orna)$/.test(rawNoun);
     const definite = /(?:en|et)$/.test(rawNoun) && rawNoun.length > 4;
-    const following = tokens[index + 1];
+    let next = index + 1;
+    while (next < tokens.length && (MATERIAL_WORDS.test(tokens[next]) || FORM_WORDS.test(tokens[next]))) next += 1;
+    const following = tokens[next];
     const adjectiveChain = Boolean(following) && (isPartNoun(following) || isPartNoun(singular(following)));
     if (adjectiveChain && !plural && parseCount(rawNoun) == null) {
       pendingCount = prefix.map(parseCount).find(value => value != null) ?? pendingCount;
