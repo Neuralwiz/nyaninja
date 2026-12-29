@@ -115,3 +115,27 @@ test('chat delivery text stays the same for live SSE and a later Studio restore'
   assert.match(salvaged, /Utdragen är citerade sidtexter, inte en färdig analys/);
   assert.doesNotMatch(salvaged, /verifierad sanning|completed successfully/i);
 });
+
+
+test('delegated chat grant cannot permanently lower an owner Mission budget', async () => {
+  let runs = 0;
+  const handler = createChatHttpHandler({
+    runChat: async () => { runs += 1; return { status: 'completed', answer: 'incorrect' }; },
+    accruedRunCostUsd: () => null
+  });
+  const result = await handler(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-nyaninja-agent-grant': 'f'.repeat(64),
+      'cf-connecting-ip': '198.51.100.215'
+    },
+    body: JSON.stringify({
+      projectId: 'a'.repeat(32), missionId: 'existing-owner-mission',
+      clientMessageId: 'delegated-budget-000001', message: 'Continue', maxMissionCostUsd: 0.01
+    })
+  }), { XAI_API_KEY: 'xai-test-secret' });
+  assert.equal(result.status, 403);
+  assert.equal((await result.json()).error, 'OWNER_MISSION_COST_CAP_DENIED');
+  assert.equal(runs, 0);
+});
