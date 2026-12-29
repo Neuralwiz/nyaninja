@@ -96,7 +96,10 @@ after the command. Restoration evidence uses live file or checkout observations.
 A historical `workspace_read_file_version` receipt is not a current-file
 measurement. A missing baseline, an empty `git status`, a rewritten untracked
 file, or a rollback that exits 0 while a changed file remains stays
-`rollback_unverified`.
+`rollback_unverified`. A later `product_source_checkout` is replayed only
+while the checkout commit and identity digest are unchanged. A dirty leftover
+tree is rechecked and does not reuse the earlier clean receipt. The same Mission
+keeps that dirty checkout; a new Mission parks it and starts clean.
 Passing constructor tests still leave
 independent verification `not_run` until a digest-bound Laboratory verifier
 passes. A verified patch still cannot settle as `completed` after

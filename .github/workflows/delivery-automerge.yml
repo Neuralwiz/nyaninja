@@ -1,0 +1,170 @@
+name: Delivery auto-merge
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+  check_suite:
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: nyaninja-delivery-${{ github.event.pull_request.number || github.event.check_suite.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    name: automerge
+    if: github.event_name == 'pull_request_target' || github.event.check_suite.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Resolve the pull request bound to this event
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request_target" ]; then
+            NUMBER="${{ github.event.pull_request.number }}"
+          else
+            NUMBER=$(gh pr list --state open --base main --json number,headRefOid \
+              --jq '.[] | select(.headRefOid=="${{ github.event.check_suite.head_sha }}") | .number' | head -n 1)
+          fi
+          if [ -z "${NUMBER}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "No open main pull request is bound to this event."
+            exit 0
+          fi
+          gh pr view "$NUMBER" --json number,baseRefName,baseRefOid,headRefOid,isDraft,mergeable,url > /tmp/delivery-pr.json
+          node -e '
+            const pr = JSON.parse(require("node:fs").readFileSync("/tmp/delivery-pr.json","utf8"));
+            if (pr.baseRefName !== "main") {
+              require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "skip=true\n");
+              process.exit(0);
+            }
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, [
+              "skip=false",
+              "number=" + pr.number,
+              "base=" + pr.baseRefOid,
+              "head=" + pr.headRefOid,
+              "draft=" + (pr.isDraft ? "true" : "false")
+            ].join("\n") + "\n");
+          '
+      - name: Classify merge risk from a trusted main revision
+        id: risk
+        if: steps.pull.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ steps.pull.outputs.draft }}
+          BASE: ${{ steps.pull.outputs.base }}
+          HEAD: ${{ steps.pull.outputs.head }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main "$BASE" "$HEAD"
+          if ! git cat-file -e origin/main:scripts/delivery-risk.mjs; then
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            echo "Trusted delivery classifier is not on main yet."
+            exit 0
+          fi
+          mkdir -p /tmp/trusted-delivery
+          git show origin/main:scripts/delivery-risk.mjs > /tmp/trusted-delivery/delivery-risk.mjs
+          git show origin/main:scripts/verification-scope.mjs > /tmp/trusted-delivery/verification-scope.mjs
+          git diff --no-renames --name-only -z "$BASE" "$HEAD" > /tmp/delivery-files.z
+          node --input-type=module -e '
+            import { readFileSync, appendFileSync } from "node:fs";
+            import { classifyDeliveryRisk, parseNulPaths } from "/tmp/trusted-delivery/delivery-risk.mjs";
+            const files = parseNulPaths(readFileSync("/tmp/delivery-files.z"));
+            const risk = classifyDeliveryRisk(files, { baseRef: "main", draft: process.env.DRAFT === "true" });
+            console.log(JSON.stringify(risk, null, 2));
+            appendFileSync(process.env.GITHUB_OUTPUT, "eligible=" + (risk.autoMergeEligible ? "true" : "false") + "\n");
+            appendFileSync(process.env.GITHUB_OUTPUT, "required=" + risk.requiredChecks.join("|") + "\n");
+          '
+      - name: Merge only after exact-head required checks pass
+        if: steps.pull.outputs.skip != 'true' && steps.risk.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED: ${{ steps.risk.outputs.required }}
+          BASE: ${{ steps.pull.outputs.base }}
+          HEAD: ${{ steps.pull.outputs.head }}
+          DRAFT: ${{ steps.pull.outputs.draft }}
+          CURRENT_DRAFT: ${{ steps.pull.outputs.draft }}
+        run: |
+          set -euo pipefail
+          NUMBER="${{ steps.pull.outputs.number }}"
+          CURRENT=$(gh pr view "$NUMBER" --json headRefOid,baseRefOid,baseRefName,isDraft --jq '[.headRefOid,.baseRefOid,.baseRefName,.isDraft] | @tsv')
+          CURRENT_HEAD=$(printf '%s' "$CURRENT" | cut -f1)
+          CURRENT_BASE=$(printf '%s' "$CURRENT" | cut -f2)
+          CURRENT_BASE_REF=$(printf '%s' "$CURRENT" | cut -f3)
+          if [ "$CURRENT_HEAD" != "$HEAD" ] || [ "$CURRENT_BASE" != "$BASE" ] || [ "$CURRENT_BASE_REF" != "main" ]; then
+            echo "Pull request head or base moved; refusing merge."
+            exit 0
+          fi
+          if [ -n "$REQUIRED" ]; then
+            for attempt in $(seq 1 40); do
+              gh pr checks "$NUMBER" --json name,state,bucket,workflow > /tmp/delivery-checks.json || true
+              RESULT=$(node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                import { checkMatchesRequired } from "/tmp/trusted-delivery/delivery-risk.mjs";
+                const required = process.env.REQUIRED.split("|").filter(Boolean);
+                const checks = JSON.parse(readFileSync("/tmp/delivery-checks.json","utf8") || "[]");
+                let pending = false;
+                for (const need of required) {
+                  const match = checks.find(item => checkMatchesRequired(need, item));
+                  if (!match || match.bucket === "pending") pending = true;
+                  else if (match.bucket !== "pass") {
+                    console.log("failed");
+                    process.exit(0);
+                  }
+                }
+                console.log(pending ? "pending" : "passed");
+              ')
+              if [ "$RESULT" = "failed" ]; then
+                echo "Required checks failed for $HEAD; not merging."
+                exit 0
+              fi
+              if [ "$RESULT" = "passed" ]; then
+                break
+              fi
+              if [ "$attempt" -eq 40 ]; then
+                echo "Required checks still pending for $HEAD; leaving the pull request open."
+                exit 0
+              fi
+              sleep 20
+            done
+          fi
+          CURRENT=$(gh pr view "$NUMBER" --json headRefOid,baseRefOid,baseRefName,isDraft --jq '[.headRefOid,.baseRefOid,.baseRefName,.isDraft] | @tsv')
+          CURRENT_HEAD=$(printf '%s' "$CURRENT" | cut -f1)
+          CURRENT_BASE=$(printf '%s' "$CURRENT" | cut -f2)
+          CURRENT_BASE_REF=$(printf '%s' "$CURRENT" | cut -f3)
+          CURRENT_DRAFT=$(printf '%s' "$CURRENT" | cut -f4)
+          if [ "$CURRENT_HEAD" != "$HEAD" ] || [ "$CURRENT_BASE" != "$BASE" ] || [ "$CURRENT_BASE_REF" != "main" ]; then
+            echo "Pull request head or base moved after checks; refusing merge."
+            exit 0
+          fi
+          git fetch --quiet origin "$CURRENT_BASE" "$CURRENT_HEAD"
+          git diff --no-renames --name-only -z "$CURRENT_BASE" "$CURRENT_HEAD" > /tmp/delivery-files.z
+          ELIGIBLE=$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { classifyDeliveryRisk, parseNulPaths } from "/tmp/trusted-delivery/delivery-risk.mjs";
+            const files = parseNulPaths(readFileSync("/tmp/delivery-files.z"));
+            const risk = classifyDeliveryRisk(files, { baseRef: "main", draft: process.env.CURRENT_DRAFT === "true" });
+            console.log(risk.autoMergeEligible ? "true" : "false");
+          ')
+          if [ "$ELIGIBLE" != "true" ]; then
+            echo "Risk changed before merge; leaving the pull request open."
+            exit 0
+          fi
+          gh pr merge "$NUMBER" --merge --match-head-commit "$HEAD"

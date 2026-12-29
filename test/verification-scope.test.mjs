@@ -73,9 +73,11 @@ test('CI splits fast feedback from the verify release job', async () => {
 
 test('delivery wait binds GitHub checks to the recorded pull request SHA', async () => {
   const source = await readFile(new URL('../scripts/deliver-change.mjs', import.meta.url), 'utf8');
-  assert.match(source, /gh', \['pr', 'view', '--json', 'headRefOid,number'\]/);
+  assert.match(source, /gh', \['pr', 'view', '--json', 'headRefOid,number,baseRefName,baseRefOid,isDraft'\]/);
   assert.match(source, /pull\.headRefOid !== head/);
   assert.match(source, /confirmedHead === head/);
+  assert.match(source, /classifyDeliveryRiskFromGit/);
+  assert.match(source, /BASE_MOVED/);
   assert.doesNotMatch(source, /gh', \['pr', 'checks', '--watch'/);
 });
 

@@ -562,6 +562,22 @@ export function createCognitiveSkillEngine({
         proof?.skillSha256 !== skill.skillSha256) {
       fail('COGNITIVE_SKILL_PROOF_GATE_FAILED');
     }
+    // Pattern admission requires a journal-bound independent proof. Investigation
+    // already records that proof earlier; algorithm skills must record it here.
+    await journal.append({
+      kind: 'cognition',
+      name: 'cognition.skill_verified',
+      status: 'completed',
+      input: { skillId: skill.skillId, skillSha256: skill.skillSha256 },
+      output: {
+        status: 'passed',
+        independent: true,
+        verifierId: proof.verifierId,
+        evidenceDigest: HASH.test(proof.evidenceDigest ?? '') ? proof.evidenceDigest : skill.skillSha256,
+        skillSha256: skill.skillSha256,
+        grantsPermission: false
+      }
+    });
     const patternIds = [
       ...skill.patternIds.primitives, skill.patternIds.pattern,
       skill.patternIds.patternSystem, skill.patternIds.metaPattern

@@ -29,6 +29,7 @@ const WRONG = `export function expired(expiresAt, nowMs) {\n  return nowMs > exp
 const RIGHT = `export function expired(expiresAt, nowMs) {\n  return expiresAt <= nowMs;\n}\n`;
 const TEST_SOURCE = `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { expired } from '../src/expiry.mjs';\ntest('expiry includes the boundary', () => {\n  assert.equal(expired(1500, 1499), false);\n  assert.equal(expired(1500, 1500), true);\n});\n`;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
+let chatRequestSeq = 0;
 
 function writeCommand(source) {
   return 'python3 -c \'from pathlib import Path\nnew = ' + JSON.stringify(source) + '\nPath("src/expiry.mjs").write_text(new)\nprint("wrote")\'';
@@ -211,7 +212,7 @@ function makeComputer({ failRollback = false, timeoutTests = false } = {}) {
   return execution;
 }
 
-function githubAndModelFetch({ commitSha, treeSha, decide }) {
+function githubAndModelFetch({ commitSha, treeSha, decide, costTicks = null }) {
   return async (url, init = {}) => {
     const href = String(url);
     if (href.startsWith('https://api.github.com/')) {
@@ -233,9 +234,10 @@ function githubAndModelFetch({ commitSha, treeSha, decide }) {
         appendFileSync(process.env.NYANINJA_COST_CAPTURE, JSON.stringify({ input: body.input ?? [], tools: body.tools ?? [] }) + '\n');
       }
       const next = await decide(body.input ?? []);
+      const ticks = typeof costTicks === 'function' ? costTicks(next) : costTicks;
       return new Response('data: ' + JSON.stringify({
         type: 'response.completed',
-        response: { model: 'grok-4.3', usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240 }, output: [next] }
+        response: { model: 'grok-4.3', usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240, ...(ticks ? { cost_in_usd_ticks: ticks } : {}) }, output: [next] }
       }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
     }
     throw new Error('UNEXPECTED_FETCH ' + href);
@@ -256,14 +258,15 @@ function lastToolOutput(input) {
 }
 
 async function runStudioRepair(t, options = {}) {
-  const storage = projectStorage();
+  const storage = options.storage ?? projectStorage();
   storage.setAlarm = async () => {};
   storage.getAlarm = async () => null;
   storage.deleteAlarm = async () => {};
-  const coordinator = new RepairCoordinator({ storage }, {
-    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64')
+  const coordinator = options.coordinator ?? new RepairCoordinator({ storage }, {
+    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64'),
+    ...(options.missionCostBudgetUsd != null ? { MISSION_MODEL_COST_BUDGET_USD: options.missionCostBudgetUsd } : {})
   });
-  const computer = makeComputer(options);
+  const computer = options.computer ?? makeComputer(options);
   const observations = [];
   let modelCalls = 0;
   const decide = async input => {
@@ -378,7 +381,7 @@ async function runStudioRepair(t, options = {}) {
   };
 
   t.mock.method(globalThis, 'fetch', githubAndModelFetch({
-    commitSha: computer.commitSha, treeSha: computer.treeSha, decide
+    commitSha: computer.commitSha, treeSha: computer.treeSha, decide, costTicks: options.costTicks ?? null
   }));
   const sandboxCalls = [];
   const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
@@ -386,13 +389,13 @@ async function runStudioRepair(t, options = {}) {
     headers: {
       'content-type': 'application/json',
       'x-nyaninja-project-key': PROJECT_KEY,
-      'cf-connecting-ip': '198.51.100.42'
+      'cf-connecting-ip': options.ip ?? ('198.51.100.' + String(40 + (++chatRequestSeq % 180)))
     },
     body: JSON.stringify({
       projectId: PROJECT_ID,
       missionId: MISSION_ID,
       clientMessageId: options.clientMessageId ?? 'repair-chain-studio-0001',
-      message: 'Repair the failing expiry test in NyaNinja own codebase. If the first patch fails, use the recorded counterevidence and independently verify the corrected patch.',
+      message: options.message ?? 'Repair the failing expiry test in NyaNinja own codebase. If the first patch fails, use the recorded counterevidence and independently verify the corrected patch.',
       webSearch: false
     })
   }), {
@@ -437,7 +440,7 @@ async function runStudioRepair(t, options = {}) {
   const done = stream.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
     .findLast(item => item.runId && item.projectOutcome);
   const rows = done?.runId ? await coordinator.listJournalEntries({ prefix: 'run:' + done.runId + ':' }) : [];
-  return { response, stream, done, rows, computer, observations, modelCalls, sandboxCalls, coordinator };
+  return { response, stream, done, rows, computer, observations, modelCalls, sandboxCalls, coordinator, storage };
 }
 
 test('Studio chat repairs a failed product-source candidate and delivers only the independently verified patch', async t => {
@@ -532,4 +535,206 @@ test('Studio chat blocks a new mutation after an unverified rollback', async t =
   assert.ok(result.rows.some(row => row.output?.reason === 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED' || row.output?.reason === 'FAILED_CANDIDATE_ROLLBACK_UNVERIFIED'));
   assert.notEqual(projectFailedCandidateEvidence(result.rows)?.status, 'verified');
   assert.notEqual(result.done?.status, 'completed');
+});
+
+const REPAIR_MESSAGE = 'Repair the failing expiry test in NyaNinja own codebase. If the first patch fails, use the recorded counterevidence and independently verify the corrected patch.';
+
+function twoStepPlan(firstStatus, secondStatus = 'pending') {
+  return {
+    goal: 'Repair the expiry boundary and leave the delivery note open.',
+    plan: [
+      { title: 'Repair the expiry boundary', status: firstStatus },
+      { title: 'Record the remaining delivery note', status: secondStatus }
+    ],
+    nextStep: secondStatus === 'pending' ? 'Record the remaining delivery note' : 'Repair the expiry boundary'
+  };
+}
+
+function planned(input) {
+  return input.some(item => item?.type === 'function_call' && item.name === 'update_plan');
+}
+
+test('Studio chat resumes the same Mission after verified rollback and a budget stop', async t => {
+  if (process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0) {
+    return t.skip('Requires Linux and Python');
+  }
+  const computer = makeComputer();
+  t.after(() => rmSync(computer.root, { recursive: true, force: true }));
+  const storage = projectStorage();
+  const first = await runStudioRepair(t, {
+    computer,
+    storage,
+    missionCostBudgetUsd: 0.19,
+    clientMessageId: 'repair-resume-accept-0001',
+    message: REPAIR_MESSAGE,
+    decide: ({ input, computer, modelCalls }) => {
+      if (!planned(input)) return call('update_plan', twoStepPlan('in_progress'), 'plan-' + modelCalls);
+      const source = readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8');
+      const context = JSON.stringify(input);
+      if (!computer.commands.some(command => /git clone|ROOT=\/opt\/nyaninja-source/.test(command)) && !context.includes('checked_out')) {
+        return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-' + modelCalls);
+      }
+      if (!computer.commands.includes('cat src/expiry.mjs')) {
+        return call('terminal_exec', { command: 'cat src/expiry.mjs', cwd: '/opt/nyaninja-source' }, 'read-src-' + modelCalls);
+      }
+      if (!computer.commands.includes('node --test test/expiry.test.mjs')) {
+        return call('terminal_exec', { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'base-test-' + modelCalls);
+      }
+      if (source === BASELINE && !computer.commands.some(command => command.includes(JSON.stringify(WRONG)))) {
+        return call('terminal_exec', { command: writeCommand(WRONG), cwd: '/opt/nyaninja-source' }, 'bad-' + modelCalls);
+      }
+      const wroteAt = computer.commands.findIndex(command => command.includes(JSON.stringify(WRONG)));
+      if (source === WRONG && wroteAt >= 0 && !computer.commands.slice(wroteAt + 1).includes('node --test test/expiry.test.mjs')) {
+        return call('terminal_exec', { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'fail-test-' + modelCalls);
+      }
+      if (source === WRONG) {
+        return call('terminal_exec', { command: 'git checkout -- src/expiry.mjs && git diff --stat && git status --porcelain', cwd: '/opt/nyaninja-source' }, 'undo-' + modelCalls);
+      }
+      return call('terminal_exec', { command: 'wc -c src/expiry.mjs && echo hold-' + modelCalls, cwd: '/opt/nyaninja-source' }, 'hold-' + modelCalls);
+    }
+  });
+  assert.equal(first.response.status, 200, first.stream.slice(-1500));
+  assert.equal(first.done?.status, 'blocked', first.stream.slice(-1500));
+  assert.equal(first.done.reason, 'COST_CEILING_EXCEEDED');
+  assert.equal(computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length, 1);
+  assert.equal(computer.commands.some(command => /git checkout -- src\/expiry.mjs/.test(command)), true);
+  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), BASELINE);
+  assert.equal(projectFailedCandidateEvidence(first.rows)?.rollbackStatus, 'verified');
+  const pausedRunId = first.done.runId;
+  const wrongWrites = computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length;
+  const checkoutCalls = first.rows.filter(row => row.name === 'product_source_checkout' && row.status !== 'duplicate').length;
+  assert.equal(checkoutCalls, 1);
+
+  const resumedCoordinator = new RepairCoordinator({ storage }, {
+    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64'),
+    MISSION_MODEL_COST_BUDGET_USD: 2
+  });
+  const second = await runStudioRepair(t, {
+    computer,
+    storage,
+    coordinator: resumedCoordinator,
+    clientMessageId: 'repair-resume-accept-0002',
+    message: REPAIR_MESSAGE,
+    decide: async ({ input, computer, modelCalls }) => {
+      const source = readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8');
+      const context = JSON.stringify(input);
+      if (source === BASELINE && context.includes('FAILED CANDIDATE') && !computer.commands.some(command => command.includes(JSON.stringify(RIGHT)))) {
+        return call('terminal_exec', { command: writeCommand(RIGHT), cwd: '/opt/nyaninja-source' }, 'good-' + modelCalls);
+      }
+      if (source === RIGHT) {
+        const afterGood = computer.commands.slice(computer.commands.findIndex(command => command.includes(JSON.stringify(RIGHT))) + 1);
+        if (!afterGood.includes('node --test test/expiry.test.mjs')) {
+          return call('terminal_exec', { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'pass-test-' + modelCalls);
+        }
+        if (!computer.commands.some(command => command.includes('PATH_OUT="self-repair/nyaninja-'))) {
+          return call('product_source_save_patch', {}, 'save-' + modelCalls);
+        }
+        const identity = await computer.inspectProductSourceIdentity();
+        const verified = input.some(item => item?.type === 'function_call' && item.name === 'laboratory_verify');
+        if (!verified && identity.patchSha256) {
+          return call('laboratory_verify', { candidateId: 'candidate-b', artifactDigest: identity.patchSha256 }, 'verify-' + modelCalls);
+        }
+        if (!input.some(item => item?.type === 'function_call' && item.name === 'mission_commit_plan')) {
+          return call('mission_commit_plan', { plan: {
+            schema: 'nyaninja/mission-plan/v1', projectId: PROJECT_ID, missionId: MISSION_ID, maxParallelism: 1,
+            tasks: [
+              { id: 'checkout', goal: 'Reuse the verified product-source checkout.', capability: { id: 'laboratory.checkout', version: '1.0.0' }, risk: 'write', permissions: ['process.execute', 'workspace.read'], dependsOn: [], context: { toolArguments: { commitSha: computer.commitSha } }, resultSchema: 'nyaninja/mission-task-result/v1' },
+              { id: 'verify', goal: 'Independently verify the corrected expiry patch.', capability: { id: 'laboratory.verify', version: '1.0.0' }, risk: 'write', permissions: ['process.execute', 'workspace.read'], dependsOn: ['checkout'], requirementIds: ['expiry-repair'], context: { toolArguments: { commitSha: computer.commitSha, allowedWritePaths: ['src'], candidateId: 'candidate-b', acceptanceTests: ['test/expiry.test.mjs'], verificationScope: 'focused' } }, resultSchema: 'nyaninja/mission-task-result/v1' }
+            ]
+          } }, 'commit-' + modelCalls);
+        }
+        if (!input.some(item => item?.type === 'function_call' && item.name === 'mission_execute_committed')) {
+          return call('mission_execute_committed', {}, 'execute-' + modelCalls);
+        }
+        if (!planned(input) || !context.includes('Record the remaining delivery note')) {
+          return call('update_plan', twoStepPlan('done', 'pending'), 'plan-open-' + modelCalls);
+        }
+        return answer('Candidate B is independently verified. The delivery note is still open.');
+      }
+      return answer('Resume evidence is incomplete.');
+    }
+  });
+  assert.equal(second.done.runId, pausedRunId);
+  assert.equal(second.done.missionId ?? MISSION_ID, MISSION_ID);
+  assert.equal(computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length, wrongWrites, JSON.stringify({ secondStatus: second.done?.status, secondReason: second.done?.reason, answer: second.done?.answer, commands: computer.commands.filter(command => !command.startsWith('set -euo')).slice(-15), source: readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8') }));
+  const resumedCheckouts = second.rows.filter(row => row.name === 'product_source_checkout' && row.status !== 'duplicate');
+  assert.equal(resumedCheckouts.every(row => row.output?.reused === true || row.status === 'ok'), true);
+  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), RIGHT);
+  const saved = [...second.rows].reverse().find(row => row.name === 'product_source_save_patch' && row.output?.status === 'saved');
+  assert.equal(independentLaboratoryVerification(second.rows, saved?.output?.sha256).status, 'passed');
+  assert.equal(projectFailedCandidateEvidence(second.rows).status, 'verified');
+  assert.notEqual(second.done.status, 'completed');
+  assert.match(String(second.done.answer ?? ''), /delivery note|open|ofullständig|Incomplete| kvar/i);
+  t.diagnostic(JSON.stringify({
+    firstStatus: first.done.status,
+    firstReason: first.done.reason,
+    secondStatus: second.done.status,
+    secondReason: second.done.reason ?? null,
+    runId: pausedRunId,
+    paidModelCalls: 0,
+    wrongWrites,
+    modelCalls: first.modelCalls + second.modelCalls
+  }));
+});
+
+test('Studio chat resumes the same dirty checkout without replacing it', async t => {
+  if (process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0) {
+    return t.skip('Requires Linux and Python');
+  }
+  const computer = makeComputer();
+  t.after(() => rmSync(computer.root, { recursive: true, force: true }));
+  const storage = projectStorage();
+  const first = await runStudioRepair(t, {
+    computer,
+    storage,
+    missionCostBudgetUsd: 1,
+    // Spend the budget on the dirty write so the pause does not depend on catalog size.
+    costTicks: next => String(next.call_id ?? '').startsWith('bad-') ? 9_900_000_000 : null,
+    clientMessageId: 'repair-dirty-resume-0001',
+    message: REPAIR_MESSAGE,
+    decide: ({ input, computer, modelCalls }) => {
+      const source = readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8');
+      const context = JSON.stringify(input);
+      if (!computer.commands.some(command => /git clone|ROOT=\/opt\/nyaninja-source/.test(command)) && !context.includes('checked_out')) {
+        return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-' + modelCalls);
+      }
+      if (!computer.commands.includes('cat src/expiry.mjs')) {
+        return call('terminal_exec', { command: 'cat src/expiry.mjs', cwd: '/opt/nyaninja-source' }, 'read-src-' + modelCalls);
+      }
+      if (source === BASELINE && !computer.commands.some(command => command.includes(JSON.stringify(WRONG)))) {
+        return call('terminal_exec', { command: writeCommand(WRONG), cwd: '/opt/nyaninja-source' }, 'bad-' + modelCalls);
+      }
+      return call('terminal_exec', { command: 'node --test test/expiry.test.mjs', cwd: '/opt/nyaninja-source' }, 'fail-test-' + modelCalls);
+    }
+  });
+  assert.equal(first.done?.status, 'blocked', first.stream.slice(-2000));
+  assert.equal(first.done.reason, 'COST_CEILING_EXCEEDED', JSON.stringify({ reason: first.done.reason, commands: computer.commands.filter(command => !command.startsWith('set -euo')), source: readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8') }));
+  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), WRONG, JSON.stringify(computer.commands.filter(command => !command.startsWith('set -euo'))));
+  const wrongWrites = computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length;
+
+  const resumedCoordinator = new RepairCoordinator({ storage }, {
+    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64'),
+    MISSION_MODEL_COST_BUDGET_USD: 2
+  });
+  const second = await runStudioRepair(t, {
+    computer,
+    storage,
+    coordinator: resumedCoordinator,
+    clientMessageId: 'repair-dirty-resume-0002',
+    message: REPAIR_MESSAGE,
+    decide: ({ input, computer, modelCalls }) => {
+      const checkoutAttempted = input.some(item => item?.type === 'function_call' && item.name === 'product_source_checkout' && item.call_id?.startsWith('checkout-again'));
+      if (!checkoutAttempted) {
+        return call('product_source_checkout', { repository: 'Neuralwiz/nyaninja', ref: 'main' }, 'checkout-again-' + modelCalls);
+      }
+      return answer('The same Mission checkout stays dirty and is not replaced.');
+    }
+  });
+  const dirty = [...second.rows].reverse().find(row => row.name === 'product_source_checkout' && row.status !== 'duplicate');
+  assert.ok(dirty, JSON.stringify(second.rows.filter(row => row.name === 'product_source_checkout').map(row => ({ status: row.status, output: row.output }))));
+  assert.equal(dirty.status, 'ok', JSON.stringify(dirty.output ?? {}));
+  assert.equal(dirty.output?.reused === true || dirty.output?.preflight === 'RESUMABLE', true, JSON.stringify(dirty.output ?? {}));
+  assert.equal(computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length, wrongWrites);
+  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), WRONG);
+  assert.notEqual(second.done.status, 'completed');
 });
