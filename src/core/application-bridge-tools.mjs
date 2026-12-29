@@ -693,7 +693,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Isolated scripts under this guard commit the verified candidate blend and are not re-executed. Pixel comparison is not visual quality. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -865,14 +865,16 @@ export function createApplicationBridgeTools({
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         let expectedCommitSceneDigest = null;
+        let expectedCommitContentDigest = null;
         let acceptedVisualRevision = null;
+        let trialScriptReceipts = [];
         if (rollbackOnRegression === true || rollbackOnVisualRegression === true) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
           if (!resumed || isolateVerification === true ||
               (rollbackOnRegression === true && !String(missionRequirements ?? '').trim())) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
           }
-          if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend', 'run_isolated_script'].includes(item.op))) {
+          if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend'].includes(item.op))) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_OPERATION_UNSUPPORTED' };
           }
           const previousVisual = rollbackOnVisualRegression === true
@@ -899,6 +901,8 @@ export function createApplicationBridgeTools({
           const previousSettings = previousVisual?.renderConfig ?? {};
           const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
           const trialOperations = requestOps.filter(item => item.op !== 'save_blend');
+          const hasIsolatedScript = requestOps.some(item => item.op === 'run_isolated_script');
+          const trialCandidatePath = 'assets/application/candidates/rollback-trial.blend';
           if (previousVisual) {
             if (!previousViews.length || previousViews.length !== previousVisual.renders.length ||
                 !['width', 'height', 'samples'].every(key => Number.isInteger(previousSettings[key])) ||
@@ -926,7 +930,8 @@ export function createApplicationBridgeTools({
           }
           const trial = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
-            operations: trialOperations
+            operations: trialOperations,
+            ...(hasIsolatedScript ? { saveCandidateBlend: trialCandidatePath } : {})
           });
           if (trial.status !== 'ok') {
             if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
@@ -985,11 +990,20 @@ export function createApplicationBridgeTools({
             };
           }
           acceptedVisualRevision = visualRevision;
+          trialScriptReceipts = trial.result.receipts.filter(item => item.op === 'run_isolated_script');
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
           const saves = requestOps.filter(item => item.op === 'save_blend');
-          if (saves.length) {
+          if (hasIsolatedScript) {
+            const commitOps = [
+              { op: 'open_blend', args: { path: trialCandidatePath } },
+              ...requestOps.filter(item => readOnlyMeasurement(item) || item.op === 'save_blend')
+            ];
+            if (!commitOps.some(item => item.op === 'inspect')) commitOps.push({ op: 'inspect', args: {} });
+            requestOps.splice(0, requestOps.length, ...commitOps);
+            expectedCommitContentDigest = trialObservation.contentDigest;
+          } else if (saves.length) {
             const kept = requestOps.filter(item => item.op !== 'save_blend');
             kept.splice(kept.findLastIndex(item => !readOnlyMeasurement(item)) + 1, 0, saves.at(-1));
             requestOps.splice(0, requestOps.length, ...kept);
@@ -1002,7 +1016,8 @@ export function createApplicationBridgeTools({
           ...(resumeBlend || autoResume ? { resumeBlend: resumeBlend || BLEND_PATH } : {}),
           operations: requestOps,
           ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
-          ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {})
+          ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {}),
+          ...(expectedCommitContentDigest ? { expectedCommitContentDigest } : {})
         });
         if (ran.status !== 'ok') return ran;
         const observation = ran.result.observation;
@@ -1088,7 +1103,8 @@ export function createApplicationBridgeTools({
           }
           if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
         }
-        const operationResults = ran.result.receipts.filter(item => BLENDER_REPORTED_OPS.includes(item.op))
+        const operationResults = [...trialScriptReceipts, ...ran.result.receipts]
+          .filter(item => BLENDER_REPORTED_OPS.includes(item.op))
           .slice(0, 16).map(item => ({ index: item.index, op: item.op, output: item.output }));
         // Lead with the decision-relevant evidence so context compaction keeps it.
         return {
