@@ -50,9 +50,21 @@ async function writeReceipt(receipt) {
 }
 
 function parseDone(stream) {
-  return [...String(stream).matchAll(/^data: (.+)$/gm)].map(([, value]) => {
-    try { return JSON.parse(value); } catch { return null; }
-  }).find(item => item && typeof item.answer === 'string');
+  // A status/delta frame (even one containing an `answer` field) is not
+  // completion. Only a terminal SSE `done` event may supply the receipt.
+  const frames = String(stream).replace(/\r\n/g, '\n').split(/\n\n+/);
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const lines = frames[index].split('\n');
+    if (!lines.some(line => line.trim() === 'event: done')) continue;
+    const data = lines.filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart()).join('\n');
+    try {
+      const receipt = JSON.parse(data);
+      if (receipt && typeof receipt === 'object' &&
+          typeof receipt.status === 'string') return receipt;
+    } catch { /* Missing or malformed terminal receipt is not success. */ }
+  }
+  return null;
 }
 
 async function readHealth() {
