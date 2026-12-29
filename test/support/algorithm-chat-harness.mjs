@@ -76,12 +76,39 @@ export function localRepairSandbox() {
   };
 }
 
-export function localCoordinator() {
+/** In-memory stand-in for the GAME_ASSETS R2 binding. */
+export function localAssetBucket() {
+  const objects = new Map();
+  const view = key => {
+    const row = objects.get(key);
+    if (!row) return null;
+    const copy = () => row.bytes.slice().buffer;
+    return { key, size: row.bytes.byteLength, customMetadata: row.customMetadata, httpMetadata: row.httpMetadata,
+      body: new Blob([row.bytes]).stream(), arrayBuffer: async () => copy(), text: async () => new TextDecoder().decode(row.bytes) };
+  };
+  return {
+    objects,
+    async put(key, value, options = {}) {
+      const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value instanceof ArrayBuffer ? value : ArrayBuffer.isView(value) ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : await new Response(value).arrayBuffer());
+      objects.set(key, { bytes, customMetadata: options.customMetadata ?? {}, httpMetadata: options.httpMetadata ?? {} });
+      return view(key);
+    },
+    async get(key) { return view(key); },
+    async head(key) { return view(key); },
+    async delete(key) { objects.delete(key); }
+  };
+}
+
+export function localCoordinator({ bucket = null, budgetUsd = null } = {}) {
   const storage = projectStorage();
   storage.setAlarm = async () => {};
   storage.getAlarm = async () => null;
   storage.deleteAlarm = async () => {};
-  return new RepairCoordinator({ storage }, { RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64') });
+  return new RepairCoordinator({ storage }, {
+    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64'),
+    ...(bucket ? { GAME_ASSETS: bucket } : {}),
+    ...(budgetUsd != null ? { MISSION_MODEL_COST_BUDGET_USD: String(budgetUsd) } : {})
+  });
 }
 
 export async function localExecution({ blender = false } = {}) {
@@ -119,7 +146,7 @@ export async function localExecution({ blender = false } = {}) {
         await writeFile(absolute, file.content);
       }
       const ran = await new Promise((resolve, reject) => {
-        const child = spawn('bash', ['-c', String(command).replaceAll('/workspace', workspace)], { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn('bash', ['-c', String(command).replaceAll('/workspace', workspace).replaceAll('/usr/local/bin/engine-export-glb.py', path.join(repoRoot, 'scripts/engine-export-glb.py'))], { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         child.stdout.on('data', chunk => { stdout += chunk; });
@@ -154,7 +181,7 @@ export async function localExecution({ blender = false } = {}) {
 let messageCounter = 0;
 
 /** Drive the production chat endpoint with fixture model responses. */
-export async function runFixtureChat({ coordinator, execution, sandbox, missionId, message, decide, maxSteps = 16, connectingIp = '198.51.100.77' }) {
+export async function runFixtureChat({ coordinator, execution, sandbox, missionId, message, decide, maxSteps = 16, connectingIp = '198.51.100.77', bucket = null, usage = null }) {
   const originalFetch = globalThis.fetch;
   const offered = new Set();
   const outputs = [];
@@ -187,7 +214,7 @@ export async function runFixtureChat({ coordinator, execution, sandbox, missionI
       : { type: 'message', content: [{ type: 'output_text', text: 'Fixture run finished.' }] };
     return new Response('data: ' + JSON.stringify({
       type: 'response.completed',
-      response: { model: 'grok-4.3', usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240 }, output: [output] }
+      response: { model: 'grok-4.3', usage: usage ?? { input_tokens: 200, output_tokens: 40, total_tokens: 240 }, output: [output] }
     }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
   };
   try {
@@ -199,7 +226,7 @@ export async function runFixtureChat({ coordinator, execution, sandbox, missionI
     }), {
       XAI_API_KEY: 'xai-test-secret',
       RECEIPT_SIGNING_KEY_CONFIGURED: true,
-      GAME_ASSETS: { get: async () => null },
+      GAME_ASSETS: bucket ?? { get: async () => null },
       REPAIR_COORDINATOR: { getByName: () => coordinator },
       NYANINJA_EXECUTION: { getByName: () => execution },
       NYANINJA_REPAIR_SANDBOX: { getByName: () => sandbox }

@@ -115,7 +115,8 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
       path: 'assets/application/scripts/<name>.py',
       source: 'optional script body; geom primitives and preloaded numpy (when installed) are available without importing host modules',
       inputs: 'optional object exposed to the script as inputs; assign result to return bounded JSON',
-      methodIdentity: 'optional identity of a stored Python algorithm method; its solve(inputs) is loaded into the script'
+      methodIdentity: 'optional identity of a stored Python algorithm method; its solve(inputs) is loaded into the script',
+      selectedDigest: 'optional search.selectedDigest from this run for that method; its evaluated inputs are bound into inputs'
     }
   })
 });
@@ -295,6 +296,7 @@ export function validateIsolatedScriptArgs(args) {
   }
   if (args.inputs != null && !isRecord(args.inputs)) throw new Error('BLENDER_SCRIPT_INPUTS_INVALID');
   if (args.methodIdentity != null && !/^[a-f0-9]{64}$/.test(args.methodIdentity)) throw new Error('BLENDER_SCRIPT_METHOD_INVALID');
+  if (args.selectedDigest != null && !/^[a-f0-9]{64}$/.test(args.selectedDigest)) throw new Error('BLENDER_SCRIPT_METHOD_INVALID');
   return true;
 }
 

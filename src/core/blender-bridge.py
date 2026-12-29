@@ -1055,6 +1055,47 @@ def restore_inspection_presentation(state):
         scene.world = None
 
 
+def projected_subjects(scene, camera):
+    """Image-space bounds of each visible mesh, normalized with y down."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    width, height = scene.render.resolution_x, scene.render.resolution_y
+    projection = camera.calc_matrix_camera(depsgraph, x=width, y=height,
+                                           scale_x=scene.render.pixel_aspect_x, scale_y=scene.render.pixel_aspect_y)
+    matrix = projection @ camera.matrix_world.inverted()
+    rows = []
+    for obj in scene.objects:
+        if obj.type != "MESH" or is_studio_stage_object(obj) or obj.hide_render or len(rows) >= 16:
+            continue
+        evaluated = obj.evaluated_get(depsgraph)
+        points = []
+        for corner in evaluated.bound_box:
+            clip = matrix @ (evaluated.matrix_world @ Vector(corner)).to_4d()
+            if clip.w <= 1e-6:
+                points = []
+                break
+            points.append(((clip.x / clip.w + 1) / 2, (1 - clip.y / clip.w) / 2))
+        if not points:
+            return None
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        rows.append({"object": obj.name, "bounds": [round(v, 4) for v in (min(xs), min(ys), max(xs), max(ys))]})
+    return rows or None
+
+
+def fit_overview_camera(scene, camera, target, margin=0.04):
+    """Pull an overview camera back until every projected mesh fits the frame."""
+    for _ in range(4):
+        bpy.context.view_layer.update()
+        subjects = projected_subjects(scene, camera)
+        if not subjects:
+            return
+        extent = max(max(abs(v - 0.5) for v in row["bounds"]) for row in subjects)
+        limit = 0.5 - margin
+        if extent <= limit:
+            return
+        offset = camera.location - target
+        camera.location = target + offset * min(4.0, extent / limit * 1.02)
+
+
 def op_render_views(args, workspace):
     output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
@@ -1133,7 +1174,10 @@ def op_render_views(args, workspace):
                     apply_neutral_mode()
                     key = "neutral"
                 camera.location = center + offsets[key]
-                look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
+                target = Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z))
+                look_at(camera, target)
+                if view not in {"closeup", "material", "ground", "support"}:
+                    fit_overview_camera(scene, camera, target)
                 path = output / (view + ".png")
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
@@ -1155,6 +1199,7 @@ def op_render_views(args, workspace):
                 "camera": {
                     "location": [round(v, 6) for v in camera.location],
                     "lens": float(camera.data.lens),
+                    **({} if sheet else {"subjects": projected_subjects(scene, camera)}),
                 },
                 "persist": persist,
             })

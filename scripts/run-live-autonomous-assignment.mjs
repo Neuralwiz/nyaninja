@@ -16,8 +16,17 @@ const chatUrl = process.env.NYANINJA_CHAT_URL || 'https://nyaninja.cryptchat.cha
 const healthUrl = process.env.NYANINJA_HEALTH_URL || 'https://nyaninja.cryptchat.chat/health';
 const projectId = process.env.NYANINJA_PROJECT_ID || '';
 const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
-const missionId = process.env.NYANINJA_MISSION_ID || ('live-self-' + randomUUID());
-const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE ||
+const construction = process.argv.includes('--construction');
+const missionId = process.env.NYANINJA_MISSION_ID || ((construction ? 'live-construction-' : 'live-self-') + randomUUID());
+// The construction acceptance is one owner turn on a fresh Mission, whose model
+// budget is the deployment ceiling (2 USD unless MISSION_MODEL_COST_BUDGET_USD overrides it).
+const CONSTRUCTION_BUDGET_USD = 2;
+const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracket. The bracket must be connected to the base. ' +
+  'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
+  'search for the lightest cross-section with at most 4 mm deflection, construct exactly that candidate, ' +
+  'inspect the rendered views, repair any measured defect, and deliver the GLB.';
+const CONSTRUCTION_CHECKS = ['algorithm_evaluate', 'application_invoke', 'application_visual_observe', 'chat_asset_import_engine_manifest'];
+const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE || (construction ? CONSTRUCTION_MESSAGE : null) ||
   'Inspect NyaNinja’s own codebase Neuralwiz/nyaninja, identify one real bounded defect, repair it in an isolated workspace, run the relevant tests, and stop before GitHub writeback so the owner can approve publication.';
 
 function redact(value) {
@@ -102,7 +111,19 @@ const base = {
   startedAt: new Date(started).toISOString()
 };
 
-if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
+if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd') {
+  await writeReceipt({
+    ...base,
+    status: 'not_run',
+    liveModelAutonomy: 'not_run',
+    reason: 'PAID_RUN_NOT_APPROVED',
+    budgetUsd: CONSTRUCTION_BUDGET_USD,
+    message,
+    expectedTools: CONSTRUCTION_CHECKS,
+    command: 'NYANINJA_APPROVE_PAID_RUN=construction-2usd NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... node scripts/run-live-autonomous-assignment.mjs --construction',
+    elapsedMs: Date.now() - started
+  });
+} else if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
   await writeReceipt({
     ...base,
     status: 'blocked',
@@ -128,7 +149,7 @@ if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
   });
   let done = first.done;
   let continued = false;
-  if (first.response.ok && done?.status === 'completed_with_caveat' && done.missionId) {
+  if (!construction && first.response.ok && done?.status === 'completed_with_caveat' && done.missionId) {
     continued = true;
     const second = await postChat({
       message: 'fortsätt',
@@ -147,6 +168,14 @@ if (!/^[a-f0-9]{32}$/.test(projectId) || projectKey.length < 32) {
     runId: done?.runId ?? null,
     missionId: done?.missionId ?? missionId,
     progress: done?.progress ?? null,
+    ...(construction ? {
+      budgetUsd: CONSTRUCTION_BUDGET_USD,
+      missionBudget: done?.missionBudget ?? null,
+      withinBudget: Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) ? done.missionBudget.budgetMicroUsd <= CONSTRUCTION_BUDGET_USD * 1e6 : null,
+      observedTools: CONSTRUCTION_CHECKS.filter(name => (done?.receipts ?? []).some(item => item.kind === 'tool' && item.name === name && item.status === 'ok')),
+      chatAsset: done?.chatAsset ? { assetId: done.chatAsset.assetId ?? null, sha256: done.chatAsset.sha256 ?? null } : null,
+      deliveryStatus: done?.deliveryStatus ?? null
+    } : {}),
     runCostUsd: Number.isFinite(done?.runCostUsd) ? done.runCostUsd : done?.progress?.costUsd ?? null,
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
     reason: live ? null : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),

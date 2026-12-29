@@ -43,7 +43,8 @@ const STOP_WORDS = new Set([
   'original', 'designed', 'previously', 'unseen', 'create', 'created', 'suspended',
   'eller', 'ell', 'centrerat', 'centrerad', 'mitten', 'mitt', 'tydliga', 'tydligt',
   'bilder', 'bilderna', 'stadigt', 'fritt', 'ihop', 'smälta', 'smalta', 'gotiskt',
-  'gothic', 'firmly', 'freely', 'clearly', 'visible', 'stå', 'sta'
+  'gothic', 'firmly', 'freely', 'clearly', 'visible', 'stå', 'sta',
+  'for', 'its', 'their', 'then', 'only', 'which', 'when', 'while', 'within', 'carrying', 'holding', 'supporting'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
 const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;
@@ -484,12 +485,50 @@ export function composeConstructionRequirements(ownerGoal = '', message = '') {
   return adds ? goal + '\n' + turn : goal;
 }
 
+const METHOD_TERMS = /\b(?:algorithms?|algorithmic|methods?|parameters?|optimi[sz]e|optimi[sz]ation|simulat(?:e|ion)|algoritm\w*|metod\w*|parametr\w*|optimer\w*|simuler\w*)\b/i;
+const CONSTRUCTION_LEAD = /\b(?:build|create|construct|make|generate|model|bygg|skapa|konstruera|modellera)\b/i;
+const STRUCTURAL_CLAUSE = /\b(?:must\s+(?:be\s+)?(?:connected|attached|reach|touch|not)|ska\s+(?:vara\s+)?(?:ansluten|kopplad|nå|na)|connected\s+to|attached\s+to|intersect|skära in)\b/i;
+
+/** Separate instructions about computation from the description of the physical construction. */
+function splitMethodInstructions(text) {
+  const kept = [];
+  const method = [];
+  for (const sentence of text.split(/(?<=[.!?;\n])/)) {
+    if (!METHOD_TERMS.test(sentence)) { kept.push(sentence); continue; }
+    const lead = sentence.search(METHOD_TERMS);
+    const head = sentence.slice(0, lead);
+    if (CONSTRUCTION_LEAD.test(head)) {
+      // Keep the construction and drop the trailing clause that names the method.
+      const cut = head.search(/\b(?:using|with|via|by|through|from|and|then|använd|med|genom|och)\s+(?:[\p{L}-]+\s+){0,4}$/iu);
+      if (cut > 0) {
+        kept.push(head.slice(0, cut).trimEnd() + '.');
+        method.push(sentence.slice(cut).trim());
+        continue;
+      }
+      kept.push(sentence);
+      continue;
+    }
+    if (STRUCTURAL_CLAUSE.test(sentence)) { kept.push(sentence); continue; }
+    const later = sentence.slice(lead).search(/\b(?:to|and|then|för att|och)\s+(?:build|create|construct|make|generate|model|bygg|skapa|konstruera|modellera)\b/i);
+    if (later >= 0) {
+      const tail = sentence.slice(lead + later).replace(/^\S+\s+(?:att\s+)?/, '');
+      method.push(sentence.slice(0, lead + later).trim());
+      kept.push(tail);
+      continue;
+    }
+    method.push(sentence.trim());
+  }
+  return { text: method.length ? kept.join('') : text, method: method.filter(Boolean).slice(0, 6).map(item => item.slice(0, 240)) };
+}
+
 export function deriveStructuralRequirements(requirements = '') {
   if (requirements && typeof requirements === 'object' && !Array.isArray(requirements)) {
     return normalizeStructuredRequirements(requirements);
   }
   // The authoring tool is not a part of the construction.
-  const text = String(requirements ?? '').slice(0, 4000).replace(/\b(?:in|with|using|via|i|med)\s+blender\b/gi, ' ');
+  const original = String(requirements ?? '').slice(0, 4000).replace(/\b(?:in|with|using|via|i|med)\s+blender\b/gi, ' ');
+  const split = splitMethodInstructions(original);
+  const text = split.text;
   const body = structuralBody(text);
   const prefix = body === text ? '' : text.slice(0, text.length - body.length);
   const extractedRaw = [
@@ -594,7 +633,7 @@ export function deriveStructuralRequirements(requirements = '') {
       kind: String(motionMatch[1]).toLowerCase(),
       subject: singular(motionMatch[2], swedishText(text))
     }));
-  } else if (/\b(?:motion|move|moving|walk|walking|gående|gaende|scan(?:ning)?|puls(?:e|ing)|rotat(?:e|ion)|sway)\b/i.test(text)) {
+  } else if (/\b(?:motion|move|moving|walk|walking|gående|gaende|scan(?:ning)?|puls(?:e|ing)|rotat(?:e|ion)|sway)\b/i.test(original)) {
     motions.push(Object.freeze({
       kind: 'requested_motion',
       subject: articulations[0] ?? parts[0]?.name ?? null
@@ -622,7 +661,8 @@ export function deriveStructuralRequirements(requirements = '') {
     articulations: Object.freeze(articulations),
     motions: Object.freeze(motions.slice(0, 8)),
     materials: Object.freeze(unique(parts.flatMap(part => part.materials), 16)),
-    stationary: Object.freeze(extractStationary(text))
+    stationary: Object.freeze(extractStationary(text)),
+    ...(split.method.length ? { methodInstructions: Object.freeze(split.method) } : {})
   });
 }
 
