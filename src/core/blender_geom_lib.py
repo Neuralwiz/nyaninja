@@ -7,6 +7,7 @@ not encode a tree, creature or other object recipe.
 """
 import json
 import math
+import time
 
 import bmesh
 import bpy
@@ -1215,8 +1216,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
     return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
 
 
-def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
-    """Polygonize any signed field function; negative values are inside."""
+def _sample_signed_field(field_fn, mins, maxs, resolution):
     mins, maxs = [float(v) for v in mins], [float(v) for v in maxs]
     n = int(resolution)
     if len(mins) != 3 or len(maxs) != 3 or not 8 <= n <= 48 or any(not (maxs[i] > mins[i]) for i in range(3)):
@@ -1231,64 +1231,10 @@ def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
                 if not math.isfinite(value):
                     raise ValueError("BLENDER_SDF_INVALID")
                 field[ix][iy][iz] = value
-    verts = []
-    faces = []
-    cell_vertex = {}
+    return mins, maxs, n, step, field
 
-    def edge_point(a, b, va, vb):
-        t = 0.5 if abs(vb - va) < 1e-9 else va / (va - vb)
-        t = max(0.0, min(1.0, t))
-        return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
-    def cell_point(ix, iy, iz):
-        if not (0 <= ix < n - 1 and 0 <= iy < n - 1 and 0 <= iz < n - 1):
-            return None
-        key = (ix, iy, iz)
-        if key in cell_vertex:
-            return cell_vertex[key]
-        corners = []
-        values = []
-        for dx, dy, dz in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)):
-            corners.append((mins[0] + (ix + dx) * step[0], mins[1] + (iy + dy) * step[1], mins[2] + (iz + dz) * step[2]))
-            values.append(field[ix + dx][iy + dy][iz + dz])
-        crossings = []
-        edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
-        for a, b in edges:
-            if (values[a] < 0) != (values[b] < 0):
-                crossings.append(edge_point(corners[a], corners[b], values[a], values[b]))
-        if not crossings:
-            cell_vertex[key] = None
-            return None
-        point = tuple(sum(item[i] for item in crossings) / len(crossings) for i in range(3))
-        cell_vertex[key] = len(verts)
-        verts.append(point)
-        return cell_vertex[key]
-
-    def emit_quad(cells, flip):
-        quad = [cell_point(*cell) for cell in cells]
-        if any(item is None for item in quad) or len(set(quad)) < 3:
-            return
-        faces.append(list(reversed(quad)) if flip else quad)
-
-    for ix in range(n - 1):
-        for iy in range(n - 1):
-            for iz in range(n - 1):
-                cell_point(ix, iy, iz)
-    for ix in range(n - 1):
-        for iy in range(n):
-            for iz in range(n):
-                if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
-                    emit_quad(((ix, iy - 1, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix, iy - 1, iz)), field[ix][iy][iz] >= 0)
-    for ix in range(n):
-        for iy in range(n - 1):
-            for iz in range(n):
-                if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
-                    emit_quad(((ix - 1, iy, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] < 0)
-    for ix in range(n):
-        for iy in range(n):
-            for iz in range(n - 1):
-                if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
-                    emit_quad(((ix - 1, iy - 1, iz), (ix, iy - 1, iz), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] >= 0)
+def _mesh_from_surface(name, verts, faces):
     if len(verts) < 4 or len(faces) < 4:
         raise ValueError("BLENDER_SDF_EMPTY")
     mesh = bpy.data.meshes.new(name)
@@ -1305,37 +1251,299 @@ def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
     return obj
 
 
+def _edge_point(a, b, va, vb):
+    t = 0.5 if abs(vb - va) < 1e-9 else va / (va - vb)
+    t = max(0.0, min(1.0, t))
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
+def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
+    """Manifold Surface Nets: one vertex per surface component inside a cell."""
+    mins, maxs, n, step, field = _sample_signed_field(field_fn, mins, maxs, resolution)
+    corners_off = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
+    cell_edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
+    cell_faces = ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (3, 2, 6, 7), (0, 3, 7, 4), (1, 2, 6, 5))
+    edge_index = {tuple(sorted(pair)): index for index, pair in enumerate(cell_edges)}
+    verts = []
+    crossing_owner = {}
+
+    def corner_pos(ix, iy, iz, dx, dy, dz):
+        return (mins[0] + (ix + dx) * step[0], mins[1] + (iy + dy) * step[1], mins[2] + (iz + dz) * step[2])
+
+    for ix in range(n - 1):
+        for iy in range(n - 1):
+            for iz in range(n - 1):
+                values = [field[ix + dx][iy + dy][iz + dz] for dx, dy, dz in corners_off]
+                positions = [corner_pos(ix, iy, iz, dx, dy, dz) for dx, dy, dz in corners_off]
+                crossings = {}
+                for edge_i, (a, b) in enumerate(cell_edges):
+                    if (values[a] < 0) != (values[b] < 0):
+                        crossings[edge_i] = _edge_point(positions[a], positions[b], values[a], values[b])
+                if not crossings:
+                    continue
+                parent = {edge_i: edge_i for edge_i in crossings}
+
+                def find(item):
+                    while parent[item] != item:
+                        parent[item] = parent[parent[item]]
+                        item = parent[item]
+                    return item
+
+                def union(left, right):
+                    root_left, root_right = find(left), find(right)
+                    if root_left != root_right:
+                        parent[root_right] = root_left
+
+                for face in cell_faces:
+                    face_edges = []
+                    for index in range(4):
+                        edge_i = edge_index[tuple(sorted((face[index], face[(index + 1) % 4])))]
+                        if edge_i in crossings:
+                            face_edges.append(edge_i)
+                    if len(face_edges) == 2:
+                        union(face_edges[0], face_edges[1])
+                    elif len(face_edges) == 4:
+                        union(face_edges[0], face_edges[1])
+                        union(face_edges[2], face_edges[3])
+                clusters = {}
+                for edge_i in crossings:
+                    clusters.setdefault(find(edge_i), []).append(edge_i)
+                for members in clusters.values():
+                    points = [crossings[edge_i] for edge_i in members]
+                    point = tuple(sum(item[axis] for item in points) / len(points) for axis in range(3))
+                    vertex_id = len(verts)
+                    verts.append(point)
+                    for edge_i in members:
+                        crossing_owner[(ix, iy, iz, edge_i)] = vertex_id
+
+    faces = []
+
+    def owner(cell, local_edge):
+        if not (0 <= cell[0] < n - 1 and 0 <= cell[1] < n - 1 and 0 <= cell[2] < n - 1):
+            return None
+        return crossing_owner.get((cell[0], cell[1], cell[2], local_edge))
+
+    def emit(quad, flip):
+        if any(item is None for item in quad) or len(set(quad)) < 3:
+            return
+        faces.append(list(reversed(quad)) if flip else list(quad))
+
+    for ix in range(n - 1):
+        for iy in range(n):
+            for iz in range(n):
+                if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
+                    emit((
+                        owner((ix, iy - 1, iz - 1), 6),
+                        owner((ix, iy, iz - 1), 4),
+                        owner((ix, iy, iz), 0),
+                        owner((ix, iy - 1, iz), 2),
+                    ), field[ix][iy][iz] >= 0)
+    for ix in range(n):
+        for iy in range(n - 1):
+            for iz in range(n):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
+                    emit((
+                        owner((ix - 1, iy, iz - 1), 5),
+                        owner((ix, iy, iz - 1), 7),
+                        owner((ix, iy, iz), 3),
+                        owner((ix - 1, iy, iz), 1),
+                    ), field[ix][iy][iz] < 0)
+    for ix in range(n):
+        for iy in range(n):
+            for iz in range(n - 1):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
+                    emit((
+                        owner((ix - 1, iy - 1, iz), 10),
+                        owner((ix, iy - 1, iz), 11),
+                        owner((ix, iy, iz), 8),
+                        owner((ix - 1, iy, iz), 9),
+                    ), field[ix][iy][iz] >= 0)
+    return _mesh_from_surface(name, verts, faces)
+
+
+def _polygonize_marching_tetrahedra(name, field_fn, mins, maxs, resolution=24):
+    """Fallback polygonizer. Each cube is split into six tetrahedra."""
+    mins, maxs, n, step, field = _sample_signed_field(field_fn, mins, maxs, resolution)
+    corners_off = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
+    tets = ((0, 1, 2, 6), (0, 2, 3, 6), (0, 3, 7, 6), (0, 7, 4, 6), (0, 4, 5, 6), (0, 5, 1, 6))
+    verts = []
+    faces = []
+    edge_vert = {}
+
+    def grid_id(ix, iy, iz):
+        return (ix * n + iy) * n + iz
+
+    def grid_point(index):
+        iz = index % n
+        rest = index // n
+        iy = rest % n
+        ix = rest // n
+        return (mins[0] + ix * step[0], mins[1] + iy * step[1], mins[2] + iz * step[2])
+
+    def vert_on(left, right, value_left, value_right):
+        key = (left, right) if left < right else (right, left)
+        if key in edge_vert:
+            return edge_vert[key]
+        if left < right:
+            point = _edge_point(grid_point(left), grid_point(right), value_left, value_right)
+        else:
+            point = _edge_point(grid_point(right), grid_point(left), value_right, value_left)
+        edge_vert[key] = len(verts)
+        verts.append(point)
+        return edge_vert[key]
+
+    for ix in range(n - 1):
+        for iy in range(n - 1):
+            for iz in range(n - 1):
+                ids = [grid_id(ix + dx, iy + dy, iz + dz) for dx, dy, dz in corners_off]
+                values = [field[ix + dx][iy + dy][iz + dz] for dx, dy, dz in corners_off]
+                for tet in tets:
+                    inside = [index for index in tet if values[index] < 0]
+                    outside = [index for index in tet if values[index] >= 0]
+                    if not inside or not outside:
+                        continue
+                    if len(inside) == 1 or len(outside) == 1:
+                        lone = inside[0] if len(inside) == 1 else outside[0]
+                        triangle = [vert_on(ids[lone], ids[other], values[lone], values[other]) for other in tet if other != lone]
+                        faces.append(triangle if values[lone] < 0 else list(reversed(triangle)))
+                    else:
+                        a, b = inside
+                        c, d = outside
+                        faces.append([
+                            vert_on(ids[a], ids[c], values[a], values[c]),
+                            vert_on(ids[b], ids[c], values[b], values[c]),
+                            vert_on(ids[b], ids[d], values[b], values[d]),
+                            vert_on(ids[a], ids[d], values[a], values[d]),
+                        ])
+    return _mesh_from_surface(name, verts, faces)
+
+
+def _project_to_isosurface(field_fn, point, steps=6):
+    current = [float(point[0]), float(point[1]), float(point[2])]
+    epsilon = 1e-4
+    for _ in range(steps):
+        value = float(field_fn(current))
+        if not math.isfinite(value) or abs(value) <= 1e-5:
+            break
+        gradient = []
+        for axis in range(3):
+            shifted = current[:]
+            shifted[axis] += epsilon
+            sample = float(field_fn(shifted))
+            gradient.append((sample - value) / epsilon if math.isfinite(sample) else 0.0)
+        length2 = sum(component * component for component in gradient)
+        if length2 <= 1e-12:
+            break
+        current = [current[axis] - value * gradient[axis] / length2 for axis in range(3)]
+    return tuple(current)
+
+
+def refine_field_mesh_locally(obj, field_fn, max_residual):
+    """Subdivide only faces whose centroid is off the isosurface; keep the rest."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    marked = []
+    for face in bm.faces:
+        center = face.calc_center_median()
+        residual = abs(float(field_fn((center.x, center.y, center.z))))
+        if math.isfinite(residual) and residual > max_residual:
+            marked.append(face)
+    refined = 0
+    if marked:
+        edges = list({edge for face in marked for edge in face.edges})
+        before = {vert.index for vert in bm.verts}
+        bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
+        bm.verts.ensure_lookup_table()
+        for vert in bm.verts:
+            if vert.index in before:
+                continue
+            projected = _project_to_isosurface(field_fn, (vert.co.x, vert.co.y, vert.co.z))
+            vert.co = Vector(projected)
+            refined += 1
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return {"refinedFaces": len(marked), "projectedVertices": refined}
+
+
+def _mesh_candidate_score(report, components_ceiling, elapsed_ms, method):
+    closed = 1 if report.get("closed") is True else 0
+    non_manifold = int(report.get("nonManifoldEdges") or 0)
+    components = int(report.get("components") or 0)
+    fragmented = 1 if components_ceiling and components > components_ceiling else 0
+    faces = int(report.get("faces") or 0)
+    method_penalty = 0 if method == "manifold_surface_nets" else 1
+    return (closed, -non_manifold, -fragmented, -faces, -method_penalty, -elapsed_ms)
+
+
 def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
-    """Polygonize a signed field, retrying nearby resolutions when the surface is not closed."""
+    """Polygonize a signed field and keep the measured candidate with the best topology."""
     requested = int(resolution)
     if not 8 <= requested <= 48:
         raise ValueError("BLENDER_SDF_INVALID")
-    candidates = [requested]
-    for delta in (4, 8, 12, 16, -4, -8):
-        alt = requested + delta
-        if 8 <= alt <= 48 and alt not in candidates:
-            candidates.append(alt)
-    fallback = None
-    for candidate in candidates:
-        obj = _polygonize_field_mesh(name if fallback is None else name + "Retry", field_fn, mins, maxs, candidate)
-        closed = analyze_topology(obj).get("closed") is True
-        if closed:
-            if fallback is not None:
-                bpy.data.objects.remove(fallback, do_unlink=True)
-                obj.name = name
-                if obj.data:
-                    obj.data.name = name
-            obj["nyaninjaRequestedResolution"] = requested
-            obj["nyaninjaMeshingResolution"] = candidate
-            return obj
-        if fallback is None:
-            fallback = obj
-        else:
-            bpy.data.objects.remove(obj, do_unlink=True)
-    if fallback is not None:
-        fallback["nyaninjaRequestedResolution"] = requested
-        fallback["nyaninjaMeshingResolution"] = requested
-    return fallback
+    started = time.time()
+    measured = []
+    requested_components = None
+
+    def run_trial(method, candidate, polygonize, label):
+        t0 = time.time()
+        obj = polygonize(label, field_fn, mins, maxs, candidate)
+        report = analyze_topology(obj)
+        elapsed_ms = int((time.time() - t0) * 1000)
+        measured.append({
+            "method": method,
+            "resolution": candidate,
+            "closed": report.get("closed") is True,
+            "nonManifoldEdges": report.get("nonManifoldEdges"),
+            "components": report.get("components"),
+            "faces": report.get("faces"),
+            "vertices": report.get("vertices"),
+            "elapsedMs": elapsed_ms,
+        })
+        return obj, report, elapsed_ms
+
+    obj, report, elapsed_ms = run_trial("manifold_surface_nets", requested, _polygonize_field_mesh, name)
+    requested_components = int(report.get("components") or 0)
+    best = (obj, report, elapsed_ms, "manifold_surface_nets", requested)
+    if report.get("closed") is not True:
+        alternatives = []
+        for delta in (4, 8, 12, 16, -4, -8):
+            alt = requested + delta
+            if 8 <= alt <= 48:
+                alternatives.append(("manifold_surface_nets", alt, _polygonize_field_mesh))
+        alternatives.append(("marching_tetrahedra", requested, _polygonize_marching_tetrahedra))
+        for method, candidate, polygonize in alternatives:
+            trial, trial_report, trial_elapsed = run_trial(method, candidate, polygonize, name + "Trial")
+            ceiling = requested_components or int(trial_report.get("components") or 0)
+            if _mesh_candidate_score(trial_report, ceiling, trial_elapsed, method) > _mesh_candidate_score(best[1], ceiling, best[2], best[3]):
+                bpy.data.objects.remove(best[0], do_unlink=True)
+                best = (trial, trial_report, trial_elapsed, method, candidate)
+            else:
+                bpy.data.objects.remove(trial, do_unlink=True)
+    winner, winner_report, _, method, used = best
+    if winner.name != name:
+        winner.name = name
+        if winner.data:
+            winner.data.name = name
+    span = max(float(maxs[i]) - float(mins[i]) for i in range(3))
+    residual = max(0.012, 0.35 * span / max(1, used - 1))
+    backup = winner.data.copy()
+    refinement = refine_field_mesh_locally(winner, field_fn, residual)
+    refined_report = analyze_topology(winner)
+    if winner_report.get("closed") is True and refined_report.get("closed") is not True:
+        winner.data = backup
+        refinement = {"refinedFaces": 0, "projectedVertices": 0}
+    else:
+        bpy.data.meshes.remove(backup)
+    winner["nyaninjaRequestedResolution"] = requested
+    winner["nyaninjaMeshingResolution"] = used
+    winner["nyaninjaMesher"] = method
+    winner["nyaninjaRefinedFaces"] = int(refinement["refinedFaces"])
+    winner["nyaninjaMeshCandidates"] = json.dumps(measured, separators=(",", ":"))
+    winner["nyaninjaMeshElapsedMs"] = int((time.time() - started) * 1000)
+    return winner
 
 
 def build_mesh(name, vertices, faces):

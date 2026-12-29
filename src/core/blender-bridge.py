@@ -2631,10 +2631,19 @@ def op_add_sdf_mesh(args):
         obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
     topology = geom.analyze_topology(obj)
+    candidates = obj.get("nyaninjaMeshCandidates")
+    try:
+        candidate_rows = json.loads(candidates) if isinstance(candidates, str) else []
+    except json.JSONDecodeError:
+        candidate_rows = []
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
-            "components": topology.get("components")}
+            "components": topology.get("components"),
+            "nonManifoldEdges": topology.get("nonManifoldEdges"),
+            "mesher": obj.get("nyaninjaMesher") if isinstance(obj.get("nyaninjaMesher"), str) else None,
+            "refinedFaces": int(obj.get("nyaninjaRefinedFaces", 0) or 0),
+            "candidates": candidate_rows[:8]}
 
 
 def op_build_skeleton(args):

@@ -52,3 +52,38 @@ test('SDF meshing retries nearby resolutions until a thin or organic surface is 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test('thin two-torus lattice stays a closed two-component manifold at resolution 24', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-lattice-mesh-'));
+  try {
+    const runner = createLocalBlenderRunner({
+      workspace,
+      scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+    });
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'add_sdf_mesh', args: { name: 'Lattice', resolution: 24, smoothK: 0, primitives: [
+          { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.42, minorRadius: 0.035 },
+          { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.22, minorRadius: 0.03 }
+        ] } },
+        { op: 'analyze_topology', args: { name: 'Lattice' } }
+      ]
+    });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 500));
+    const mesh = ran.result.receipts.find(item => item.op === 'add_sdf_mesh')?.output;
+    const topo = ran.result.receipts.find(item => item.op === 'analyze_topology')?.output;
+    assert.equal(topo.nonManifoldEdges, 0, JSON.stringify({ mesh, topo }));
+    assert.equal(topo.closed, true, JSON.stringify(topo));
+    assert.equal(topo.boundaryEdges, 0);
+    assert.equal(topo.components, 2);
+    assert.equal(mesh.closed, true);
+    assert.equal(mesh.components, 2);
+    assert.equal(mesh.nonManifoldEdges, 0);
+    assert.equal(mesh.mesher, 'manifold_surface_nets');
+    assert.equal(Array.isArray(mesh.candidates) && mesh.candidates.length >= 1, true);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
