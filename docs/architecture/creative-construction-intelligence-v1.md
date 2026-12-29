@@ -60,7 +60,7 @@ Production still uses repeated headless Blender invocations. Persistent Blender 
 
 ## General geometry operations
 
-`add_sdf_mesh` combines sphere, box, capsule, cylinder, torus, ellipsoid and polyline fields by union, subtraction or intersection. `add_mesh`, `analyze_topology`, `simplify_mesh`, `deform_region` and `repair_mesh` operate on any mesh. `run_isolated_script` accepts `inputs`, returns a bounded `result`, and can load a Python method that `algorithm_method_reuse` re-verified in the same run.
+`add_sdf_mesh` combines sphere, box, capsule, cylinder, torus, ellipsoid and polyline fields by union, subtraction or intersection. The extracted surface is kept only as measured: `closed` and `meshingResolution` report whether a nearby sampling resolution produced a manifold. `add_mesh`, `analyze_topology`, `simplify_mesh`, `deform_region` and `repair_mesh` operate on any mesh. `run_isolated_script` accepts `inputs`, returns a bounded `result`, and can load a Python method that `algorithm_method_reuse` re-verified in the same run.
 
 `application_invoke` leads its output with `structuralRevision`, `operationResults` and a compact `constructionSummary`. With `rollbackOnRegression: true`, the candidate runs without saving and is committed only when the measured revision is neither regressed nor unmeasured. The commit must reproduce the measured candidate digest before saving. Operations that write files, including isolated scripts, are refused under this guard. Method-backed scripts require the method's input contract and dependencies that the isolated script can import. Follow-up turns keep the owner's original brief unless they add requirements.
 

@@ -2572,7 +2572,7 @@ def op_add_sdf_mesh(args):
     if not isinstance(primitives, list) or not primitives or len(primitives) > 16:
         fail("BLENDER_SDF_INVALID")
     resolution = args.get("resolution", 24)
-    if not isinstance(resolution, int) or resolution < 8 or resolution > 40:
+    if not isinstance(resolution, int) or resolution < 8 or resolution > 48:
         fail("BLENDER_SDF_INVALID")
 
     def number(value, low, high):
@@ -2620,8 +2620,11 @@ def op_add_sdf_mesh(args):
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
+    topology = geom.analyze_topology(obj)
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
-            "components": geom.count_connected_components(obj)}
+            "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
+            "closed": topology.get("closed") is True,
+            "components": topology.get("components")}
 
 
 def op_build_skeleton(args):
