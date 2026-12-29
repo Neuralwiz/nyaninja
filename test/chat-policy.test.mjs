@@ -67,6 +67,7 @@ test('interactive website tasks are escalated while explanatory WebAgent questio
   assert.equal(browserPolicy.maxSteps, 100);
   assert.equal(browserPolicy.maxToolCalls, 300);
   assert.equal(browserPolicy.maxContextImages, 2);
+  assert.equal(chatAgentPolicy({ message: 'Build a 3D model in Blender of a core and an arm.' }).maxContextImages, 4);
   assert.equal(browserPolicy.maxRunCostUsd, 2);
   assert.equal(chatAgentPolicy({ message: 'Explain DNS' }).maxRunCostUsd, 0);
 });

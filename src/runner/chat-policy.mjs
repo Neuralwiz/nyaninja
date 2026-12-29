@@ -471,7 +471,7 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     // Compact accumulated tool history earlier for bounded research; preserve the latest batch and receipts.
     maxContextChars: resourcePlan.maxContextChars,
     maxToolInputChars: 56_000,
-    maxContextImages: 2,
+    maxContextImages: isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) ? 4 : 2,
     maxRunCostUsd: (isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal)) ? 2 : 0,
     remainingUsd: resourcePlan.remainingUsd,
     compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),

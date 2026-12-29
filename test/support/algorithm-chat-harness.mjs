@@ -154,7 +154,7 @@ export async function localExecution({ blender = false } = {}) {
 let messageCounter = 0;
 
 /** Drive the production chat endpoint with fixture model responses. */
-export async function runFixtureChat({ coordinator, execution, sandbox, missionId, message, decide, maxSteps = 16 }) {
+export async function runFixtureChat({ coordinator, execution, sandbox, missionId, message, decide, maxSteps = 16, connectingIp = '198.51.100.77' }) {
   const originalFetch = globalThis.fetch;
   const offered = new Set();
   const outputs = [];
@@ -186,7 +186,7 @@ export async function runFixtureChat({ coordinator, execution, sandbox, missionI
     messageCounter += 1;
     const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': PROJECT_KEY, 'cf-connecting-ip': '198.51.100.77' },
+      headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': PROJECT_KEY, 'cf-connecting-ip': connectingIp },
       body: JSON.stringify({ projectId: PROJECT_ID, missionId, clientMessageId: 'algorithm-chat-' + String(messageCounter).padStart(6, '0'), message, webSearch: false })
     }), {
       XAI_API_KEY: 'xai-test-secret',

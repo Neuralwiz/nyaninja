@@ -318,7 +318,7 @@ export function contextChars(messages) {
   return total;
 }
 
-export const RETIRED_IMAGE_TEXT = '[An earlier screenshot was removed from context. Take a new snapshot if you need to see the page again.]';
+export const RETIRED_IMAGE_TEXT = '[An earlier image was removed from context. Observe again if you need to see it.]';
 /**
  * Keep only the newest `keep` tool screenshots in context; older ones become a short note. Bounds
  * request size and cost on long browser missions while the model always sees its latest views.
