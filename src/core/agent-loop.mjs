@@ -1,5 +1,5 @@
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
-import { rankMissionTools } from './mission-tool-focus.mjs';
+import { rankMissionTools, formatMissionDecisionView } from './mission-tool-focus.mjs';
 import { createCapabilityProjectionCache } from './capability-projection.mjs';
 import { resolveDeterministicFirstRead } from './deterministic-first-read.mjs';
 import { catalogUncertainty, exposeToolSchemas } from './tool-schema-exposure.mjs';
@@ -113,9 +113,7 @@ function remainingMandatoryVerificationUsd(averageCostUsd,openStepCount){
  return openStepCount>0?averageCostUsd:0;
 }
 function isOptionalPlanStep(step){
- if(step?.optional===true)return true;
- const title=String(step?.title??'');
- return /\b(?:optional|nästa(?:\s+relevanta)?\s+förbättring|next(?:\s+relevant)?\s+improvement)\b/i.test(title);
+ return step?.optional===true;
 }
 function currentVerificationStatus(receipts){
  const rows=Array.isArray(receipts)?receipts:[];
@@ -132,22 +130,33 @@ function currentVerificationStatus(receipts){
    if(!matches(row))continue;
    const statuses=[row.status,row.output?.status].filter(value=>value!=null);
    if(statuses.includes('failed'))return 'failed';
+   if(statuses.includes('blocked'))return 'blocked';
+   if(statuses.includes('unknown'))return 'unknown';
    if(statuses.length&&statuses.every(value=>value==='passed'))return 'passed';
    return 'not_run';
   }
   if(row?.kind==='mission'&&['mission.task_completed','mission.task_reverified'].includes(row.name)){
    if(!matches(row))continue;
    if(row.status==='failed'||row.output?.verification==='failed'||row.output?.status==='failed')return 'failed';
+   if(row.status==='blocked'||row.output?.verification==='blocked'||row.output?.status==='blocked')return 'blocked';
+   if(row.status==='unknown'||row.output?.verification==='unknown'||row.output?.status==='unknown')return 'unknown';
    if(row.status==='passed'||row.output?.status==='passed'||row.output?.verification==='passed')return 'passed';
    return 'not_run';
   }
-  if(row?.kind==='tool'&&row.name==='laboratory_verify'&&row.status==='ok'&&row.output?.verification?.independent===true){
+  if(row?.kind==='tool'&&row.name==='laboratory_verify'&&row.output?.verification?.independent===true){
    if(!matches(row))continue;
-   if(['accepted','passed'].includes(row.output.verification.status))return 'passed';
-   if(row.output.verification.status==='failed')return 'failed';
+   if(['accepted','passed'].includes(row.output.verification.status)&&row.status==='ok')return 'passed';
+   if(row.output.verification.status==='failed'||row.status==='failed')return 'failed';
+   if(row.output.verification.status==='blocked'||row.status==='blocked')return 'blocked';
+   if(row.output.verification.status==='unknown'||row.status==='unknown')return 'unknown';
    return 'not_run';
   }
-  if(row?.kind==='tool'&&row.name==='mission_laboratory_verify'&&row.output?.verification==='passed'&&matches(row))return 'passed';
+  if(row?.kind==='tool'&&row.name==='mission_laboratory_verify'&&matches(row)){
+   if(row.output?.verification==='passed'&&row.status==='ok')return 'passed';
+   if(row.output?.verification==='failed'||row.status==='failed')return 'failed';
+   if(row.output?.verification==='blocked'||row.status==='blocked')return 'blocked';
+   if(row.output?.verification==='unknown'||row.status==='unknown')return 'unknown';
+  }
  }
  return 'not_run';
 }
@@ -163,9 +172,10 @@ function recordedModelTelemetry(telemetry,inputBytes,prefix=null){
 }
 const SELF_MODEL_PREFIX='NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):';
 const TOOL_MAP_PREFIX='CURRENT RUNTIME TOOL MAP (per-call authoritative):';
+const DECISION_VIEW_PREFIX='CURRENT DECISION VIEW (advisory ranking; not permission):';
 function isVolatileRuntimeMessage(message){
  return message?.role==='system'&&typeof message.content==='string'&&
-  (message.content.startsWith(SELF_MODEL_PREFIX)||message.content.startsWith(TOOL_MAP_PREFIX));
+  (message.content.startsWith(SELF_MODEL_PREFIX)||message.content.startsWith(TOOL_MAP_PREFIX)||message.content.startsWith(DECISION_VIEW_PREFIX));
 }
 function stripVolatileRuntimeMessages(list){
  if(!Array.isArray(list))return list;
@@ -995,6 +1005,7 @@ export async function runAgent({
        output:toolFocus?{...intelligence,toolFocus}:intelligence});
      }
      callMessages.push({role:'system',content:formatMissionIntelligence(intelligence)});
+     callMessages.push({role:'system',content:formatMissionDecisionView(lastFocusRanking,{exposed:ranked.tools.map(tool=>tool.name)})});
      if(mission){
       const planState=formatCurrentPlanState(mission,{verificationStatus:currentVerificationStatus(currentReceipts())});
       if(planState)callMessages.push({role:'system',content:planState});
@@ -1195,30 +1206,30 @@ export async function runAgent({
      remainingUsd<nextCallUsd+verificationReserveUsd;
     const openSummary=open.map(item=>item.id+'. '+item.title+' ('+item.status+')').join('; ');
     const verificationStatus=currentVerificationStatus(allReceipts);
-    // Mandatory work already independently verified. Do not buy another full
-    // model call for leftover optional plan steps; report them honestly.
+    // A passed verifier proves that sub-goal, not the whole mission. Continue
+    // mandatory open steps within budget. Optional leftovers may stop honestly.
     if(verificationStatus==='passed'){
      const mandatoryOpen=open.filter(step=>!isOptionalPlanStep(step));
-     const reason=mandatoryOpen.length?'OPEN_PLAN_INCOMPLETE':'VERIFIED_WORK_COMPLETE';
-     await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
-      reason,openSteps:open.length,mandatoryOpenSteps:mandatoryOpen.length,openStepSummary:openSummary,verificationStatus
-     }});
-     emit({type:'agent.plan_continuation_blocked',step,reason,openSteps:open.length,verificationStatus});
-     const failure=await persistContinuation(step);
-     if(failure)return failure;
-     let safeAnswer=typeof response.text==='string'?response.text:'';
-     try{
-      const checked=await answerPolicy.validate(safeAnswer,allReceipts);
-      if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
-     }catch{safeAnswer='';}
-     const visibleAnswer=String(safeAnswer||'').trim();
-     const note=mandatoryOpen.length
-      ?'Independent verification passed, but mandatory plan steps remain open: '+mandatoryOpen.map(step=>step.id+'. '+step.title).join('; ')
-      :'Independent verification passed. Remaining open plan steps were optional and were not continued: '+openSummary;
-     return {status:'completed_with_caveat',reason,
-      answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+note),
-      receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
-      checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+     if(!mandatoryOpen.length){
+      const reason='VERIFIED_WORK_COMPLETE';
+      await record({kind:'mission',name:'continue_open_plan',status:'blocked',input:{step},output:{
+       reason,openSteps:open.length,mandatoryOpenSteps:0,openStepSummary:openSummary,verificationStatus
+      }});
+      emit({type:'agent.plan_continuation_blocked',step,reason,openSteps:open.length,verificationStatus});
+      const failure=await persistContinuation(step);
+      if(failure)return failure;
+      let safeAnswer=typeof response.text==='string'?response.text:'';
+      try{
+       const checked=await answerPolicy.validate(safeAnswer,allReceipts);
+       if(!checked?.ok)safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,checked?.violations||[]);
+      }catch{safeAnswer='';}
+      const visibleAnswer=String(safeAnswer||'').trim();
+      const note='Independent verification passed. Remaining open plan steps were optional and were not continued: '+openSummary;
+      return {status:'completed_with_caveat',reason,
+       answer:withRemainingPlan((visibleAnswer?visibleAnswer+'\n\n':'')+note),
+       receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),
+       checkpointSaved:!checkpoints.disabled()&&checkpoints.version()>0};
+     }
     }
     const sameContextRepeat=openPlanNoProgressContinuations>0;
     if(budgetCannotCoverContinuation||sameContextRepeat){
@@ -1267,7 +1278,11 @@ export async function runAgent({
    const canNudge=finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&(remainingRunMs()>60_000||finishGuardContinuations===0);
    const constructionDelivery=isModelDeliveryRequest(goal)||requiresVisualReview(goal);
    if(response.kind==='final'&&!continuePlan&&typeof finishGuard==='function'&&!forceFinal&&(canNudge||constructionDelivery)) {
-    let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{nudge=null;}
+    let nudge=null;
+    try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}
+    catch{
+     nudge={reason:'FINISH_GUARD_FAILED',blocked:true,message:'The finish check failed. Missing, thrown or unreadable verification is unknown, not a passed result and not a missing objection.'};
+    }
     const lastGuard=[...allReceipts].reverse().find(receipt=>receipt.kind==='mission'&&receipt.name==='finish_guard');
     const toolsAfterGuard=lastGuard?allReceipts.slice(allReceipts.indexOf(lastGuard)+1).filter(receipt=>receipt.kind==='tool'):[];
     const decision=finishGuardDecision({nudge,lastGuard,toolsAfterGuard});
@@ -2223,7 +2238,10 @@ export async function runAgent({
   // Never bypass cancellation, unresolved plans, dispatch holds or answer validation.
   if(!dispatchHold&&!signal?.aborted&&(!mission||!openSteps(mission).length)&&typeof evidenceCompletion==='function'){
    let candidate=null;
-   try{candidate=await evidenceCompletion(allReceipts,{step,workspaceRevision});}catch{}
+   try{candidate=await evidenceCompletion(allReceipts,{step,workspaceRevision});}catch{
+    candidate=null;
+    await record({kind:'mission',name:'evidence_completion',status:'unknown',input:{step},output:{reason:'EVIDENCE_COMPLETION_FAILED',verificationStatus:'unknown'}});
+   }
    if(typeof candidate?.answer==='string'&&candidate.answer.trim()&&typeof candidate.receiptId==='string'){
     let checked=null,nudge=null,guardFailed=false;
     try{checked=await answerPolicy.validate(candidate.answer,allReceipts);if(typeof finishGuard==='function')nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations,workspaceRevision});}catch{guardFailed=true;}

@@ -43,7 +43,7 @@ test('a later model call keeps the previous conversation prefix and appends vola
   assert.equal(result.status, 'completed');
   assert.equal(seen.length, 2);
   const durable = messages => messages.filter(message =>
-    !(message.role === 'system' && /^(?:MISSION INTELLIGENCE|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP|CURRENT MISSION READINESS)/.test(String(message.content ?? ''))));
+    !(message.role === 'system' && /^(?:MISSION INTELLIGENCE|CURRENT DECISION VIEW|CURRENT PLAN STATE|NYANINJA OPERATIONAL SELF-MODEL|CURRENT RUNTIME TOOL MAP|CURRENT MISSION READINESS)/.test(String(message.content ?? ''))));
   const firstDurable = JSON.stringify(durable(seen[0].messages));
   const secondDurable = JSON.stringify(durable(seen[1].messages));
   assert.equal(secondDurable.startsWith(firstDurable.slice(0, -1)), true, 'durable conversation stays an append-only prefix');
@@ -56,7 +56,7 @@ test('a later model call keeps the previous conversation prefix and appends vola
   assert.ok(receipt.output.telemetry.prefixStableShare > 0);
 });
 
-test('verified work with a mandatory open plan step ends incomplete without another model call', async () => {
+test('verified work with a mandatory open plan step continues instead of ending the mission', async () => {
   const registry = new ToolRegistry().register({
     name: 'laboratory_verify', description: 'Independent verification', risk: 'read',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -64,7 +64,7 @@ test('verified work with a mandatory open plan step ends incomplete without anot
   });
   let modelCalls = 0;
   const result = await runAgent({
-    runId: 'verified-mandatory-open-stop',
+    runId: 'verified-mandatory-open-continue',
     goal: 'Verify the repair',
     registry, authorizeTool: allow, answerPolicy, missionMemory: true,
     policy: runPolicy({ maxSteps: 8, maxToolCalls: 8, maxOpenPlanContinuations: 6 }),
@@ -80,17 +80,25 @@ test('verified work with a mandatory open plan step ends incomplete without anot
             { id: 'verify-1', name: 'laboratory_verify', arguments: {} }
           ] };
         }
-        return { kind: 'final', text: 'Laboratory verification passed, but the checkout repair is still open.' };
+        if (modelCalls === 2) {
+          return { kind: 'final', text: 'Laboratory verification passed, but the checkout repair is still open.' };
+        }
+        if (modelCalls === 3) {
+          return { kind: 'tool_calls', calls: [
+            { id: 'plan-2', name: 'update_plan', arguments: { plan: [
+              { title: 'Independent verification', status: 'done' },
+              { title: 'Repair the checkout', status: 'blocked', note: 'Checkout repair is still outstanding after the verification receipt.' }
+            ] } }
+          ] };
+        }
+        return { kind: 'final', text: 'Checkout repair remains blocked after the verified laboratory sub-goal.' };
       }
     }
   });
-  assert.equal(modelCalls, 2);
-  assert.equal(result.status, 'completed_with_caveat');
-  assert.equal(result.reason, 'OPEN_PLAN_INCOMPLETE');
-  assert.match(result.answer, /mandatory plan steps remain open/);
-  assert.match(result.answer, /Repair the checkout/);
-  assert.doesNotMatch(result.answer, /VERIFIED_WORK_COMPLETE/);
-  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length, 0);
+  assert.ok(modelCalls >= 3);
+  assert.equal(result.receipts.filter(receipt => receipt.name === 'continue_open_plan' && receipt.status === 'ok').length >= 1, true);
+  assert.notEqual(result.reason, 'VERIFIED_WORK_COMPLETE');
+  assert.match(String(result.answer ?? ''), /checkout/i);
 });
 
 test('verified mandatory work does not buy another call for an optional open plan step', async () => {
@@ -112,7 +120,7 @@ test('verified mandatory work does not buy another call for an optional open pla
           return { kind: 'tool_calls', calls: [
             { id: 'plan-1', name: 'update_plan', arguments: { plan: [
               { title: 'Independent verification', status: 'done' },
-              { title: 'Next improvement', status: 'pending' }
+              { title: 'Next improvement', status: 'pending', optional: true }
             ] } },
             { id: 'verify-1', name: 'laboratory_verify', arguments: {} }
           ] };

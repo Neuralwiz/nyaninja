@@ -25,7 +25,116 @@ const terms = value => new Set(
 const isWebSearchTool = tool =>
   (tool.capabilities ?? []).includes('web.search') || ['search_web', 'web_read', 'x_search'].includes(tool.name);
 const CODEBASE_TERMS = new Set(['codebase', 'kodbas', 'kodbasen', 'repository', 'källkod', 'nyaninja']);
-const isPublicSourceTool = tool => ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout', 'product_source_save_patch', 'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'].includes(tool.name);
+const isPublicSourceTool = tool =>
+  (tool.capabilities ?? []).includes('github.repositories.read') ||
+  ['github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source', 'product_source_checkout', 'product_source_save_patch', 'github_writeback_prepare', 'github_writeback_publish', 'github_writeback_verify'].includes(tool.name);
+
+// Capability/effect needs for the current next action. Name lists remain a
+// compatibility baseline for tools that have not declared capabilities yet.
+const ACTION_CAPABILITY_NEEDS = Object.freeze({
+  diagnose: Object.freeze({ capabilities: ['workspace.read', 'github.repositories.read'], effects: ['workspace.read', 'github.read'] }),
+  verify: Object.freeze({ capabilities: ['workspace.build', 'process.execute', 'verification.independent', 'verification.run'], effects: ['workspace.build', 'verification.run'] }),
+  observe: Object.freeze({ capabilities: ['workspace.read', 'github.repositories.read', 'browser.inspect', 'computer.observe'], effects: ['workspace.read', 'browser.inspect'] }),
+  reuse_observations: Object.freeze({ capabilities: ['mission.plan.commit', 'workspace.read', 'github.repositories.read'], effects: [] }),
+  change_strategy: Object.freeze({ capabilities: ['workspace.read', 'github.repositories.read', 'mission.plan.commit'], effects: [] }),
+  advance_plan: Object.freeze({ capabilities: ['mission.plan.commit'], effects: [] }),
+  reconcile: Object.freeze({ capabilities: ['workspace.read', 'github.repositories.read'], effects: ['workspace.read'] })
+});
+const GAP_CAPABILITY_NEEDS = Object.freeze({
+  source_not_read: ACTION_CAPABILITY_NEEDS.diagnose,
+  source_contradicted: ACTION_CAPABILITY_NEEDS.diagnose,
+  check_failed: Object.freeze({ capabilities: ['workspace.read', 'workspace.build', 'process.execute', 'verification.independent'], effects: ['verification.run'] }),
+  terminal_command_failed: Object.freeze({ capabilities: ['workspace.read', 'process.execute'], effects: ['workspace.read'] }),
+  check_missing_after_write: ACTION_CAPABILITY_NEEDS.verify,
+  stale_observations_need_reread: ACTION_CAPABILITY_NEEDS.observe,
+  checkout_missing_for_large_repository: Object.freeze({ capabilities: ['github.repositories.read'], effects: ['github.read'] }),
+  ops_http_status_mismatch: Object.freeze({ capabilities: ['ops.http', 'cloudflare.ops'], effects: [] }),
+  ops_mutation_unverified: Object.freeze({ capabilities: ['ops.http', 'cloudflare.ops', 'verification.independent'], effects: ['verification.run'] }),
+  browser_tab_lost: Object.freeze({ capabilities: ['browser.inspect'], effects: ['browser.inspect'] }),
+  browser_auth_blocked: Object.freeze({ capabilities: ['browser.inspect', 'browser.handoff'], effects: [] }),
+  browser_auth_loop: Object.freeze({ capabilities: ['browser.inspect', 'browser.handoff'], effects: [] }),
+  browser_handoff_still_blocked: Object.freeze({ capabilities: ['browser.inspect', 'browser.handoff'], effects: [] }),
+  browser_handoff_waiting: Object.freeze({ capabilities: ['browser.handoff', 'browser.inspect'], effects: [] }),
+  browser_observation_stale_after_act: Object.freeze({ capabilities: ['browser.inspect'], effects: ['browser.inspect'] }),
+  browser_page_changed: Object.freeze({ capabilities: ['browser.inspect'], effects: ['browser.inspect'] }),
+  browser_prediction_mismatch: Object.freeze({ capabilities: ['browser.inspect'], effects: ['browser.inspect'] }),
+  browser_action_failed: Object.freeze({ capabilities: ['browser.inspect'], effects: ['browser.inspect'] }),
+  browser_action_loop: Object.freeze({ capabilities: ['browser.inspect', 'mission.plan.commit'], effects: [] }),
+  linux_observation_stale: Object.freeze({ capabilities: ['computer.observe'], effects: [] }),
+  linux_job_lost: Object.freeze({ capabilities: ['computer.observe'], effects: [] }),
+  product_candidate_uninspected: Object.freeze({ capabilities: ['asset.inspect', 'workspace.read'], effects: [] }),
+  product_raster_missing: Object.freeze({ capabilities: ['asset.inspect', 'asset.generate'], effects: [] }),
+  product_visual_inputs_missing: Object.freeze({ capabilities: ['asset.inspect'], effects: [] }),
+  product_structure_failed: Object.freeze({ capabilities: ['asset.inspect', 'workspace.write'], effects: [] })
+});
+const CAPABILITY_COST = Object.freeze({
+  'workspace.read': 1,
+  'web.search': 1,
+  'github.repositories.read': 2,
+  'browser.inspect': 2,
+  'verification.independent': 2,
+  'workspace.build': 3,
+  'process.execute': 3,
+  'workspace.write': 4,
+  'mission.plan.commit': 1
+});
+const PROBE_CAPABILITY_NEEDS = Object.freeze({
+  workspace_search: Object.freeze({ capabilities: ['workspace.read'], effects: ['workspace.read'] }),
+  workspace_read_file: Object.freeze({ capabilities: ['workspace.read'], effects: ['workspace.read'] }),
+  run_tests: Object.freeze({ capabilities: ['workspace.build', 'process.execute', 'verification.independent'], effects: ['verification.run'] }),
+  verify: Object.freeze({ capabilities: ['workspace.build', 'verification.independent'], effects: ['verification.run'] }),
+  workspace_apply_edits: Object.freeze({ capabilities: ['workspace.write'], effects: ['workspace.write'] }),
+  workspace_write_file: Object.freeze({ capabilities: ['workspace.write'], effects: ['workspace.write'] })
+});
+
+function declaredValues(tool, key) {
+  return Array.isArray(tool?.[key]) ? tool[key].filter(value => typeof value === 'string') : [];
+}
+
+function matchesCapabilityNeed(tool, need) {
+  if (!need) return false;
+  const capabilities = declaredValues(tool, 'capabilities');
+  const effects = declaredValues(tool, 'effects');
+  return (need.capabilities ?? []).some(capability => capabilities.includes(capability)) ||
+    (need.effects ?? []).some(effect => effects.includes(effect));
+}
+
+function toolDeclaresCost(tool) {
+  const capabilities = declaredValues(tool, 'capabilities');
+  if (!capabilities.length) return 2;
+  return Math.min(...capabilities.map(capability => CAPABILITY_COST[capability] ?? 2));
+}
+
+function unmetDeclaredPreconditions(tool, receipts) {
+  const needed = declaredValues(tool, 'preconditions');
+  if (!needed.length) return false;
+  const observed = new Set();
+  for (const row of Array.isArray(receipts) ? receipts : []) {
+    if (typeof row?.name === 'string') observed.add(row.name);
+    for (const capability of declaredValues(row, 'capabilities')) observed.add(capability);
+    if (typeof row?.output?.status === 'string') observed.add(row.output.status);
+    if (row?.status === 'ok') observed.add('prior_success');
+  }
+  return needed.some(item => !observed.has(item));
+}
+
+export function formatMissionDecisionView(rankingResult, { exposed = [] } = {}) {
+  const ranking = Array.isArray(rankingResult?.ranking) ? rankingResult.ranking.slice(0, 8) : [];
+  const lines = ranking.map((item, index) =>
+    (index + 1) + '. ' + item.name +
+    ' score=' + (Number.isFinite(item.score) ? item.score.toFixed(2) : '0') +
+    (Array.isArray(item.reasons) && item.reasons.length ? ' (' + item.reasons.slice(0, 4).join(', ') + ')' : '')
+  );
+  return [
+    'CURRENT DECISION VIEW (advisory ranking; not permission):',
+    'Next action: ' + (rankingResult?.nextAction ?? 'observe') + '.',
+    'Uncertainty: ' + (rankingResult?.uncertainty ?? 'medium') + '.',
+    'Schema order is cache-stable. Use this view for current priority after new observations.',
+    lines.length ? lines.join('\n') : '(no ranked tools)',
+    Array.isArray(exposed) && exposed.length ? 'Exposed tools: ' + exposed.slice(0, 16).join(', ') + '.' : null,
+    'This view grants no authority and does not hide authorized tools.'
+  ].filter(Boolean).join('\n');
+}
 const ACTION_BOOST = Object.freeze({
   diagnose: new Set([
     'github_diagnose_source', 'github_inspect_public_source', 'github_inspect_source',
@@ -145,6 +254,11 @@ function rankMissionToolsBaseline(tools, {
   for (const gap of intelligence.observations.knowledgeGaps) {
     for (const name of GAP_BOOST[gap] ?? []) boosted.add(name);
   }
+  const capabilityNeeds = [];
+  if (evidenceBound && actionable) capabilityNeeds.push(ACTION_CAPABILITY_NEEDS[nextAction]);
+  for (const gap of intelligence.observations.knowledgeGaps) {
+    if (GAP_CAPABILITY_NEEDS[gap]) capabilityNeeds.push(GAP_CAPABILITY_NEEDS[gap]);
+  }
   // Precomputed lexical features come from the derived projection. Ranking stays
   // advisory; ToolRegistry and the authorizer still decide access.
   const projection = capabilityProjection ?? projectToolCapabilities(tools);
@@ -165,6 +279,9 @@ function rankMissionToolsBaseline(tools, {
       intelligence.hypotheses?.nextProbe === 'workspace_write_file') {
     boosted.add('workspace_apply_edits');
   }
+  if (PROBE_CAPABILITY_NEEDS[intelligence.hypotheses?.nextProbe]) {
+    capabilityNeeds.push(PROBE_CAPABILITY_NEEDS[intelligence.hypotheses.nextProbe]);
+  }
   const experience = projectCapabilityExperience({
     receipts: [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent],
     workspaceRevision,
@@ -184,8 +301,13 @@ function rankMissionToolsBaseline(tools, {
   const callerRequired = new Set(Array.isArray(requiredCapabilities) ? requiredCapabilities.filter(value => typeof value === 'string') : []);
   const required = new Set(callerRequired);
   if (evidenceBound && (nextAction === 'reconcile' ||
-      intelligence.observations.knowledgeGaps.some(gap => /source_|stale_|check_/.test(gap)))) {
+      intelligence.observations.knowledgeGaps.some(gap => /source_|stale_/.test(gap)))) {
     required.add('workspace.read');
+  }
+  if (evidenceBound && intelligence.observations.knowledgeGaps.some(gap =>
+      gap === 'check_missing_after_write' || gap === 'check_failed' || gap === 'ops_mutation_unverified')) {
+    required.add('verification.independent');
+    required.add('workspace.build');
   }
   if (evidenceBound && intelligence.observations.knowledgeGaps.some(gap => String(gap).startsWith('browser_'))) {
     required.add('browser.inspect');
@@ -249,28 +371,36 @@ function rankMissionToolsBaseline(tools, {
     }
     const repeatedRead = intelligence.observations.radar.repeatedIdenticalReads > 0 &&
       lastTool?.name === tool.name &&
-      ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
-        'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(tool.name);
+      (matchesCapabilityNeed(tool, { capabilities: ['workspace.read', 'github.repositories.read', 'process.execute'], effects: ['workspace.read'] }) ||
+        ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
+          'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(tool.name));
     const stalledRepeat = (nextAction === 'change_strategy' || nextAction === 'reuse_observations') &&
       lastTool?.name === tool.name;
     const refutedPathRepeat = (intelligence.hypotheses?.refutedIds ?? []).some(id => id.startsWith('cause_at:')) &&
       lastTool?.name === tool.name &&
       ['workspace_read_file', 'mission_workspace_read', 'github_inspect_public_source', 'github_inspect_source'].includes(tool.name);
     const toolFailureCount = failures.get(tool.name) ?? 0;
+    const capabilityMatch = capabilityNeeds.some(need => matchesCapabilityNeed(tool, need));
+    const unmetPreconditions = unmetDeclaredPreconditions(tool, [...(Array.isArray(priorReceipts) ? priorReceipts : []), ...recent]);
     item.score = relevance / (1 + relevance) - Math.min(1, toolFailureCount * 0.6)
       + (tool.name === alternative ? 2 : 0)
       + (boosted.has(tool.name) ? 3 : 0)
+      + (capabilityMatch ? 3 : 0)
       + (coversRequirement(tool) ? 4 : 0)
       + (evidenceHints.has(tool.name) && !repeatedRead && !stalledRepeat && !refutedPathRepeat ? 2 : 0)
       + (verifiedSuccess.has(tool.name) ? 1.5 : 0)
-      + (repeatedFailure && ACTION_BOOST.change_strategy.has(tool.name) && tool.name !== lastTool?.name ? 2 : 0)
+      + (repeatedFailure && (ACTION_BOOST.change_strategy.has(tool.name) || matchesCapabilityNeed(tool, ACTION_CAPABILITY_NEEDS.change_strategy)) && tool.name !== lastTool?.name ? 2 : 0)
       - (toolFailureCount >= 2 ? 1.5 : 0)
       - (repeatedRead || stalledRepeat || refutedPathRepeat ? 2.5 : 0)
       - (disprovenTools.has(tool.name) && toolFailureCount > 0 ? 2.2 : 0)
-      - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0);
+      - (nextAction === 'reconcile' && mutating(tool) ? 3 : 0)
+      - (unmetPreconditions ? 2 : 0)
+      - (capabilityMatch || boosted.has(tool.name) || coversRequirement(tool) ? toolDeclaresCost(tool) * 0.05 : 0);
     if (tool.name === alternative) reasons.push('strategy_alternative');
     if (boosted.has(tool.name)) reasons.push('action_or_gap_boost');
+    if (capabilityMatch) reasons.push('capability_or_effect_match');
     if (coversRequirement(tool)) reasons.push('required_capability');
+    if (unmetPreconditions) reasons.push('unmet_preconditions');
     if (evidenceHints.has(tool.name)) reasons.push('evidence_hint');
     if (verifiedSuccess.has(tool.name)) reasons.push('verified_experience');
     if (toolFailureCount > 0) reasons.push('strategy_or_tool_failure');
