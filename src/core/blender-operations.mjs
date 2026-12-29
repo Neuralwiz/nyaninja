@@ -94,7 +94,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     args: {
       name: 'string',
       primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
-      resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features',
+      resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features. Receipt tradeoff reports resolution, deviation p95, vertices, peak memory, meshing time and estimated export size',
       tolerance: 'optional world-space surface deviation that triggers local refinement; 0 disables refinement',
       maxVertices: 'optional integer 64-20000 vertex budget for refinement',
       smoothK: 'number',
@@ -124,7 +124,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     required: ['name', 'tolerance', 'maxVertices'],
     args: {
       name: 'mesh name',
-      tolerance: 'world-space edge length above which a region is refined',
+      tolerance: 'world-space edge length above which a region is refined. Receipt tradeoff reports tolerance, vertices, longest remaining edge, peak memory and estimated export size',
       maxVertices: 'integer 64-20000 vertex budget; refinement stops before exceeding it',
       center: 'optional world [x,y,z]; with radius, refine only that region of the same mesh',
       radius: 'optional world-space sphere radius used with center'
@@ -166,7 +166,7 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds; vectorized=True passes an (n,3) numpy array and enables local refinement, tolerance sets its world-space deviation' }),
   Object.freeze({ name: 'edit_region', via: 'run_isolated_script', use: 'edit_region(obj, center, radius, transform) moves only vertices inside a world region; transform(points, normals, weights) returns new (n,3) points' }),
   Object.freeze({ name: 'refine_region', via: 'deform_region', use: 'subdivide only edges inside a world region before adding local detail' }),
-  Object.freeze({ name: 'refine_local', via: 'refine_local', use: 'find edges longer than tolerance and subdivide only those regions within maxVertices' }),
+  Object.freeze({ name: 'refine_local', via: 'refine_local', use: 'find edges longer than tolerance and subdivide only those regions within maxVertices; receipt tradeoff reports remaining edge length, vertices, memory and export size' }),
   Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
   Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
