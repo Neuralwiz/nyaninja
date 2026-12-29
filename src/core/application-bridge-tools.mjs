@@ -934,7 +934,7 @@ export function createApplicationBridgeTools({
         // do not also add a generic connector for that same object pair.
         const correctedConnectionNames = new Set(connectionDefects
           .filter(defect => repair.operations.some(op => op.op === 'transform' && op.args?.name === defect.object))
-          .map(defect => ('Join' + defect.object + defect.parent).replace(/[^\\p{L}\\p{N}]+/gu, '').slice(0, 63)));
+          .map(defect => ('Join' + defect.object + defect.parent).replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 63)));
         const combinedRepair = Object.freeze({
           ...repair,
           operations: Object.freeze([
@@ -948,7 +948,7 @@ export function createApplicationBridgeTools({
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({
-            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation })
+            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation: measuredObservation })
           }));
         const measuredRenders = renders.filter(render => visual.views.some(view =>
           view.status === 'measured' && view.view === render.view && view.sha256 === render.sha256));
