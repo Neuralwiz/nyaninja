@@ -1,0 +1,228 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assessConstructionMethodReuse,
+  createConstructionMethodLibrary,
+  createConstructionMethodRecord,
+  ingestVerifiedConstructionCases,
+  situationFromMeasurement
+} from '../src/core/construction-method-memory.mjs';
+import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
+import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
+
+const environmentDigest = 'a'.repeat(64);
+const otherEnvironment = 'b'.repeat(64);
+
+function memory() {
+  const rows = [];
+  return {
+    rows,
+    async remember(record) { rows.push({ ...record, status: 'active' }); return record; },
+    async list() { return rows; }
+  };
+}
+
+function measurement({
+  object, lostFeatures = [], coveragePercent = 100, vertices = 400, maxVertices = 6000,
+  preserved = lostFeatures.length === 0, thinWall = true, cavity = true
+} = {}) {
+  return {
+    object,
+    lostFeatures,
+    coveragePercent,
+    vertices,
+    maxVertices,
+    preserved,
+    thinWall,
+    cavity
+  };
+}
+
+function invokeReceipt({ object, resolution, lostFeatures, coveragePercent, vertices, maxVertices, op = 'add_sdf_mesh' }) {
+  return {
+    kind: 'tool',
+    name: 'application_invoke',
+    status: 'ok',
+    input: { operations: [{ op, args: { name: object, resolution, maxVertices, primitives: [] } }] },
+    output: {
+      status: 'ok',
+      operationResults: [{
+        op,
+        output: {
+          name: object,
+          resolution,
+          meshingResolution: resolution,
+          vertices,
+          coverage: { percent: coveragePercent, missP95: coveragePercent < 95 ? 0.08 : 0.001, missMax: coveragePercent < 95 ? 0.2 : 0.002 },
+          featureReport: {
+            lostFeatures,
+            preserved: lostFeatures.length === 0,
+            thinWalls: { lost: lostFeatures.includes('lost_thin_wall'), fieldMinThickness: 0.02 },
+            cavities: { lostCavity: lostFeatures.includes('lost_cavity'), enclosedCavitySamples: 40 }
+          },
+          tradeoff: { maxVertices, vertices }
+        }
+      }]
+    }
+  };
+}
+
+test('one verified object cannot generalize a construction method', async () => {
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'p1' });
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: [{
+      caseId: 'cup-1',
+      object: 'Cup',
+      situation: situationFromMeasurement(measurement({ object: 'Cup', lostFeatures: ['lost_sharp_edges'] })),
+      quality: { coveragePercent: 100, preserved: true },
+      cost: { vertices: 1440, elapsedMs: 1200 }
+    }],
+    quality: { coveragePercent: 100, preserved: true },
+    cost: { vertices: 1440, elapsedMs: 1200 }
+  });
+  await library.remember(record);
+  const unseen = situationFromMeasurement(measurement({ object: 'Tray', lostFeatures: ['lost_sharp_edges'] }));
+  const decision = library.assess(record.identity, { situation: unseen, environmentDigest });
+  assert.equal(decision.reusable, false);
+  assert.equal(decision.reason, 'CONSTRUCTION_METHOD_INSUFFICIENT_CASES');
+});
+
+test('two verified cases reuse on an unseen matching situation and refuse when preconditions fail', async () => {
+  const store = memory();
+  const library = createConstructionMethodLibrary({ projectMemoryStore: store, projectId: 'p1', missionId: 'mission-a' });
+  const cup = {
+    caseId: 'cup-1',
+    object: 'Cup',
+    situation: situationFromMeasurement(measurement({ object: 'Cup', lostFeatures: ['lost_sharp_edges', 'small_details_below_sampling'] })),
+    quality: { coveragePercent: 100, preserved: true },
+    cost: { vertices: 1440, elapsedMs: 1800 }
+  };
+  const shell = {
+    caseId: 'shell-1',
+    object: 'Shell',
+    situation: situationFromMeasurement(measurement({ object: 'Shell', lostFeatures: ['lost_sharp_edges'] })),
+    quality: { coveragePercent: 99.2, preserved: true },
+    cost: { vertices: 2309, elapsedMs: 2100 }
+  };
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: [cup, shell],
+    knownFailures: [],
+    quality: { coveragePercent: 99.2, preserved: true },
+    cost: { vertices: 2309, elapsedMs: 2100 },
+    origin: { missionId: 'mission-a', runId: 'run-a' }
+  });
+  await library.remember(record);
+
+  const restored = createConstructionMethodLibrary({ projectMemoryStore: store, projectId: 'p1', missionId: 'mission-b' });
+  assert.equal(await restored.hydrate(), 1);
+  const unseen = situationFromMeasurement(measurement({ object: 'Tray', lostFeatures: ['lost_sharp_edges'] }));
+  const reused = restored.select(unseen, { environmentDigest });
+  assert.equal(reused.reusable, true, JSON.stringify(reused));
+  assert.equal(reused.technique, 'local_refine');
+  assert.equal(reused.nextAction, 'local_refine_or_change_params');
+  assert.equal(reused.grantsPermission, false);
+
+  const tightBudget = situationFromMeasurement(measurement({
+    object: 'Tray', lostFeatures: ['lost_sharp_edges'], vertices: 5900, maxVertices: 6000
+  }));
+  assert.equal(restored.assess(record.identity, { situation: tightBudget, environmentDigest }).reason, 'CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+
+  const structural = situationFromMeasurement(measurement({
+    object: 'Tray', lostFeatures: ['lost_cavity'], coveragePercent: 62, thinWall: true, cavity: true
+  }));
+  assert.equal(restored.assess(record.identity, { situation: structural, environmentDigest }).reason, 'CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+
+  const solid = situationFromMeasurement(measurement({
+    object: 'Block', lostFeatures: ['lost_sharp_edges'], thinWall: false, cavity: false
+  }));
+  assert.equal(restored.assess(record.identity, { situation: solid, environmentDigest }).reason, 'CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+
+  assert.equal(assessConstructionMethodReuse(record, { situation: unseen, environmentDigest: otherEnvironment }).reason, 'CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
+  assert.equal(JSON.stringify(record).includes('vertices":['), false);
+  assert.equal(record.creativeOutput, undefined);
+});
+
+test('receipt ingest records verified cases from independent measurements only', async () => {
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'p1' });
+  const rows = [
+    invokeReceipt({ object: 'Cup', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, vertices: 400, maxVertices: 6000 }),
+    invokeReceipt({ object: 'Cup', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 1440, maxVertices: 6000, op: 'refine_local' }),
+    invokeReceipt({ object: 'Shell', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, vertices: 500, maxVertices: 6000 }),
+    invokeReceipt({ object: 'Shell', resolution: 24, lostFeatures: [], coveragePercent: 99.5, vertices: 2309, maxVertices: 6000, op: 'refine_local' })
+  ];
+  const ingested = await ingestVerifiedConstructionCases(library, rows, { environmentDigest });
+  assert.equal(ingested.stored, 1);
+  const unseen = situationFromMeasurement(measurement({ object: 'Tray', lostFeatures: ['small_details_below_sampling'] }));
+  const selected = library.select(unseen, { environmentDigest });
+  assert.equal(selected.reusable, true, JSON.stringify(selected));
+  assert.equal(selected.verifiedCases, 2);
+});
+
+test('project memory keeps a construction method available to a later mission', async () => {
+  let rows = new Map();
+  const storage = {
+    kv: {
+      get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+      put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { return rows.delete(key); },
+      list({ prefix = '' } = {}) { return [...rows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator](); }
+    },
+    transactionSync(callback) {
+      const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
+      try { return callback(); } catch (error) { rows = before; throw error; }
+    }
+  };
+  const projectId = 'c'.repeat(32);
+  const store = createDurableObjectProjectMemoryStore({ storage });
+  const library = createConstructionMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-a' });
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'cup-1', object: 'Cup', situation: situationFromMeasurement(measurement({ object: 'Cup', lostFeatures: ['lost_sharp_edges'] })), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1440 } },
+      { caseId: 'shell-1', object: 'Shell', situation: situationFromMeasurement(measurement({ object: 'Shell', lostFeatures: ['lost_sharp_edges'] })), quality: { coveragePercent: 99, preserved: true }, cost: { vertices: 2309 } }
+    ],
+    quality: { coveragePercent: 99, preserved: true },
+    cost: { vertices: 2309 }
+  });
+  await library.remember(record);
+  const later = selectProjectMemoryForMission(await store.list({ projectId }), { missionId: 'mission-b' });
+  assert.equal(later.some(item => item.metadata?.schema === 'nyaninja/construction-method/v1' && item.metadata.method.identity === record.identity), true);
+});
+
+test('finish guard reuses a verified construction method on an unseen matching defect', () => {
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'cup-1', object: 'Cup', situation: situationFromMeasurement(measurement({ object: 'Cup', lostFeatures: ['lost_sharp_edges'] })), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1440 } },
+      { caseId: 'shell-1', object: 'Shell', situation: situationFromMeasurement(measurement({ object: 'Shell', lostFeatures: ['lost_sharp_edges'] })), quality: { coveragePercent: 99, preserved: true }, cost: { vertices: 2309 } }
+    ],
+    quality: { coveragePercent: 99, preserved: true },
+    cost: { vertices: 2309 }
+  });
+  const rows = [invokeReceipt({
+    object: 'Tray', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, vertices: 420, maxVertices: 6000
+  })];
+  const tools = ['application_discover', 'application_invoke'];
+  const goal = 'Skapa en interaktiv 3D-modell med gånganimation';
+  const withoutMemory = constructionFeedback(rows, goal, tools);
+  const withMemory = constructionFeedback(rows, goal, tools, { constructionMethods: [record], environmentDigest });
+  assert.equal(withoutMemory.methodEscalation.nextAction, 'local_refine_or_change_params');
+  assert.equal(withMemory.methodEscalation.reusedMethod.identity, record.identity);
+  assert.equal(withMemory.methodEscalation.nextAction, 'local_refine_or_change_params');
+  const tight = [invokeReceipt({
+    object: 'Tray', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, vertices: 5900, maxVertices: 6000
+  })];
+  const refused = constructionFeedback(tight, goal, tools, { constructionMethods: [record], environmentDigest });
+  assert.equal(refused.methodEscalation.reusedMethod, null);
+  assert.notEqual(refused.methodEscalation.nextAction, 'local_refine_or_change_params');
+});
