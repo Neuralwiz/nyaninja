@@ -22,9 +22,6 @@ const projectId = process.env.NYANINJA_PROJECT_ID || '';
 const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
 const construction = process.argv.includes('--construction');
 const missionId = process.env.NYANINJA_MISSION_ID || ((construction ? 'live-construction-' : 'live-self-') + randomUUID());
-// The construction acceptance is one owner turn on a fresh Mission whose
-// durable model budget the server caps at this amount.
-const CONSTRUCTION_BUDGET_USD = 2;
 const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracket. The bracket must be connected to the base. ' +
   'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
   'search for the lightest cross-section with at most 4 mm deflection, construct exactly that candidate, ' +
@@ -133,8 +130,7 @@ if (construction && !approved) {
     ...base,
     status: 'not_run',
     liveModelAutonomy: 'not_run',
-    reason: 'PAID_RUN_NOT_APPROVED',
-    budgetUsd: CONSTRUCTION_BUDGET_USD,
+    reason: 'LIVE_SPEND_NOT_APPROVED',
     message,
     expectedTools: CONSTRUCTION_CHECKS,
     command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... NYANINJA_EXPECTED_SHA=... NYANINJA_APPROVE_LIVE_SPEND=2USD node scripts/run-live-autonomous-assignment.mjs --construction',
@@ -219,22 +215,27 @@ async function runAssignment() {
     message,
     missionId,
     clientMessageId: 'live-assignment-' + randomUUID(),
-    ...(construction ? { maxMissionCostUsd: CONSTRUCTION_BUDGET_USD } : {})
+    maxMissionCostUsd: MAX_BUDGET_MICRO_USD / 1e6
   });
   let done = first.done;
   const turns = [turnEvidence(done)];
+  const tools = new Set();
+  const noteTools = turn => (turn?.receipts ?? []).forEach(item => { if (item?.kind === 'tool' && item.status === 'ok') tools.add(item.name); });
+  noteTools(done);
   let continued = false;
   const budget = done?.missionBudget;
-  if (!construction && first.response.ok && done?.status === 'completed_with_caveat' && done.deliveryStatus !== 'verified' &&
+  if (first.response.ok && done?.status === 'completed_with_caveat' && done.deliveryStatus !== 'verified' &&
       done.missionId === missionId && budget?.remainingMicroUsd > 0 && budget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD) {
     continued = true;
     const second = await postChat({
       message: 'fortsätt',
       missionId,
-      clientMessageId: 'live-assignment-continue-' + randomUUID()
+      clientMessageId: 'live-assignment-continue-' + randomUUID(),
+      maxMissionCostUsd: MAX_BUDGET_MICRO_USD / 1e6
     });
     done = second.done;
     turns.push(turnEvidence(done));
+    noteTools(done);
   }
   const live = Boolean(done && ['completed', 'completed_with_caveat', 'awaiting_approval'].includes(done.status));
   const spent = done?.missionBudget?.spentMicroUsd;
@@ -252,15 +253,11 @@ async function runAssignment() {
     runId: done?.runId ?? null,
     turns,
     progress: done?.progress ?? null,
-    ...(construction ? {
-      budgetUsd: CONSTRUCTION_BUDGET_USD,
-      missionBudget: done?.missionBudget ?? null,
-      withinBudget: Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) ? done.missionBudget.budgetMicroUsd <= CONSTRUCTION_BUDGET_USD * 1e6 : null,
-      observedTools: CONSTRUCTION_CHECKS.filter(name => (done?.receipts ?? []).some(item => item.kind === 'tool' && item.name === name && item.status === 'ok')),
-      chatAsset: done?.chatAsset ? { assetId: done.chatAsset.assetId ?? null, sha256: done.chatAsset.sha256 ?? null } : null,
-      deliveryStatus: done?.deliveryStatus ?? null
-    } : {}),
     spentMicroUsd: Number.isSafeInteger(spent) ? spent : null,
+    ...(construction ? {
+      observedTools: CONSTRUCTION_CHECKS.filter(name => tools.has(name)),
+      chatAsset: done?.chatAsset ? { assetId: done.chatAsset.assetId ?? null, sha256: done.chatAsset.sha256 ?? null } : null
+    } : {}),
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
     reason: verified ? null : live ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
     elapsedMs: Date.now() - started

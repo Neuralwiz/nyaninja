@@ -64,6 +64,7 @@ test('isolated script records a candidate and keeps unrelated objects unchanged'
     assert.equal(script.committed, true);
     assert.equal(script.reexecuted, false);
     assert.match(script.candidateSha256, /^[a-f0-9]{64}$/);
+    assert.equal(existsSync(path.join(runner.workspace, 'assets/application/candidates', script.candidateId)), false);
     assert.equal(script.baselineSceneDigest, seeded.result.observation.sceneDigest);
     assert.equal(script.effects.objects.added.includes('Arm'), true);
     assert.deepEqual(script.preservation.unchangedObjects.sort(), ['Core', 'Keeper']);

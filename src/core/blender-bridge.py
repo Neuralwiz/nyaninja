@@ -2551,10 +2551,10 @@ def _candidate_root(workspace, candidate_id):
     return root
 
 
-def _save_blend_copy(path):
+def _save_blend_copy(path, persist=False):
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True)
-    if path.name != "baseline.blend" and CANDIDATE_DIR in path.parts:
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True, compress=True)
+    if persist:
         persist_candidate_blend(path)
 
 
@@ -2885,6 +2885,8 @@ def op_run_isolated_script(args, workspace):
     bpy.context.view_layer.update()
     baseline = scene_observation()
     original_filepath = bpy.data.filepath or ""
+    if original_filepath and Path(original_filepath).resolve().is_relative_to((workspace / CANDIDATE_DIR).resolve()):
+        original_filepath = ""
     expected_baseline = args.get("expectedBaselineSceneDigest")
     if expected_baseline is not None:
         if not _hex_digest(expected_baseline) or baseline["sceneDigest"] != expected_baseline:
@@ -2960,7 +2962,6 @@ def op_run_isolated_script(args, workspace):
             root = final_root
             baseline_blend = root / "baseline.blend"
             candidate_blend = root / "candidate.blend"
-            persist_candidate_blend(candidate_blend)
             shutil.rmtree(staging_root, ignore_errors=True)
             _open_blend_file(candidate_blend)
             bpy.context.view_layer.update()
@@ -2982,6 +2983,7 @@ def op_run_isolated_script(args, workspace):
         (root / "candidate.json").write_text(json.dumps(sidecar, sort_keys=True), encoding="utf-8")
     except Exception:
         restore_baseline()
+        shutil.rmtree(root, ignore_errors=True)
         raise
     receipt = {
         "path": rel,
@@ -3003,6 +3005,7 @@ def op_run_isolated_script(args, workspace):
     if script_result is not None:
         receipt["result"] = script_result
     if transaction == "prepare":
+        persist_candidate_blend(candidate_blend)
         restore_baseline()
         restored = scene_observation()
         if restored["contentDigest"] != baseline["contentDigest"]:
@@ -3017,6 +3020,9 @@ def op_run_isolated_script(args, workspace):
         restored = scene_observation()
         if restored["contentDigest"] != rebound["contentDigest"]:
             fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+    if transaction == "apply":
+        # An applied candidate is already the live scene; keeping it would fill the workspace.
+        shutil.rmtree(root, ignore_errors=True)
     return receipt
 
 
@@ -3848,7 +3854,7 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         candidate_path = application_write_path(workspace, candidate_save, suffix=".blend")
         if not candidate_path.relative_to(workspace).as_posix().startswith(CANDIDATE_DIR + "/"):
             fail("BLENDER_PATH_INVALID")
-        _save_blend_copy(candidate_path)
+        _save_blend_copy(candidate_path, persist=True)
         candidate_saved = True
 
     for index, operation in enumerate(operations):

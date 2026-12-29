@@ -10,7 +10,7 @@ import { isDeterministicHealthObservation } from '../src/runner/deterministic-st
 const SHA = 'a'.repeat(40);
 const PROJECT = 'b'.repeat(32);
 
-async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {}) {
+async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args = [], capSupported = true } = {}) {
   const paid = [];
   const server = createServer(async (request, response) => {
     if (request.url === '/health') return response.end(JSON.stringify({ ok: true, version: { tag: SHA, id: 'v' } }));
@@ -21,6 +21,10 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {})
     let raw = '';
     for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw);
+    if (body.message === '') {
+      response.statusCode = 400;
+      return response.end(JSON.stringify({ ok: false, error: capSupported ? 'CHAT_MISSION_COST_CAP_INVALID' : 'CHAT_MESSAGE_INVALID' }));
+    }
     const probe = isDeterministicHealthObservation(body.message);
     if (!probe) paid.push(body);
     const done = {
@@ -37,7 +41,7 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified' } = {})
   const dir = mkdtempSync(join(tmpdir(), 'live-assignment-'));
   try {
     const out = join(dir, 'out.json');
-    const child = spawn(process.execPath, ['scripts/run-live-autonomous-assignment.mjs'], {
+    const child = spawn(process.execPath, ['scripts/run-live-autonomous-assignment.mjs', ...args], {
       cwd: new URL('..', import.meta.url),
       env: { PATH: process.env.PATH, NYANINJA_CHAT_URL: origin + '/api/chat', NYANINJA_HEALTH_URL: origin + '/health',
         NYANINJA_PROJECT_ID: PROJECT, NYANINJA_PROJECT_KEY: 'e'.repeat(64), NYANINJA_ASSIGNMENT_OUT: out,
@@ -72,4 +76,17 @@ test('live assignment reports verified only with delivery evidence', async () =>
   const unverified = await run({ delivery: 'completed_unverified' });
   assert.equal(unverified.receipt.status, 'not_verified');
   assert.equal(unverified.code, 1);
+});
+
+test('construction acceptance needs approval and a server-enforced cost cap', async () => {
+  const args = ['--construction'];
+  const idle = await run({ args, env: { NYANINJA_APPROVE_LIVE_SPEND: '' } });
+  assert.equal(idle.receipt.status, 'not_run');
+  assert.equal(idle.paid.length, 0);
+  const unsupported = await run({ args, capSupported: false });
+  assert.equal(unsupported.receipt.reason, 'MISSION_COST_CAP_UNSUPPORTED');
+  assert.equal(unsupported.paid.length, 0);
+  const started = await run({ args });
+  assert.equal(started.paid[0].maxMissionCostUsd, 2);
+  assert.match(started.paid[0].message, /Blender/);
 });

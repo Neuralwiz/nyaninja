@@ -921,6 +921,8 @@ export function createApplicationBridgeTools({
               next: 'Apply the method with algorithm_method_reuse inputs and pass its output to Blender.' };
           }
           if (selectedDigest != null) {
+            // A commit opens an earlier candidate, so these inputs would not be executed.
+            if (args.transaction === 'commit') return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_UNBOUND', methodIdentity, selectedDigest };
             const searched = typeof resolveSearchedCandidate === 'function' ? resolveSearchedCandidate(selectedDigest) : null;
             if (!searched || searched.sourceDigest !== method.sourceDigest) {
               return { status: 'blocked', reason: 'ALGORITHM_SEARCH_CANDIDATE_UNBOUND', methodIdentity, selectedDigest: String(selectedDigest).slice(0, 64),
