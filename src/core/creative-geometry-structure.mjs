@@ -355,6 +355,141 @@ export function compilePrimitiveConstructionOperations({
   });
 }
 
+function round3(value) {
+  return Number(Number(value).toFixed(3));
+}
+
+function smoothAssemblyPlan(geometry) {
+  const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
+  if (parts.length < 2) return null;
+  const core = parts[0];
+  const slab = /(?:hull|deck|platform|base)/i.test(core.role);
+  const keel = /(?:keel|spine|beam)/i.test(core.role);
+  const coreCenter = slab ? [0, 0, 0.42] : keel ? [0, 0, 0.28] : [0, 0, 0.46];
+  const primitives = [];
+  const fusedParts = [];
+  if (slab) {
+    primitives.push({ kind: 'box', center: coreCenter, halfExtents: [0.4, 0.2, 0.1], smoothK: 0.2 });
+    fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.4], size: [0.8, 0.4, 0.2] });
+  } else if (keel) {
+    primitives.push({ kind: 'ellipsoid', center: coreCenter, radii: [0.38, 0.12, 0.1], smoothK: 0.2 });
+    fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.38], size: [0.76, 0.24, 0.2] });
+  } else {
+    primitives.push({ kind: 'ellipsoid', center: coreCenter, radii: [0.26, 0.2, 0.22], smoothK: 0.2 });
+    fusedParts.push({ name: core.role, semanticId: core.id, points: [coreCenter], radii: [0.26], size: [0.52, 0.4, 0.44] });
+  }
+  for (const part of parts.slice(1)) {
+    const count = Math.max(1, part.count ?? 1);
+    const support = /(?:stilt|leg|support|pillar|column)/i.test(part.role);
+    const lobe = /(?:lobe|fin|fluke)/i.test(part.role);
+    for (let index = 0; index < count; index += 1) {
+      const name = instanceName(part.role, index, count);
+      const angle = count === 2 ? (index === 0 ? 0 : Math.PI) : (index / count) * Math.PI * 2;
+      const center = support
+        ? [round3(Math.cos(angle) * 0.26), round3(Math.sin(angle) * 0.14), 0.16]
+        : lobe
+          ? [round3((index - (count - 1) / 2) * 0.18), round3(index % 2 === 0 ? 0.34 : -0.34), 0.3]
+          : [round3(Math.cos(angle) * 0.58), round3(Math.sin(angle) * 0.08), 0.46];
+      if (support) {
+        primitives.push({
+          kind: 'capsule',
+          start: [center[0], center[1], 0.08],
+          end: [center[0], center[1], 0.28],
+          radius: 0.045,
+          smoothK: 0.16
+        });
+        fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.1], size: [0.09, 0.09, 0.2] });
+      } else if (lobe) {
+        primitives.push({ kind: 'ellipsoid', center, radii: [0.1, 0.08, 0.07], smoothK: 0.18 });
+        fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.1], size: [0.2, 0.16, 0.14] });
+      } else {
+        primitives.push({
+          kind: 'capsule',
+          start: [center[0], center[1], center[2] - 0.16],
+          end: [center[0], center[1], center[2] + 0.16],
+          radius: 0.08,
+          smoothK: 0.18
+        });
+        fusedParts.push({ name, semanticId: part.id, points: [center], radii: [0.16], size: [0.16, 0.16, 0.32] });
+      }
+      const neighbor = support ? 0.045 : lobe ? 0.07 : 0.08;
+      primitives.push({
+        kind: 'capsule',
+        start: coreCenter,
+        end: center,
+        radius: round3(neighbor * (lobe ? 0.78 : 0.9)),
+        smoothK: lobe ? 0.14 : 0.2
+      });
+    }
+  }
+  if (primitives.length < 2 || primitives.length > 16) return null;
+  return { primitives, fusedParts, smoothK: 0.2, resolution: 32 };
+}
+
+function compileSmoothTransitionOperations(geometry, selected, lod) {
+  const plan = smoothAssemblyPlan(geometry);
+  if (!plan) {
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'not_run',
+      reason: 'MODEL_AUTHORED_STRUCTURE_REQUIRED',
+      operations: Object.freeze([]),
+      batches: Object.freeze([]),
+      executed: false,
+      verification: 'not_run',
+      qualityPath: 'operator_authoring_required',
+      recipeUsed: false,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
+  const operations = [
+    { op: 'reset_scene', args: {} },
+    {
+      op: 'add_sdf_mesh',
+      args: {
+        name: 'Assembly',
+        resolution: plan.resolution,
+        smoothK: plan.smoothK,
+        maxVertices: 9000,
+        primitives: plan.primitives
+      },
+      method: 'sdf_smooth_transition',
+      reason: 'VERIFIED_SMOOTH_TRANSITION_METHOD'
+    },
+    {
+      op: 'run_isolated_script',
+      args: {
+        path: 'assets/application/scripts/retain-fused-assembly.py',
+        inputs: { fusedPartsJson: JSON.stringify(plan.fusedParts), remove: [] },
+        source: [
+          'obj = bpy.data.objects.get("Assembly")',
+          'if obj is None:',
+          '    raise RuntimeError("ASSEMBLY_MISSING")',
+          'obj["fusedParts"] = inputs["fusedPartsJson"]',
+          'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
+        ].join('\n')
+      }
+    },
+    { op: 'shade_smooth', args: { name: 'Assembly' } },
+    { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
+    { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_geometry', args: {} },
+    { op: 'inspect', args: {} }
+  ];
+  return Object.freeze({
+    schema: 'nyaninja/construction-operations/v1',
+    operations: Object.freeze(operations),
+    batches: Object.freeze([Object.freeze(operations)]),
+    status: 'ready',
+    executed: false,
+    verification: 'not_run',
+    qualityPath: 'sdf_smooth_transition',
+    lod: lod <= 0 ? 2 : lod >= 2 ? 0 : 1,
+    recipeUsed: false,
+    algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+  });
+}
+
 export function compileConstructionOperations({
   requirements = '',
   structure = null,
@@ -364,6 +499,11 @@ export function compileConstructionOperations({
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
+  const smoothTransition = selected.length > 0
+    && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SMOOTH_TRANSITION_METHOD');
+  if (smoothTransition) {
+    return compileSmoothTransitionOperations(geometry, selected, lod);
+  }
   const primitiveOnly = selected.length > 0
     && selected.every(item => item.operation === 'add_primitive')
     && geometry.parts.every(part => part.organic !== true && part.branching !== true)

@@ -3793,3 +3793,92 @@ def repair_mesh(obj, merge_distance=0.0001, fill_holes=True):
     bm.free()
     obj.data.update()
     return analyze_topology(obj)
+
+
+def _fused_part_records(obj):
+    raw = obj.get("fusedParts") if obj is not None else None
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _section_radius(world, center, direction, band):
+    radii = []
+    for point in world:
+        offset = point - center
+        along = offset.dot(direction)
+        if abs(along) <= band:
+            radii.append((offset - direction * along).length)
+    return min(radii) if radii else None
+
+
+def measure_fused_transitions(obj):
+    """Measure neck pinch and join sharpness between fused named parts."""
+    parts = []
+    for item in _fused_part_records(obj):
+        points = item.get("points") if isinstance(item, dict) else None
+        if not isinstance(points, list) or not points or not isinstance(points[0], (list, tuple)) or len(points[0]) < 3:
+            continue
+        size = item.get("size") if isinstance(item.get("size"), list) and len(item.get("size")) == 3 else None
+        thin = min(float(value) for value in size) / 2 if size else float((item.get("radii") or [0.12])[0])
+        parts.append({
+            "name": str(item.get("name") or item.get("semanticId") or "part")[:63],
+            "center": Vector((float(points[0][0]), float(points[0][1]), float(points[0][2]))),
+            "radius": max(0.02, thin)
+        })
+    if obj is None or obj.type != "MESH" or len(parts) < 2:
+        return {
+            "status": "not_run",
+            "reason": "FUSED_PARTS_MISSING",
+            "hardTransitions": [],
+            "pairs": [],
+            "minNeckRatio": None,
+            "vertices": 0 if obj is None or obj.type != "MESH" else len(obj.data.vertices)
+        }
+    world = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    pairs = []
+    hard = []
+    for index, left in enumerate(parts):
+        for right in parts[index + 1:]:
+            axis = right["center"] - left["center"]
+            span = axis.length
+            if span < 0.05 or span > 0.95:
+                continue
+            direction = axis / span
+            band = max(span * 0.08, 0.02)
+            samples = [
+                _section_radius(world, left["center"] + direction * (span * t), direction, band)
+                for t in (0.35, 0.5, 0.65)
+            ]
+            measured = [value for value in samples if value is not None]
+            if not measured:
+                continue
+            neck = min(measured)
+            neighbor = min(left["radius"], right["radius"])
+            ratio = neck / neighbor if neighbor > 1e-6 else None
+            pair = {
+                "a": left["name"],
+                "b": right["name"],
+                "span": round(span, 4),
+                "neckRadius": round(neck, 4),
+                "neighborRadius": round(neighbor, 4),
+                "neckRatio": None if ratio is None else round(ratio, 4),
+                "midpoint": [round(value, 4) for value in (left["center"] + right["center"]) * 0.5]
+            }
+            pairs.append(pair)
+            if ratio is not None and ratio < 0.75:
+                hard.append({**pair, "reason": "NECK_PINCH"})
+    ratios = [item["neckRatio"] for item in pairs if item.get("neckRatio") is not None]
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "pairs": pairs,
+        "hardTransitions": hard,
+        "minNeckRatio": None if not ratios else min(ratios),
+        "vertices": len(obj.data.vertices),
+        "visualQuality": "not_run"
+    }

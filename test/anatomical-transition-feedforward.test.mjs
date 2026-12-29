@@ -207,6 +207,9 @@ test('verified smooth transitions feed a fresh brief and transfer to a different
     const transitions = measureAssemblyTransitions({ ...inspect, geometryMeasurements: measure });
     assert.equal(measure.connected.connected, true, JSON.stringify(measure.connected));
     assert.equal(transitions.hardTransitions.length, 0, JSON.stringify(transitions));
+    assert.equal(transitions.pairs.filter(item => item.a === 'keel' || item.b === 'keel').every(item => item.neckRatio >= 0.75 && item.neckRatio <= 1.35), true, JSON.stringify(transitions));
+    const assembly = inspect.objects.find(item => item.name === 'Assembly');
+    assert.equal(assembly.fusedParts.filter(item => item.present === true).length >= 3, true);
     await writeFile(path.join(ARTIFACTS, 'keel-measurements.json'), JSON.stringify(transitions, null, 2));
   });
 

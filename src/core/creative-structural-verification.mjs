@@ -871,7 +871,8 @@ function assemblyFuseRepair(observation, defect) {
     name: object.name,
     semanticId: object.semanticId ?? object.name,
     points: [worldPoint(object).map(round3)],
-    radii: [Math.max(...measuredBox(object).size) / 2]
+    radii: [Math.max(...measuredBox(object).size) / 2],
+    size: measuredBox(object).size.map(round3)
   }));
   const remove = meshes.map(object => object.name);
   return [
@@ -918,11 +919,163 @@ function relocatedOrigin(object, target) {
   return target.map((value, axis) => Number((origin[axis] + (value - center[axis])).toFixed(3)));
 }
 
+export function measureAssemblyTransitions(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions ?? observation?.transitions ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({
+      status: 'not_run',
+      hardTransitions: Object.freeze([]),
+      pairs: Object.freeze([]),
+      minNeckRatio: null,
+      vertices: null
+    });
+  }
+  return Object.freeze({
+    status: 'measured',
+    object: measured.object ?? null,
+    pairs: Object.freeze(measured.pairs ?? []),
+    hardTransitions: Object.freeze(measured.hardTransitions ?? []),
+    minNeckRatio: Number.isFinite(measured.minNeckRatio) ? measured.minNeckRatio : null,
+    vertices: Number.isFinite(measured.vertices) ? measured.vertices : null,
+    visualQuality: 'not_run'
+  });
+}
+
+function primitiveFromFusedPart(part) {
+  const center = Array.isArray(part?.points?.[0]) ? part.points[0].map(round3) : null;
+  const size = Array.isArray(part?.size) && part.size.length === 3
+    ? part.size.map(value => Math.max(0.02, Math.abs(value)))
+    : null;
+  if (!center) return null;
+  if (!size) {
+    const radius = Math.max(0.04, Number(part?.radii?.[0]) || 0.12);
+    return { kind: 'ellipsoid', center, radii: [radius, radius, radius], smoothK: 0.18 };
+  }
+  return primitiveFromMeasuredObject({
+    worldLocation: center,
+    worldBounds: {
+      min: center.map((value, axis) => value - size[axis] / 2),
+      max: center.map((value, axis) => value + size[axis] / 2),
+      size
+    }
+  });
+}
+
+function assemblyTransitionRepair(observation, transitions) {
+  const assembly = geometryObjects(observation).find(object => Array.isArray(object.fusedParts) && object.fusedParts.length >= 2);
+  if (!assembly) return null;
+  const parts = assembly.fusedParts.filter(part => Array.isArray(part?.points?.[0]));
+  const primitives = parts.map(primitiveFromFusedPart).filter(Boolean);
+  if (primitives.length < 2) return null;
+  for (const join of transitions.hardTransitions) {
+    const left = parts.find(part => part.name === join.a);
+    const right = parts.find(part => part.name === join.b);
+    if (!left || !right) continue;
+    const neighbor = Number.isFinite(join.neighborRadius) ? join.neighborRadius : 0.08;
+    const radius = Math.max(0.04, neighbor * 0.86);
+    const smoothK = Math.max(0.18, radius * 1.8);
+    primitives.push({
+      kind: 'capsule',
+      start: left.points[0].map(round3),
+      end: right.points[0].map(round3),
+      radius: round3(radius),
+      smoothK: round3(smoothK)
+    });
+  }
+  const smoothK = Math.max(0.18, ...primitives.map(item => item.smoothK ?? 0.18));
+  const fusedParts = parts.map(part => ({
+    name: part.name,
+    semanticId: part.semanticId ?? part.name,
+    points: part.points,
+    radii: part.radii,
+    size: part.size
+  }));
+  const operations = [
+    {
+      op: 'run_isolated_script',
+      args: {
+        path: 'assets/application/scripts/clear-fused-assembly.py',
+        inputs: { name: assembly.name },
+        source: [
+          'obj = bpy.data.objects.get(inputs["name"])',
+          'if obj is not None:',
+          '    bpy.data.objects.remove(obj, do_unlink=True)',
+          'result = {"removed": inputs["name"]}'
+        ].join('\n')
+      }
+    },
+    {
+      op: 'add_sdf_mesh',
+      args: {
+        name: 'Assembly',
+        resolution: 32,
+        smoothK: round3(smoothK),
+        maxVertices: 9000,
+        primitives
+      },
+      method: 'sdf_smooth_transition',
+      reason: 'MEASURED_HARD_TRANSITION'
+    },
+    {
+      op: 'run_isolated_script',
+      args: {
+        path: 'assets/application/scripts/retain-fused-assembly.py',
+        inputs: { fusedPartsJson: JSON.stringify(fusedParts), remove: [] },
+        source: [
+          'obj = bpy.data.objects.get("Assembly")',
+          'if obj is None:',
+          '    raise RuntimeError("ASSEMBLY_MISSING")',
+          'obj["fusedParts"] = inputs["fusedPartsJson"]',
+          'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
+        ].join('\n')
+      }
+    }
+  ];
+  for (const join of transitions.hardTransitions.slice(0, 4)) {
+    if (!Array.isArray(join.midpoint)) continue;
+    operations.push({
+      op: 'refine_local',
+      args: {
+        name: 'Assembly',
+        tolerance: 0.018,
+        maxVertices: 10000,
+        center: join.midpoint,
+        radius: Math.max(0.12, (join.neighborRadius ?? 0.08) * 1.8)
+      }
+    });
+  }
+  operations.push({ op: 'shade_smooth', args: { name: 'Assembly' } });
+  return operations;
+}
+
 export function proposeStructuralCorrections({
   verification = null,
   observation = null,
   algorithms = []
 } = {}) {
+  const transitions = measureAssemblyTransitions(observation);
+  if (verification?.status === 'passed' && transitions.hardTransitions.length) {
+    const operations = assemblyTransitionRepair(observation, transitions);
+    if (operations) {
+      return Object.freeze({
+        schema: 'nyaninja/creative-structural-repair/v1',
+        regenerateEntireAsset: false,
+        preserveUnaffected: true,
+        operations: Object.freeze(operations),
+        preservedObjects: Object.freeze(verification.preservedObjects ?? []),
+        comparedMeasurements: true,
+        requiresMeasuredImprovement: true,
+        repeatedWithoutNewObservation: false,
+        grantsPermission: false,
+        method: 'sdf_smooth_transition',
+        investigation: Object.freeze({
+          reason: 'CONNECTED_ASSEMBLY_WITH_PINCHED_JOINS',
+          minNeckRatio: transitions.minNeckRatio,
+          hardTransitions: transitions.hardTransitions
+        })
+      });
+    }
+  }
   if (!verification || verification.status === 'not_run' || verification.status === 'passed' || verification.status === 'unsupported') {
     return Object.freeze({
       schema: 'nyaninja/creative-structural-repair/v1',

@@ -2014,11 +2014,23 @@ def op_measure_geometry(args):
             stack.extend(adjacency[current] - seen)
     connected = len(names) > 0 and len(seen) == len(names)
     observation = scene_observation()
+    transitions = None
+    fused = [obj for obj in meshes if isinstance(obj.get("fusedParts"), str) and obj.get("fusedParts")]
+    if len(fused) == 1:
+        transitions = geom.measure_fused_transitions(fused[0])
+    elif fused:
+        transitions = {
+            "status": "measured",
+            "assemblies": [geom.measure_fused_transitions(obj) for obj in fused[:8]],
+            "hardTransitions": [item for obj in fused[:8] for item in geom.measure_fused_transitions(obj).get("hardTransitions", [])],
+            "minNeckRatio": min((geom.measure_fused_transitions(obj).get("minNeckRatio") for obj in fused[:8] if geom.measure_fused_transitions(obj).get("minNeckRatio") is not None), default=None)
+        }
     return {
         "status": "measured",
         "pairs": pairs,
         "connected": {"status": "measured", "connected": connected, "gaps": [item for item in gaps if not item.get("touching")][:24]},
         "instances": instances,
+        "transitions": transitions,
         "sceneDigest": observation["sceneDigest"],
         "objectCount": len(names),
     }
