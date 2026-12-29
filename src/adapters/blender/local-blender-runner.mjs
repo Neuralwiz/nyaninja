@@ -26,23 +26,34 @@ export function createLocalBlenderRunner({
   const root = path.resolve(workspace);
   let cachedObservation = null;
 
-  const runProcess = (command, args, timeoutMs) => new Promise((resolve, reject) => {
+  const runProcess = (command, args, timeoutMs) => new Promise((resolve) => {
     const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      resolve({ timedOut: true, exitCode: 124, stdout, stderr });
+      finish({ timedOut: true, exitCode: 124, stdout, stderr });
     }, timeoutMs);
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('error', error => {
-      clearTimeout(timer);
-      reject(error);
+      finish({
+        timedOut: false,
+        exitCode: 127,
+        stdout,
+        stderr: String(error?.message || error),
+        spawnError: error?.code || 'SPAWN_ERROR'
+      });
     });
     child.on('close', exitCode => {
-      clearTimeout(timer);
-      resolve({ timedOut: false, exitCode, stdout, stderr });
+      finish({ timedOut: false, exitCode, stdout, stderr });
     });
   });
 
