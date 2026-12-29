@@ -5,7 +5,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
@@ -34,7 +34,7 @@ import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
 import { proposeApplicationTechnique, proposeCreativeTechnique } from './application-learning.mjs';
 import { isolateApplicationWorkspaceFiles } from './application-workspace.mjs';
 import { deriveCreativeIdentity } from './creative-identity.mjs';
-import { observeCreativeVisuals } from './creative-visual-observation.mjs';
+import { compareVisualCandidates, observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
@@ -52,6 +52,7 @@ const BRIDGE_PATH = 'assets/application/blender-bridge.py';
 const GEOM_LIB_PATH = 'assets/application/blender_geom_lib.py';
 const BLEND_PATH = 'assets/application/scene.blend';
 const GLB_PATH = 'assets/application/export.glb';
+const VISUAL_OBSERVATION_PATH = 'assets/application/visual-observation.json';
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -142,6 +143,39 @@ async function readPersistedRender(projectCoordinator, relativePath, localBlende
   }
   const encoded = await readWorkspaceText(projectCoordinator, relativePath + '.b64.txt');
   return encoded ? Buffer.from(encoded, 'base64') : null;
+}
+
+async function readVisualObservationRecord(projectCoordinator, localBlender) {
+  let raw = null;
+  if (typeof localBlender?.readBytes === 'function') {
+    const bytes = await localBlender.readBytes(VISUAL_OBSERVATION_PATH);
+    if (bytes) raw = bytes.toString('utf8');
+  }
+  if (!raw) raw = await readWorkspaceText(projectCoordinator, VISUAL_OBSERVATION_PATH);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeVisualObservationRecord(projectCoordinator, localBlender, record, fence) {
+  const content = JSON.stringify(record);
+  if (typeof localBlender?.workspace === 'string' && localBlender.workspace) {
+    const target = path.join(localBlender.workspace, VISUAL_OBSERVATION_PATH);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  if (projectCoordinator) await writeText(projectCoordinator, VISUAL_OBSERVATION_PATH, content, fence);
+}
+
+function boundVisualObservation(record) {
+  if (!record || record.schema !== 'nyaninja/visual-observation-binding/v1') return null;
+  if (!/^[a-f0-9]{64}$/.test(record.sceneDigest ?? '')) return null;
+  if (!record.visual || record.visual.status !== 'measured') return null;
+  return record;
 }
 
 async function workspaceHasBlend(projectCoordinator) {
@@ -1003,6 +1037,7 @@ export function createApplicationBridgeTools({
           'hero', 'ground', 'closeup', 'front'
         ];
         const renderSettings = Object.freeze({ quality: 'preview', width: 512, height: 512, samples: 16 });
+        const previousVisual = boundVisualObservation(await readVisualObservationRecord(projectCoordinator, localBlender));
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
@@ -1031,6 +1066,43 @@ export function createApplicationBridgeTools({
           readBytes
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
+        const previousRenders = [];
+        if (previousVisual) {
+          for (const view of requested) {
+            const archived = 'assets/application/renders/previous/' + view + '.png';
+            const bytes = await readBytes(archived);
+            const expected = previousVisual.renders?.find(item => item.view === view)?.sha256 ?? null;
+            if (bytes && expected && sha256(bytes) === expected) {
+              previousRenders.push({ view, sha256: expected, path: archived });
+            }
+          }
+        }
+        const comparableSettings = previousVisual &&
+          previousVisual.renderConfig?.width === renderSettings.width &&
+          previousVisual.renderConfig?.height === renderSettings.height &&
+          previousVisual.renderConfig?.samples === renderSettings.samples &&
+          previousVisual.renderConfig?.quality === renderSettings.quality;
+        const visualComparison = !previousVisual
+          ? Object.freeze({ status: 'not_run', reason: 'NO_BASELINE_VISUAL_OBSERVATION', visualQuality: 'not_run' })
+          : previousVisual.sceneDigest === observation.sceneDigest
+            ? Object.freeze({
+              status: 'unchanged',
+              reason: 'SCENE_DIGEST_UNCHANGED',
+              previousSceneDigest: previousVisual.sceneDigest,
+              previousRenderSha256: previousVisual.renderArtifactHashes ?? [],
+              visualQuality: 'not_run'
+            })
+            : !comparableSettings
+              ? Object.freeze({ status: 'not_run', reason: 'RENDER_SETTINGS_CHANGED', visualQuality: 'not_run' })
+              : Object.freeze({
+                ...compareVisualCandidates({ baseline: previousVisual.visual, candidate: visual }),
+                previousSceneDigest: previousVisual.sceneDigest,
+                previousWorkspaceRevision: previousVisual.workspaceRevision ?? null,
+                previousRenderSha256: previousVisual.renderArtifactHashes ?? [],
+                previousRenders: Object.freeze(previousRenders),
+                currentSceneDigest: observation.sceneDigest,
+                currentWorkspaceRevision: workspaceRevision
+              });
         let exportIdentity = null;
         if (typeof localBlender?.readBytes === 'function') {
           const raw = await localBlender.readBytes('assets/application/export.identity.json');
@@ -1162,6 +1234,21 @@ export function createApplicationBridgeTools({
           previous: baselineMemory(invoked.result),
           workspaceRevision
         });
+        if (visual.status === 'measured' && /^[a-f0-9]{64}$/.test(observation.sceneDigest ?? '')) {
+          await writeVisualObservationRecord(projectCoordinator, localBlender, {
+            schema: 'nyaninja/visual-observation-binding/v1',
+            sceneDigest: observation.sceneDigest,
+            workspaceRevision,
+            renderConfig: { ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null },
+            renderArtifactHashes: measuredRenders.map(item => item.sha256),
+            renders: measuredRenders.map(item => ({ view: item.view, sha256: item.sha256, path: item.path })),
+            visual: {
+              status: visual.status,
+              views: visual.views,
+              defects: visual.defects
+            }
+          }, fence());
+        }
         return {
           status: visual.status === 'measured' ? 'ok' : visual.status,
           plantTrial,
@@ -1203,6 +1290,7 @@ export function createApplicationBridgeTools({
           candidateSha256: requirementSatisfaction.glbSha256 ?? null,
           renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
           renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
+          visualComparison,
           technique: proposeCreativeTechnique({
             kind: 'visual_defect_diagnosis',
             evidenceDigests: [state.contentDigest, ...renders.map(item => item.sha256)].filter(Boolean).slice(0, 12),

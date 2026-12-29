@@ -114,6 +114,8 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
       views: ['front', 'three-quarter'],
       expectedSceneDigest: constructed.applicationState.sceneDigest
     });
+    assert.equal(baseline.visualComparison.status, 'not_run');
+    assert.equal(baseline.visualComparison.reason, 'NO_BASELINE_VISUAL_OBSERVATION');
     assert.equal(baseline.visual.defects.some(item => item.kind === 'faceted_surface' && item.object === 'Shell'), true);
     assert.equal(baseline.independentVisualAssessment, 'not_run');
     assert.equal(baseline.critic.reason, 'ASSESSMENT_RENDER_COVERAGE_INCOMPLETE');
@@ -139,6 +141,10 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(after.independentVisualAssessment, 'passed');
     assert.equal(after.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
     assert.equal(after.visual.defects.some(item => item.kind === 'faceted_surface'), false);
+    assert.equal(after.visualComparison.status, 'measured');
+    assert.equal(after.visualComparison.previousSceneDigest, stillFaceted.sceneDigest);
+    assert.equal(after.visualComparison.visualQuality, 'not_run');
+    assert.equal(after.visualComparison.previousRenders.some(item => item.view === 'front' && item.sha256 === stillFaceted.renderArtifactHashes[0]), true);
 
     const stale = await tools.application_visual_observe.execute({
       views: ['front'],
