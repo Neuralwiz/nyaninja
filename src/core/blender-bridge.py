@@ -3117,6 +3117,18 @@ def op_analyze_topology(args):
     return geom.analyze_topology(_editable_mesh(args, mutate=False))
 
 
+def op_measure_features(args):
+    obj = _editable_mesh(args, mutate=False)
+    if not isinstance(obj.get("nyaninjaSdfSource"), str):
+        fail("BLENDER_SDF_SOURCE_MISSING")
+    return {
+        "name": obj.name,
+        "featureReport": geom.measure_feature_report(obj),
+        "coverage": geom.measure_surface_coverage(obj),
+        "visualQuality": "not_run"
+    }
+
+
 def op_measure_coverage(args):
     obj = _editable_mesh(args, mutate=False)
     if not isinstance(obj.get("nyaninjaSdfSource"), str):
@@ -3308,6 +3320,7 @@ def _sdf_receipt(obj, resolution):
             "nonManifoldEdges": topology.get("nonManifoldEdges"),
             "deviation": report.get("deviation"),
             "coverage": coverage,
+            "featureReport": None if coverage is None else geom.measure_feature_report(obj),
             "refinementLevels": report.get("refinementLevels", 0),
             "missedPrimitives": report.get("missedPrimitives", []),
             "estimatedExportBytes": len(obj.data.vertices) * 32 + len(obj.data.polygons) * 16}
@@ -3649,6 +3662,7 @@ OPS = {
     "add_mesh": lambda args, workspace: op_add_mesh(args),
     "analyze_topology": lambda args, workspace: op_analyze_topology(args),
     "measure_coverage": lambda args, workspace: op_measure_coverage(args),
+    "measure_features": lambda args, workspace: op_measure_features(args),
     "simplify_mesh": lambda args, workspace: op_simplify_mesh(args),
     "deform_region": lambda args, workspace: op_deform_region(args),
     "refine_local": lambda args, workspace: op_refine_local(args),

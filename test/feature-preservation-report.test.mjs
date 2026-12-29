@@ -88,15 +88,8 @@ test('SDF receipts report preserved or lost cavities, walls, sharp edges and sma
         { op: 'run_isolated_script', args: {
           path: 'assets/application/scripts/retag-shell.py',
           source: [
-            'import json',
             'obj = bpy.data.objects["Body"]',
-            'obj["nyaninjaSdfSource"] = json.dumps({',
-            '  "primitives": [',
-            '    {"kind": "sphere", "center": [0, 0, 0.4], "radius": 0.36, "mode": "union", "smoothK": 0},',
-            '    {"kind": "sphere", "center": [0, 0, 0.4], "radius": 0.33, "mode": "subtract", "smoothK": 0}',
-            '  ],',
-            '  "smoothK": 0, "resolution": 16, "tolerance": None, "maxVertices": None',
-            '}, sort_keys=True)',
+            'obj["nyaninjaSdfSource"] = \'{"maxVertices":null,"primitives":[{"center":[0,0,0.4],"kind":"sphere","mode":"union","radius":0.36,"smoothK":0},{"center":[0,0,0.4],"kind":"sphere","mode":"subtract","radius":0.33,"smoothK":0}],"resolution":16,"smoothK":0,"tolerance":null}\'',
             'result = {"retagged": True}'
           ].join('\n')
         } },

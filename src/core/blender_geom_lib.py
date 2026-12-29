@@ -2606,6 +2606,218 @@ def measure_surface_coverage(obj, tolerance=None, samples=None):
     return coverage
 
 
+def _mesh_inside_mask(tree, points):
+    direction = Vector((1.0, 0.013, 0.007)).normalized()
+    inside = np.zeros(len(points), dtype=bool)
+    for index, point in enumerate(points):
+        start = Vector(point.tolist())
+        hits = 0
+        for _ in range(24):
+            hit = tree.ray_cast(start, direction)
+            if not hit or hit[0] is None:
+                break
+            hits += 1
+            start = hit[0] + direction * 1e-5
+        inside[index] = hits % 2 == 1
+    return inside
+
+
+def _sample_bounds_grid(low, high, samples):
+    low = np.asarray(low, dtype=float)
+    high = np.asarray(high, dtype=float)
+    extent = float((high - low).max())
+    step = extent / (samples - 1)
+    shape = np.maximum(np.ceil((high - low) / step - 1e-9).astype(int) + 1, 3)
+    axes = [low[i] + np.arange(shape[i]) * step for i in range(3)]
+    points = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    return points, step
+
+
+def _field_wall_thickness(field, points, values, step):
+    inside = np.flatnonzero(values < -step * 0.15)
+    if not len(inside):
+        return None, None
+    chosen = inside[::max(1, len(inside) // 400)]
+    sample = points[chosen]
+    eps = max(step * 0.05, 1e-4)
+    grad = _field_gradient(field, sample, eps)
+    normals = grad / np.maximum(_norm(grad), 1e-12)[:, None]
+    thickness = []
+    for point, normal in zip(sample, normals):
+        span = 0.0
+        for sign in (1.0, -1.0):
+            travelled = 0.0
+            probe = point.copy()
+            for _ in range(24):
+                probe = probe + normal * (sign * step * 0.35)
+                travelled += step * 0.35
+                if float(field(probe[None])[0]) >= 0:
+                    break
+            span += travelled
+        if span > 0:
+            thickness.append(span)
+    if not thickness:
+        half = float((-values[values < 0]).max()) if (values < 0).any() else None
+        return (None if half is None else round(2.0 * half, 6)), None
+    arr = np.asarray(thickness, dtype=float)
+    return round(float(np.percentile(arr, 10)), 6), round(float(np.median(arr)), 6)
+
+
+def _mesh_wall_thickness(obj):
+    tree, _ = _world_bvh(obj)
+    _, world, normals, _ = _world_mesh_arrays(obj)
+    hits = []
+    for poly in obj.data.polygons:
+        center = world[list(poly.vertices)].mean(0)
+        normal = normals[list(poly.vertices)].mean(0)
+        length = float(np.linalg.norm(normal))
+        if length <= 1e-9:
+            continue
+        direction = Vector((-(normal / length)).tolist())
+        start = Vector(center.tolist()) + direction * 1e-4
+        hit = tree.ray_cast(start, direction)
+        if hit and hit[3] is not None and hit[3] > 1e-4:
+            hits.append(float(hit[3]))
+    if not hits:
+        return None, None
+    arr = np.asarray(hits, dtype=float)
+    return round(float(np.percentile(arr, 10)), 6), round(float(np.median(arr)), 6)
+
+
+def _mesh_edge_stats(obj):
+    _, world, _, _ = _world_mesh_arrays(obj)
+    lengths = [float(np.linalg.norm(world[edge.vertices[0]] - world[edge.vertices[1]])) for edge in obj.data.edges]
+    if not lengths:
+        return None, None, None
+    arr = np.asarray(lengths, dtype=float)
+    return round(float(arr.mean()), 6), round(float(np.percentile(arr, 95)), 6), round(float(arr.max()), 6)
+
+
+def _mesh_sharp_edges(obj, threshold=0.6):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    sharp = 0
+    total = 0
+    for edge in bm.edges:
+        if len(edge.link_faces) != 2:
+            continue
+        total += 1
+        if edge.calc_face_angle() >= threshold:
+            sharp += 1
+    bm.free()
+    return sharp, total
+
+
+def _field_sharp_samples(field, points, step):
+    if not len(points):
+        return 0
+    eps = max(step * 0.05, 1e-4)
+    sample = points[::max(1, len(points) // 1500)]
+    grad = _field_gradient(field, sample, eps)
+    normals = grad / np.maximum(_norm(grad), 1e-12)[:, None]
+    helper = np.tile(np.array([0.0, 0.0, 1.0]), (len(sample), 1))
+    tangent = np.cross(normals, helper)
+    swap = _norm(tangent) < 1e-6
+    if swap.any():
+        tangent[swap] = np.cross(normals[swap], np.array([0.0, 1.0, 0.0]))
+    tangent /= np.maximum(_norm(tangent), 1e-12)[:, None]
+    bitangent = np.cross(normals, tangent)
+    sharp = np.zeros(len(sample), dtype=bool)
+    for direction in (tangent, -tangent, bitangent, -bitangent):
+        neighbor = _project_to_field(field, sample + direction * (step * 0.6), step * 0.5, eps, steps=2)
+        neighbor_grad = _field_gradient(field, neighbor, eps)
+        neighbor_normals = neighbor_grad / np.maximum(_norm(neighbor_grad), 1e-12)[:, None]
+        dots = np.clip((normals * neighbor_normals).sum(1), -1.0, 1.0)
+        sharp |= dots < math.cos(0.6)
+    return int(sharp.sum())
+
+
+def measure_feature_report(obj):
+    """Compare stored source-field features with the current mesh."""
+    spec, field = sdf_source_field(obj)
+    report = field_mesh_report(obj) or {}
+    primitives = spec["primitives"]
+    additive = [item for item in primitives if item.get("mode", "union") == "union"] or list(primitives)
+    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(additive, pad=0.0))
+    points, step = _sample_bounds_grid(low, high, 28)
+    values = field(points)
+    tree, _ = _world_bvh(obj)
+    mesh_inside = _mesh_inside_mask(tree, points)
+    field_inside = values < 0
+    agreement = float((mesh_inside == field_inside).mean()) if len(points) else 0.0
+    additive_field = lambda sample: evaluate_sdf_batch(sample, additive, 0.0)
+    cavity = (additive_field(points) < 0) & (values > 0)
+    enclosed = int(cavity.sum())
+    lost_cavity_samples = int((cavity & mesh_inside).sum())
+    topology = analyze_topology(obj)
+    mesh_volume = topology.get("signedVolume")
+    field_volume = float(field_inside.mean() * np.prod(np.maximum(high - low, step)))
+    volume_ratio = None if not field_volume or mesh_volume is None else round(abs(mesh_volume) / field_volume, 4)
+    field_min, field_med = _field_wall_thickness(field, points, values, step)
+    mesh_min, mesh_med = _mesh_wall_thickness(obj)
+    mean_edge, p95_edge, max_edge = _mesh_edge_stats(obj)
+    mesh_sharp, mesh_edges = _mesh_sharp_edges(obj)
+    zero_points, zero_step = sample_sdf_zero_set(field, low - 0.05, high + 0.05, samples=32)
+    field_sharp = _field_sharp_samples(field, zero_points, zero_step)
+    preserved_ratio = 1.0 if field_sharp == 0 else round(min(1.0, mesh_sharp / max(field_sharp, 1)), 4)
+    cell = float(report.get("cellSize") or step)
+    feature_size = field_min if field_min is not None else min(_sdf_feature_radius(item) for item in primitives)
+    below_scale = bool(p95_edge is not None and feature_size is not None and p95_edge > max(feature_size * 4.0, cell * 3.0))
+    lost_cavity = bool(enclosed > 0 and (lost_cavity_samples > max(4, enclosed * 0.2) or agreement < 0.9))
+    lost_thin = bool(
+        field_min is not None and field_min < cell * 4.0 and (
+            mesh_min is None or mesh_min > field_min * 2.5
+        )
+    )
+    lost_sharp = bool(field_sharp >= 12 and preserved_ratio < 0.25)
+    lost = []
+    if lost_cavity:
+        lost.append("lost_cavity")
+    if lost_thin:
+        lost.append("lost_thin_wall")
+    if lost_sharp:
+        lost.append("lost_sharp_edges")
+    if below_scale:
+        lost.append("small_details_below_sampling")
+    return {
+        "cavities": {
+            "fieldVolume": round(field_volume, 6),
+            "meshVolume": mesh_volume,
+            "volumeRatio": volume_ratio,
+            "interiorAgreement": round(agreement, 4),
+            "enclosedCavitySamples": enclosed,
+            "lostCavitySamples": lost_cavity_samples,
+            "lostCavity": lost_cavity
+        },
+        "thinWalls": {
+            "fieldMinThickness": field_min,
+            "fieldMedianThickness": field_med,
+            "meshMinThickness": mesh_min,
+            "meshMedianThickness": mesh_med,
+            "lost": lost_thin
+        },
+        "sharpEdges": {
+            "fieldSharpSamples": field_sharp,
+            "meshSharpEdges": mesh_sharp,
+            "meshEdges": mesh_edges,
+            "preservedRatio": preserved_ratio,
+            "lost": lost_sharp
+        },
+        "smallDetails": {
+            "samplingScale": round(cell, 6),
+            "fieldFeatureSize": None if feature_size is None else round(float(feature_size), 6),
+            "meshMeanEdge": mean_edge,
+            "meshP95Edge": p95_edge,
+            "meshMaxEdge": max_edge,
+            "belowScale": below_scale
+        },
+        "lostFeatures": lost,
+        "preserved": len(lost) == 0,
+        "visualQuality": "not_run"
+    }
+
+
 def measure_mesh_to_field_deviation(obj):
     spec, field = sdf_source_field(obj)
     _, world, _, _ = _world_mesh_arrays(obj)
