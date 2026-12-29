@@ -2584,16 +2584,16 @@ def _workspace_inventory(workspace):
 
 def _temp_write_snapshot():
     found = {}
-    root = Path("/tmp")
-    if not root.is_dir():
-        return found
-    for path in root.iterdir():
-        if path.is_file() and path.suffix.lower() in BLEND_WRITE_SUFFIXES:
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            found[str(path)] = (stat.st_mtime_ns, stat.st_size)
+    for root in (Path("/tmp"), Path("/var/tmp")):
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            if path.is_file() and path.suffix.lower() in BLEND_WRITE_SUFFIXES:
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                found[str(path)] = (stat.st_mtime_ns, stat.st_size)
     return found
 
 
@@ -2632,6 +2632,12 @@ def _external_artifact_opens(workspace):
 
 
 def _start_external_open_watch(workspace, log_path):
+    """Watch this process for short-lived external artifact writes.
+
+    Blender copy-saves keep the destination fd open for well under 2 ms and
+    name it with a trailing '@'. The watcher must poll faster than that window
+    and must not rewrite the log on every scan.
+    """
     script = (
         "import os, sys, time\n"
         "pid, out, workspace = sys.argv[1], sys.argv[2], sys.argv[3]\n"
@@ -2639,16 +2645,28 @@ def _start_external_open_watch(workspace, log_path):
         "seen = set()\n"
         "fd_dir = '/proc/%s/fd' % pid\n"
         "prefix = workspace.rstrip('/') + '/'\n"
+        "def dump():\n"
+        "    handle = open(out, 'w')\n"
+        "    handle.write('\\n'.join(sorted(seen)))\n"
+        "    handle.close()\n"
+        "dump()\n"
         "while os.path.exists(fd_dir):\n"
         "    try:\n"
         "        names = os.listdir(fd_dir)\n"
         "    except OSError:\n"
         "        break\n"
+        "    changed = False\n"
         "    for name in names:\n"
+        "        fd_path = os.path.join(fd_dir, name)\n"
         "        try:\n"
-        "            target = os.path.realpath(os.path.join(fd_dir, name))\n"
+        "            target = os.readlink(fd_path)\n"
         "        except OSError:\n"
         "            continue\n"
+        "        if not target.startswith('/'):\n"
+        "            try:\n"
+        "                target = os.path.realpath(fd_path)\n"
+        "            except OSError:\n"
+        "                continue\n"
         "        lower = target.lower()\n"
         "        matched = None\n"
         "        for suffix in suffixes:\n"
@@ -2657,12 +2675,14 @@ def _start_external_open_watch(workspace, log_path):
         "                break\n"
         "        if matched is None or target.startswith(prefix) or matched.startswith(prefix):\n"
         "            continue\n"
+        "        before = len(seen)\n"
         "        seen.add(target)\n"
         "        seen.add(matched)\n"
-        "    handle = open(out, 'w')\n"
-        "    handle.write('\\n'.join(sorted(seen)))\n"
-        "    handle.close()\n"
-        "    time.sleep(0.002)\n"
+        "        if len(seen) != before:\n"
+        "            changed = True\n"
+        "    if changed:\n"
+        "        dump()\n"
+        "    time.sleep(0.0002)\n"
     )
     return subprocess.Popen(
         [sys.executable, "-c", script, str(os.getpid()), str(log_path), str(workspace.resolve())],
@@ -2687,8 +2707,9 @@ def _stop_external_open_watch(watcher, log_path):
 def _new_temp_writes(before):
     """Flag a new temp artifact only when this process wrote or opened it.
 
-    Laboratory tests run concurrent Blender processes that share /tmp. A blend
-    created by another process is not a side effect of this script.
+    Laboratory tests run concurrent Blender processes that share /tmp and
+    /var/tmp. A blend created by another process is not a side effect of this
+    script.
     """
     created = []
     after = _temp_write_snapshot()
@@ -3031,6 +3052,10 @@ def op_run_isolated_script(args, workspace):
         deadline = time.time() + 1.0
         while not watch_log.is_file() and time.time() < deadline:
             time.sleep(0.01)
+        if not watch_log.is_file() or watcher.poll() is not None:
+            if watcher.poll() is None:
+                watcher.kill()
+            fail("BLENDER_SCRIPT_SIDE_EFFECT")
         try:
             script_result = _execute_isolated_source(path, source, args.get("inputs"))
         finally:
