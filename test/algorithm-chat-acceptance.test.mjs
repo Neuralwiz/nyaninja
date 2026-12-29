@@ -17,6 +17,16 @@ const clearance = [
   ''
 ].join('\n');
 const wrong = 'def solve(data):\n    return {"clearance": 0}\n';
+const clearanceProperties = {
+  generator: { a: { kind: 'numbers', length: 6, min: -5, max: 5 }, b: { kind: 'numbers', length: 6, min: -5, max: 5 } },
+  checks: [
+    { kind: 'varies', output: 'clearance' },
+    { kind: 'permutation_invariant', output: 'clearance', fields: ['a', 'b'] },
+    { kind: 'translate_invariant', output: 'clearance', fields: ['a', 'b'], stride: 3 },
+    { kind: 'scale_equivariant', output: 'clearance', fields: ['a', 'b'] }
+  ],
+  samples: 6
+};
 
 const box = (x, y, z, s = 1) => [x, y, z, x + s, y + s, z + s];
 const suite = (offset, scale) => ({
@@ -41,7 +51,7 @@ test('chat evaluates, stores, rediscovers and re-verifies a method, and refuses 
       message: 'Develop and verify an algorithm that measures clearance between two boxes, and store the method.',
       decide: ({ step, latest }) => {
         if (step === 1) return { name: 'algorithm_evaluate', args: {
-          algorithmId: 'box_clearance', language: 'python', source: wrong, ...suite(0, 1),
+          algorithmId: 'box_clearance', language: 'python', source: wrong, ...suite(0, 1), properties: clearanceProperties,
           alternatives: [{ algorithmId: 'box_clearance', source: clearance }],
           persistMethod: true, applicability: ['box_clearance'], limitations: ['axis_aligned_boxes']
         } };
@@ -55,6 +65,7 @@ test('chat evaluates, stores, rediscovers and re-verifies a method, and refuses 
     assert.deepEqual(stored.attempts.map(item => item.status), ['failed', 'passed']);
     assert.equal(stored.isolation.engine, 'repair_sandbox');
     assert.equal(stored.evaluatorId, 'NyaNinjaRepairSandbox');
+    assert.equal(stored.independentVerification.status, 'passed', JSON.stringify(stored.independentVerification));
     assert.equal(stored.storedMethod.status, 'stored', JSON.stringify(stored.storedMethod));
     const identity = stored.storedMethod.identity;
     const memory = await coordinator.listProjectMemory({ projectId: PROJECT_ID });
@@ -103,6 +114,46 @@ test('chat evaluates, stores, rediscovers and re-verifies a method, and refuses 
     assert.equal(seen.incompatible.reason, 'ALGORITHM_CONTRACT_MISMATCH');
     assert.equal(seen.revoked.reason, 'ALGORITHM_METHOD_REVOKED');
     assert.ok(sandbox.evaluations.every(item => item.sandbox?.boundaryProbe?.networkBlocked === true));
+  } finally {
+    execution.cleanup();
+  }
+});
+
+test('chat cannot store a method that fails evaluator-generated checks', { skip: !isolationAvailable }, async () => {
+  const coordinator = localCoordinator();
+  const execution = await localExecution();
+  const sandbox = localRepairSandbox();
+  const memorized = [
+    'TABLE = {',
+    '    str(sorted([(0, 0, 0, 1, 1, 1), (3, 0, 0, 4, 1, 1)])): 2.0,',
+    '    str(sorted([(0, 0, 0, 2, 2, 2), (1, 0, 0, 3, 2, 2)])): -1.0,',
+    '    str(sorted([(0, 0, 0, 1, 1, 1), (4, 5, 0, 5, 6, 1)])): 5.0',
+    '}',
+    'def solve(data):',
+    '    a, b = data.get("a"), data.get("b")',
+    '    if not isinstance(a, list) or len(a) != 6 or not isinstance(b, list) or len(b) != 6:',
+    '        raise ValueError("boxes")',
+    '    return {"clearance": TABLE.get(str(sorted([tuple(a), tuple(b)])), 0.0)}',
+    ''
+  ].join('\n');
+  try {
+    let checked = null;
+    await runFixtureChat({
+      coordinator, execution, sandbox, missionId: 'algorithm-memorized-1',
+      message: 'Verify a clearance algorithm and store it.',
+      decide: ({ step, latest }) => {
+        if (step === 1) return { name: 'algorithm_evaluate', args: {
+          algorithmId: 'box_clearance', language: 'python', source: memorized, ...suite(0, 1), tolerance: 1e-6,
+          properties: clearanceProperties, persistMethod: true
+        } };
+        checked = output(latest);
+        return null;
+      }
+    });
+    assert.equal(checked.status, 'failed', JSON.stringify(checked?.independentVerification ?? checked).slice(0, 400));
+    assert.equal(checked.independentVerification.reason, 'GENERATED_PROPERTY_FAILED');
+    assert.equal(checked.storedMethod.status, 'not_run');
+    assert.equal(checked.storedMethod.reason, 'ALGORITHM_NOT_PASSED');
   } finally {
     execution.cleanup();
   }
