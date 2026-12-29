@@ -244,7 +244,7 @@ def apply_voxel_unify(obj, voxel_size=0.045, smooth_iterations=3, smooth_factor=
         _select_only(obj)
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.uv.smart_project(angle_limit=66.0)
+        bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
         bpy.ops.object.mode_set(mode="OBJECT")
     for poly in obj.data.polygons:
         poly.use_smooth = True
@@ -831,40 +831,343 @@ def assign_material(obj, material):
         obj.data.materials.append(material)
 
 
+SHADER_GRAPH_NODES = {
+    "coordinates": ("ShaderNodeTexCoord", ()),
+    "geometry": ("ShaderNodeNewGeometry", ()),
+    "attribute": ("ShaderNodeAttribute", ("attribute_name",)),
+    "mapping": ("ShaderNodeMapping", ("vector_type",)),
+    "noise": ("ShaderNodeTexNoise", ("noise_dimensions",)),
+    "voronoi": ("ShaderNodeTexVoronoi", ("feature", "distance", "voronoi_dimensions")),
+    "wave": ("ShaderNodeTexWave", ("wave_type", "bands_direction", "rings_direction", "wave_profile")),
+    "gradient": ("ShaderNodeTexGradient", ("gradient_type",)),
+    "checker": ("ShaderNodeTexChecker", ()),
+    "brick": ("ShaderNodeTexBrick", ("offset", "offset_frequency", "squash", "squash_frequency")),
+    "math": ("ShaderNodeMath", ("operation", "use_clamp")),
+    "vector_math": ("ShaderNodeVectorMath", ("operation",)),
+    "mix": ("ShaderNodeMix", ("data_type", "blend_type", "clamp_factor", "clamp_result")),
+    "ramp": ("ShaderNodeValToRGB", ()),
+    "map_range": ("ShaderNodeMapRange", ("data_type", "interpolation_type", "clamp")),
+    "clamp": ("ShaderNodeClamp", ("clamp_type",)),
+    "bump": ("ShaderNodeBump", ("invert",)),
+    "separate_xyz": ("ShaderNodeSeparateXYZ", ()),
+    "combine_xyz": ("ShaderNodeCombineXYZ", ()),
+    "separate_color": ("ShaderNodeSeparateColor", ("mode",)),
+    "combine_color": ("ShaderNodeCombineColor", ("mode",)),
+    "hue_saturation": ("ShaderNodeHueSaturation", ()),
+    "invert": ("ShaderNodeInvert", ()),
+    "occlusion": ("ShaderNodeAmbientOcclusion", ("samples", "inside", "only_local")),
+}
+
+SHADER_SURFACE_SOCKETS = {
+    "baseColor": ("Base Color",), "roughness": ("Roughness",), "metallic": ("Metallic",), "normal": ("Normal",),
+    "alpha": ("Alpha",), "emission": ("Emission Color", "Emission"), "emissionStrength": ("Emission Strength",),
+    "specular": ("Specular IOR Level", "Specular"), "ior": ("IOR",), "transmission": ("Transmission Weight", "Transmission"),
+    "coat": ("Coat Weight", "Clearcoat"), "coatRoughness": ("Coat Roughness", "Clearcoat Roughness"),
+    "subsurface": ("Subsurface Weight", "Subsurface"),
+}
+
+
+def _graph_error(detail):
+    raise ValueError("BLENDER_SHADER_GRAPH_INVALID: " + str(detail)[:120])
+
+
+def _socket(sockets, key):
+    key = str(key)
+    name, _, index = key.partition("#")
+    matches = [s for s in sockets if s.name == name and s.enabled] or [s for s in sockets if s.identifier == name]
+    position = int(index) if index.isdigit() else 0
+    if position >= len(matches):
+        _graph_error("unknown socket " + key)
+    return matches[position]
+
+
+def _set_socket(socket, value):
+    current = socket.default_value
+    if isinstance(current, (int, float)) and not isinstance(current, bool):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            _graph_error("number expected for " + socket.name)
+        socket.default_value = value
+        return
+    if isinstance(current, bool):
+        socket.default_value = bool(value)
+        return
+    size = len(current)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = [value] * size
+    if not isinstance(value, (list, tuple)) or any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in value):
+        _graph_error("vector expected for " + socket.name)
+    value = list(value)
+    if size == 4 and len(value) == 3:
+        value.append(1.0)
+    if len(value) != size:
+        _graph_error("wrong length for " + socket.name)
+    socket.default_value = value
+
+
+def build_shader_graph(name, graph):
+    """Build a Principled material from a caller-authored node graph."""
+    if not isinstance(graph, dict):
+        _graph_error("graph object expected")
+    specs = graph.get("nodes", [])
+    surface = graph.get("surface", {})
+    if not isinstance(specs, list) or len(specs) > 48 or not isinstance(surface, dict):
+        _graph_error("at most 48 nodes and a surface object")
+    material = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    output = tree.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
+    nodes = {}
+    for spec in specs:
+        if not isinstance(spec, dict) or spec.get("type") not in SHADER_GRAPH_NODES:
+            _graph_error("unknown node type " + str(spec.get("type") if isinstance(spec, dict) else spec))
+        key = spec.get("id")
+        if not isinstance(key, str) or not key or "." in key or key in nodes or len(key) > 40:
+            _graph_error("invalid node id")
+        bl_type, allowed = SHADER_GRAPH_NODES[spec["type"]]
+        node = tree.nodes.new(bl_type)
+        node.name = key
+        props = spec.get("props") or {}
+        if not isinstance(props, dict):
+            _graph_error("props object expected")
+        for prop, value in props.items():
+            if prop not in allowed or not hasattr(node, prop):
+                _graph_error("unsupported property " + str(prop))
+            try:
+                setattr(node, prop, value)
+            except (TypeError, ValueError):
+                _graph_error("invalid value for " + prop)
+        if spec["type"] == "ramp" and spec.get("stops") is not None:
+            stops = spec["stops"]
+            if not isinstance(stops, list) or not 2 <= len(stops) <= 8:
+                _graph_error("2-8 ramp stops")
+            ramp = node.color_ramp
+            while len(ramp.elements) > 1:
+                ramp.elements.remove(ramp.elements[-1])
+            for index, stop in enumerate(sorted(stops, key=lambda item: item[0] if isinstance(item, list) and item else 0)):
+                if not isinstance(stop, list) or len(stop) != 2 or not isinstance(stop[1], list) or len(stop[1]) not in (3, 4):
+                    _graph_error("ramp stop is [position, [r,g,b]]")
+                element = ramp.elements[0] if index == 0 else ramp.elements.new(float(stop[0]))
+                element.position = float(stop[0])
+                element.color = (*[float(c) for c in stop[1][:3]], float(stop[1][3]) if len(stop[1]) == 4 else 1.0)
+            if spec.get("interpolation") in ("LINEAR", "EASE", "CONSTANT", "B_SPLINE", "CARDINAL"):
+                ramp.interpolation = spec["interpolation"]
+        nodes[key] = node
+
+    def connect(target, value):
+        if isinstance(value, str) and value.startswith("@"):
+            source, _, socket = value[1:].partition(".")
+            if source not in nodes:
+                _graph_error("unknown node " + source)
+            origin = _socket(nodes[source].outputs, socket) if socket else next(s for s in nodes[source].outputs if s.enabled)
+            tree.links.new(origin, target)
+        else:
+            _set_socket(target, value)
+
+    for spec in specs:
+        inputs = spec.get("inputs") or {}
+        if not isinstance(inputs, dict):
+            _graph_error("inputs object expected")
+        for socket, value in inputs.items():
+            connect(_socket(nodes[spec["id"]].inputs, socket), value)
+    for channel, value in surface.items():
+        names = SHADER_SURFACE_SOCKETS.get(channel)
+        socket = next((bsdf.inputs[n] for n in names or () if n in bsdf.inputs), None)
+        if socket is None:
+            _graph_error("unknown surface channel " + str(channel))
+        connect(socket, value)
+    material.diffuse_color = bsdf.inputs["Base Color"].default_value
+    return material
+
+
+def write_attribute(obj, name, values):
+    """Store one float or 3-vector per vertex for an attribute shader node."""
+    mesh = obj.data
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    data = np.asarray(values, dtype=float)
+    if data.shape == (len(mesh.vertices),):
+        kind, field = "FLOAT", "value"
+    elif data.shape == (len(mesh.vertices), 3):
+        kind, field = "FLOAT_VECTOR", "vector"
+    else:
+        raise ValueError("BLENDER_ATTRIBUTE_INVALID")
+    if not np.isfinite(data).all():
+        raise ValueError("BLENDER_ATTRIBUTE_INVALID")
+    existing = mesh.attributes.get(name)
+    if existing is not None:
+        mesh.attributes.remove(existing)
+    attribute = mesh.attributes.new(name, kind, "POINT")
+    attribute.data.foreach_set(field, data.ravel())
+    mesh.update()
+    return attribute.name
+
+
+def assign_material_region(obj, material, center, radius):
+    """Give faces whose center lies inside a world region their own material slot."""
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    bpy.context.view_layer.update()
+    mesh = obj.data
+    centers = np.empty(len(mesh.polygons) * 3)
+    mesh.polygons.foreach_get("center", centers)
+    matrix = np.array(obj.matrix_world, dtype=float)
+    world = centers.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+    inside = region_weights(world, center, radius) > 0
+    if not mesh.materials:
+        mesh.materials.append(bpy.data.materials.new(obj.name + "Base"))
+    names = [m.name if m else None for m in mesh.materials]
+    if material.name in names:
+        slot = names.index(material.name)
+    else:
+        mesh.materials.append(material)
+        slot = len(mesh.materials) - 1
+    indices = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", indices)
+    indices[inside] = slot
+    mesh.polygons.foreach_set("material_index", indices)
+    mesh.update()
+    return int(inside.sum())
+
+
+def unwrap_uv(obj, method="smart", angle=66.0, margin=0.02):
+    _select_only(obj)
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        bpy.ops.mesh.select_all(action="SELECT")
+        if method == "smart":
+            bpy.ops.uv.smart_project(angle_limit=math.radians(angle), island_margin=margin)
+        elif method == "cube":
+            bpy.ops.uv.cube_project(scale_to_bounds=True)
+        elif method == "sphere":
+            bpy.ops.uv.sphere_project(scale_to_bounds=True)
+        elif method == "cylinder":
+            bpy.ops.uv.cylinder_project(scale_to_bounds=True)
+        elif method == "unwrap":
+            bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=margin)
+        else:
+            raise ValueError("BLENDER_UV_METHOD_INVALID")
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return [layer.name for layer in obj.data.uv_layers]
+
+
+def _bake_channel(tree, bsdf, output, socket, image, kind="EMIT"):
+    target = tree.nodes.new("ShaderNodeTexImage")
+    target.image = image
+    tree.nodes.active = target
+    emission = None
+    try:
+        if kind == "EMIT":
+            emission = tree.nodes.new("ShaderNodeEmission")
+            if socket.is_linked:
+                tree.links.new(socket.links[0].from_socket, emission.inputs["Color"])
+            else:
+                value = socket.default_value
+                emission.inputs["Color"].default_value = tuple(value) if hasattr(value, "__len__") else (value, value, value, 1.0)
+            tree.links.new(emission.outputs["Emission"], output.inputs["Surface"])
+        bpy.ops.object.bake(type=kind, margin=4, use_clear=True)
+    finally:
+        tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
+        if emission is not None:
+            tree.nodes.remove(emission)
+        tree.nodes.remove(target)
+
+
+def _bake_image(name, size, data=False):
+    old = bpy.data.images.get(name)
+    if old is not None:
+        bpy.data.images.remove(old)
+    image = bpy.data.images.new(name, width=size, height=size, alpha=False)
+    if data:
+        image.colorspace_settings.name = "Non-Color"
+    return image
+
+
 def bake_pbr_for_export(obj, size=256):
+    """Bake linked base color, roughness, metallic, normal and emission into exportable textures."""
     if obj.type != "MESH" or not obj.data.materials:
         return {"baked": False, "reason": "MATERIAL_MISSING"}
     material = obj.data.materials[0]
     if not material or not material.use_nodes:
         return {"baked": False, "reason": "NODES_MISSING"}
-    image_name = (obj.name + "_Bake")[:63]
-    image = bpy.data.images.get(image_name) or bpy.data.images.new(image_name, width=size, height=size)
-    nodes = material.node_tree.nodes
-    bake_node = nodes.get("NyaBakeTarget") or nodes.new("ShaderNodeTexImage")
-    bake_node.name = "NyaBakeTarget"
-    bake_node.image = image
-    nodes.active = bake_node
+    tree = material.node_tree
+    bsdf = next((n for n in tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    output = next((n for n in tree.nodes if n.type == "OUTPUT_MATERIAL"), None)
+    if bsdf is None or output is None:
+        return {"baked": False, "reason": "PRINCIPLED_MISSING"}
+    if len(obj.data.materials) > 1:
+        return {"baked": False, "reason": "MULTIPLE_MATERIALS_UNSUPPORTED"}
     scene = bpy.context.scene
-    previous_engine = scene.render.engine
+    previous = (scene.render.engine, scene.cycles.samples, scene.cycles.use_denoising)
+    prefix = obj.name[:48]
+    channels = []
     try:
         scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
         scene.cycles.samples = 4
+        # Denoising yields black bakes on builds without a denoiser.
+        scene.cycles.use_denoising = False
         _select_only(obj)
         if not obj.data.uv_layers:
-            bpy.ops.object.mode_set(mode="EDIT")
-            bpy.ops.mesh.select_all(action="SELECT")
-            bpy.ops.uv.smart_project(angle_limit=66.0)
-            bpy.ops.object.mode_set(mode="OBJECT")
-        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=4)
-        principled = nodes.get("Principled BSDF")
-        if principled and "Base Color" in principled.inputs:
-            material.node_tree.links.new(bake_node.outputs["Color"], principled.inputs["Base Color"])
-        image.pack()
-        return {"baked": True, "image": image.name, "size": size}
+            unwrap_uv(obj)
+        baked = {}
+        base = bsdf.inputs["Base Color"]
+        if base.is_linked:
+            baked["baseColor"] = _bake_image(prefix + "_Bake", size)
+            _bake_channel(tree, bsdf, output, base, baked["baseColor"])
+        rough, metal = bsdf.inputs["Roughness"], bsdf.inputs["Metallic"]
+        if rough.is_linked or metal.is_linked:
+            parts = []
+            for socket in (rough, metal):
+                image = _bake_image(prefix + "_Tmp" + socket.name, size, data=True)
+                _bake_channel(tree, bsdf, output, socket, image)
+                pixels = np.empty(size * size * 4, dtype=np.float32)
+                image.pixels.foreach_get(pixels)
+                parts.append(pixels.reshape(-1, 4)[:, 0])
+                bpy.data.images.remove(image)
+            packed = np.ones((size * size, 4), dtype=np.float32)
+            packed[:, 1], packed[:, 2] = parts
+            image = _bake_image(prefix + "_MetalRough", size, data=True)
+            image.pixels.foreach_set(packed.ravel())
+            baked["metalRough"] = image
+        normal = bsdf.inputs["Normal"]
+        if normal.is_linked:
+            baked["normal"] = _bake_image(prefix + "_Normal", size, data=True)
+            _bake_channel(tree, bsdf, output, normal, baked["normal"], kind="NORMAL")
+        emission = next((bsdf.inputs[n] for n in ("Emission Color", "Emission") if n in bsdf.inputs), None)
+        if emission is not None and emission.is_linked:
+            baked["emission"] = _bake_image(prefix + "_Emission", size)
+            _bake_channel(tree, bsdf, output, emission, baked["emission"])
+        if not baked:
+            return {"baked": False, "reason": "NO_LINKED_CHANNELS"}
+        for channel, image in baked.items():
+            image.pack()
+            node = tree.nodes.new("ShaderNodeTexImage")
+            node.name = "NyaBake_" + channel
+            node.image = image
+            if channel == "baseColor":
+                tree.links.new(node.outputs["Color"], base)
+            elif channel == "metalRough":
+                split = tree.nodes.new("ShaderNodeSeparateColor")
+                tree.links.new(node.outputs["Color"], split.inputs["Color"])
+                tree.links.new(split.outputs["Green"], rough)
+                tree.links.new(split.outputs["Blue"], metal)
+            elif channel == "normal":
+                mapper = tree.nodes.new("ShaderNodeNormalMap")
+                tree.links.new(node.outputs["Color"], mapper.inputs["Color"])
+                tree.links.new(mapper.outputs["Normal"], normal)
+            else:
+                tree.links.new(node.outputs["Color"], emission)
+            channels.append(channel)
+        first = next(iter(baked.values()))
+        return {"baked": True, "image": first.name, "size": size, "channels": channels}
     except Exception as error:
         return {"baked": False, "reason": str(error)[:120]}
     finally:
-        scene.render.engine = previous_engine
+        scene.render.engine, scene.cycles.samples, scene.cycles.use_denoising = previous
 
 
 def measure_component_grounding(obj, ground_z=0.0, contact=0.02):
