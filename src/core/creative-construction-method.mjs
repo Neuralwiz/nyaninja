@@ -23,7 +23,7 @@ const maturity = Object.freeze({
 });
 
 const NEED_OPS = Object.freeze({
-  geometry: Object.freeze(['build_skeleton', 'add_tube', 'add_loft', 'add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
+  geometry: Object.freeze(['add_sdf_mesh', 'add_mesh', 'run_isolated_script', 'build_skeleton', 'add_tube', 'add_loft', 'add_primitive', 'add_curve', 'add_metaball', 'import_mesh', 'geometry_nodes']),
   materials: Object.freeze(['add_material']),
   rig: Object.freeze(['add_armature', 'bind_mesh']),
   animation: Object.freeze(['add_action', 'sample_motion']),
@@ -268,12 +268,16 @@ export function selectGeometryAlgorithms({
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
-  const selected = structural.parts.map(part => Object.freeze({
-    part: part.name,
-    count: part.count,
-    operation: partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) }),
-    reason: 'STRUCTURAL_PART_FORM'
-  })).filter(item => item.operation);
+  const selected = structural.parts.map(part => {
+    const operation = partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
+    return Object.freeze({
+      part: part.name,
+      count: part.count,
+      operation,
+      alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
+      reason: 'STRUCTURAL_PART_FORM'
+    });
+  }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission
   // to invent a generic cube. Operator must inspect/author a composition.
   const stages = [];

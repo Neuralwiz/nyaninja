@@ -217,6 +217,21 @@ export function blenderOperationCatalog() {
   });
 }
 
+const hintText = value => Array.isArray(value) ? value.join('|') : String(value);
+
+/** Compact operation signatures that fit the model's bounded tool output. */
+export function blenderOperationSignatures(names = null) {
+  const detailed = Array.isArray(names) && names.length > 0;
+  const selected = detailed ? names.filter(name => OPS.has(name)) : BLENDER_BRIDGE_OPS;
+  return selected.map(name => {
+    const hint = BLENDER_OPERATION_HINTS[name];
+    if (!hint) return name;
+    const args = Object.entries(hint.args).map(([key, value]) =>
+      (hint.required.includes(key) ? key : key + '?') + (detailed ? ': ' + hintText(value) : ''));
+    return name + '(' + args.join(', ') + ')';
+  });
+}
+
 export function blenderInvokeRecovery({ code = 'BLENDER_OPERATION_UNKNOWN', operations = null, unknownOp = null } = {}) {
   const received = Array.isArray(operations)
     ? operations.slice(0, 8).map(item => (isRecord(item) ? (item.op ?? item.operation ?? item.name ?? null) : typeof item === 'string' ? item : null))
