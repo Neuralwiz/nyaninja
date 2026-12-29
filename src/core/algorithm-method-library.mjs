@@ -56,7 +56,7 @@ function methodBody(record) {
 
 export function createAlgorithmMethodRecord({
   algorithmId, version = '1.0.0', language, source, evaluation, environmentDigest,
-  applicability = [], limitations = [], dependencies = null, contract = null, storedAt = Date.now()
+  applicability = [], limitations = [], dependencies = null, contract = null, storedAt = Date.now(), properties = null
 } = {}) {
   if (typeof algorithmId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(algorithmId)) fail('ALGORITHM_ID_INVALID');
   if (!/^\d+\.\d+\.\d+$/.test(version)) fail('ALGORITHM_VERSION_INVALID');
@@ -80,6 +80,10 @@ export function createAlgorithmMethodRecord({
     contractDigest: evaluation.contractDigest ?? null,
     environmentDigest,
     contract: contract ?? evaluation.contract ?? null,
+    properties,
+    independentVerification: evaluation.independentVerification?.status === 'passed'
+      ? { seed: evaluation.independentVerification.seed, samples: evaluation.independentVerification.samples, checks: evaluation.independentVerification.checks, logsDigest: evaluation.independentVerification.logsDigest }
+      : null,
     tolerance: evaluation.tolerance ?? 0,
     applicability: strings(applicability),
     limitations: strings(limitations),
@@ -198,5 +202,6 @@ export function renderAlgorithmMethodSummary(records, { environmentDigest, now =
     'Use algorithm_method_reuse to re-verify one on the current task before relying on it:\n' +
     usable.map(item => '- ' + item.algorithmId + ' ' + item.version + ' (' + item.language + ') identity=' + item.identity +
       ' applies to: ' + (item.applicability.join(', ') || 'unspecified') +
-      ' input: ' + JSON.stringify(item.contract?.input ?? null)).join('\n');
+      ' input: ' + JSON.stringify(item.contract?.input ?? null) +
+      (item.properties ? ' properties: ' + item.properties.checks.map(check => check.kind).join(',') : '')).join('\n');
 }

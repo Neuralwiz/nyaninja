@@ -154,7 +154,7 @@ test('a re-verified Python method constructs geometry inside Blender', { skip: !
   });
   try {
     const developed = await scripted(context, 'method-develop-1', 'Develop and verify an algorithm that computes points on a ring and store the method.', [
-      () => ({ name: 'algorithm_evaluate', args: { algorithmId: 'ring_points', language: 'python', source, tolerance: 1e-5, ...suite(0), persistMethod: true, applicability: ['ring_points'] } })
+      () => ({ name: 'algorithm_evaluate', args: { algorithmId: 'ring_points', language: 'python', source, tolerance: 1e-5, ...suite(0), persistMethod: true, applicability: ['ring_points'], properties: { generator: { count: { kind: 'integer', min: 3, max: 9 }, radius: { kind: 'number', min: 0.3, max: 2.5 } }, checks: [{ kind: 'varies', output: 'points' }, { kind: 'deterministic', output: 'points' }], samples: 5 } } })
     ]);
     const identity = developed.results[0].storedMethod?.identity;
     assert.ok(identity, JSON.stringify(developed.results[0]).slice(0, 400));
