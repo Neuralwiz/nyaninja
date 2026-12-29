@@ -1,5 +1,8 @@
 import { Agent } from "agents";
 import { createHash, randomUUID } from "node:crypto";
+import { contentDigest, deriveEnvironmentDigest } from "../core/capability-identity.mjs";
+import { createCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
+import { ALGORITHM_PYTHON_RUNNER, evaluateDeclaredAlgorithm } from "../core/algorithm-evaluate.mjs";
 import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-scope.mjs";
 import { bindCandidateVerificationEvidence, extractLaboratoryReport, verifyCandidateVerificationContract } from "../core/candidate-verification-contract.mjs";
 import {
@@ -32,6 +35,79 @@ const PROBE_SOURCE = [
   "print(json.dumps({'hostHidden': host_hidden, 'workspaceReadOnly': workspace_read_only, 'networkBlocked': network_blocked}, separators=(',', ':')))"
 ].join("\n");
 
+
+// Mirrors the restrictions the Python algorithm runner applies to itself, then
+// confirms the kernel enforces them and the runner still computes under them.
+const LANDLOCK_CHILD = [
+  "import ctypes, json, os",
+  "libc = ctypes.CDLL(None, use_errno=True)",
+  "libc.syscall.restype = ctypes.c_long",
+  "abi = libc.syscall(444, None, 0, 1)",
+  "out = {'abi': abi, 'readBlocked': False, 'writeBlocked': False}",
+  "if abi >= 1:",
+  "    class RulesetAttr(ctypes.Structure):",
+  "        _fields_ = [('handled_access_fs', ctypes.c_uint64)]",
+  "    class PathBeneath(ctypes.Structure):",
+  "        _fields_ = [('allowed_access', ctypes.c_uint64), ('parent_fd', ctypes.c_int32)]",
+  "    handled = (1 << 13) - 1",
+  "    if abi >= 2: handled |= (1 << 13)",
+  "    if abi >= 3: handled |= (1 << 14)",
+  "    attr = RulesetAttr(handled)",
+  "    ruleset = libc.syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)",
+  "    read_exec = (1 << 0) | (1 << 2) | (1 << 3)",
+  "    ok = ruleset >= 0",
+  "    for path in ('/usr', '/lib', '/lib64', '/etc/alternatives'):",
+  "        if ok and os.path.exists(path):",
+  "            parent = os.open(path, os.O_PATH | os.O_CLOEXEC)",
+  "            beneath = PathBeneath(read_exec, parent)",
+  "            ok = libc.syscall(445, ruleset, 1, ctypes.byref(beneath), 0) == 0",
+  "            os.close(parent)",
+  "    ok = ok and libc.prctl(38, 1, 0, 0, 0) == 0 and libc.syscall(446, ruleset, 0) == 0",
+  "    if ok:",
+  "        try:",
+  "            open('/workspace/candidate.py').close()",
+  "        except PermissionError:",
+  "            out['readBlocked'] = True",
+  "        try:",
+  "            open('/tmp/landlock-write-probe', 'w').close()",
+  "        except PermissionError:",
+  "            out['writeBlocked'] = True",
+  "print(json.dumps(out))"
+].join("\n");
+
+const PYTHON_LANDLOCK_PROBE_SOURCE = [
+  "import ctypes, json, os, subprocess, sys",
+  "libc = ctypes.CDLL(None, use_errno=True)",
+  "libc.syscall.restype = ctypes.c_long",
+  "result = {'landlockAbi': libc.syscall(444, None, 0, 1), 'restrictedChildReadBlocked': False, 'restrictedChildWriteBlocked': False, 'numpy': None, 'runnerExit': None, 'runnerReported': False}",
+  "try:",
+  "    import numpy",
+  "    result['numpy'] = numpy.__version__",
+  "except ImportError:",
+  "    pass",
+  "child = subprocess.run([sys.executable, '-I', '-c', " + JSON.stringify(LANDLOCK_CHILD) + "], capture_output=True, text=True)",
+  "try:",
+  "    verdict = json.loads(child.stdout.strip().splitlines()[-1])",
+  "    result['restrictedChildReadBlocked'] = verdict.get('readBlocked') is True",
+  "    result['restrictedChildWriteBlocked'] = verdict.get('writeBlocked') is True",
+  "except Exception:",
+  "    pass",
+  "read_fd, write_fd = os.pipe()",
+  "saved = os.dup(3) if os.path.exists('/proc/self/fd/3') else None",
+  "os.dup2(write_fd, 3)",
+  "os.close(write_fd)",
+  "runner = subprocess.run([sys.executable, '-I', '/workspace/algorithm-python-runner.py'], input='{\"probe\": 7}', capture_output=True, text=True, pass_fds=(3,))",
+  "if saved is None:",
+  "    os.close(3)",
+  "else:",
+  "    os.dup2(saved, 3)",
+  "    os.close(saved)",
+  "reported = os.read(read_fd, 4096).decode()",
+  "os.close(read_fd)",
+  "result['runnerExit'] = runner.returncode",
+  "result['runnerReported'] = '\"probe\": 14' in reported.replace(' ', '') or 'probe' in reported and '14' in reported",
+  "print(json.dumps(result, separators=(',', ':')))"
+].join("\n");
 
 const MAX_CANDIDATE_FILES = 500;
 const MAX_CANDIDATE_FILE_BYTES = 256 * 1024;
@@ -792,6 +868,94 @@ export class NyaNinjaRepairSandbox extends Agent {
         candidateExecution: false,
         boundaryProbe: null
       };
+    }
+  }
+
+  /**
+   * Production compatibility probe for Python algorithm evaluation: the real
+   * Python runner and harness inside the same Bubblewrap namespace, plus a
+   * direct check that Landlock is enforced by this kernel.
+   */
+  async probePythonEvaluation() {
+    const container = await this.ensureIsolatedContainer();
+    const workspaceRoot = "/tmp/nyaninja-repair-" + randomUUID();
+    const candidate = "def solve(data):\n    if not isinstance(data, dict) or not isinstance(data.get(\"probe\"), int):\n        raise ValueError(\"probe\")\n    return {\"probe\": data[\"probe\"] * 2}\n";
+    try {
+      const files = [
+        { path: "candidate.py", content: candidate },
+        { path: "algorithm-python-runner.py", content: ALGORITHM_PYTHON_RUNNER }
+      ].map(file => {
+        const bytes = new TextEncoder().encode(file.content);
+        return { path: file.path, sha256: sha256(file.content), size: bytes.byteLength, contentBase64: toBase64(bytes) };
+      });
+      const stage = await runBounded(container, ["python3", "-c", STAGE_CANDIDATE_SCRIPT], { root: workspaceRoot, files }, 10);
+      if (stage.exitCode !== 0 || stage.outputTruncated) {
+        return { status: "unknown", errorCode: "REPAIR_SANDBOX_STAGE_FAILED" };
+      }
+      const probe = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--nproc=64", "--nofile=128", "--",
+        "/usr/bin/python3", "-I", "-c", PYTHON_LANDLOCK_PROBE_SOURCE
+      ]), null, 20);
+      let landlock = null;
+      try { landlock = JSON.parse(probe.stdout.trim().split(/\r?\n/).at(-1)); } catch {}
+      const landlockEnforced = probe.exitCode === 0 && landlock?.landlockAbi >= 1 &&
+        landlock?.restrictedChildReadBlocked === true && landlock?.restrictedChildWriteBlocked === true && landlock?.runnerExit === 0 && landlock?.runnerReported === true;
+      const evaluation = await evaluateDeclaredAlgorithm({
+        algorithmId: "python_isolation_probe",
+        language: "python",
+        source: candidate,
+        fixtures: [{ id: "three", input: { probe: 3 }, expected: { probe: 6 } }, { id: "five", input: { probe: 5 }, expected: { probe: 10 } }],
+        holdout: [{ id: "eight", input: { probe: 8 }, expected: { probe: 16 } }],
+        negatives: [{ id: "text", input: { probe: "x" } }],
+        constructorId: "NyaNinjaRepairSandboxProbe",
+        evaluatorId: "NyaNinjaRepairSandbox",
+        evaluateCandidate: async ({ candidateFiles, acceptanceTests, holdoutTests }) => {
+          const tests = [...acceptanceTests, ...holdoutTests];
+          const contract = createCandidateVerificationContract({
+            candidateId: "python-isolation-probe",
+            candidateFiles,
+            baselineFiles: candidateFiles,
+            acceptanceTests: tests,
+            environmentDigest: deriveEnvironmentDigest({ isolation: "repair_sandbox" }),
+            artifactDigest: contentDigest(candidateFiles)
+          });
+          const evaluated = await this.evaluateLaboratoryCandidate({ contract });
+          return {
+            status: evaluated?.testPassed === true && evaluated?.verification?.status === "accepted" ? "passed" : "failed",
+            evaluatorId: evaluated?.evaluatorId ?? null,
+            logsDigest: evaluated?.logsDigest ?? null,
+            reason: evaluated?.errorCode ?? evaluated?.verification?.reason ?? null,
+            diagnostic: String(evaluated?.sandbox?.testSuite?.stdout ?? "").slice(-600)
+          };
+        }
+      });
+      const passed = landlockEnforced && evaluation.status === "passed";
+      return {
+        status: passed ? "verified" : "failed",
+        errorCode: passed ? null : !landlockEnforced ? "REPAIR_SANDBOX_PYTHON_LANDLOCK_NOT_PROVEN" : "REPAIR_SANDBOX_PYTHON_EVALUATION_NOT_PROVEN",
+        landlock,
+        landlockEnforced,
+        probeExitCode: probe.exitCode,
+        probeStderr: probe.stderr.slice(-400),
+        evaluation: {
+          status: evaluation.status,
+          reason: evaluation.reason,
+          sourceDigest: evaluation.sourceDigest,
+          logsDigest: evaluation.logsDigest ?? null,
+          acceptanceCount: evaluation.acceptanceCount,
+          holdoutCount: evaluation.holdoutCount,
+          negativeCount: evaluation.negativeCount
+        },
+        networkPolicy: NETWORK_POLICY,
+        verifiedAt: new Date().toISOString()
+      };
+    } catch (error) {
+      return { status: "unknown", errorCode: String(error?.message ?? "REPAIR_SANDBOX_PYTHON_PROBE_FAILED").slice(0, 160) };
+    } finally {
+      await runBounded(container, ["python3", "-c",
+        "import pathlib, shutil, sys; p=pathlib.Path(sys.argv[1]); shutil.rmtree(p, ignore_errors=True) if str(p).startswith('/tmp/nyaninja-repair-') else None",
+        workspaceRoot
+      ], null, 5).catch(() => undefined);
     }
   }
 
