@@ -2860,6 +2860,161 @@ def _coarsen_while_preserved(obj, budget):
     return report
 
 
+def _face_center_normals(obj, limit=2000):
+    _, world, normals, _ = _world_mesh_arrays(obj)
+    centers = []
+    face_normals = []
+    for poly in obj.data.polygons:
+        ids = list(poly.vertices)
+        centers.append(world[ids].mean(0))
+        normal = normals[ids].mean(0)
+        length = float(np.linalg.norm(normal))
+        face_normals.append(normal / length if length > 1e-12 else normal)
+    if not centers:
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    centers = np.asarray(centers, dtype=float)
+    face_normals = np.asarray(face_normals, dtype=float)
+    step = max(1, len(centers) // limit)
+    return centers[::step], face_normals[::step]
+
+
+def _mesh_sharp_midpoints(obj, threshold=0.6):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    bm.normal_update()
+    points = []
+    for edge in bm.edges:
+        if len(edge.link_faces) == 2 and edge.calc_face_angle() >= threshold:
+            points.append(((edge.verts[0].co + edge.verts[1].co) * 0.5)[:])
+    bm.free()
+    return np.asarray(points, dtype=float) if points else np.zeros((0, 3))
+
+
+def _mesh_face_curvature(obj, centers):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    bm.normal_update()
+    bm.faces.ensure_lookup_table()
+    values = []
+    step = max(1, len(bm.faces) // max(len(centers), 1))
+    sampled = [bm.faces[index] for index in range(0, len(bm.faces), step)][:len(centers)]
+    for face in sampled:
+        accum = 0.0
+        count = 0
+        for edge in face.edges:
+            if len(edge.link_faces) != 2:
+                continue
+            other = edge.link_faces[0] if edge.link_faces[1] == face else edge.link_faces[1]
+            angle = face.normal.angle(other.normal, 0.0)
+            length = max(edge.calc_length(), 1e-6)
+            accum += angle / length
+            count += 1
+        values.append(accum / count if count else 0.0)
+    bm.free()
+    return np.asarray(values, dtype=float) if values else np.zeros(len(centers))
+
+
+def measure_surface_agreement(obj, coverage=None, deviation=None):
+    """Independent local checks. Coverage or a small global p95 is not enough."""
+    spec, field = sdf_source_field(obj)
+    report = field_mesh_report(obj) or {}
+    coverage = coverage or measure_surface_coverage(obj)
+    deviation = deviation or measure_mesh_to_field_deviation(obj) or {"p95": None, "max": None}
+    topology = analyze_topology(obj)
+    centers, face_normals = _face_center_normals(obj)
+    feature = None
+    primitives = spec["primitives"]
+    if primitives:
+        feature = min(_sdf_feature_radius(item) for item in primitives)
+    cell = float(report.get("cellSize") or coverage.get("sampleStep") or 0.02)
+    distance_limit = max(0.0025, min((feature or cell) * 0.02, cell * 0.2))
+    max_limit = distance_limit * 2.0
+    if not len(centers):
+        normal_p95 = None
+        curvature_p95 = None
+        field_sharp = 0
+    else:
+        extent = float((centers.max(0) - centers.min(0)).max())
+        eps = max(extent * 0.001, 1e-5)
+        grad = _field_gradient(field, centers, eps)
+        field_normals = grad / np.maximum(_norm(grad), 1e-12)[:, None]
+        normal_dev = 1.0 - np.clip((face_normals * field_normals).sum(1), -1.0, 1.0)
+        normal_p95 = float(np.percentile(normal_dev, 95))
+        helper = np.tile(np.array([0.0, 0.0, 1.0]), (len(centers), 1))
+        tangent = np.cross(field_normals, helper)
+        swap = _norm(tangent) < 1e-6
+        if swap.any():
+            tangent[swap] = np.cross(field_normals[swap], np.array([0.0, 1.0, 0.0]))
+        tangent /= np.maximum(_norm(tangent), 1e-12)[:, None]
+        tangent_step = max(eps * 8.0, 0.004)
+        neighbor = _project_to_field(field, centers + tangent * tangent_step, tangent_step, eps, steps=2)
+        neighbor_grad = _field_gradient(field, neighbor, eps)
+        neighbor_normals = neighbor_grad / np.maximum(_norm(neighbor_grad), 1e-12)[:, None]
+        field_curv = _norm(neighbor_normals - field_normals) / tangent_step
+        mesh_curv = _mesh_face_curvature(obj, centers)
+        count = min(len(field_curv), len(mesh_curv))
+        if count:
+            delta = np.abs(mesh_curv[:count] - field_curv[:count])
+            smooth = field_curv[:count] < 8.0
+            curvature_p95 = float(np.percentile(delta[smooth] if smooth.any() else delta, 95))
+        else:
+            curvature_p95 = None
+        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
+        zero_points, zero_step = sample_sdf_zero_set(field, low, high, samples=32)
+        field_sharp = _field_sharp_samples(field, zero_points, zero_step)
+    sharp_limit = 0.35 if field_sharp >= 12 else 0.04
+    mesh_sharp = _mesh_sharp_midpoints(obj)
+    if field_sharp < 12:
+        correspondence = 1.0
+    elif not len(mesh_sharp) or not len(centers):
+        correspondence = 0.0
+    else:
+        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
+        zero_points, zero_step = sample_sdf_zero_set(field, low, high, samples=32)
+        sample = zero_points[::max(1, len(zero_points) // 400)] if len(zero_points) else zero_points
+        if not len(sample):
+            correspondence = 0.0
+        else:
+            tree_points = mesh_sharp
+            hits = 0
+            limit = max(cell * 2.0, (feature or cell) * 0.75)
+            for point in sample:
+                delta = tree_points - point
+                if float(np.sqrt((delta * delta).sum(1)).min()) <= limit:
+                    hits += 1
+            correspondence = hits / len(sample)
+    mesh_to_field_p95 = deviation.get("p95")
+    field_to_mesh_p95 = coverage.get("missP95")
+    topology_ok = topology.get("closed") is True and topology.get("nonManifoldEdges") == 0 and topology.get("inconsistentNormalEdges") == 0
+    distance_ok = (
+        mesh_to_field_p95 is not None and field_to_mesh_p95 is not None
+        and mesh_to_field_p95 <= distance_limit and field_to_mesh_p95 <= distance_limit
+        and (deviation.get("max") is None or deviation.get("max") <= max_limit)
+        and (coverage.get("missMax") is None or coverage.get("missMax") <= max_limit)
+    )
+    normal_ok = normal_p95 is not None and normal_p95 <= sharp_limit
+    # Sharp source edges make discrete curvature estimates noisy; keep the
+    # reported value, but gate curvature only on smooth source fields.
+    curvature_ok = field_sharp >= 12 or curvature_p95 is None or curvature_p95 <= 3.0
+    correspondence_ok = correspondence >= (0.35 if field_sharp >= 12 else 1.0)
+    passed = bool(topology_ok and distance_ok and normal_ok and curvature_ok and correspondence_ok)
+    return {
+        "passed": passed,
+        "normalP95": None if normal_p95 is None else round(normal_p95, 6),
+        "curvatureP95": None if curvature_p95 is None else round(curvature_p95, 6),
+        "featureCorrespondence": round(float(correspondence), 4),
+        "meshToFieldP95": mesh_to_field_p95,
+        "meshToFieldMax": deviation.get("max"),
+        "fieldToMeshP95": field_to_mesh_p95,
+        "fieldToMeshMax": coverage.get("missMax"),
+        "distanceLimit": round(distance_limit, 6),
+        "topologyOk": topology_ok,
+        "visualQuality": "not_run"
+    }
+
+
 def measure_feature_report(obj):
     """Compare stored source-field features with the current mesh."""
     spec, field = sdf_source_field(obj)
@@ -2913,7 +3068,11 @@ def measure_feature_report(obj):
         lost.append("lost_sharp_edges")
     if below_scale:
         lost.append("small_details_below_sampling")
+    surface_agreement = measure_surface_agreement(obj)
+    if surface_agreement.get("passed") is not True:
+        lost.append("surface_agreement_failed")
     return {
+        "surfaceAgreement": surface_agreement,
         "cavities": {
             "fieldVolume": round(field_volume, 6),
             "meshVolume": mesh_volume,
