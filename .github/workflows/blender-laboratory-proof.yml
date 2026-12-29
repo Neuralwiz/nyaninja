@@ -40,6 +40,7 @@ on:
       - 'test/thin-cup-feature-benchmark.test.mjs'
       - 'test/geometry-verification-blindspots.test.mjs'
       - 'test/incremental-computation-reuse.test.mjs'
+      - 'test/reuse-identity-holdouts.test.mjs'
       - 'test/feature-method-selection.test.mjs'
       - 'test/construction-finish-guard.test.mjs'
       - 'test/construction-method-memory.test.mjs'

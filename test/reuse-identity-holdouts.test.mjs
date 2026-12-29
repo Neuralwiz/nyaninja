@@ -49,6 +49,7 @@ const compareScript = [
   'identity = geom.observation_identity(obj)',
   'compared = geom.compare_observation_identity(identity, identity, require=["sourceDigest", "meshIdentity", "capabilityVersion"])',
   'missing = geom.compare_observation_identity({"sourceDigest": identity.get("sourceDigest")}, identity, require=["sourceDigest", "meshIdentity", "capabilityVersion"])',
+  'impact = geom.observation_impact(obj)',
   'full = geom.measure_feature_report(obj, reuse=False)',
   'reused = geom.measure_feature_report(obj, reuse=True)',
   'full_cov = geom.measure_surface_coverage(obj, reuse=False)',
@@ -65,7 +66,7 @@ const compareScript = [
   '  "fullCoverage": full_cov.get("percent"),',
   '  "reusedCoverage": reused_cov.get("percent"),',
   '  "reuse": geom.computation_reuse_stats(),',
-  '  "impact": geom.observation_impact(obj)',
+  '  "impact": impact',
   '}'
 ].join('\n');
 

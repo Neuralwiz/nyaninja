@@ -3315,6 +3315,10 @@ def _sdf_receipt(obj, resolution):
         coverage = geom.measure_surface_coverage(obj, reuse=False)
     feature_report = None if coverage is None else geom.measure_feature_report(obj, reuse=False)
     reuse = geom.computation_reuse_stats() if numpy_module is not None else None
+    if reuse is not None:
+        identity = geom.observation_identity(obj)
+        compared = geom.compare_observation_identity(identity, identity, require=["sourceDigest", "meshIdentity", "capabilityVersion"])
+        reuse = {**reuse, **identity, "identityState": compared["state"], "requiredIdentities": ["sourceDigest", "meshIdentity", "capabilityVersion"]}
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
