@@ -105,6 +105,8 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'COST_CEILING_EXCEEDED' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'blocked', reason: 'ZERO_CREDITS' }), { state: 'warning', text: 'Pausad · arbetet finns kvar' });
   assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'warning', text: 'Klart men inte oberoende verifierat' });
+  assert.deepEqual(turnVerdict({ status: 'completed', projectOutcome: { status: 'not_applicable', nextStep: 'review_pull_request' } }), { state: 'warning', text: 'Klart men inte oberoende verifierat · Pull request väntar på granskning' });
+  assert.deepEqual(turnVerdict({ status: 'completed_with_caveat', projectOutcome: { status: 'not_applicable', nextStep: 'diagnose' } }), { state: 'warning', text: 'Klart men inte oberoende verifierat · Nästa: åtgärda den misslyckade kontrollen' });
   assert.deepEqual(turnVerdict({ status: 'completed', deliveryStatus: 'blocked' }), { state: 'warning', text: 'Ofullständigt · obligatoriskt arbete återstår' });
   assert.deepEqual(turnVerdict({ status: 'completed_with_caveat', planOpenCount: 1 }), { state: 'warning', text: 'Ofullständigt · obligatoriskt arbete återstår' });
   assert.deepEqual(turnVerdict({ status: 'completed_with_caveat', progress: { openPlanSteps: 1 } }), { state: 'warning', text: 'Ofullständigt · obligatoriskt arbete återstår' });

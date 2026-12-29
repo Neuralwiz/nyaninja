@@ -130,6 +130,16 @@ test('chat rolls back a regression, refuses stale scenes and resumes an interrup
     assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 500));
     assert.equal(repaired.structuralRevision.status, 'improved');
     assert.equal(repaired.constructionSummary.structure.status, 'passed', JSON.stringify(repaired.constructionSummary));
+    let spent = 0;
+    for (const { run } of [first, second, third]) {
+      assert.equal(run.done.missionId, missionId);
+      assert.equal(run.done.chainIntegrity, 'verified');
+      assert.ok(run.receipts.every(row => row.missionId === missionId));
+      assert.equal(run.done.missionBudget.reservedMicroUsd, 0);
+      assert.ok(run.done.missionBudget.spentMicroUsd > spent, 'the resumed Mission keeps its spend');
+      spent = run.done.missionBudget.spentMicroUsd;
+      assert.notEqual(run.done.deliveryStatus, 'verified', 'a scene without a stored candidate is not delivered');
+    }
   } finally {
     context.execution.cleanup();
   }
