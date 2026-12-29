@@ -49,6 +49,11 @@ function receipt(ran, op) {
   return ran.result?.receipts?.find(item => item.op === op)?.output ?? null;
 }
 
+function meshing(ran) {
+  const built = receipt(ran, 'add_sdf_mesh');
+  return built ? { requestedResolution: built.resolution, meshingResolution: built.meshingResolution, deviation: built.deviation ?? null, refinementLevels: built.refinementLevels ?? 0, missedPrimitives: built.missedPrimitives ?? [] } : null;
+}
+
 async function saveArtifacts(id, workspace, ran) {
   const renders = receipt(ran, 'render_views')?.renders ?? [];
   const saved = [];
@@ -117,6 +122,7 @@ const thinTopo = receipt(thinBuilt, 'analyze_topology');
 report.cases.push({
   id: 'thin_lattice',
   geometry: { closed: thinTopo?.closed === true, components: thinTopo?.components ?? null, vertices: thinTopo?.vertices ?? null },
+  meshing: meshing(thinBuilt),
   topology: { nonManifoldEdges: thinTopo?.nonManifoldEdges ?? null, boundaryEdges: thinTopo?.boundaryEdges ?? null },
   renders: await saveArtifacts('thin-lattice', thin.workspace, thinBuilt),
   export: await measureExport(thin.workspace, createLocalBlenderRunner({ workspace: thin.workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') })),
@@ -143,7 +149,8 @@ const pairs = receipt(mechanicalBuilt, 'measure_geometry')?.pairs
   ?? [];
 report.cases.push({
   id: 'offset_housing',
-  geometry: { closed: housingTopo?.closed === true, components: housingTopo?.components ?? null },
+  geometry: { closed: housingTopo?.closed === true, components: housingTopo?.components ?? null, vertices: housingTopo?.vertices ?? null },
+  meshing: meshing(mechanicalBuilt),
   functional: { axleHousing: pairs.find(row => [row.a, row.b].includes('Axle') && [row.a, row.b].includes('Housing')) ?? null },
   topology: { nonManifoldEdges: housingTopo?.nonManifoldEdges ?? null },
   renders: await saveArtifacts('offset-housing', mechanical.workspace, mechanicalBuilt),
@@ -216,6 +223,7 @@ const simplifyBuilt = await simplify.run([
 const simplifyReceipts = (simplifyBuilt.result?.receipts ?? []).filter(item => item.op === 'analyze_topology').map(item => item.output);
 report.cases.push({
   id: 'simplify_preserve',
+  meshing: meshing(simplifyBuilt),
   before: simplifyReceipts[0] ?? null,
   simplify: receipt(simplifyBuilt, 'simplify_mesh'),
   after: simplifyReceipts[1] ?? null,
@@ -224,7 +232,37 @@ report.cases.push({
   ...simplify.metrics()
 });
 
-report.status = report.cases.length === 5 ? 'measured' : 'failed';
+const branching = await session('branching-form');
+const branchingBuilt = await branching.run([
+  { op: 'add_sdf_mesh', args: { name: 'Branch', resolution: 24, smoothK: 0.04, primitives: [
+    { kind: 'ellipsoid', center: [0, 0, 0.45], radii: [0.28, 0.22, 0.2] },
+    { kind: 'polyline', points: [[0.15, 0, 0.5], [0.45, 0.12, 0.7], [0.62, 0.05, 0.98]], radii: [0.08, 0.045, 0.02] },
+    { kind: 'capsule', start: [-0.15, -0.05, 0.45], end: [-0.6, -0.25, 0.62], radius: 0.018 },
+    { kind: 'torus', center: [0, 0, 0.45], majorRadius: 0.34, minorRadius: 0.025 }
+  ] } },
+  { op: 'edit_sdf_mesh', args: { name: 'Branch', primitives: [
+    { kind: 'sphere', center: [0, -0.22, 0.48], radius: 0.09, mode: 'subtract' }
+  ] } },
+  { op: 'analyze_topology', args: { name: 'Branch' } },
+  { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [2, -1, 4] } },
+  { op: 'render_views', args: { views: ['front', 'three-quarter'], width: 320, height: 240 } },
+  { op: 'export_glb', args: { path: 'assets/application/export.glb' } },
+  { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+]);
+const branchTopo = receipt(branchingBuilt, 'analyze_topology');
+const branchEdit = receipt(branchingBuilt, 'edit_sdf_mesh');
+report.cases.push({
+  id: 'branching_form',
+  geometry: { closed: branchTopo?.closed === true, components: branchTopo?.components ?? null, vertices: branchTopo?.vertices ?? null },
+  topology: { nonManifoldEdges: branchTopo?.nonManifoldEdges ?? null, boundaryEdges: branchTopo?.boundaryEdges ?? null },
+  meshing: meshing(branchingBuilt),
+  edit: branchEdit ? { primitives: branchEdit.primitives, meshingResolution: branchEdit.meshingResolution, deviation: branchEdit.deviation ?? null } : null,
+  renders: await saveArtifacts('branching-form', branching.workspace, branchingBuilt),
+  export: await measureExport(branching.workspace, createLocalBlenderRunner({ workspace: branching.workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') })),
+  ...branching.metrics()
+});
+
+report.status = report.cases.length === 6 ? 'measured' : 'failed';
 report.receiptSha256 = digest(JSON.stringify(report));
 await writeFile(path.join(artifactDir, 'receipt.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
