@@ -18,8 +18,8 @@ const projectId = process.env.NYANINJA_PROJECT_ID || '';
 const projectKey = process.env.NYANINJA_PROJECT_KEY || '';
 const construction = process.argv.includes('--construction');
 const missionId = process.env.NYANINJA_MISSION_ID || ((construction ? 'live-construction-' : 'live-self-') + randomUUID());
-// The construction acceptance is one owner turn on a fresh Mission, whose model
-// budget is the deployment ceiling (2 USD unless MISSION_MODEL_COST_BUDGET_USD overrides it).
+// The construction acceptance is one owner turn on a fresh Mission whose
+// durable model budget the server caps at this amount.
 const CONSTRUCTION_BUDGET_USD = 2;
 const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracket. The bracket must be connected to the base. ' +
   'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
@@ -66,7 +66,7 @@ async function readHealth() {
   }
 }
 
-async function postChat({ message: text, missionId: id, clientMessageId }) {
+async function postChat({ message: text, missionId: id, clientMessageId, maxMissionCostUsd }) {
   const response = await fetch(chatUrl, {
     method: 'POST',
     redirect: 'manual',
@@ -83,7 +83,8 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
       history: [],
       images: [],
       webSearch: false,
-      stream: true
+      stream: true,
+      ...(maxMissionCostUsd !== undefined ? { maxMissionCostUsd } : {})
     })
   });
   const stream = await response.text();
@@ -94,6 +95,16 @@ async function postChat({ message: text, missionId: id, clientMessageId }) {
     redirected: response.redirected === true
   });
   return { response, done: accessFailure ? null : parseDone(stream), stream: accessFailure ? '' : stream, accessFailure };
+}
+
+// An empty message is rejected by every server version, so this probe spends nothing.
+async function serverEnforcesCostCap() {
+  try {
+    const probe = await postChat({ message: '', missionId, clientMessageId: 'live-cap-probe-' + randomUUID(), maxMissionCostUsd: 0 });
+    return probe.response.status === 400 && JSON.parse(probe.stream).error === 'CHAT_MISSION_COST_CAP_INVALID';
+  } catch {
+    return false;
+  }
 }
 
 const started = Date.now();
@@ -141,11 +152,15 @@ if (construction && process.env.NYANINJA_APPROVE_PAID_RUN !== 'construction-2usd
     elapsedMs: Date.now() - started
   });
   process.exitCode = 2;
+} else if (construction && !(await serverEnforcesCostCap())) {
+  await writeReceipt({ ...base, status: 'blocked', liveModelAutonomy: 'not_run', reason: 'MISSION_COST_CAP_UNSUPPORTED', budgetUsd: CONSTRUCTION_BUDGET_USD, elapsedMs: Date.now() - started });
+  process.exitCode = 2;
 } else {
   const first = await postChat({
     message,
     missionId,
-    clientMessageId: 'live-assignment-' + randomUUID()
+    clientMessageId: 'live-assignment-' + randomUUID(),
+    ...(construction ? { maxMissionCostUsd: CONSTRUCTION_BUDGET_USD } : {})
   });
   let done = first.done;
   let continued = false;

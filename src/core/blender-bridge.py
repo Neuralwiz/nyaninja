@@ -1066,7 +1066,7 @@ def projected_subjects(scene, camera):
     matrix = projection @ camera.matrix_world.inverted()
     rows = []
     for obj in scene.objects:
-        if obj.type != "MESH" or is_studio_stage_object(obj) or obj.hide_render or len(rows) >= 16:
+        if obj.type != "MESH" or is_studio_stage_object(obj) or obj.hide_render:
             continue
         evaluated = obj.evaluated_get(depsgraph)
         points = []
@@ -1081,6 +1081,15 @@ def projected_subjects(scene, camera):
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         rows.append({"object": obj.name, "bounds": [round(v, 4) for v in (min(xs), min(ys), max(xs), max(ys))]})
     return rows or None
+
+
+def subject_projection(scene, camera):
+    subjects = projected_subjects(scene, camera)
+    if not subjects:
+        return {"subjects": None}
+    boxes = [row["bounds"] for row in subjects]
+    union = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+    return {"subjects": subjects[:16], "subjectBounds": union, "subjectCount": len(subjects)}
 
 
 def fit_overview_camera(scene, camera, target, margin=0.04):
@@ -1201,7 +1210,7 @@ def op_render_views(args, workspace):
                 "camera": {
                     "location": [round(v, 6) for v in camera.location],
                     "lens": float(camera.data.lens),
-                    **({} if sheet else {"subjects": projected_subjects(scene, camera)}),
+                    **({} if sheet else subject_projection(scene, camera)),
                 },
                 "persist": persist,
             })

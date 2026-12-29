@@ -28,6 +28,9 @@ test('method instructions are not treated as physical parts', () => {
   assert.equal(derived.methodInstructions.length, 1);
   assert.deepEqual(deriveStructuralRequirements('Build a 3D model in Blender of a ring using the stored ring method.').parts.map(p => p.name), ['ring']);
   assert.deepEqual(deriveStructuralRequirements('Use an algorithm to build a chair with four legs.').parts.map(p => p.name).sort(), ['chair', 'leg']);
+  const chair = deriveStructuralRequirements('Build a chair with four legs using an algorithm.');
+  assert.equal(chair.parts.find(part => part.name === 'leg')?.count, 4);
+  assert.deepEqual(chair.methodInstructions, ['using an algorithm.']);
   const kept = deriveStructuralRequirements('Build a core and an arm. The arm must be connected to the core after the method runs.');
   assert.ok(kept.constraints.some(item => item.kind === 'connected'));
 });
@@ -51,6 +54,8 @@ test('projected subject bounds keep the studio stage out of render measurements'
   const clipped = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [-0.1, 0.25, 0.625, 0.75] }] });
   assert.deepEqual(clipped.defects.find(item => item.kind === 'cropped_presentation').objects, ['Body']);
   assert.equal(compareVisualCandidates({ baseline: plain, candidate: framed }).reason, 'VISUAL_MEASUREMENT_METHOD_CHANGED');
+  const beyondList = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [0.375, 0.25, 0.625, 0.75] }], subjectBounds: [0.375, 0.25, 1.2, 0.75], subjectCount: 17 });
+  assert.equal(beyondList.views[0].cropped, true);
   const slender = await measure({ lens: 50, subjects: [{ object: 'Body', bounds: [0.45, 0.1, 0.5, 0.9] }] });
   assert.ok(slender.views[0].occupancy < 0.04);
   assert.equal(slender.defects.some(item => item.kind === 'weak_silhouette'), false);
@@ -192,5 +197,26 @@ test('a budget stop keeps the verified method and the saved construction', { ski
     assert.equal(resumed.results[1].selected.reuse.reusable, true);
   } finally {
     context.execution.cleanup();
+  }
+});
+
+test('an owner cost cap lowers the durable mission budget and cannot be raised', async () => {
+  const coordinator = localCoordinator({ budgetUsd: 10 });
+  const execution = await localExecution();
+  const context = { coordinator, execution, sandbox: localRepairSandbox(), missionId: 'capped-mission', message: 'Discover stored algorithm methods for distance.' };
+  try {
+    const invalid = await runFixtureChat({ ...context, message: '', maxMissionCostUsd: 0, connectingIp: '198.51.100.97', decide: () => null });
+    assert.equal(invalid.status, 400);
+    assert.equal(JSON.parse(invalid.stream).error, 'CHAT_MISSION_COST_CAP_INVALID');
+    assert.equal(invalid.modelCalls, 0);
+    const run = await runFixtureChat({ ...context, maxMissionCostUsd: 0.5, connectingIp: '198.51.100.98',
+      usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240, cost_in_usd_ticks: 4_000_000_000 },
+      decide: ({ step }) => step < 4 ? { name: 'algorithm_method_reuse', args: { action: 'discover' } } : null });
+    assert.equal(run.done.reason, 'COST_CEILING_EXCEEDED');
+    assert.equal(run.done.missionBudget.budgetMicroUsd, 500_000);
+    assert.equal((await coordinator.continueMissionModelCostBudget({ missionId: 'capped-mission', grantKey: 'owner-run-1' })).raised, false);
+    assert.equal((await coordinator.capMissionModelCostBudget({ missionId: 'capped-mission', capMicroUsd: 5_000_000 })).budgetMicroUsd, 500_000);
+  } finally {
+    execution.cleanup();
   }
 });

@@ -15,12 +15,15 @@ function luma(r, g, b) {
 }
 
 /** Projected mesh bounds from the renderer, in normalized image coordinates. */
+const validBounds = b => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[0] <= b[2] && b[1] <= b[3];
+
 function projectedSubjects(camera) {
   const rows = Array.isArray(camera?.subjects) ? camera.subjects.slice(0, 16) : [];
-  if (!rows.length || rows.some(row => typeof row?.object !== 'string' || !Array.isArray(row.bounds) ||
-      row.bounds.length !== 4 || !row.bounds.every(Number.isFinite) || row.bounds[0] > row.bounds[2] || row.bounds[1] > row.bounds[3])) return null;
-  const union = [Math.min(...rows.map(r => r.bounds[0])), Math.min(...rows.map(r => r.bounds[1])),
-    Math.max(...rows.map(r => r.bounds[2])), Math.max(...rows.map(r => r.bounds[3]))];
+  if (!rows.length || rows.some(row => typeof row?.object !== 'string' || !validBounds(row.bounds))) return null;
+  if (camera.subjectBounds != null && !validBounds(camera.subjectBounds)) return null;
+  const boxes = camera.subjectBounds ? [camera.subjectBounds, ...rows.map(row => row.bounds)] : rows.map(row => row.bounds);
+  const union = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
+    Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
   return { rows, union };
 }
 

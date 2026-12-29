@@ -499,7 +499,10 @@ function splitMethodInstructions(text) {
     const head = sentence.slice(0, lead);
     if (CONSTRUCTION_LEAD.test(head)) {
       // Keep the construction and drop the trailing clause that names the method.
-      const cut = head.search(/\b(?:using|with|via|by|through|from|and|then|använd|med|genom|och)\s+(?:[\p{L}-]+\s+){0,4}$/iu);
+      const introducers = [...head.matchAll(/\b(?:using|with|via|by|through|from|and|then|använd|med|genom|och)\s+/giu)];
+      const last = introducers.at(-1);
+      const between = last ? head.slice(last.index + last[0].length).trim().split(/\s+/).filter(Boolean) : [];
+      const cut = last && between.length <= 4 && between.every(word => /^[\p{L}-]+$/u.test(word) && parseCount(word.toLowerCase()) == null) ? last.index : -1;
       if (cut > 0) {
         kept.push(head.slice(0, cut).trimEnd() + '.');
         method.push(sentence.slice(cut).trim());
