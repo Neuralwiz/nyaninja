@@ -957,7 +957,9 @@ def ensure_preview_stage():
             if light and light.data and hasattr(light.data, "size"):
                 light.data.size = size
     if bpy.data.objects.get("NinjaStudioGround") is None:
-        lowest = center.z - radius
+        lowest = min(((obj.matrix_world @ Vector(corner)).z for obj in scene.objects
+                      if obj.type == "MESH" and not is_studio_stage_object(obj) for corner in obj.bound_box),
+                     default=center.z - radius)
         ground = _ensure_studio_mesh(
             "NinjaStudioGround",
             "plane",
