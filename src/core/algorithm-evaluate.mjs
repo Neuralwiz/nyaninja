@@ -158,16 +158,17 @@ export function algorithmEnvironmentDigest(isolation = 'repair_sandbox') {
   return deriveEnvironmentDigest({ isolation, genomeDigest: digestValue({ schema: ALGORITHM_EVALUATE_SCHEMA, runners: RUNNERS }) });
 }
 
-function harnessPrelude(language) {
+function harnessPrelude(language, files = 1) {
   const launch = language === 'python'
     ? "spawn('python3', ['-I', '/workspace/algorithm-python-runner.py'], options)"
-    : "spawn(process.execPath, ['--permission', '--frozen-intrinsics', '--max-old-space-size=256', '--allow-fs-read=/workspace/candidate.mjs', '--allow-fs-read=/workspace/algorithm-js-runner.mjs', '/workspace/algorithm-js-runner.mjs'], options)";
+    : "spawn(process.execPath, ['--permission', '--frozen-intrinsics', '--v8-pool-size=1', '--max-old-space-size=256', '--allow-fs-read=/workspace/candidate.mjs', '--allow-fs-read=/workspace/algorithm-js-runner.mjs', '/workspace/algorithm-js-runner.mjs'], options)";
   return [
     "import test from 'node:test';",
     "import assert from 'node:assert/strict';",
     "import { spawn } from 'node:child_process';",
     "import { availableParallelism } from 'node:os';",
-    'const width = Math.max(1, Math.min(4, availableParallelism()));',
+    // The sandbox allows 64 processes and threads, shared by every concurrent test file.
+    'const width = Math.max(1, Math.min(Math.floor(4 / ' + files + '), availableParallelism()));',
     'async function pool(items, task) {',
     '  const results = new Array(items.length);',
     '  let next = 0;',
@@ -176,7 +177,7 @@ function harnessPrelude(language) {
     '  }));',
     '  return results;',
     '}',
-    "const options = { stdio: ['pipe', 'ignore', 'ignore', 'pipe'] };",
+    "const options = { stdio: ['pipe', 'ignore', 'ignore', 'pipe'], env: { ...process.env, UV_THREADPOOL_SIZE: '1', OPENBLAS_NUM_THREADS: '1', OMP_NUM_THREADS: '1', MKL_NUM_THREADS: '1' } };",
     'function run(input) {',
     '  return new Promise((resolve, reject) => {',
     '    const child = ' + launch + ';',
@@ -205,7 +206,7 @@ function harnessPrelude(language) {
 
 function harnessSource(fixtures, language, tolerance = 0) {
   return [
-    ...harnessPrelude(language),
+    ...harnessPrelude(language, 2),
     'const tolerance = ' + JSON.stringify(tolerance) + ';',
     'function same(actual, expected) {',
     "  if (tolerance > 0 && typeof actual === 'number' && typeof expected === 'number') return Math.abs(actual - expected) <= tolerance;",
@@ -911,21 +912,21 @@ export function createAlgorithmEvaluateTool({
           attempts.push({ algorithmId: candidate.algorithmId, status: 'rejected', reason: String(error?.message ?? error).slice(0, 80) });
           continue;
         }
-        attempts.push({ algorithmId: candidate.algorithmId, status: evaluation.status, reason: evaluation.reason, sourceDigest: evaluation.sourceDigest, durationMs: evaluation.durationMs });
-        if (!chosen || (chosen.result.status !== 'passed' && evaluation.status === 'passed')) chosen = { candidate, result: evaluation };
-        if (evaluation.status !== 'failed') break;
-      }
-      let { candidate, result } = chosen;
-      let differential = null;
-      if (reference != null) {
-        differential = result.status === 'passed'
-          ? await compareAlgorithmReference({ candidate, reference: { algorithmId: reference.algorithmId ?? 'reference_method', source: reference.source, language: reference.language ?? language },
-            properties: normalizeAlgorithmProperties(properties), seed: result.independentVerification.seed, tolerance, evaluateCandidate: evaluator })
-          : { status: 'not_run', reason: 'ALGORITHM_NOT_PASSED' };
-        if (result.status === 'passed' && differential.status !== 'passed') {
-          result = Object.freeze({ ...result, status: differential.status, reason: differential.reason ?? 'ALGORITHM_REFERENCE_MISMATCH' });
+        let compared = null;
+        if (reference != null) {
+          compared = evaluation.status === 'passed'
+            ? await compareAlgorithmReference({ candidate, reference: { algorithmId: reference.algorithmId ?? 'reference_method', source: reference.source, language: reference.language ?? language },
+              properties: normalizeAlgorithmProperties(properties), seed: evaluation.independentVerification.seed, tolerance, evaluateCandidate: evaluator })
+            : { status: 'not_run', reason: 'ALGORITHM_NOT_PASSED' };
+          if (evaluation.status === 'passed' && compared.status !== 'passed') {
+            evaluation = Object.freeze({ ...evaluation, status: compared.status, reason: compared.reason ?? 'ALGORITHM_REFERENCE_MISMATCH' });
+          }
         }
+        attempts.push({ algorithmId: candidate.algorithmId, status: evaluation.status, reason: evaluation.reason, sourceDigest: evaluation.sourceDigest, durationMs: evaluation.durationMs });
+        if (!chosen || (chosen.result.status !== 'passed' && evaluation.status === 'passed')) chosen = { candidate, result: evaluation, differential: compared };
+        if (evaluation.status !== 'failed' || compared?.reason === 'ALGORITHM_REFERENCE_FAILED') break;
       }
+      const { candidate, result, differential } = chosen;
       let storedMethod = null;
       if (persistMethod === true) {
         if (result.status !== 'passed' || result.independentVerification?.status !== 'passed' || !methodLibrary || typeof environmentDigest !== 'string') {
@@ -963,6 +964,17 @@ export function createAlgorithmEvaluateTool({
       };
     }
   };
+}
+
+function lineageIds(library, method, seen = new Set(), ids = new Set()) {
+  if (!method || seen.has(method.identity)) return ids;
+  seen.add(method.identity);
+  ids.add(method.algorithmId);
+  for (const parent of method.composition?.parents ?? []) {
+    ids.add(parent.algorithmId);
+    lineageIds(library, library.get(parent.identity), seen, ids);
+  }
+  return ids;
 }
 
 function priorAlgorithmEvidence(history, receipts, method) {
@@ -1059,7 +1071,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
           if (!method) return refused('ALGORITHM_METHOD_MISSING', { identity: step?.identity ?? null });
           const eligibility = library.assess(method.identity, { source: method.source, environmentDigest, language });
           if (!eligibility.reusable) return refused(eligibility.reason, { identity: method.identity });
-          if (method.algorithmId === algorithmId) return refused('ALGORITHM_COMPOSITION_ID_CONFLICT');
+          if (lineageIds(library, method).has(algorithmId)) return refused('ALGORITHM_COMPOSITION_ID_CONFLICT');
           parents.push({ method, bind: step.bind ?? {} });
         }
         let composed;

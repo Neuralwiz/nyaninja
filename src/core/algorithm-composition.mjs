@@ -2,7 +2,7 @@
  * Minimal typed composition of verified algorithms.
  * Parent verification never implies that the composition is verified.
  */
-import { digestValue, fail, isRecord } from './capability-identity.mjs';
+import { digestValue, fail, isRecord, sha256Text } from './capability-identity.mjs';
 import { createAlgorithmContract, verifyAlgorithmContract } from './algorithm-contract.mjs';
 
 export const ALGORITHM_COMPOSITION_SCHEMA = 'nyaninja/algorithm-composition/v1';
@@ -368,8 +368,15 @@ export function composeAlgorithmMethods(steps = [], { provided = {} } = {}) {
     carried = next;
     return { contract: methodContract(method, supplied, handed), independentlyVerified: Boolean(method.independentVerification) };
   });
-  const plan = planAlgorithmComposition({ steps: planned });
+  const plannedBody = { ...planAlgorithmComposition({ steps: planned }) };
+  delete plannedBody.compositionDigest;
   const source = language === 'python' ? pythonComposition(stages) : javascriptComposition(stages);
+  const body = {
+    ...plannedBody,
+    bindings: stages.map(({ bind }) => bind),
+    sourceDigest: sha256Text(source)
+  };
+  const plan = Object.freeze({ ...body, compositionDigest: digestValue(body) });
   return Object.freeze({
     plan, language, source,
     parents: Object.freeze(stages.map(({ method, bind }) => Object.freeze({
