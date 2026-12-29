@@ -1170,7 +1170,8 @@ RENDER_CHUNK_BYTES = 180000
 
 def persist_render_b64(workspace, path):
     encoded = base64.b64encode(path.read_bytes())
-    persist = workspace / "assets/application/renders"
+    candidates = workspace / "assets/application/experiment-renders"
+    persist = path.parent if path.is_relative_to(candidates) else workspace / "assets/application/renders"
     persist.mkdir(parents=True, exist_ok=True)
     chunk_dir = persist / (path.name + ".b64")
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -3189,9 +3190,12 @@ def main():
     finally:
         if trial_files is not None and (trial or not finished):
             renders = trial_root / "renders"
-            rendered = any(isinstance(op, dict) and op.get("op") == "render_views" for op in operations)
+            render_op = next((op for op in operations if isinstance(op, dict) and op.get("op") == "render_views"), None)
+            output = (render_op.get("args") or {}).get("output") if render_op else None
+            if isinstance(output, str) and output.startswith("assets/application/experiment-renders/"):
+                renders = application_write_path(workspace, output)
             _restore_application_files(trial_root, trial_files, lambda path: path == result_path or (
-                rendered and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
+                render_op is not None and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
 def _run_operations(request, operations, workspace, result_path, baseline, expected_commit):
