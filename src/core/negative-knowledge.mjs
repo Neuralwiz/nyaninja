@@ -23,6 +23,11 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const INFRA = /timeout|timed_out|unavailable|rate.?limit|econn|network|lease|abort|temporar|econnreset|enotfound|50[234]|browser_session|session.?lost|container.?not/i;
 const SHA256 = /^[a-f0-9]{64}$/;
 const BROWSER_TOOLS = new Set(['browser_snapshot', 'browser_read', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_upload']);
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
+  'product_source_save_patch'
+]);
 
 function receiptEnvironment(entry) {
   const output = entry?.output && typeof entry.output === 'object' && !Array.isArray(entry.output) ? entry.output : {};
@@ -143,7 +148,8 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
       repository: recordedRepository,
       commitSha: recordedCommit,
       environmentDigest: recordedEnvironment,
-      browserDigest: recordedBrowser
+      browserDigest: recordedBrowser,
+      runId: typeof entry.runId === 'string' && entry.runId ? entry.runId : null
     }));
   }
   const body = {
@@ -158,8 +164,6 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
 
 function requiredIdentitiesFor(record, context) {
   const require = [];
-  // A missing revision is unknown only when at least one side recorded one.
-  // Two unversioned receipts in the same batch still share the same absence.
   if (record.workspaceRevision != null || context.workspaceRevision != null) require.push('workspaceRevision');
   if (record.repository || context.repository) require.push('repository');
   if (record.commitSha || context.commitSha) require.push('commitSha');
@@ -167,11 +171,37 @@ function requiredIdentitiesFor(record, context) {
   return require;
 }
 
-export function strategyApplicability(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null } = {}) {
+function interveningMutationState(receipts, receiptId) {
+  if (!Array.isArray(receipts) || typeof receiptId !== 'string' || !receiptId) return 'unknown';
+  const index = receipts.findIndex(row => row?.id === receiptId);
+  if (index < 0) return 'unknown';
+  let sawUnknown = false;
+  for (const entry of receipts.slice(index + 1)) {
+    if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) continue;
+    if (entry.status === 'ok') return 'changed';
+    if (entry.status === 'unknown') sawUnknown = true;
+  }
+  return sawUnknown ? 'unknown' : 'same';
+}
+
+/**
+ * Shared absence of workspaceRevision is not sameness.
+ * Unversioned reuse is allowed only when the same run is bound and the journal
+ * records no intervening mutation. Otherwise the comparison stays unknown.
+ */
+function proveUnversionedSameness(record, context) {
+  const recordedRun = typeof record.runId === 'string' && record.runId ? record.runId : null;
+  const currentRun = typeof context.runId === 'string' && context.runId ? context.runId : null;
+  if (recordedRun == null || currentRun == null) return 'unknown';
+  if (recordedRun !== currentRun) return 'changed';
+  return interveningMutationState(context.receipts, record.receiptId);
+}
+
+export function strategyApplicability(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null, runId = null, receipts = null } = {}) {
   if (!knowledge || knowledge.schema !== NEGATIVE_KNOWLEDGE_SCHEMA || typeof tool !== 'string') {
     return Object.freeze({ state: 'unknown', blocked: false });
   }
-  const context = { workspaceRevision, repository, commitSha, environmentDigest, browserDigest };
+  const context = { workspaceRevision, repository, commitSha, environmentDigest, browserDigest, runId, receipts };
   let sawUnknown = false;
   for (const record of knowledge.records) {
     if (record.disproven !== true || record.tool !== tool) continue;
@@ -200,11 +230,26 @@ export function strategyApplicability(knowledge, { tool, workspaceRevision = nul
         return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
       }
     }
-    if (compared.state === 'same') {
-      return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
-    }
     if (compared.state === 'changed') {
       return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+    }
+    if (compared.state === 'unknown') {
+      sawUnknown = true;
+      continue;
+    }
+    if (record.workspaceRevision == null && context.workspaceRevision == null) {
+      const unversioned = proveUnversionedSameness(record, context);
+      if (unversioned === 'same') {
+        return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
+      }
+      if (unversioned === 'changed') {
+        return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+      }
+      sawUnknown = true;
+      continue;
+    }
+    if (compared.state === 'same') {
+      return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
     }
     sawUnknown = true;
   }
@@ -221,5 +266,5 @@ export function formatNegativeKnowledge(knowledge) {
   return 'NEGATIVE KNOWLEDGE (journal-derived; not permission): ' +
     knowledge.disprovenCount + ' disproven strateg' + (knowledge.disprovenCount === 1 ? 'y' : 'ies') +
     ', ' + knowledge.infrastructureCount + ' infrastructure failure' + (knowledge.infrastructureCount === 1 ? '' : 's') +
-    '. Do not repeat a disproven strategy while its applicability conditions are unchanged. Infrastructure failure is not a disproof. A changed revision or environment reopens the strategy. Receipts without original identity are not current evidence.';
+    '. Do not repeat a disproven strategy while its applicability conditions are unchanged. Infrastructure failure is not a disproof. A changed revision or environment reopens the strategy. Receipts without original identity are not current evidence. Shared absence of a workspace revision is unknown unless the same run is bound and no intervening mutation is recorded.';
 }
