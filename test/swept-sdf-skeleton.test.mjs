@@ -252,7 +252,7 @@ test('swept SDF beats fused primitives on the same brief without erasing form de
     assert.equal(comparison.status, 'swept_better', JSON.stringify({ comparison, fusedForm, sweptForm }));
     assert.equal(comparison.silhouetteInformationGain > 0, true, JSON.stringify(comparison));
     assert.equal(comparison.curvatureVarietyGain > 0, true, JSON.stringify(comparison));
-    assert.equal(sweptForm.sectionEccentricityRange > fusedForm.sectionEccentricityRange, true, JSON.stringify({ fusedForm, sweptForm }));
+    assert.equal(sweptForm.maxSectionEccentricity > fusedForm.maxSectionEccentricity, true, JSON.stringify({ fusedForm, sweptForm }));
     assert.equal(preservation.preserved, true, JSON.stringify(preservation));
     await writeFile(path.join(ARTIFACTS, 'same-brief-comparison.json'), JSON.stringify({
       fusedForm,

@@ -27,8 +27,9 @@ function strings(values, limit = 12) {
     .slice(0, limit);
 }
 
-function defectClass(lostFeatures, coveragePercent, disconnected = false, hardTransition = false) {
+function defectClass(lostFeatures, coveragePercent, disconnected = false, hardTransition = false, primitiveFusionCeiling = false) {
   const lost = Array.isArray(lostFeatures) ? lostFeatures : [];
+  if (primitiveFusionCeiling === true) return 'representation';
   if (hardTransition === true) return 'transition';
   if (disconnected === true || lost.some(item => STRUCTURAL_LOSSES.has(item)) || (Number.isFinite(coveragePercent) && coveragePercent < 95)) {
     return 'structural';
@@ -53,7 +54,8 @@ export function situationFromMeasurement(sample = {}) {
     cavity: sample.cavity === true,
     disconnected: sample.disconnected === true,
     hardTransition: sample.hardTransition === true,
-    defectClass: defectClass(lostFeatures, sample.coveragePercent, sample.disconnected === true, sample.hardTransition === true),
+    primitiveFusionCeiling: sample.primitiveFusionCeiling === true,
+    defectClass: defectClass(lostFeatures, sample.coveragePercent, sample.disconnected === true, sample.hardTransition === true, sample.primitiveFusionCeiling === true),
     preserved: sample.preserved === true
   });
 }
@@ -81,6 +83,7 @@ function caseDigest(item) {
       thinWall: item.situation?.thinWall === true,
       cavity: item.situation?.cavity === true,
       hardTransition: item.situation?.hardTransition === true,
+      primitiveFusionCeiling: item.situation?.primitiveFusionCeiling === true,
       remainingVertices: item.situation?.remainingVertices ?? null
     }
   });
@@ -109,12 +112,14 @@ function normalizeCase(item) {
 
 function preconditionsFromCases(technique, cases) {
   const sampling = technique === 'local_refine';
+  const representation = cases.length > 0 && cases.every(item => item.situation.primitiveFusionCeiling === true);
   const transition = cases.length > 0 && cases.every(item => item.situation.hardTransition === true);
   return Object.freeze({
-    defectClass: sampling ? 'sampling' : transition ? 'transition' : 'structural',
+    defectClass: sampling ? 'sampling' : representation ? 'representation' : transition ? 'transition' : 'structural',
     requiresThinWall: cases.every(item => item.situation.thinWall === true),
     requiresCavity: cases.every(item => item.situation.cavity === true),
     requiresHardTransition: cases.every(item => item.situation.hardTransition === true),
+    requiresPrimitiveFusionCeiling: representation,
     minRemainingVertices: sampling ? 128 : 0
   });
 }
@@ -187,6 +192,7 @@ export function assessConstructionMethodReuse(record, {
   if (needed.requiresThinWall && current.thinWall !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresCavity && current.cavity !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresHardTransition && current.hardTransition !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  if (needed.requiresPrimitiveFusionCeiling && current.primitiveFusionCeiling !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (Number.isFinite(needed.minRemainingVertices) && needed.minRemainingVertices > 0 &&
       (current.remainingVertices == null || current.remainingVertices < needed.minRemainingVertices)) {
     return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');

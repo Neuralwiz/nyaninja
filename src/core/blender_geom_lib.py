@@ -1445,6 +1445,116 @@ def sdf_polyline(point, points, radii):
     return best
 
 
+def _sweep_series(values, count, default):
+    if not isinstance(values, (list, tuple)) or not values:
+        return [float(default)] * count
+    series = [float(item) for item in values]
+    if len(series) == 1:
+        return series * count
+    if len(series) != count:
+        raise ValueError("BLENDER_SDF_INVALID")
+    return series
+
+
+def sample_sweep_curve(spec, samples=28):
+    points = [Vector(item) for item in spec["points"]]
+    count = max(8, int(samples))
+    positions = [eval_catmull_rom(points, index / (count - 1)) for index in range(count)]
+    _, normals, binormals = compute_parallel_transport_frames(positions)
+    radii = _sweep_series(spec.get("radii"), len(points), 0.08)
+    eccentricities = _sweep_series(spec.get("eccentricities"), len(points), 1.0)
+    profiles = _sweep_series(spec.get("profiles"), len(points), 2.0)
+    twists = _sweep_series(spec.get("twists"), len(points), 0.0)
+    sampled = []
+    for index, position in enumerate(positions):
+        t = index / (count - 1)
+        sampled.append({
+            "position": position,
+            "normal": normals[index],
+            "binormal": binormals[index],
+            "radius": max(0.004, eval_scalar_spline(radii, t)),
+            "eccentricity": max(0.35, eval_scalar_spline(eccentricities, t)),
+            "profile": max(1.4, eval_scalar_spline(profiles, t)),
+            "twist": eval_scalar_spline(twists, t),
+        })
+    return sampled
+
+
+def _sweep_frame(sample):
+    twist = sample["twist"]
+    cosine, sine = math.cos(twist), math.sin(twist)
+    normal = sample["normal"] * cosine + sample["binormal"] * sine
+    binormal = sample["binormal"] * cosine - sample["normal"] * sine
+    tangent = normal.cross(binormal)
+    if tangent.length < 1e-8:
+        tangent = Vector((0.0, 0.0, 1.0))
+    else:
+        tangent.normalize()
+    return tangent, normal, binormal
+
+
+def _sweep_radial(rel, sample):
+    tangent, normal, binormal = _sweep_frame(sample)
+    rel = rel - tangent * rel.dot(tangent)
+    radius = sample["radius"]
+    eccentricity = sample["eccentricity"]
+    profile = sample["profile"]
+    x = rel.dot(normal) / max(radius * eccentricity, 1e-6)
+    y = rel.dot(binormal) / max(radius, 1e-6)
+    radial = (abs(x) ** profile + abs(y) ** profile) ** (1.0 / profile)
+    scale = radius * min(1.0, eccentricity)
+    return (radial - 1.0) * scale
+
+
+def _lerp_sweep_sample(left, right, t):
+    return {
+        "position": left["position"].lerp(right["position"], t),
+        "normal": left["normal"].lerp(right["normal"], t).normalized(),
+        "binormal": left["binormal"].lerp(right["binormal"], t).normalized(),
+        "radius": left["radius"] + (right["radius"] - left["radius"]) * t,
+        "eccentricity": left["eccentricity"] + (right["eccentricity"] - left["eccentricity"]) * t,
+        "profile": left["profile"] + (right["profile"] - left["profile"]) * t,
+        "twist": left["twist"] + (right["twist"] - left["twist"]) * t,
+    }
+
+
+def sdf_sweep(point, spec):
+    sampled = sample_sweep_curve(spec)
+    probe = Vector(point)
+    best_dist = None
+    best_index = 0
+    best_t = 0.0
+    best_raw = 0.0
+    for index in range(len(sampled) - 1):
+        start = sampled[index]["position"]
+        end = sampled[index + 1]["position"]
+        segment = end - start
+        denom = segment.length_squared
+        rel = probe - start
+        raw = 0.0 if denom <= 1e-12 else rel.dot(segment) / denom
+        t = max(0.0, min(1.0, raw))
+        closest = start + segment * t
+        distance = (probe - closest).length_squared
+        if best_dist is None or distance < best_dist:
+            best_dist = distance
+            best_index = index
+            best_t = t
+            best_raw = raw
+    start = sampled[best_index]["position"]
+    end = sampled[best_index + 1]["position"]
+    segment = end - start
+    sample = _lerp_sweep_sample(sampled[best_index], sampled[best_index + 1], best_t)
+    radial = _sweep_radial(probe - sample["position"], sample)
+    overflow = 0.0
+    if best_raw < 0.0 and segment.length > 1e-9:
+        overflow = max(0.0, -(probe - start).dot(segment.normalized()))
+    elif best_raw > 1.0 and segment.length > 1e-9:
+        overflow = max(0.0, (probe - end).dot(segment.normalized()))
+    if overflow > 1e-5:
+        return min(max(radial, overflow), 0.0) + math.hypot(max(radial, 0.0), overflow)
+    return radial
+
+
 def _sdf_primitive(point, spec):
     kind = spec.get("kind")
     if kind == "cylinder":
@@ -1455,6 +1565,8 @@ def _sdf_primitive(point, spec):
         return sdf_ellipsoid(point, spec["center"], spec["radii"])
     if kind == "polyline":
         return sdf_polyline(point, spec["points"], spec["radii"])
+    if kind == "sweep":
+        return sdf_sweep(point, spec)
     if kind == "sphere":
         return sdf_sphere(point, spec["center"], float(spec["radius"]))
     if kind == "box":
@@ -1508,6 +1620,9 @@ def _sdf_bounds(primitives, pad=0.2):
         elif spec.get("kind") == "polyline":
             radius = max(spec["radii"])
             corners = [(min(p[i] for p in spec["points"]) - radius, max(p[i] for p in spec["points"]) + radius) for i in range(3)]
+        elif spec.get("kind") == "sweep":
+            radius = max(spec["radii"]) * max(spec.get("eccentricities") or [1.0])
+            corners = [(min(p[i] for p in spec["points"]) - radius, max(p[i] for p in spec["points"]) + radius) for i in range(3)]
         else:
             raise ValueError("BLENDER_SDF_INVALID")
         for i in range(3):
@@ -1537,6 +1652,9 @@ def _sdf_feature_radius(spec):
         return float(min(spec["radii"]))
     if kind == "polyline":
         return float(min(spec["radii"]))
+    if kind == "sweep":
+        eccentricity = min(spec.get("eccentricities") or [1.0])
+        return float(min(spec["radii"])) * min(1.0, float(eccentricity))
     raise ValueError("BLENDER_SDF_INVALID")
 
 
@@ -1591,6 +1709,73 @@ def _sdf_primitive_batch(points, spec):
             radius = radii[index] + (radii[index + 1] - radii[index]) * t
             best = np.minimum(best, _norm(rel - t[:, None] * delta) - radius)
         return best
+    if kind == "sweep":
+        sampled = sample_sweep_curve(spec)
+        best_dist = np.full(len(points), np.inf)
+        best_index = np.zeros(len(points), dtype=int)
+        best_t = np.zeros(len(points))
+        best_raw = np.zeros(len(points))
+        starts = []
+        segments = []
+        for index in range(len(sampled) - 1):
+            start = np.asarray(tuple(sampled[index]["position"]), dtype=float)
+            end = np.asarray(tuple(sampled[index + 1]["position"]), dtype=float)
+            segment = end - start
+            denom = float(segment @ segment)
+            rel = points - start
+            raw = np.zeros(len(points)) if denom <= 1e-12 else rel @ segment / denom
+            t = np.clip(raw, 0.0, 1.0)
+            closest = start + t[:, None] * segment
+            distance = ((points - closest) ** 2).sum(-1)
+            take = distance < best_dist
+            best_dist = np.where(take, distance, best_dist)
+            best_index = np.where(take, index, best_index)
+            best_t = np.where(take, t, best_t)
+            best_raw = np.where(take, raw, best_raw)
+            starts.append(start)
+            segments.append(segment)
+        values = np.zeros(len(points))
+        for index in range(len(sampled) - 1):
+            mask = best_index == index
+            if not np.any(mask):
+                continue
+            t = best_t[mask]
+            raw = best_raw[mask]
+            chosen = points[mask]
+            start, segment = starts[index], segments[index]
+            denom = float(segment @ segment)
+            twist = sampled[index]["twist"] + (sampled[index + 1]["twist"] - sampled[index]["twist"]) * t
+            cosine, sine = np.cos(twist), np.sin(twist)
+            n0 = np.asarray(tuple(sampled[index]["normal"]), dtype=float)
+            n1 = np.asarray(tuple(sampled[index + 1]["normal"]), dtype=float)
+            b0 = np.asarray(tuple(sampled[index]["binormal"]), dtype=float)
+            b1 = np.asarray(tuple(sampled[index + 1]["binormal"]), dtype=float)
+            normals = n0 + (n1 - n0) * t[:, None]
+            binormals = b0 + (b1 - b0) * t[:, None]
+            normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
+            binormals = binormals / np.maximum(np.linalg.norm(binormals, axis=1, keepdims=True), 1e-8)
+            radii = sampled[index]["radius"] + (sampled[index + 1]["radius"] - sampled[index]["radius"]) * t
+            eccentricity = sampled[index]["eccentricity"] + (sampled[index + 1]["eccentricity"] - sampled[index]["eccentricity"]) * t
+            profile = sampled[index]["profile"] + (sampled[index + 1]["profile"] - sampled[index]["profile"]) * t
+            n_vec = normals * cosine[:, None] + binormals * sine[:, None]
+            b_vec = binormals * cosine[:, None] - normals * sine[:, None]
+            closest = start + t[:, None] * segment
+            tangent = np.cross(n_vec, b_vec)
+            tangent = tangent / np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-8)
+            radial_rel = chosen - closest
+            radial_rel = radial_rel - tangent * (radial_rel * tangent).sum(-1)[:, None]
+            x = (radial_rel * n_vec).sum(-1) / np.maximum(radii * eccentricity, 1e-6)
+            y = (radial_rel * b_vec).sum(-1) / np.maximum(radii, 1e-6)
+            radial = (np.abs(x) ** profile + np.abs(y) ** profile) ** (1.0 / profile)
+            scale = radii * np.minimum(1.0, eccentricity)
+            radial = (radial - 1.0) * scale
+            direction = segment / max(math.sqrt(max(denom, 0.0)), 1e-9)
+            overflow = np.zeros(len(chosen))
+            overflow = np.where(raw < 0.0, np.maximum(0.0, -((chosen - start) @ direction)), overflow)
+            overflow = np.where(raw > 1.0, np.maximum(0.0, (chosen - (start + segment)) @ direction), overflow)
+            capped = np.minimum(np.maximum(radial, overflow), 0.0) + np.hypot(np.maximum(radial, 0.0), overflow)
+            values[mask] = np.where(overflow > 1e-5, capped, radial)
+        return values
     raise ValueError("BLENDER_SDF_INVALID")
 
 
@@ -1716,6 +1901,47 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     reset_computation_reuse()
     _refine_undersampled_features(obj, budget)
     _coarsen_while_preserved(obj, budget)
+    if any(spec.get("kind") == "sweep" for spec in primitives):
+        drop_tiny_mesh_components(obj)
+    return obj
+
+
+def drop_tiny_mesh_components(obj, min_vertices=24, min_fraction=0.02):
+    """Remove marching-cubes debris while keeping every substantial component."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    seen = set()
+    groups = []
+    for vertex in bm.verts:
+        if vertex.index in seen:
+            continue
+        stack = [vertex]
+        seen.add(vertex.index)
+        group = []
+        while stack:
+            current = stack.pop()
+            group.append(current)
+            for edge in current.link_edges:
+                other = edge.other_vert(current)
+                if other.index not in seen:
+                    seen.add(other.index)
+                    stack.append(other)
+        groups.append(group)
+    if len(groups) <= 1:
+        bm.free()
+        return obj
+    largest = max(len(group) for group in groups)
+    threshold = max(int(min_vertices), int(largest * min_fraction))
+    removed = 0
+    for group in groups:
+        if len(group) < threshold:
+            bmesh.ops.delete(bm, geom=group, context="VERTS")
+            removed += 1
+    if removed:
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    bm.free()
     return obj
 
 
@@ -1791,7 +2017,7 @@ def _sdf_visible(field, spec):
         probe = (np.asarray(spec["start"], float) + np.asarray(spec["end"], float)) * 0.5
     elif kind == "torus":
         probe = np.asarray(spec["center"], float) + np.array([float(spec["majorRadius"]), 0.0, 0.0])
-    elif kind == "polyline":
+    elif kind in ("polyline", "sweep"):
         probe = np.asarray(spec["points"][len(spec["points"]) // 2], float)
     else:
         probe = np.asarray(spec["center"], float)
@@ -3968,6 +4194,38 @@ def measure_form_definition(obj):
             bins[index] = radius
     silhouette_mean = sum(bins) / len(bins)
     silhouette_var = sum((value - silhouette_mean) ** 2 for value in bins) / len(bins)
+    silhouette_total = sum(bins) or 1.0
+    silhouette_information = 0.0
+    for value in bins:
+        share = value / silhouette_total
+        if share > 1e-12:
+            silhouette_information -= share * math.log(share, 2)
+    eccentricities = []
+    for part in parts:
+        reach = max(0.1, (min(part["size"]) * 0.55) if part["size"] else 0.12)
+        nearby = [point - part["center"] for point in world if (point - part["center"]).length <= reach]
+        if len(nearby) < 12:
+            eccentricities.append({"name": part["name"], "eccentricity": 1.0})
+            continue
+        cov = [[0.0, 0.0, 0.0] for _ in range(3)]
+        for offset in nearby:
+            coords = (offset.x, offset.y, offset.z)
+            for i in range(3):
+                for j in range(3):
+                    cov[i][j] += coords[i] * coords[j]
+        scale = 1.0 / len(nearby)
+        matrix = [[cov[i][j] * scale for j in range(3)] for i in range(3)]
+        if np is not None:
+            values = sorted(float(item) for item in np.linalg.eigvalsh(np.asarray(matrix, dtype=float)))
+        else:
+            values = sorted(matrix[i][i] for i in range(3))
+        minor = max(values[0], 1e-8)
+        mid = max(values[1], minor)
+        eccentricities.append({
+            "name": part["name"],
+            "eccentricity": round(math.sqrt(mid / minor), 4)
+        })
+    ecc_values = [item["eccentricity"] for item in eccentricities]
     depths = [item["depth"] for item in concavities]
     return {
         "status": "measured",
@@ -3978,6 +4236,11 @@ def measure_form_definition(obj):
         "minConcavity": None if not depths else round(min(depths), 4),
         "curvatureContrast": round(variance ** 0.5, 6),
         "silhouetteContrast": round(silhouette_var ** 0.5, 6),
+        "silhouetteInformation": round(silhouette_information, 6),
+        "sectionEccentricities": eccentricities,
+        "sectionEccentricityRange": None if not ecc_values else round(max(ecc_values) - min(ecc_values), 4),
+        "meanSectionEccentricity": None if not ecc_values else round(sum(ecc_values) / len(ecc_values), 4),
+        "maxSectionEccentricity": None if not ecc_values else round(max(ecc_values), 4),
         "meanCurvature": round(mean, 6),
         "asymmetry": round(asymmetry, 4),
         "asymmetric": asymmetry >= 0.012,
