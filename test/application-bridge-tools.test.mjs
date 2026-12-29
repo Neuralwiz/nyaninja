@@ -16,7 +16,7 @@ const blenderAvailable = await createLocalBlenderRunner({
   scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
-function toolsFor(workspace, assessVisuals) {
+function toolsFor(workspace, assessVisuals, missionRequirements = '') {
   const localBlender = createLocalBlenderRunner({
     workspace,
     scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
@@ -27,6 +27,7 @@ function toolsFor(workspace, assessVisuals) {
       localBlender,
       assessVisuals,
       projectId: 'bridge-tools',
+      missionRequirements,
       getMissionRunFence: () => ({ projectId: 'bridge-tools', missionId: 'mission-bridge', runId: 'run-bridge', attemptId: 'attempt-1' })
     }).map(tool => [tool.name, tool]))
   };
@@ -179,6 +180,65 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(preserved.sceneDigest, after.sceneDigest);
     assert.equal(preserved.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
     assert.equal(preserved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('visual self-correction reattaches a detached part and preserves the rest', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-self-correct-'));
+  const brief = 'Build a 3D model in Blender of a core and an arm. The arm must be connected to the core.';
+  try {
+    const { tools } = toolsFor(workspace, null, brief);
+    const constructed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Core', location: [0, 0, 0.3], scale: [0.4, 0.4, 0.3] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Arm', location: [1.6, 0, 0.3], scale: [0.18, 0.12, 0.12] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Keeper', location: [0, 1.2, 0.2], scale: [0.15, 0.15, 0.15] } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3, -3, 1.8], lookAt: [0.4, 0, 0.3] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ]
+    });
+    assert.equal(constructed.status, 'ok', JSON.stringify(constructed).slice(0, 400));
+    const beforeObserve = await tools.application_observe.execute({});
+    const keeperBefore = beforeObserve.observation.objects.find(item => item.name === 'Keeper');
+    const armBefore = beforeObserve.observation.objects.find(item => item.name === 'Arm');
+    const gapBefore = beforeObserve.observation.geometryMeasurements?.pairs?.find(item =>
+      item.kind === 'non_penetration' && [item.a, item.b].includes('Arm') && [item.a, item.b].includes('Core'));
+    assert.ok(gapBefore?.distance > 0.05, JSON.stringify(gapBefore));
+    const visual = await tools.application_visual_observe.execute({
+      views: ['front', 'three-quarter'],
+      expectedSceneDigest: constructed.applicationState.sceneDigest
+    });
+    assert.equal(visual.visualQuality, 'not_run');
+    const repair = constructed.constructionSummary.repairOperations;
+    assert.ok(repair.length > 0, JSON.stringify(constructed.constructionSummary).slice(0, 600));
+    assert.equal(repair.every(item => item.op === 'transform' && item.args?.name === 'Arm'), true, JSON.stringify(repair));
+    const repaired = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: visual.sceneDigest,
+      rollbackOnRegression: true,
+      operations: repair
+    });
+    assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 500));
+    assert.equal(repaired.constructionSummary.structure.status, 'passed', JSON.stringify(repaired.constructionSummary));
+    const afterObserve = await tools.application_observe.execute({});
+    const keeperAfter = afterObserve.observation.objects.find(item => item.name === 'Keeper');
+    const gapAfter = afterObserve.observation.geometryMeasurements?.pairs?.find(item =>
+      item.kind === 'non_penetration' && [item.a, item.b].includes('Arm') && [item.a, item.b].includes('Core'));
+    assert.equal(gapAfter?.distance <= 0.02 || gapAfter?.penetrating === true, true, JSON.stringify({ gapBefore, gapAfter, repair }));
+    assert.equal(keeperAfter.meshIdentity, keeperBefore.meshIdentity);
+    assert.deepEqual(keeperAfter.worldBounds, keeperBefore.worldBounds);
+    assert.notEqual(afterObserve.observation.objects.find(item => item.name === 'Arm').worldBounds.min[0], armBefore.worldBounds.min[0]);
+    const afterVisual = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(afterVisual.visualQuality, 'not_run');
+    assert.equal(afterVisual.independentVisualAssessment, 'not_run');
+    await writeFile(path.join(workspace, 'self-correction.json'), JSON.stringify({
+      gapBefore, gapAfter, repair, visualQuality: afterVisual.visualQuality,
+      keeperPreserved: keeperAfter.meshIdentity === keeperBefore.meshIdentity
+    }, null, 2));
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
