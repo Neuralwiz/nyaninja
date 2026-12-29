@@ -157,7 +157,10 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
 }
 
 function requiredIdentitiesFor(record, context) {
-  const require = ['workspaceRevision'];
+  const require = [];
+  // A missing revision is unknown only when at least one side recorded one.
+  // Two unversioned receipts in the same batch still share the same absence.
+  if (record.workspaceRevision != null || context.workspaceRevision != null) require.push('workspaceRevision');
   if (record.repository || context.repository) require.push('repository');
   if (record.commitSha || context.commitSha) require.push('commitSha');
   if (record.environmentDigest || context.environmentDigest) require.push('environmentDigest');
