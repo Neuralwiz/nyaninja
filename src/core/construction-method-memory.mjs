@@ -27,8 +27,9 @@ function strings(values, limit = 12) {
     .slice(0, limit);
 }
 
-function defectClass(lostFeatures, coveragePercent, disconnected = false) {
+function defectClass(lostFeatures, coveragePercent, disconnected = false, hardTransition = false) {
   const lost = Array.isArray(lostFeatures) ? lostFeatures : [];
+  if (hardTransition === true) return 'transition';
   if (disconnected === true || lost.some(item => STRUCTURAL_LOSSES.has(item)) || (Number.isFinite(coveragePercent) && coveragePercent < 95)) {
     return 'structural';
   }
@@ -51,7 +52,8 @@ export function situationFromMeasurement(sample = {}) {
     thinWall: sample.thinWall === true,
     cavity: sample.cavity === true,
     disconnected: sample.disconnected === true,
-    defectClass: defectClass(lostFeatures, sample.coveragePercent, sample.disconnected === true),
+    hardTransition: sample.hardTransition === true,
+    defectClass: defectClass(lostFeatures, sample.coveragePercent, sample.disconnected === true, sample.hardTransition === true),
     preserved: sample.preserved === true
   });
 }
@@ -78,6 +80,7 @@ function caseDigest(item) {
       lostFeatures: item.situation?.lostFeatures ?? [],
       thinWall: item.situation?.thinWall === true,
       cavity: item.situation?.cavity === true,
+      hardTransition: item.situation?.hardTransition === true,
       remainingVertices: item.situation?.remainingVertices ?? null
     }
   });
@@ -106,10 +109,12 @@ function normalizeCase(item) {
 
 function preconditionsFromCases(technique, cases) {
   const sampling = technique === 'local_refine';
+  const transition = cases.length > 0 && cases.every(item => item.situation.hardTransition === true);
   return Object.freeze({
-    defectClass: sampling ? 'sampling' : 'structural',
+    defectClass: sampling ? 'sampling' : transition ? 'transition' : 'structural',
     requiresThinWall: cases.every(item => item.situation.thinWall === true),
     requiresCavity: cases.every(item => item.situation.cavity === true),
+    requiresHardTransition: cases.every(item => item.situation.hardTransition === true),
     minRemainingVertices: sampling ? 128 : 0
   });
 }
@@ -181,6 +186,7 @@ export function assessConstructionMethodReuse(record, {
   if (needed.defectClass && current.defectClass !== needed.defectClass) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresThinWall && current.thinWall !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresCavity && current.cavity !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
+  if (needed.requiresHardTransition && current.hardTransition !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (Number.isFinite(needed.minRemainingVertices) && needed.minRemainingVertices > 0 &&
       (current.remainingVertices == null || current.remainingVertices < needed.minRemainingVertices)) {
     return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
@@ -269,6 +275,41 @@ export function verifiedStructuralCasesFromReceipts(rows = []) {
         situation: pending.situation,
         quality: { coveragePercent: 100, preserved: true },
         cost: { vertices: Number.isFinite(row.output?.vertices) ? row.output.vertices : null, elapsedMs: null }
+      });
+      pending = null;
+    }
+  }
+  return cases;
+}
+
+export function verifiedTransitionCasesFromReceipts(rows = []) {
+  const cases = [];
+  let pending = null;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const transitions = row.output?.geometryMeasurements?.transitions ?? row.output?.transitions;
+    const hard = Array.isArray(transitions?.hardTransitions) ? transitions.hardTransitions : [];
+    if (hard.length) {
+      pending = {
+        object: transitions.object ?? 'assembly',
+        situation: situationFromMeasurement({
+          object: transitions.object ?? 'assembly',
+          hardTransition: true,
+          preserved: false
+        }),
+        minNeckRatio: transitions.minNeckRatio ?? null
+      };
+      continue;
+    }
+    const repaired = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh' && item?.method === 'sdf_smooth_transition');
+    if (pending && repaired && transitions?.status === 'measured' && hard.length === 0) {
+      cases.push({
+        technique: 'change_method',
+        caseId: pending.object + ':transition:' + (row.output?.sceneDigest ?? cases.length),
+        object: pending.object,
+        situation: pending.situation,
+        quality: { coveragePercent: 100, preserved: true },
+        cost: { vertices: Number.isFinite(transitions.vertices) ? transitions.vertices : null, elapsedMs: null }
       });
       pending = null;
     }
@@ -378,6 +419,11 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
     const list = grouped.get('sdf_fuse_disconnected') ?? [];
     list.push(item);
     grouped.set('sdf_fuse_disconnected', list);
+  }
+  for (const item of verifiedTransitionCasesFromReceipts(rows)) {
+    const list = grouped.get('sdf_smooth_transition') ?? [];
+    list.push(item);
+    grouped.set('sdf_smooth_transition', list);
   }
   let stored = 0;
   for (const [methodId, cases] of grouped) {

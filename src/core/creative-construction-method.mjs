@@ -269,6 +269,16 @@ function verifiedFusedDefault(constructionMethods, environmentDigest, requiremen
   });
 }
 
+function verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements) {
+  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
+  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
+  const situation = situationFromMeasurement({ hardTransition: true, object: 'assembly' });
+  return constructionMethods.some(record => {
+    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
+    return decision.reusable === true && record.methodId === 'sdf_smooth_transition' && record.technique === 'change_method';
+  });
+}
+
 export function selectGeometryAlgorithms({
   requirements = '',
   blenderAvailable = false,
@@ -281,10 +291,12 @@ export function selectGeometryAlgorithms({
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
+  const smoothDefault = blenderAvailable && ops.has('add_sdf_mesh')
+    && verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements);
   const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
     && verifiedFusedDefault(constructionMethods, environmentDigest, requirements);
   const selected = structural.parts.map(part => {
-    const operation = fusedDefault
+    const operation = smoothDefault || fusedDefault
       ? 'add_sdf_mesh'
       : partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
     return Object.freeze({
@@ -292,7 +304,7 @@ export function selectGeometryAlgorithms({
       count: part.count,
       operation,
       alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
-      reason: fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
+      reason: smoothDefault ? 'VERIFIED_SMOOTH_TRANSITION_METHOD' : fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
     });
   }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission

@@ -3793,3 +3793,194 @@ def repair_mesh(obj, merge_distance=0.0001, fill_holes=True):
     bm.free()
     obj.data.update()
     return analyze_topology(obj)
+
+
+def _fused_part_records(obj):
+    raw = obj.get("fusedParts") if obj is not None else None
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def _section_radius(world, center, direction, band):
+    radii = []
+    for point in world:
+        offset = point - center
+        along = offset.dot(direction)
+        if abs(along) <= band:
+            radii.append((offset - direction * along).length)
+    return min(radii) if radii else None
+
+
+def measure_fused_transitions(obj):
+    """Measure neck pinch and join sharpness between fused named parts."""
+    parts = []
+    for item in _fused_part_records(obj):
+        points = item.get("points") if isinstance(item, dict) else None
+        if not isinstance(points, list) or not points or not isinstance(points[0], (list, tuple)) or len(points[0]) < 3:
+            continue
+        size = item.get("size") if isinstance(item.get("size"), list) and len(item.get("size")) == 3 else None
+        thin = min(float(value) for value in size) / 2 if size else float((item.get("radii") or [0.12])[0])
+        parts.append({
+            "name": str(item.get("name") or item.get("semanticId") or "part")[:63],
+            "center": Vector((float(points[0][0]), float(points[0][1]), float(points[0][2]))),
+            "radius": max(0.02, thin)
+        })
+    if obj is None or obj.type != "MESH" or len(parts) < 2:
+        return {
+            "status": "not_run",
+            "reason": "FUSED_PARTS_MISSING",
+            "hardTransitions": [],
+            "pairs": [],
+            "minNeckRatio": None,
+            "vertices": 0 if obj is None or obj.type != "MESH" else len(obj.data.vertices)
+        }
+    world = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    pairs = []
+    hard = []
+    for index, left in enumerate(parts):
+        for right in parts[index + 1:]:
+            axis = right["center"] - left["center"]
+            span = axis.length
+            if span < 0.05 or span > 0.95:
+                continue
+            midpoint = (left["center"] + right["center"]) * 0.5
+            if any(
+                other["name"] not in {left["name"], right["name"]}
+                and (other["center"] - midpoint).length < min(left["radius"], right["radius"]) * 1.6
+                for other in parts
+            ):
+                continue
+            direction = axis / span
+            band = max(span * 0.08, 0.02)
+            samples = [
+                _section_radius(world, left["center"] + direction * (span * t), direction, band)
+                for t in (0.35, 0.5, 0.65)
+            ]
+            measured = [value for value in samples if value is not None]
+            if not measured:
+                continue
+            neck = min(measured)
+            neighbor = min(left["radius"], right["radius"])
+            ratio = neck / neighbor if neighbor > 1e-6 else None
+            pair = {
+                "a": left["name"],
+                "b": right["name"],
+                "span": round(span, 4),
+                "neckRadius": round(neck, 4),
+                "neighborRadius": round(neighbor, 4),
+                "neckRatio": None if ratio is None else round(ratio, 4),
+                "midpoint": [round(value, 4) for value in (left["center"] + right["center"]) * 0.5]
+            }
+            pairs.append(pair)
+            if ratio is not None and ratio < 0.75:
+                hard.append({**pair, "reason": "NECK_PINCH"})
+    ratios = [item["neckRatio"] for item in pairs if item.get("neckRatio") is not None]
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "pairs": pairs,
+        "hardTransitions": hard,
+        "minNeckRatio": None if not ratios else min(ratios),
+        "form": measure_form_definition(obj),
+        "vertices": len(obj.data.vertices),
+        "visualQuality": "not_run"
+    }
+
+
+def measure_form_definition(obj):
+    """Measure whether named parts still read as distinct forms."""
+    parts = []
+    for item in _fused_part_records(obj):
+        points = item.get("points") if isinstance(item, dict) else None
+        if not isinstance(points, list) or not points or not isinstance(points[0], (list, tuple)) or len(points[0]) < 3:
+            continue
+        size = item.get("size") if isinstance(item.get("size"), list) and len(item.get("size")) == 3 else None
+        parts.append({
+            "name": str(item.get("name") or item.get("semanticId") or "part")[:63],
+            "center": Vector((float(points[0][0]), float(points[0][1]), float(points[0][2]))),
+            "size": [float(value) for value in size] if size else None
+        })
+    if obj is None or obj.type != "MESH" or not obj.data.vertices:
+        return {"status": "not_run", "reason": "FORM_MESH_MISSING"}
+    world = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    prominences = []
+    for part in parts:
+        reach = max(0.22, (max(part["size"]) * 0.7) if part["size"] else 0.22)
+        nearby = [point for point in world if (point - part["center"]).length <= reach]
+        radius = max(((point - part["center"]).length for point in nearby), default=0.0)
+        extent = None
+        if part["size"]:
+            extent = max(part["size"])
+        prominences.append({
+            "name": part["name"],
+            "radius": round(radius, 4),
+            "extent": None if extent is None else round(extent, 4)
+        })
+    concavities = []
+    for index, left in enumerate(parts):
+        for right in parts[index + 1:]:
+            axis = right["center"] - left["center"]
+            span = axis.length
+            if span < 0.05 or span > 0.95:
+                continue
+            direction = axis / span
+            neck = _section_radius(world, left["center"] + direction * (span * 0.5), direction, max(span * 0.08, 0.02))
+            left_r = next((item["radius"] for item in prominences if item["name"] == left["name"]), 0.0)
+            right_r = next((item["radius"] for item in prominences if item["name"] == right["name"]), 0.0)
+            if neck is None:
+                continue
+            concavities.append({
+                "a": left["name"],
+                "b": right["name"],
+                "depth": round(max(left_r, right_r) - neck, 4)
+            })
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.normal_update()
+    scores = []
+    stride = max(1, len(bm.edges) // 2400)
+    for index, edge in enumerate(bm.edges):
+        if index % stride or len(edge.link_faces) != 2:
+            continue
+        scores.append(edge.link_faces[0].normal.angle(edge.link_faces[1].normal))
+    bm.free()
+    if not scores:
+        scores = [0.0]
+    mean = sum(scores) / len(scores)
+    variance = sum((score - mean) ** 2 for score in scores) / len(scores)
+    xs = [point.x for point in world]
+    ys = [point.y for point in world]
+    asymmetry = abs((max(xs) + min(xs)) / 2) + abs((max(ys) + min(ys)) / 2)
+    cx = (max(xs) + min(xs)) * 0.5
+    cy = (max(ys) + min(ys)) * 0.5
+    bins = [0.0] * 16
+    for point in world:
+        angle = math.atan2(point.y - cy, point.x - cx)
+        index = int((angle + math.pi) / (2.0 * math.pi) * 16.0) % 16
+        radius = math.hypot(point.x - cx, point.y - cy)
+        if radius > bins[index]:
+            bins[index] = radius
+    silhouette_mean = sum(bins) / len(bins)
+    silhouette_var = sum((value - silhouette_mean) ** 2 for value in bins) / len(bins)
+    depths = [item["depth"] for item in concavities]
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "prominences": prominences,
+        "concavities": concavities,
+        "meanConcavity": None if not depths else round(sum(depths) / len(depths), 4),
+        "minConcavity": None if not depths else round(min(depths), 4),
+        "curvatureContrast": round(variance ** 0.5, 6),
+        "silhouetteContrast": round(silhouette_var ** 0.5, 6),
+        "meanCurvature": round(mean, 6),
+        "asymmetry": round(asymmetry, 4),
+        "asymmetric": asymmetry >= 0.012,
+        "vertices": len(world),
+        "visualQuality": "not_run"
+    }
