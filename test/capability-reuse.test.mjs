@@ -251,3 +251,30 @@ test('successful execution without measured improvement leaves benefit unset', a
   assert.equal(selection.decision, 'reuse');
   assert.equal(outcomes.get('composed_echo')?.measuredBenefit ?? null, null);
 });
+
+test('a reuse receipt with repeated name and identity aliases is projected only once per key', () => {
+  const outcomes = projectReuseOutcomes([{
+    kind: 'cognition', name: 'capability.reuse', status: 'completed',
+    input: { name: 'repair_a', identity: digest },
+    output: { name: 'repair_a', identity: digest, decision: 'reuse' }
+  }]);
+  assert.equal(outcomes.get('repair_a').successes, 1);
+  assert.equal(outcomes.get(digest).successes, 1);
+});
+
+test('aliases do not amplify reuse scores over independently observed successful runs', () => {
+  const receipts = [{
+    kind: 'cognition', name: 'capability.reuse', status: 'completed',
+    input: { name: 'repair_a', identity: digest },
+    output: { name: 'repair_a', identity: digest, decision: 'reuse' }
+  }, ...[1, 2].map(id => ({
+    id, kind: 'cognition', name: 'capability.reuse', status: 'completed',
+    input: { name: 'repair_b' }, output: { decision: 'reuse' }
+  }))];
+  const selection = selectEvidenceDrivenReuse({
+    problem: { domain: 'construction' },
+    packages: [admittedPackage('repair_a', digest), admittedPackage('repair_b', otherDigest)],
+    receipts
+  });
+  assert.equal(selection.package.name, 'repair_b');
+});

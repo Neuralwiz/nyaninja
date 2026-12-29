@@ -42,7 +42,9 @@ function scopedKeys(bases, context) {
     else if (context?.domain) keys.push(`${base}@@domain:${context.domain}`);
     else keys.push(base);
   }
-  return keys;
+  // A receipt may name the same capability in both input and output.
+  // Project each receipt at most once per scoped key.
+  return [...new Set(keys)];
 }
 
 export function projectReuseOutcomes(receipts = []) {
@@ -136,8 +138,11 @@ function ledgerFor(candidate, outcomes, problem = {}) {
   for (const key of ledgerKeys(candidate, problem)) {
     const row = outcomes.get(key);
     if (!row) continue;
-    merged.successes += row.successes;
-    merged.failures += row.failures;
+    // Name, skillId and package identity can be aliases of the SAME receipts.
+    // Adding aggregate ledgers would multiply confidence by the number of aliases.
+    // Without receipt-level provenance, use conservative maxima rather than sums.
+    merged.successes = Math.max(merged.successes, row.successes);
+    merged.failures = Math.max(merged.failures, row.failures);
     if (row.last) merged.last = row.last;
     if (row.measuredBenefit === false) merged.measuredBenefit = false;
     else if (row.measuredBenefit === true && merged.measuredBenefit !== false) merged.measuredBenefit = true;
