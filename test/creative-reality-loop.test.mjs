@@ -138,6 +138,16 @@ test('connection repair refuses stale scene, stale revision, changed mesh and mi
   assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, meshIdentity: 'e'.repeat(64) }, core] }), []);
   assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, worldBounds: null }, core] }), []);
   assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, parent: 'Rig' }, core] }), []);
+  const parented = proposeTargetedRepairs({
+    grounded,
+    observation: {
+      ...observation,
+      objects: [{ ...mesh, parent: 'Rig', location: [0.2, 0, 0], worldLocation: [3, 0, 0] }, core]
+    }
+  }).operations;
+  assert.equal(parented.length, 1);
+  assert.equal(parented[0].args.space, 'world');
+  assert.deepEqual(parented[0].args.location, [0.6, 0, 0]);
   assert.deepEqual(proposals({ ...observation, objects: [mesh] }), []);
 });
 

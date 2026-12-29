@@ -55,20 +55,29 @@ function measuredConnectionMove(defect, observation) {
   const objects = Array.isArray(observation?.objects) ? observation.objects : [];
   const child = objects.find(o => o.type === 'MESH' && o.name === defect.object);
   const parent = objects.find(o => o.type === 'MESH' && o.name === defect.parent);
-  if (!child || !parent || child === parent || child.parent ||
+  if (!child || !parent || child === parent ||
       child.meshIdentity !== defect.meshIdentity ||
       parent.meshIdentity !== defect.parentMeshIdentity ||
       !/^[a-f0-9]{64}$/.test(child.meshIdentity ?? '') ||
       !/^[a-f0-9]{64}$/.test(parent.meshIdentity ?? '')) return null;
   const a = measuredBounds(child);
   const b = measuredBounds(parent);
-  if (!a || !b || !Array.isArray(child.location) || child.location.length !== 3 ||
-      !child.location.every(Number.isFinite)) return null;
+  const worldOrigin = Array.isArray(child.worldLocation) && child.worldLocation.length === 3 && child.worldLocation.every(Number.isFinite)
+    ? child.worldLocation
+    : (!child.parent && Array.isArray(child.location) && child.location.length === 3 && child.location.every(Number.isFinite)
+      ? child.location
+      : null);
+  if (!a || !b || !worldOrigin) return null;
   // Minimum per-axis translation to make the two world AABBs meet.
   const delta = [0, 1, 2].map(axis => a.max[axis] < b.min[axis]
     ? b.min[axis] - a.max[axis]
     : a.min[axis] > b.max[axis] ? b.max[axis] - a.min[axis] : 0);
   if (!delta.some(x => Math.abs(x) > 0.02)) return null;
+  if (child.parent) {
+    const location = worldOrigin.map((v, axis) => Number((v + delta[axis]).toFixed(4)));
+    return { op: 'transform', args: { name: child.name, space: 'world', location } };
+  }
+  if (!Array.isArray(child.location) || child.location.length !== 3 || !child.location.every(Number.isFinite)) return null;
   const location = child.location.map((v, axis) => Number((v + delta[axis]).toFixed(4)));
   return { op: 'transform', args: { name: child.name, location } };
 }

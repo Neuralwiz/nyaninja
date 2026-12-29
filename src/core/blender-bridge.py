@@ -348,14 +348,13 @@ def scene_observation():
             item["modifiers"] = [mod.type for mod in obj.modifiers]
             item["shadeSmooth"] = any(poly.use_smooth for poly in mesh.polygons) if mesh.polygons else False
             item["shapeKeys"] = [key.name for key in mesh.shape_keys.key_blocks] if mesh.shape_keys else []
-            sampled = list(mesh.vertices)[:256]
             summary = []
-            for group in list(obj.vertex_groups)[:16]:
+            for group in obj.vertex_groups:
                 assigned = 0
                 total = 0.0
-                for vertex in sampled:
+                for vertex in mesh.vertices:
                     for membership in vertex.groups:
-                        if membership.group == group.index:
+                        if membership.group == group.index and membership.weight > 0.0:
                             assigned += 1
                             total += float(membership.weight)
                 summary.append({
@@ -364,6 +363,7 @@ def scene_observation():
                     "meanWeight": round(total / assigned, 4) if assigned else 0.0
                 })
             item["weightSummary"] = summary
+            item["weightSummaryComplete"] = True
             fused = obj.get("fusedParts")
             if isinstance(fused, str) and fused:
                 try:

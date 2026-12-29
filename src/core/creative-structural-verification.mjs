@@ -60,6 +60,45 @@ function emptyGeometry(object) {
   return Boolean(size) && size.every(value => Number.isFinite(value) && Math.abs(value) < 0.001);
 }
 
+function measuredBounds(object) {
+  const bounds = object?.worldBounds ?? object?.bounds;
+  return Array.isArray(bounds?.min) && bounds.min.length >= 3 && Array.isArray(bounds?.max) && bounds.max.length >= 3;
+}
+
+function measuredIdentity(object) {
+  return typeof object?.meshIdentity === 'string' && /^[a-f0-9]{64}$/.test(object.meshIdentity);
+}
+
+function geometryMeasured(object) {
+  return Number(object?.vertices) > 0 && measuredBounds(object) && measuredIdentity(object);
+}
+
+function pointInExpandedBounds(point, bounds, pad) {
+  if (!Array.isArray(point) || point.length < 3 || !bounds) return false;
+  return point[0] >= bounds.min[0] - pad && point[0] <= bounds.max[0] + pad
+    && point[1] >= bounds.min[1] - pad && point[1] <= bounds.max[1] + pad
+    && point[2] >= bounds.min[2] - pad && point[2] <= bounds.max[2] + pad;
+}
+
+function jointNearMatchedBones(object, armature, matchedGroups) {
+  const bounds = object?.worldBounds ?? object?.bounds;
+  if (!measuredBounds(object)) return 'unmeasured';
+  const bones = Array.isArray(armature?.bones) ? armature.bones : [];
+  const relevant = bones.filter(bone => matchedGroups.includes(String(bone?.name ?? '').toLowerCase()));
+  if (!relevant.length || relevant.some(bone => !Array.isArray(bone.worldHead) || !Array.isArray(bone.worldTail))) {
+    return 'unmeasured';
+  }
+  const size = Math.hypot(
+    bounds.max[0] - bounds.min[0],
+    bounds.max[1] - bounds.min[1],
+    bounds.max[2] - bounds.min[2]
+  );
+  const pad = Math.max(0.08, size * 0.45);
+  return relevant.some(bone =>
+    pointInExpandedBounds(bone.worldHead, bounds, pad) || pointInExpandedBounds(bone.worldTail, bounds, pad)
+  ) ? 'near' : 'away';
+}
+
 function bindPart(part, objects) {
   const matches = objects.filter(object => matchesPart(object, part));
   const collapsed = [];
@@ -209,6 +248,18 @@ export function verifyStructuralRequirements({
         required: binding.required,
         observed: binding.observed,
         countMode: binding.countMode
+      }));
+    }
+    const unmeasured = binding.objects
+      .map(name => objects.find(object => object.name === name))
+      .filter(object => object && !geometryMeasured(object))
+      .map(object => object.name);
+    if (unmeasured.length) {
+      unchecked.push(Object.freeze({
+        kind: 'geometry',
+        part: binding.part,
+        objects: Object.freeze(unmeasured),
+        reason: 'GEOMETRY_UNMEASURED'
       }));
     }
   }
@@ -495,8 +546,37 @@ export function verifyStructuralRequirements({
     unchecked.push(Object.freeze({ kind: 'unresolved', clauses: structural.unresolved, reason: 'REQUIREMENT_UNPARSED' }));
   }
   const armatures = (observation.objects ?? []).filter(item => item?.type === 'ARMATURE');
-  const armatureNames = new Set(armatures.map(item => item.name));
-  const boundToRig = object => typeof object?.parent === 'string' && armatureNames.has(object.parent);
+  const armatureByName = new Map(armatures.map(item => [item.name, item]));
+  const rigBinding = object => {
+    if (typeof object?.parent !== 'string' || !armatureByName.has(object.parent)) {
+      return { state: 'unbound' };
+    }
+    const armature = armatureByName.get(object.parent);
+    const bones = Array.isArray(armature?.bones) ? armature.bones : null;
+    const groups = Array.isArray(object?.vertexGroups) ? object.vertexGroups : null;
+    if (!bones || !bones.length || !groups) return { state: 'unmeasured', reason: 'RIG_EVIDENCE_UNMEASURED' };
+    const boneNames = new Set(bones.map(bone => String(bone?.name ?? '').toLowerCase()).filter(Boolean));
+    const matched = groups.map(name => String(name).toLowerCase()).filter(name => boneNames.has(name));
+    if (!matched.length) return { state: 'unbound' };
+    const summary = Array.isArray(object?.weightSummary) ? object.weightSummary : null;
+    if (!summary) return { state: 'unmeasured', reason: 'RIG_WEIGHTS_UNMEASURED' };
+    const weighted = summary.some(item =>
+      matched.includes(String(item?.group ?? '').toLowerCase()) && Number(item?.sampledVertices) > 0
+    );
+    if (weighted) {
+      const joint = jointNearMatchedBones(object, armature, matched);
+      if (joint === 'unmeasured') return { state: 'unmeasured', reason: 'RIG_JOINT_UNMEASURED' };
+      if (joint === 'away') return { state: 'unbound', reason: 'JOINT_AWAY_FROM_MESH' };
+      return { state: 'bound' };
+    }
+    const summarized = new Set(summary.map(item => String(item?.group ?? '').toLowerCase()));
+    const truncated = object?.weightSummaryComplete === false
+      || groups.length > summary.length
+      || matched.some(name => !summarized.has(name));
+    return truncated
+      ? { state: 'unmeasured', reason: 'RIG_WEIGHTS_UNMEASURED' }
+      : { state: 'unbound' };
+  };
   if (structural.articulations.length || structural.motions.length) {
     if (!armatures.length) {
       unsatisfied.push(Object.freeze({ kind: 'articulation', reason: 'ARMATURE_MISSING' }));
@@ -507,11 +587,28 @@ export function verifyStructuralRequirements({
       ])];
       for (const subject of subjects) {
         const matches = objectsFor(subject);
-        if (!matches.length || matches.some(object => !boundToRig(object))) {
+        if (!matches.length) {
           unsatisfied.push(Object.freeze({
             kind: 'articulation',
             subject,
-            reason: matches.length ? 'SUBJECT_NOT_BOUND_TO_ARMATURE' : 'STRUCTURE_UNBOUND'
+            reason: 'STRUCTURE_UNBOUND'
+          }));
+          continue;
+        }
+        const results = matches.map(object => ({ object, binding: rigBinding(object) }));
+        if (results.some(item => item.binding.state === 'unbound')) {
+          unsatisfied.push(Object.freeze({
+            kind: 'articulation',
+            subject,
+            reason: results.find(item => item.binding.reason === 'JOINT_AWAY_FROM_MESH')
+              ? 'JOINT_AWAY_FROM_MESH'
+              : 'SUBJECT_NOT_BOUND_TO_ARMATURE'
+          }));
+        } else if (results.some(item => item.binding.state === 'unmeasured')) {
+          unchecked.push(Object.freeze({
+            kind: 'articulation',
+            subject,
+            reason: results.find(item => item.binding.state === 'unmeasured').binding.reason
           }));
         }
       }
