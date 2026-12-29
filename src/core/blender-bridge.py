@@ -3783,7 +3783,11 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
                 fail("BLENDER_COMMIT_SCENE_MISMATCH")
             if expected_commit_content is not None and current["contentDigest"] != expected_commit_content:
                 fail("BLENDER_COMMIT_SCENE_MISMATCH")
-        output = OPS[operation["op"]](op_args, workspace)
+        try:
+            output = OPS[operation["op"]](op_args, workspace)
+        except Exception:
+            print("BLENDER_FAILED_OPERATION %d %s" % (index, operation["op"]), file=sys.stderr, flush=True)
+            raise
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
