@@ -93,6 +93,9 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata?.schema === 'nyaninja/algorithm-method/v1') {
     return validateAlgorithmMethodMemory({ projectId, kind, by, metadata });
   }
+  if (metadata?.schema === 'nyaninja/genesis-beam-memory/v1') {
+    return validateGenesisBeamMemory({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -210,6 +213,23 @@ function validateAlgorithmMethodMemory({ projectId, kind, by, metadata }) {
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
+  return clone(metadata);
+}
+
+function validateGenesisBeamMemory({ projectId, kind, by, metadata }) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const best = metadata?.best;
+  if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+      metadata.schema !== 'nyaninja/genesis-beam-memory/v1' ||
+      !digest(metadata.evolutionSha256) || !digest(metadata.contractSha256) ||
+      (metadata.worldSha256 != null && !digest(metadata.worldSha256)) ||
+      typeof best?.id !== 'string' || !Number.isFinite(best.widthM) || !Number.isFinite(best.heightM) ||
+      !Number.isFinite(best.massKg) || metadata.physicalValidation !== 'not_run' ||
+      metadata.independentVerification !== 'not_run' || metadata.grantsPermission !== false) {
+    fail('PROJECT_MEMORY_GENESIS_BEAM_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 4_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_GENESIS_BEAM_INVALID');
   return clone(metadata);
 }
 
@@ -389,7 +409,7 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
         ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1',
           'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
           'nyaninja/executable-capability-memory/v1', 'nyaninja/algorithm-version-memory/v1',
-          'nyaninja/algorithm-method/v1'].includes(record.metadata?.schema)) {
+          'nyaninja/algorithm-method/v1', 'nyaninja/genesis-beam-memory/v1'].includes(record.metadata?.schema)) {
       return true;
     }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);
@@ -402,7 +422,8 @@ export function renderProjectMemoryRecords(records, { maxChars = 6_000, missionI
   const active = sortRecords(selectProjectMemoryForMission(records, { missionId }).filter(record =>
     !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
       'nyaninja/executable-capability-memory/v1', 'nyaninja/executable-capability-content/v1',
-      'nyaninja/algorithm-version-memory/v1', 'nyaninja/algorithm-method/v1'].includes(record.metadata?.schema)));
+      'nyaninja/algorithm-version-memory/v1', 'nyaninja/algorithm-method/v1',
+      'nyaninja/genesis-beam-memory/v1'].includes(record.metadata?.schema)));
   active.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.by === 'owner') - Number(a.by === 'owner'));
   const header = [
     'PROJECT MEMORY — CURATED RECORDS (' + active.length + ')',

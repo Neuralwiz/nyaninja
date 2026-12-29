@@ -807,11 +807,35 @@ export function createAlgorithmEvaluateTool({
   };
 }
 
-export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null, onVerified = null } = {}) {
+function priorAlgorithmEvidence(receipts, method) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const related = rows.filter(row => row?.kind === 'tool' &&
+    ['algorithm_evaluate', 'algorithm_method_reuse'].includes(row.name));
+  const failed = related.filter(row => {
+    const output = row.output ?? {};
+    const sameMethod = output.identity === method.identity || output.algorithmId === method.algorithmId ||
+      output.sourceDigest === method.sourceDigest;
+    return sameMethod && (row.status === 'failed' || output.status === 'failed' || output.status === 'refused');
+  }).slice(-4).map(row => ({
+    tool: row.name,
+    status: row.output?.status ?? row.status,
+    reason: String(row.output?.reason ?? row.output?.failureCode ?? row.status).slice(0, 80),
+    historical: row.historical === true
+  }));
+  const reused = related.filter(row => row.name === 'algorithm_method_reuse' &&
+    (row.output?.identity === method.identity) && (row.output?.status === 'passed' || row.status === 'ok')).slice(-4);
+  return {
+    failedUses: failed,
+    successfulReuses: reused.length,
+    lastReuseStatus: reused.at(-1)?.output?.status ?? null
+  };
+}
+
+export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null, onVerified = null, getReceipts = null } = {}) {
   const evaluator = evaluateCandidate ?? unboundEvaluator;
   return {
     name: 'algorithm_method_reuse',
-    description: 'Discover, re-verify, apply or revoke stored algorithm methods. discover lists methods and why each is or is not reusable. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
+    description: 'Discover, re-verify, apply or revoke stored algorithm methods. discover lists methods, why each is or is not reusable, and prior failed or successful uses from mission receipts. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
     risk: 'read',
     version: '1.1.0',
     capabilities: ['mission.research'],
@@ -841,6 +865,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         source: item.source, environmentDigest, language, applicability,
         ...(probe !== undefined ? { input: probe } : {})
       });
+      const receipts = typeof getReceipts === 'function' ? getReceipts() ?? [] : [];
       const methods = library.list().map(item => ({
         identity: item.identity,
         algorithmId: item.algorithmId,
@@ -852,7 +877,8 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         resourceLimits: item.resourceLimits,
         applicability: item.applicability,
         limitations: item.limitations,
-        reuse: assess(item)
+        reuse: assess(item),
+        priorEvidence: priorAlgorithmEvidence(receipts, item)
       })).sort((left, right) => Number(right.reuse.reusable) - Number(left.reuse.reusable));
       if (action === 'discover') {
         const selected = identity ? methods.find(item => item.identity === identity) ?? null : null;

@@ -46,11 +46,106 @@ export function evolveBeam({conditions,baseline,axes,generations=4,evaluationBud
  return {...body,evolutionSha256:hash(body)};
 }
 
-export function createGenesisExperimentTool({emit,projectId}){
- const beam=createBeamScreeningTool({emit}).inputSchema;
- const {candidates,...conditions}=beam.properties;
- const number={type:'number'};
- return {name:'genesis_beam_evolution',description:'Run bounded deterministic beam design evolution from a feasible baseline. Mass minimization with stress and deflection constraints, archive and same-solver replay. Analytical only; no independent physical validation.',risk:'read',version:'1.0.0',capabilities:['mission.research'],effects:[],inputSchema:{type:'object',properties:{conditions:{type:'object',properties:conditions,required:Object.keys(conditions),additionalProperties:false},baseline:candidates.items,axes:{type:'array',minItems:2,maxItems:2,items:{type:'object',properties:{metric:{type:'string'},unit:{type:'string'},min:number,max:number,bins:{type:'integer',minimum:2,maximum:32}},required:['metric','unit','min','max','bins'],additionalProperties:false}},generations:{type:'integer',minimum:1,maximum:16},evaluationBudget:{type:'integer',minimum:2,maximum:64}},required:['conditions','baseline','axes','generations','evaluationBudget'],additionalProperties:false},execute:async input=>{const r=evolveBeam(input);const passed=r.replayMatches&&r.formulaCheck.passed&&verifyGenesisHistory(r);const worldState=passed&&projectId?projectGenesisWorld(projectId,r):null;emit({type:'engineering.genesis_evolution_observed',evolutionSha256:r.evolutionSha256,contractSha256:r.contractSha256,replayMatches:r.replayMatches,worldSha256:worldState?.worldSha256??null,independentVerification:r.independentVerification});return {status:passed?'passed':'failed',...r,worldState};}};
+export const GENESIS_BEAM_MEMORY_SCHEMA = 'nyaninja/genesis-beam-memory/v1';
+
+export function createGenesisBeamMemoryRecord({ projectId, report, worldState = null } = {}) {
+  if (typeof projectId !== 'string' || !projectId || !report || report.schema !== 'nyaninja/genesis-beam-evolution/v1') {
+    throw Error('GENESIS_MEMORY_INVALID');
+  }
+  if (!verifyGenesisHistory(report) || report.formulaCheck?.passed !== true || report.replayMatches !== true) {
+    throw Error('GENESIS_MEMORY_UNVERIFIED');
+  }
+  return Object.freeze({
+    schema: GENESIS_BEAM_MEMORY_SCHEMA,
+    projectId,
+    evolutionSha256: report.evolutionSha256,
+    contractSha256: report.contractSha256,
+    worldSha256: worldState?.worldSha256 ?? null,
+    best: {
+      id: report.best.id,
+      widthM: report.best.widthM,
+      heightM: report.best.heightM,
+      massKg: report.best.massKg,
+      stressPa: report.best.stressPa,
+      deflectionM: report.best.deflectionM
+    },
+    evaluations: report.evaluations,
+    verification: report.verification,
+    physicalValidation: 'not_run',
+    independentVerification: 'not_run',
+    grantsPermission: false
+  });
+}
+
+export function renderGenesisBeamSummary(records) {
+  const rows = (Array.isArray(records) ? records : [])
+    .filter(row => row?.status === 'active' && row.metadata?.schema === GENESIS_BEAM_MEMORY_SCHEMA)
+    .slice(-3);
+  if (!rows.length) return null;
+  return 'STORED GENESIS BEAM RESULTS (analytical same-solver replay only; not physical validation or permission):\n' +
+    rows.map(row => {
+      const item = row.metadata;
+      return '- evolution ' + String(item.evolutionSha256).slice(0, 12) +
+        ' best ' + item.best.id + ' ' + item.best.widthM + 'x' + item.best.heightM +
+        ' massKg=' + item.best.massKg + ' physicalValidation=not_run';
+    }).join('\n');
+}
+
+export function createGenesisExperimentTool({ emit, projectId, projectMemoryStore = null, missionId = null, runId = null } = {}) {
+  const beam = createBeamScreeningTool({ emit }).inputSchema;
+  const { candidates, ...conditions } = beam.properties;
+  const number = { type: 'number' };
+  return {
+    name: 'genesis_beam_evolution',
+    description: 'Run bounded deterministic beam design evolution from a feasible baseline. Mass minimization with stress and deflection constraints, archive and same-solver replay. Analytical only; no independent physical validation. A passed result is stored as project reference data for later missions.',
+    risk: 'read',
+    version: '1.0.0',
+    capabilities: ['mission.research'],
+    effects: [],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        conditions: { type: 'object', properties: conditions, required: Object.keys(conditions), additionalProperties: false },
+        baseline: candidates.items,
+        axes: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'object', properties: { metric: { type: 'string' }, unit: { type: 'string' }, min: number, max: number, bins: { type: 'integer', minimum: 2, maximum: 32 } }, required: ['metric', 'unit', 'min', 'max', 'bins'], additionalProperties: false } },
+        generations: { type: 'integer', minimum: 1, maximum: 16 },
+        evaluationBudget: { type: 'integer', minimum: 2, maximum: 64 }
+      },
+      required: ['conditions', 'baseline', 'axes', 'generations', 'evaluationBudget'],
+      additionalProperties: false
+    },
+    execute: async input => {
+      const r = evolveBeam(input);
+      const passed = r.replayMatches && r.formulaCheck.passed && verifyGenesisHistory(r);
+      const worldState = passed && projectId ? projectGenesisWorld(projectId, r) : null;
+      let stored = { status: 'not_run', reason: passed ? 'GENESIS_MEMORY_UNAVAILABLE' : 'GENESIS_NOT_PASSED' };
+      if (passed && projectMemoryStore?.remember && projectId) {
+        try {
+          const metadata = createGenesisBeamMemoryRecord({ projectId, report: r, worldState });
+          await projectMemoryStore.remember({
+            projectId,
+            kind: 'lesson',
+            by: 'agent',
+            text: ('Genesis beam ' + r.best.id + ' ' + r.evolutionSha256.slice(0, 12) + ' analytical replay only').slice(0, 400),
+            source: { missionId, runId },
+            metadata
+          });
+          stored = { status: 'stored', evolutionSha256: r.evolutionSha256, grantsPermission: false };
+        } catch (error) {
+          stored = { status: 'not_run', reason: String(error?.message ?? error).slice(0, 80) };
+        }
+      }
+      emit({
+        type: 'engineering.genesis_evolution_observed',
+        evolutionSha256: r.evolutionSha256,
+        contractSha256: r.contractSha256,
+        replayMatches: r.replayMatches,
+        worldSha256: worldState?.worldSha256 ?? null,
+        independentVerification: r.independentVerification
+      });
+      return { status: passed ? 'passed' : 'failed', ...r, worldState, stored };
+    }
+  };
 }
 
 export function verifyGenesisHistory(report){

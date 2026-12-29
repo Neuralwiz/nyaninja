@@ -9,11 +9,13 @@ test('historical projection excludes current run and non-evidence receipts', () 
       { id: 'r1', kind: 'tool' },
       { id: 'r2', kind: 'strategy' },
       { id: 'r3', kind: 'mission', name: 'mission.task_completed', output: { verification: 'passed', resultDigest: 'a'.repeat(64) } },
-      { id: 'r4', kind: 'verification', status: 'passed' }
+      { id: 'r4', kind: 'verification', status: 'passed' },
+      { id: 'r5', kind: 'cognition', name: 'intelligence.pulse', output: { nextQuestionId: 'q-clearance' } },
+      { id: 'r6', kind: 'cognition', name: 'skill.retrieval' }
     ] },
     { runId: 'current', receipts: [{ id: 'r1', kind: 'tool' }] }
   ], { currentRunId: 'current' });
-  assert.deepEqual(result.map(row => row.id), ['old:r1', 'old:r3', 'old:r4']);
+  assert.deepEqual(result.map(row => row.id), ['old:r1', 'old:r3', 'old:r4', 'old:r5']);
   assert.equal(result.every(row => row.historical === true), true);
 });
 

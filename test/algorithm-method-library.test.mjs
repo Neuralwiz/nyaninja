@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ALGORITHM_METHOD_MAX_AGE_MS, assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord
 } from '../src/core/algorithm-method-library.mjs';
-import { evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
+import { createAlgorithmMethodTool, evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
 import { bubblewrapAvailable } from '../src/core/isolated-capability-runner.mjs';
 import { deriveEnvironmentDigest, sha256Text } from '../src/core/capability-identity.mjs';
 import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
@@ -91,6 +91,32 @@ test('project memory accepts a method record and keeps it available to a later m
   assert.equal(later.some(item => item.metadata?.schema === 'nyaninja/algorithm-method/v1' && item.metadata.method.identity === record.identity), true);
   const restored = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-b' });
   assert.equal(await restored.hydrate(), 1);
+});
+
+test('discover reports prior failed uses without treating them as reusable proof', async () => {
+  const environmentDigest = deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: 'a'.repeat(64) });
+  const evaluation = {
+    status: 'passed', language: 'python', sourceDigest: sha256Text(source), fixtureDigest: 'f'.repeat(64),
+    logsDigest: '1'.repeat(64), evaluatorId: 'NyaNinjaRepairSandbox',
+    contract: { input: { type: 'object', fields: { values: 'array' } }, output: { type: 'object', fields: { total: 'number' } } }
+  };
+  const store = memory();
+  const library = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId: 'p1' });
+  const record = createAlgorithmMethodRecord({
+    algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest, storedAt: Date.now()
+  });
+  await library.remember(record);
+  const tool = createAlgorithmMethodTool({
+    library, environmentDigest,
+    getReceipts: () => [{
+      kind: 'tool', name: 'algorithm_method_reuse', status: 'failed',
+      output: { identity: record.identity, status: 'failed', reason: 'ALGORITHM_REUSE_NOT_VERIFIED' }
+    }]
+  });
+  const discovered = await tool.execute({ action: 'discover' });
+  assert.equal(discovered.methods[0].priorEvidence.failedUses.length, 1);
+  assert.equal(discovered.methods[0].priorEvidence.failedUses[0].reason, 'ALGORITHM_REUSE_NOT_VERIFIED');
+  assert.equal(discovered.grantsPermission, false);
 });
 
 test('an unverified evaluation cannot be stored as a method', () => {
