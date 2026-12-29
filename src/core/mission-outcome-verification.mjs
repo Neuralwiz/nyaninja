@@ -2,6 +2,7 @@ import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import {
+  COMPOSITE_DELIVERY_VERIFICATION_NAME,
   digestCompositeDeliveryManifest,
   findCompositeDeliveryReceipt
 } from './composite-delivery-manifest.mjs';
@@ -82,19 +83,23 @@ function independentVerification(entry) {
   };
 }
 
-function collectIndependentVerifications(entries) {
+function collectIndependentVerifications(entries, ancestors = new Set()) {
   const latest = new Map();
   for (const entry of Array.isArray(entries) ? entries : []) {
     const item = independentVerification(entry);
     if (!item) continue;
+    if (ancestors.size && item.kind === 'task' && item.taskId) {
+      item.key = 'task:' + JSON.stringify([item.projectId, item.missionId,
+        ancestors.has(item.planDigest) ? 'lineage' : item.planDigest, item.taskId]);
+    }
     if (item.key.startsWith('task:')) latest.delete(item.key);
     latest.set(item.key.startsWith('task:') ? item.key : Symbol(), item);
   }
   return [...latest.values()];
 }
 
-function taskVerificationStatus(entries) {
-  const rows = collectIndependentVerifications(entries).filter(row => row.kind === 'task');
+function taskVerificationStatus(entries, ancestors) {
+  const rows = collectIndependentVerifications(entries, ancestors).filter(row => row.kind === 'task');
   if (rows.some(row => row.status === 'failed')) {
     return { status: 'failed', tasks: rows };
   }
@@ -105,8 +110,8 @@ function taskVerificationStatus(entries) {
   return { status: 'not_run', tasks: rows };
 }
 
-export function latestIndependentVerification(entries) {
-  const collected = collectIndependentVerifications(entries);
+export function latestIndependentVerification(entries, ancestors = new Set()) {
+  const collected = collectIndependentVerifications(entries, ancestors instanceof Set ? ancestors : new Set());
   const patchSha256 = savedPatchDigest(entries);
   if (patchSha256) {
     const rows = Array.isArray(entries) ? entries : [];
@@ -206,12 +211,30 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
   return taskDigests.length === 1 ? taskDigests[0] : null;
 }
 
-function scopeConflicts(rows, { projectId, missionId, planDigest, revision } = {}) {
+/** Earlier plan digests that the durable Mission events extended into `planDigest`. */
+export function missionPlanLineage(events, planDigest) {
+  const current = digestOrNull(planDigest);
+  if (!current) return [];
+  const parents = new Map();
+  for (const event of Array.isArray(events) ? events : []) {
+    if (!['mission.plan_extended', 'mission.plan_requirement_mapping_attached'].includes(event?.type)) continue;
+    const next = digestOrNull(event.payload?.planDigest);
+    const previous = digestOrNull(event.payload?.previousPlanDigest);
+    if (next && previous) parents.set(next, previous);
+  }
+  const lineage = [];
+  for (let digest = parents.get(current); digest && digest !== current && !lineage.includes(digest); digest = parents.get(digest)) {
+    lineage.push(digest);
+  }
+  return lineage;
+}
+
+function scopeConflicts(rows, { projectId, missionId, planDigest, revision, ancestors = new Set() } = {}) {
   const conflicts = [];
   for (const row of rows) {
     if (projectId && row.projectId && row.projectId !== projectId) conflicts.push('project');
     if (missionId && row.missionId && row.missionId !== missionId) conflicts.push('mission');
-    if (planDigest && row.planDigest && row.planDigest !== planDigest) conflicts.push('plan');
+    if (planDigest && row.planDigest && row.planDigest !== planDigest && !ancestors.has(row.planDigest)) conflicts.push('plan');
     if (revision && row.revision && row.revision !== revision) conflicts.push('revision');
   }
   return [...new Set(conflicts)];
@@ -274,10 +297,19 @@ export function composeMissionOutcomeVerification({
   planDigest = null,
   revision = null,
   requiredTaskIds = null,
-  committedDelivery = false
+  committedDelivery = false,
+  planLineage = []
 } = {}) {
-  const verification = latestIndependentVerification(receipts);
-  const taskSummary = taskVerificationStatus(receipts);
+  const ancestors = new Set(digestOrNull(planDigest) && Array.isArray(planLineage)
+    ? planLineage.filter(digest => digestOrNull(digest) && digest !== planDigest) : []);
+  // A composite manifest of an ancestor plan describes an earlier, smaller plan.
+  receipts = ancestors.size && Array.isArray(receipts)
+    ? receipts.filter(entry => !(entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME &&
+      ancestors.has(entry.output?.manifest?.planDigest ?? entry.input?.planDigest)))
+    : receipts;
+  const family = ancestors.size ? new Set([...ancestors, planDigest]) : ancestors;
+  const verification = latestIndependentVerification(receipts, family);
+  const taskSummary = taskVerificationStatus(receipts, family);
   const savedPatch = savedPatchDigest(receipts);
   const evidence = toolEvidence(receipts);
   const deliveredDigest = findDeliveredResultDigest(receipts, resultDigest);
@@ -285,7 +317,7 @@ export function composeMissionOutcomeVerification({
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
-  const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision });
+  const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision, ancestors });
   const missingScope = missingScopeIdentities(taskRows, {
     projectId, missionId, planDigest, committedDelivery: committedDelivery && taskRows.length > 0
   });

@@ -116,6 +116,20 @@ function validateBindings(bindings) {
   return resolved;
 }
 
+/** True only when the bound executor is an unattended, side-effect-free read. */
+export function createReobservableTaskCheck({ registry, bindings } = {}) {
+  return task => {
+    if (task?.risk !== 'read' || task.worker || task.requiresApproval === true) return false;
+    const binding = (Array.isArray(bindings) ? bindings : []).find(item =>
+      item?.capabilityId === task.capability?.id && item?.capabilityVersion === task.capability?.version);
+    const tool = binding ? registry?.get?.(binding.toolName) : null;
+    if (!tool || tool.availability !== true || tool.version !== binding.toolVersion || tool.risk !== 'read' ||
+        tool.approvalPolicy === 'always') return false;
+    return Array.isArray(tool.effects) && tool.effects.every(effect => effect.endsWith('.read')) &&
+      Array.isArray(binding.permissions) && binding.permissions.every(permission => permission.endsWith('.read'));
+  };
+}
+
 /**
  * Trusted bridge from compiled mission capabilities to the existing ToolRegistry.
  * Bindings are operator-owned configuration; model-authored task context can only
@@ -379,6 +393,7 @@ export function createMissionTaskDispatcher({
         executeTask,
         verifyTask: verify,
         authorizeTask: authorize,
+        isReobservableTask: createReobservableTaskCheck({ registry, bindings }),
         ...(now ? { now } : {}),
         ownerId: input.ownerId ?? ownerId
       });

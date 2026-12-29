@@ -56,6 +56,44 @@ test('independent verification can pass quality without using a default weighted
   assert.equal(typeof evaluation.weightedScore, 'number');
 });
 
+test('coworker evaluation uses the current plan digest instead of a superseded pass', () => {
+  const previous = '1'.repeat(64);
+  const current = '2'.repeat(64);
+  const evaluation = composeCoworkerEvaluation({
+    missionId: 'mission-extend',
+    projectId: 'project-extend',
+    goal: 'Finish the extended plan',
+    answer: 'The previous plan passed.',
+    executionStatus: 'completed',
+    planDigest: current,
+    chainIntegrity: 'verified',
+    requiredTaskIds: ['write-api', 'write-ui'],
+    committedDelivery: true,
+    receipts: [
+      {
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        projectId: 'project-extend', missionId: 'mission-extend',
+        input: { taskId: 'write-api', planDigest: previous },
+        output: { verification: 'passed', resultDigest: 'a'.repeat(64) }
+      },
+      {
+        kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+        input: { planDigest: previous },
+        output: {
+          status: 'passed', resultDigest: 'd'.repeat(64),
+          manifest: {
+            projectId: 'project-extend', missionId: 'mission-extend', planDigest: previous,
+            requiredTaskIds: ['write-api'], digest: 'd'.repeat(64),
+            tasks: [{ taskId: 'write-api', resultDigest: 'a'.repeat(64) }]
+          }
+        }
+      }
+    ]
+  });
+  assert.equal(evaluation.verifiedResults.outcomeVerification, 'not_run');
+  assert.equal(evaluation.selfCertificationRejected, true);
+});
+
 test('holdout rubrics stay hidden from the agent-visible benchmark brief', () => {
   const visible = listCoworkerBenchmarks();
   assert.equal(visible.some(task => task.holdout), false);
