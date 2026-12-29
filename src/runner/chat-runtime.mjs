@@ -2375,6 +2375,22 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
         : null,
       missionRequirements: composeConstructionRequirements(ownerGoal, body.message),
+      constructionEnvironmentDigest: deriveAlgorithmEnvironmentDigest(),
+      listConstructionMethods: projectCoordinator && requestedProjectId && typeof projectCoordinator.listProjectMemory === 'function'
+        ? async () => {
+            const library = createConstructionMethodLibrary({
+              projectMemoryStore: {
+                list: input => projectCoordinator.listProjectMemory(input),
+                remember: input => projectCoordinator.rememberProjectMemory(input)
+              },
+              projectId: requestedProjectId,
+              missionId,
+              runId: runtime.journal.runId
+            });
+            await library.hydrate();
+            return library.list();
+          }
+        : null,
       assessVisuals: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() && missionModelCostBudget
         ? createCreativeVisualAssessor({ apiKey: env.XAI_API_KEY, costBudget: missionModelCostBudget })
         : null

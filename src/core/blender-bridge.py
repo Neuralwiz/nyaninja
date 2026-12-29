@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -2584,16 +2585,16 @@ def _workspace_inventory(workspace):
 
 def _temp_write_snapshot():
     found = {}
-    root = Path("/tmp")
-    if not root.is_dir():
-        return found
-    for path in root.iterdir():
-        if path.is_file() and path.suffix.lower() in BLEND_WRITE_SUFFIXES:
-            try:
-                stat = path.stat()
-            except OSError:
-                continue
-            found[str(path)] = (stat.st_mtime_ns, stat.st_size)
+    for root in (Path("/tmp"), Path("/var/tmp")):
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            if path.is_file() and path.suffix.lower() in BLEND_WRITE_SUFFIXES:
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                found[str(path)] = (stat.st_mtime_ns, stat.st_size)
     return found
 
 
@@ -2632,6 +2633,12 @@ def _external_artifact_opens(workspace):
 
 
 def _start_external_open_watch(workspace, log_path):
+    """Watch this process for short-lived external artifact writes.
+
+    Blender copy-saves keep the destination fd open for well under 2 ms and
+    name it with a trailing '@'. The watcher must poll faster than that window
+    and must not rewrite the log on every scan.
+    """
     script = (
         "import os, sys, time\n"
         "pid, out, workspace = sys.argv[1], sys.argv[2], sys.argv[3]\n"
@@ -2639,16 +2646,28 @@ def _start_external_open_watch(workspace, log_path):
         "seen = set()\n"
         "fd_dir = '/proc/%s/fd' % pid\n"
         "prefix = workspace.rstrip('/') + '/'\n"
+        "def dump():\n"
+        "    handle = open(out, 'w')\n"
+        "    handle.write('\\n'.join(sorted(seen)))\n"
+        "    handle.close()\n"
+        "dump()\n"
         "while os.path.exists(fd_dir):\n"
         "    try:\n"
         "        names = os.listdir(fd_dir)\n"
         "    except OSError:\n"
         "        break\n"
+        "    changed = False\n"
         "    for name in names:\n"
+        "        fd_path = os.path.join(fd_dir, name)\n"
         "        try:\n"
-        "            target = os.path.realpath(os.path.join(fd_dir, name))\n"
+        "            target = os.readlink(fd_path)\n"
         "        except OSError:\n"
         "            continue\n"
+        "        if not target.startswith('/'):\n"
+        "            try:\n"
+        "                target = os.path.realpath(fd_path)\n"
+        "            except OSError:\n"
+        "                continue\n"
         "        lower = target.lower()\n"
         "        matched = None\n"
         "        for suffix in suffixes:\n"
@@ -2657,12 +2676,14 @@ def _start_external_open_watch(workspace, log_path):
         "                break\n"
         "        if matched is None or target.startswith(prefix) or matched.startswith(prefix):\n"
         "            continue\n"
+        "        before = len(seen)\n"
         "        seen.add(target)\n"
         "        seen.add(matched)\n"
-        "    handle = open(out, 'w')\n"
-        "    handle.write('\\n'.join(sorted(seen)))\n"
-        "    handle.close()\n"
-        "    time.sleep(0.002)\n"
+        "        if len(seen) != before:\n"
+        "            changed = True\n"
+        "    if changed:\n"
+        "        dump()\n"
+        "    time.sleep(0.0002)\n"
     )
     return subprocess.Popen(
         [sys.executable, "-c", script, str(os.getpid()), str(log_path), str(workspace.resolve())],
@@ -2684,11 +2705,23 @@ def _stop_external_open_watch(watcher, log_path):
     return seen
 
 
-def _new_temp_writes(before):
+def _process_wchar():
+    try:
+        for line in Path("/proc/self/io").read_text(encoding="utf-8").splitlines():
+            if line.startswith("wchar:"):
+                return int(line.split(":", 1)[1].strip())
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _new_temp_writes(before, wrote=False):
     """Flag a new temp artifact only when this process wrote or opened it.
 
-    Laboratory tests run concurrent Blender processes that share /tmp. A blend
-    created by another process is not a side effect of this script.
+    Laboratory tests run concurrent Blender processes that share /tmp and
+    /var/tmp. A blend created by another process is not a side effect of this
+    script. Short raw writes can finish before an fd sample, so a rise in this
+    process write count also attributes a new temp artifact to this script.
     """
     created = []
     after = _temp_write_snapshot()
@@ -2706,7 +2739,7 @@ def _new_temp_writes(before):
             resolved = str(Path(path).resolve())
         except OSError:
             resolved = path
-        if resolved in open_paths or resolved == current or path == current:
+        if wrote or resolved in open_paths or resolved == current or path == current:
             created.append(path)
     return created
 
@@ -2861,9 +2894,98 @@ def _verify_candidate(after, effects):
     }
 
 
+_ISOLATED_BLOCKED_WM_OPS = {"save_as_mainfile", "save_mainfile", "save_homefile"}
+
+
+class _IsolatedWriteGuard:
+    def __init__(self):
+        self.attempted = []
+
+
+class _IsolatedBpyProxy:
+    """Expose Blender to isolated scripts while blocking file-writing operators.
+
+    Direct assignment on bpy.ops.wm.save_as_mainfile does not intercept the
+    operator. Isolated scripts receive this proxy instead of the real module.
+    """
+
+    def __init__(self, target, guard, kind="bpy"):
+        object.__setattr__(self, "_target", target)
+        object.__setattr__(self, "_guard", guard)
+        object.__setattr__(self, "_kind", kind)
+
+    def __getattr__(self, name):
+        target = object.__getattribute__(self, "_target")
+        guard = object.__getattribute__(self, "_guard")
+        kind = object.__getattribute__(self, "_kind")
+        if kind == "wm" and name in _ISOLATED_BLOCKED_WM_OPS:
+            def blocked(*_args, **_kwargs):
+                guard.attempted.append(name)
+                fail("BLENDER_SCRIPT_SIDE_EFFECT")
+            return blocked
+        if kind == "export":
+            def blocked_export(*_args, **_kwargs):
+                guard.attempted.append(name)
+                fail("BLENDER_SCRIPT_SIDE_EFFECT")
+            return blocked_export
+        value = getattr(target, name)
+        if kind == "bpy" and name == "ops":
+            return _IsolatedBpyProxy(value, guard, "ops")
+        if kind == "ops" and name == "wm":
+            return _IsolatedBpyProxy(value, guard, "wm")
+        if kind == "ops" and (name.startswith("export_") or name == "export_scene"):
+            return _IsolatedBpyProxy(value, guard, "export")
+        return value
+
+
+class _InProcessFdWatch:
+    def __init__(self, workspace):
+        self.workspace = str(Path(workspace).resolve())
+        self.seen = set()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=1)
+        self.seen.update(_external_artifact_opens(Path(self.workspace)))
+        return set(self.seen)
+
+    def _run(self):
+        prefix = self.workspace.rstrip("/") + "/"
+        fd_dir = "/proc/self/fd"
+        suffixes = tuple(BLEND_WRITE_SUFFIXES)
+        while not self._stop.is_set():
+            try:
+                names = os.listdir(fd_dir)
+            except OSError:
+                break
+            for name in names:
+                fd_path = os.path.join(fd_dir, name)
+                try:
+                    target = os.readlink(fd_path)
+                except OSError:
+                    continue
+                lower = target.lower()
+                matched = None
+                for suffix in suffixes:
+                    if lower.endswith(suffix) or lower.endswith(suffix + "@"):
+                        matched = target[:-1] if lower.endswith("@") else target
+                        break
+                if matched is None or target.startswith(prefix) or matched.startswith(prefix):
+                    continue
+                self.seen.add(target)
+                self.seen.add(matched)
+            time.sleep(0.0002)
+
+
 def _execute_isolated_source(path, source, inputs):
+    guard = _IsolatedWriteGuard()
     allowed = {
-        "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
+        "bpy": _IsolatedBpyProxy(bpy, guard), "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
         "geom": geom, "blender_geom_lib": geom, "numpy": numpy_module,
     }
     namespace = {"__builtins__": {
@@ -2896,7 +3018,11 @@ def _execute_isolated_source(path, source, inputs):
     })
     namespace["__name__"] = "isolated_script"
     namespace["inputs"] = inputs if isinstance(inputs, dict) else {}
-    exec(compile(source, str(path), "exec"), namespace)
+    try:
+        exec(compile(source, str(path), "exec"), namespace)
+    finally:
+        if guard.attempted:
+            fail("BLENDER_SCRIPT_SIDE_EFFECT")
     ensure_object_budget()
     output = namespace.get("result")
     if output is None:
@@ -3031,13 +3157,27 @@ def op_run_isolated_script(args, workspace):
         deadline = time.time() + 1.0
         while not watch_log.is_file() and time.time() < deadline:
             time.sleep(0.01)
+        if not watch_log.is_file() or watcher.poll() is not None:
+            if watcher.poll() is None:
+                watcher.kill()
+            fail("BLENDER_SCRIPT_SIDE_EFFECT")
+        in_process = _InProcessFdWatch(workspace)
+        in_process.start()
+        wchar_before = _process_wchar()
         try:
             script_result = _execute_isolated_source(path, source, args.get("inputs"))
         finally:
             opened_external = _stop_external_open_watch(watcher, watch_log)
+            opened_external.update(in_process.stop())
             opened_external.update(_external_artifact_opens(workspace))
+        wchar_after = _process_wchar()
+        wrote = (
+            isinstance(wchar_before, int)
+            and isinstance(wchar_after, int)
+            and wchar_after > wchar_before
+        )
         leaked = _inventory_delta(files_before, _workspace_inventory(workspace))
-        leaked.extend(_new_temp_writes(temp_before))
+        leaked.extend(_new_temp_writes(temp_before, wrote))
         leaked.extend(sorted(opened_external))
         if baseline_blend.is_file() and digest_path(baseline_blend) != baseline_digest:
             leaked.append(str(baseline_blend))

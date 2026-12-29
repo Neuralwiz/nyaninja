@@ -375,6 +375,9 @@ export function createApplicationBridgeTools({
   creativeComputeAvailable = false,
   getRemainingUsd = null,
   missionRequirements = '',
+  constructionMethods = [],
+  constructionEnvironmentDigest = null,
+  listConstructionMethods = null,
   assessVisuals = null,
   resolveVerifiedMethod = null,
   resolveSearchedCandidate = null
@@ -410,7 +413,9 @@ export function createApplicationBridgeTools({
     };
     const algorithms = selectCreativeConstructionMethod({
       requirements: bound,
-      blenderAvailable: true
+      blenderAvailable: true,
+      constructionMethods,
+      environmentDigest: constructionEnvironmentDigest
     }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
       requirements: bound,
@@ -649,6 +654,9 @@ export function createApplicationBridgeTools({
           mcpServers: parseMcpServerConfig(mcpServersJson)
         });
         const blender = discovery.applications.find(item => item.applicationId === 'blender');
+        const methods = typeof listConstructionMethods === 'function'
+          ? await listConstructionMethods().catch(() => constructionMethods)
+          : constructionMethods;
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
@@ -659,7 +667,9 @@ export function createApplicationBridgeTools({
           imageProviderConfigured: imageProviderConfigured === true,
           paidBudgetAuthorized: Number.isFinite(remainingUsd) && remainingUsd > 0,
           remainingUsd,
-          blenderOperations: BLENDER_BRIDGE_OPS
+          blenderOperations: BLENDER_BRIDGE_OPS,
+          constructionMethods: Array.isArray(methods) ? methods : [],
+          environmentDigest: constructionEnvironmentDigest
         });
         return {
           ...discovery,
@@ -856,7 +866,9 @@ export function createApplicationBridgeTools({
             requirements: missionRequirements,
             algorithms: selectCreativeConstructionMethod({
               requirements: missionRequirements,
-              blenderAvailable: true
+              blenderAvailable: true,
+              constructionMethods,
+              environmentDigest: constructionEnvironmentDigest
             }).geometryAlgorithms?.parts ?? []
           });
           return {

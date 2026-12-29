@@ -5,9 +5,10 @@
  */
 import { createHash } from 'node:crypto';
 import { discoverNeuralGeometryProviders } from './neural-geometry-provider.mjs';
-import { deriveCreativeRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
+import { deriveCreativeRequirements, deriveStructuralRequirements, projectCreativeProductionIntent, requiresNeuralCreativeProduction } from './creative-identity.mjs';
 import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
+import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 import { createAlgorithmContract } from './algorithm-contract.mjs';
 import { assessAlgorithmCompositionCompatibility, planAlgorithmComposition } from './algorithm-composition.mjs';
@@ -258,24 +259,40 @@ function constructionContract({ algorithmId, inputRequired, outputRequired, prec
   });
 }
 
+function verifiedFusedDefault(constructionMethods, environmentDigest, requirements) {
+  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
+  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
+  const situation = situationFromMeasurement({ disconnected: true, object: 'assembly' });
+  return constructionMethods.some(record => {
+    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
+    return decision.reusable === true && record.technique === 'change_method';
+  });
+}
+
 export function selectGeometryAlgorithms({
   requirements = '',
   blenderAvailable = false,
   blenderOperations = BLENDER_BRIDGE_OPS,
-  graphCompilerAvailable = true
+  graphCompilerAvailable = true,
+  constructionMethods = [],
+  environmentDigest = null
 } = {}) {
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
+  const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
+    && verifiedFusedDefault(constructionMethods, environmentDigest, requirements);
   const selected = structural.parts.map(part => {
-    const operation = partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
+    const operation = fusedDefault
+      ? 'add_sdf_mesh'
+      : partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
     return Object.freeze({
       part: part.name,
       count: part.count,
       operation,
       alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
-      reason: 'STRUCTURAL_PART_FORM'
+      reason: fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
     });
   }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission
@@ -427,7 +444,9 @@ export function selectCreativeConstructionMethod({
   blenderOperations = BLENDER_BRIDGE_OPS,
   observedVisualDefects = [],
   priorCandidateValid = false,
-  algorithmSteps = []
+  algorithmSteps = [],
+  constructionMethods = [],
+  environmentDigest = null
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
@@ -454,7 +473,9 @@ export function selectCreativeConstructionMethod({
     requirements: text,
     blenderAvailable,
     blenderOperations,
-    graphCompilerAvailable
+    graphCompilerAvailable,
+    constructionMethods,
+    environmentDigest
   });
   const composition = planCreativeConstructionComposition({
     requirements: text,

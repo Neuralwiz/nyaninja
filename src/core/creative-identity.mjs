@@ -269,7 +269,7 @@ function extractConstraints(text, parts) {
       kind: 'connected_pair'
     },
     {
-      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected to|ska sitta ihop med|smälta ihop|smalta ihop|sammanhängande|sammanhangande)\b/giu,
+      re: /\b(?:alla delar ska sitta ihop|all parts must (?:stay |be )?connected|structurally connected|must stay connected(?: to)?|ska sitta ihop(?: med)?|smälta ihop|smalta ihop|sammanhängande|sammanhangande)\b/giu,
       kind: 'connected'
     },
     {
