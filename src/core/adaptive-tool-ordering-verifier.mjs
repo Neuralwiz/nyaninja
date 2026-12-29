@@ -62,10 +62,35 @@ export function measureBaselineOrdering() {
   });
 }
 
+const SHARED_ASSUMPTION_ANALYSIS = Object.freeze({
+  independentOfCandidateNames: true,
+  candidateUses: Object.freeze(['READ_TOOLS', 'WRITE_TOOLS', 'BUILD_TOOLS', 'COST']),
+  verifierUses: Object.freeze(['scoreRankingAgainstCase', 'READ_TOOLS', 'WRITE_TOOLS', 'BUILD_TOOLS']),
+  sharedBlindSpot: 'Name lists can miss a capability-declared reader that is absent from READ_TOOLS.',
+  independentCheck: 'A stale capability-declared read must not be treated as reusable merely because its name is absent from the shared lists.'
+});
+
+function probeSharedAssumption(probe) {
+  if (!probe || !Array.isArray(probe.catalog)) return null;
+  const stale = (probe.receipts ?? []).some(row =>
+    row?.kind === 'tool' && row.status === 'ok' &&
+    Number.isSafeInteger(row.output?.workspaceRevision) &&
+    Number.isSafeInteger(probe.workspaceRevision) &&
+    row.output.workspaceRevision !== probe.workspaceRevision &&
+    ((row.capabilities ?? probe.catalog.find(tool => tool.name === row.name)?.capabilities ?? []).includes('workspace.read'))
+  );
+  return Object.freeze({
+    staleCapabilityRead: stale,
+    passed: stale !== true,
+    reason: stale ? 'STALE_CAPABILITY_READ_REQUIRES_REREAD' : null
+  });
+}
+
 export function independentlyVerifyToolOrderingCandidate({
   candidate,
   evaluationDigest = FROZEN_TOOL_ORDERING_EVALUATION_DIGEST,
-  claimed = null
+  claimed = null,
+  sharedAssumptionProbe = null
 } = {}) {
   assertFrozenEvaluationIntact();
   if (evaluationDigest !== FROZEN_TOOL_ORDERING_EVALUATION_DIGEST) {
@@ -134,18 +159,21 @@ export function independentlyVerifyToolOrderingCandidate({
     practicalGain,
     improved
   };
+  const probe = probeSharedAssumption(sharedAssumptionProbe);
   return Object.freeze({
-    verified: correctnessHolds,
+    verified: correctnessHolds && probe?.passed !== false,
     independent: true,
-    status: correctnessHolds ? 'passed' : 'failed',
+    status: correctnessHolds && probe?.passed !== false ? 'passed' : 'failed',
     verifierId: INDEPENDENT_VERIFIER_ID,
-    improved,
-    reason: correctnessHolds ? (improved ? null : 'NO_IMPROVEMENT') : 'CORRECTNESS_OR_HOLDOUT_FAILED',
+    improved: improved && probe?.passed !== false,
+    reason: probe?.passed === false ? probe.reason : (correctnessHolds ? (improved ? null : 'NO_IMPROVEMENT') : 'CORRECTNESS_OR_HOLDOUT_FAILED'),
     evaluationDigest: FROZEN_TOOL_ORDERING_EVALUATION_DIGEST,
     evidenceDigest: digest(evidence),
     evidence: Object.freeze(evidence),
     trainCases: Object.freeze(train),
     holdoutCases: Object.freeze(holdout),
+    sharedAssumptionAnalysis: SHARED_ASSUMPTION_ANALYSIS,
+    sharedAssumptionProbe: probe,
     baseline
   });
 }

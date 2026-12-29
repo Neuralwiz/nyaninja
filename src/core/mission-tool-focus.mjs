@@ -334,10 +334,14 @@ function rankMissionToolsBaseline(tools, {
   const disprovenTools = new Set(negativeKnowledge.records.filter(record => {
     if (record.disproven !== true) return false;
     if (workspaceRevision != null && record.workspaceRevision != null && record.workspaceRevision !== workspaceRevision) return false;
-    if (strategyEnvironment.environmentDigest && record.environmentDigest &&
-        record.environmentDigest !== strategyEnvironment.environmentDigest) return false;
-    if (strategyEnvironment.browserDigest && record.browserDigest &&
-        record.browserDigest !== strategyEnvironment.browserDigest) return false;
+    if (record.environmentDigest || strategyEnvironment.environmentDigest) {
+      if (!record.environmentDigest || !strategyEnvironment.environmentDigest) return false;
+      if (record.environmentDigest !== strategyEnvironment.environmentDigest) return false;
+    }
+    if (record.browserDigest || strategyEnvironment.browserDigest) {
+      if (!record.browserDigest || !strategyEnvironment.browserDigest) return false;
+      if (record.browserDigest !== strategyEnvironment.browserDigest) return false;
+    }
     if (record.identityComplete !== true || record.currentEvidence !== true) return false;
     return true;
   }).map(record => record.tool));

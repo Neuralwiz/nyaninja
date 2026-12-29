@@ -10,8 +10,10 @@ import { classifyExecutionFailure } from './preview-failure-scope.mjs';
 import { workspaceCheck, isProductSourceCheckCwd } from './engineering-check.mjs';
 import { invokesTestRunner } from './failed-candidate-evidence.mjs';
 import {
+  compareEvidenceIdentity,
   receiptAppliesToCurrentContext,
   receiptCommitSha,
+  receiptEnvironmentDigest,
   receiptRepository,
   receiptWorkspaceRevision
 } from './receipt-applicability.mjs';
@@ -98,6 +100,7 @@ function applicability(entry, context) {
 export function projectNegativeKnowledge({ receipts = [], workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null } = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const records = [];
+  const history = [];
   let seenEnvironmentDigest = null;
   let seenBrowserDigest = null;
   for (const entry of rows) {
@@ -105,12 +108,19 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
     if (found?.environmentDigest) seenEnvironmentDigest = found.environmentDigest;
     if (found?.browserDigest) seenBrowserDigest = found.browserDigest;
     if (entry?.kind !== 'tool' || typeof entry.name !== 'string') continue;
+    history.push(Object.freeze({
+      receiptId: typeof entry.id === 'string' ? entry.id : null,
+      tool: entry.name,
+      status: entry.status ?? null,
+      workspaceRevision: receiptWorkspaceRevision(entry),
+      environmentDigest: receiptEnvironmentDigest(entry) ?? seenEnvironmentDigest
+    }));
     const klass = failureClass(entry);
     if (!klass) continue;
     const recordedRevision = receiptWorkspaceRevision(entry);
     const recordedRepository = receiptRepository(entry);
     const recordedCommit = receiptCommitSha(entry);
-    const recordedEnvironment = seenEnvironmentDigest;
+    const recordedEnvironment = receiptEnvironmentDigest(entry) ?? seenEnvironmentDigest;
     const recordedBrowser = seenBrowserDigest;
     const identityComplete = workspaceRevision == null || recordedRevision != null;
     records.push(Object.freeze({
@@ -139,22 +149,29 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
   const body = {
     schema: NEGATIVE_KNOWLEDGE_SCHEMA,
     records: records.slice(-40),
+    history: history.slice(-40),
     disprovenCount: records.filter(record => record.disproven).length,
     infrastructureCount: records.filter(record => record.failureClass === 'infrastructure').length
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
 
-export function strategyBlockedByNegativeKnowledge(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null } = {}) {
-  if (!knowledge || knowledge.schema !== NEGATIVE_KNOWLEDGE_SCHEMA || typeof tool !== 'string') return false;
-  return knowledge.records.some(record => {
-    if (record.disproven !== true || record.identityComplete !== true || record.tool !== tool) return false;
-    if ((workspaceRevision ?? null) !== (record.workspaceRevision ?? null) && workspaceRevision != null) return false;
-    if (workspaceRevision == null && record.workspaceRevision != null) return false;
-    if (record.repository && repository && record.repository !== repository) return false;
-    if (record.commitSha && commitSha && record.commitSha !== commitSha) return false;
-    if (record.environmentDigest && environmentDigest && record.environmentDigest !== environmentDigest) return false;
-    if (record.browserDigest && browserDigest && record.browserDigest !== browserDigest) return false;
+function requiredIdentitiesFor(record, context) {
+  const require = ['workspaceRevision'];
+  if (record.repository || context.repository) require.push('repository');
+  if (record.commitSha || context.commitSha) require.push('commitSha');
+  if (record.environmentDigest || context.environmentDigest) require.push('environmentDigest');
+  return require;
+}
+
+export function strategyApplicability(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null } = {}) {
+  if (!knowledge || knowledge.schema !== NEGATIVE_KNOWLEDGE_SCHEMA || typeof tool !== 'string') {
+    return Object.freeze({ state: 'unknown', blocked: false });
+  }
+  const context = { workspaceRevision, repository, commitSha, environmentDigest, browserDigest };
+  let sawUnknown = false;
+  for (const record of knowledge.records) {
+    if (record.disproven !== true || record.tool !== tool) continue;
     const expected = sha256(canonicalJson({
       tool,
       input,
@@ -164,8 +181,35 @@ export function strategyBlockedByNegativeKnowledge(knowledge, { tool, workspaceR
       environmentDigest: record.environmentDigest ?? null,
       browserDigest: record.browserDigest ?? null
     }));
-    return record.applicabilityDigest === expected;
-  });
+    if (record.applicabilityDigest !== expected) continue;
+    const compared = compareEvidenceIdentity({
+      workspaceRevision: record.workspaceRevision,
+      repository: record.repository,
+      commitSha: record.commitSha,
+      environmentDigest: record.environmentDigest
+    }, context, { require: requiredIdentitiesFor(record, context) });
+    if (record.browserDigest || browserDigest) {
+      if (record.browserDigest == null || browserDigest == null) {
+        sawUnknown = true;
+        continue;
+      }
+      if (record.browserDigest !== browserDigest) {
+        return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+      }
+    }
+    if (compared.state === 'same') {
+      return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
+    }
+    if (compared.state === 'changed') {
+      return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+    }
+    sawUnknown = true;
+  }
+  return Object.freeze({ state: sawUnknown ? 'unknown' : 'changed', blocked: false });
+}
+
+export function strategyBlockedByNegativeKnowledge(knowledge, context = {}) {
+  return strategyApplicability(knowledge, context).state === 'same';
 }
 
 export function formatNegativeKnowledge(knowledge) {

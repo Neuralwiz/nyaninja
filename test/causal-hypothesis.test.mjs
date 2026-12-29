@@ -21,7 +21,7 @@ test('a successful decoy read plus a failing check opens a search probe', () => 
   assert.equal(set.hypotheses.some(item => item.id === 'cause_at:src/decoy.mjs' && item.status === 'investigating'), true);
 });
 
-test('a failed guessed path is refuted and replaced by a search probe', () => {
+test('a failed guessed path stays untested and opens a search probe', () => {
   const set = composeCausalHypothesisSet({
     receipts: [{
       id: 'r1', seq: 1, kind: 'tool', name: 'workspace_read_file', status: 'failed',
@@ -30,10 +30,11 @@ test('a failed guessed path is refuted and replaced by a search probe', () => {
     workspaceRevision: 1
   });
   assert.equal(set.schema, 'nyaninja/causal-hypothesis-set/v1');
-  assert.ok(set.refutedIds.includes('cause_at:src/decoy.mjs'));
+  assert.equal(set.refutedIds.includes('cause_at:src/decoy.mjs'), false);
+  assert.equal(set.hypotheses.find(item => item.id === 'cause_at:src/decoy.mjs')?.status, 'open');
   assert.equal(set.nextProbe, 'workspace_search');
   assert.equal(set.authority.claimsSuccess, false);
-  assert.match(formatCausalHypothesisSet(set), /Do not reuse a refuted path/);
+  assert.match(formatCausalHypothesisSet(set), /cause_at:src\/decoy.mjs/);
 });
 
 test('a failed check after a patch refutes the repair hypothesis', () => {
@@ -150,7 +151,8 @@ test('ordinary Operator loop journals hypotheses and hides writeback without tha
   assert.equal(presented.includes('github_writeback_publish'), false);
   const intelligence = [...result.receipts].reverse().find(receipt => receipt.name === 'mission.intelligence');
   assert.equal(intelligence?.output?.hypotheses?.schema, 'nyaninja/causal-hypothesis-set/v1');
-  assert.ok(intelligence.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'));
+  assert.equal(intelligence.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'), false);
+  assert.equal(intelligence.output.hypotheses.hypotheses.some(item => item.id === 'cause_at:src/decoy.mjs' && item.status === 'open'), true);
 });
 
 test('resume recomputes hypotheses from the hydrated same-run journal', async () => {
@@ -177,14 +179,14 @@ test('resume recomputes hypotheses from the hydrated same-run journal', async ()
         const snapshot = messages.find(message =>
           message.role === 'system' && String(message.content).includes('CAUSAL HYPOTHESES'));
         intelligence = snapshot?.content ?? null;
-        return { kind: 'final', text: 'The earlier missing path stays refuted after resume.' };
+        return { kind: 'final', text: 'The earlier missing path stays untested after resume.' };
       }
     },
     policy: runPolicy({ maxSteps: 2, maxToolCalls: 2, maxModelRetries: 0 })
   });
-  assert.match(String(intelligence), /cause_at:src\/decoy\.mjs \[refuted\]/);
+  assert.match(String(intelligence), /cause_at:src\/decoy\.mjs \[open\]/);
   const receipt = [...result.receipts].reverse().find(item => item.name === 'mission.intelligence');
-  assert.ok(receipt.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'));
+  assert.equal(receipt.output.hypotheses.refutedIds.includes('cause_at:src/decoy.mjs'), false);
   assert.equal(result.receipts.some(item => item.kind === 'tool' && item.name === 'workspace_read_file' && item.status === 'failed'), true);
 });
 

@@ -82,6 +82,16 @@ function locatorOf(entry) {
   return clip(entry?.output?.path ?? entry?.input?.path ?? entry?.input?.query ?? entry?.output?.query, 240);
 }
 
+function classifyObservationFailure(entry) {
+  const text = [entry?.status, entry?.output?.status, entry?.output?.reason, entry?.output?.error, entry?.output?.failureCode]
+    .filter(value => typeof value === 'string').join(' ');
+  if (entry?.status === 'timed_out' || /timeout|timed_out/i.test(text)) return 'infrastructure';
+  if (/permission|denied|unauthorized|forbidden|auth/i.test(text)) return 'authorization';
+  if (/PATH_NOT_IN_WORKSPACE|ENOENT|not found|missing|WRONG_PATH/i.test(text)) return 'wrong_path';
+  if (/unavailable|econn|network|lease|infra|50[234]/i.test(text)) return 'infrastructure';
+  return 'unknown';
+}
+
 function upsert(map, hypothesis) {
   const prior = map.get(hypothesis.id);
   map.set(hypothesis.id, Object.freeze({
@@ -151,20 +161,23 @@ export function composeCausalHypothesisSet({
     const path = locatorOf(entry);
 
     if (READ_TOOLS.has(entry.name) && entry.status !== 'ok' && path) {
+      const failureClass = classifyObservationFailure(entry);
       upsert(hypotheses, {
         id: 'cause_at:' + path,
         claim: 'The defect is located at ' + path + '.',
-        status: 'refuted',
+        status: 'open',
         nextProbe: 'workspace_search',
+        observationFailure: failureClass,
         revision: observations.identity.workspaceRevision,
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
       });
       upsert(hypotheses, {
         id: 'implementation_elsewhere',
-        claim: 'The implementation is not at the first guessed path.',
+        claim: 'The guessed path was not observed. Search before treating the cause as known.',
         status: 'open',
         nextProbe: 'workspace_search',
+        observationFailure: failureClass,
         revision: observations.identity.workspaceRevision,
         commitSha: observations.identity.commitSha,
         receiptIds: receiptId ? [receiptId] : []
@@ -194,7 +207,7 @@ export function composeCausalHypothesisSet({
           upsert(hypotheses, {
             id: 'cause_at:' + lastSuccessfulRead,
             claim: 'The defect is located at ' + lastSuccessfulRead + '.',
-            status: 'refuted',
+            status: 'investigating',
             nextProbe: 'workspace_read_file',
             revision: observations.identity.workspaceRevision,
             commitSha: observations.identity.commitSha,
