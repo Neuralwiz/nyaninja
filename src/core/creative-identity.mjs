@@ -506,8 +506,22 @@ function splitMethodInstructions(text) {
       const between = last ? head.slice(last.index + last[0].length).trim().split(/\s+/).filter(Boolean) : [];
       const cut = last && between.length <= 4 && between.every(word => /^[\p{L}-]+$/u.test(word) && parseCount(word.toLowerCase()) == null) ? last.index : -1;
       if (cut > 0) {
-        kept.push(head.slice(0, cut).trimEnd() + '.');
-        method.push(sentence.slice(cut).trim());
+        const suffix = sentence.slice(cut);
+        // A method instruction may be followed by a physical requirement in
+        // the same sentence. Never discard such a constraint as method prose.
+        const physicalTail = [...suffix.matchAll(/,\s*(?:and|och)\s+/gi)].find(match =>
+          STRUCTURAL_CLAUSE.test(suffix.slice(match.index + match[0].length)));
+        if (physicalTail) {
+          kept.push(head.slice(0, cut).trimEnd() + suffix.slice(physicalTail.index));
+          method.push(suffix.slice(0, physicalTail.index).trim());
+        } else if (STRUCTURAL_CLAUSE.test(suffix)) {
+          // Ambiguous boundary: preserve all owner requirements rather than
+          // incorrectly claiming a structural invariant was never requested.
+          kept.push(sentence);
+        } else {
+          kept.push(head.slice(0, cut).trimEnd() + '.');
+          method.push(suffix.trim());
+        }
         continue;
       }
       kept.push(sentence);
