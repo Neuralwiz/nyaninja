@@ -1906,7 +1906,9 @@ export async function runAgent({
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
-    if(!prior)await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
+    // A denial that depends on evidence the run may still produce is re-evaluated by policy next time.
+    const reevaluate=status==='blocked'&&decision?.reevaluate===true;
+    if(!prior&&!reevaluate)await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const blockedReason=decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED');
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:blockedReason,idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,reason:blockedReason,receipt:receipt.id})});
