@@ -7347,6 +7347,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     answer: result.answer,
     receipts: result.receipts,
     events: [
+      ...(missionContext?.resumed ? [{ type: 'mission.agent_run_resumed' }] : []),
       ...(Array.isArray(missionContext?.events) ? missionContext.events : []),
       ...(Array.isArray(result.events) ? result.events : [])
     ],
