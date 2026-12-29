@@ -46,7 +46,10 @@ export const BLENDER_VALIDATION_CODES = Object.freeze([
   'APPLICATION_UNSUPPORTED',
   'BLENDER_SCENE_STATE_CONFLICT',
   'BLENDER_EXPECTED_SCENE_INVALID',
-  'BLENDER_VERIFICATION_SAVE_FORBIDDEN'
+  'BLENDER_VERIFICATION_SAVE_FORBIDDEN',
+  'BLENDER_SCRIPT_TRANSACTION_INVALID',
+  'BLENDER_CANDIDATE_INVALID',
+  'BLENDER_SCRIPT_PRESERVATION_FAILED'
 ]);
 
 /** Discoverable argument hints for bridge operations, not creative presets. */
@@ -129,7 +132,12 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
       source: 'optional script body; geom primitives and preloaded numpy (when installed) are available without importing host modules',
       inputs: 'optional object exposed to the script as inputs; assign result to return bounded JSON',
       methodIdentity: 'optional identity of a stored Python algorithm method; its solve(inputs) is loaded into the script',
-      selectedDigest: 'optional search.selectedDigest from this run for that method; its evaluated inputs are bound into inputs'
+      selectedDigest: 'optional search.selectedDigest from this run for that method; its evaluated inputs are bound into inputs',
+      transaction: 'apply (default), prepare, or commit; commit loads the verified candidate blend and never re-executes the script',
+      candidateId: '24-hex candidate identity returned by prepare',
+      expectedCandidateSha256: 'sha256 of the verified candidate.blend; commit fails closed on mismatch',
+      expectedBaselineSceneDigest: 'scene digest that must still be current before prepare or commit',
+      preserveObjects: 'optional object names whose mesh identity and world bounds must stay unchanged'
     }
   })
 });
@@ -328,6 +336,22 @@ export function validateIsolatedScriptArgs(args) {
   if (args.inputs != null && !isRecord(args.inputs)) throw new Error('BLENDER_SCRIPT_INPUTS_INVALID');
   if (args.methodIdentity != null && !/^[a-f0-9]{64}$/.test(args.methodIdentity)) throw new Error('BLENDER_SCRIPT_METHOD_INVALID');
   if (args.selectedDigest != null && !/^[a-f0-9]{64}$/.test(args.selectedDigest)) throw new Error('BLENDER_SCRIPT_METHOD_INVALID');
+  if (args.transaction != null && !['apply', 'prepare', 'commit'].includes(args.transaction)) {
+    throw new Error('BLENDER_SCRIPT_TRANSACTION_INVALID');
+  }
+  if (args.transaction === 'commit') {
+    if (!/^[a-f0-9]{24}$/.test(args.candidateId ?? '')) throw new Error('BLENDER_CANDIDATE_INVALID');
+    if (!/^[a-f0-9]{64}$/.test(args.expectedCandidateSha256 ?? '')) throw new Error('BLENDER_CANDIDATE_INVALID');
+    if (!/^[a-f0-9]{64}$/.test(args.expectedBaselineSceneDigest ?? '')) throw new Error('BLENDER_EXPECTED_SCENE_INVALID');
+  }
+  if (args.expectedBaselineSceneDigest != null && !/^[a-f0-9]{64}$/.test(args.expectedBaselineSceneDigest)) {
+    throw new Error('BLENDER_EXPECTED_SCENE_INVALID');
+  }
+  if (args.preserveObjects != null && (!Array.isArray(args.preserveObjects) ||
+      args.preserveObjects.length > 32 ||
+      args.preserveObjects.some(name => typeof name !== 'string' || !name || name.length > 63))) {
+    throw new Error('BLENDER_SCRIPT_PRESERVATION_FAILED');
+  }
   return true;
 }
 
