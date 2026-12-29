@@ -138,7 +138,7 @@ export async function measureMissionModelCost() {
   const { registry, githubReads } = engineeringRegistry();
   const captures = [];
   let turn = 0;
-  const plan = steps => ({ name: 'update_plan', arguments: { plan: steps.map(([title, status]) => ({ title, status })) } });
+  const plan = steps => ({ name: 'update_plan', arguments: { plan: steps.map(([title, status, optional]) => ({ title, status, ...(optional === true ? { optional: true } : {}) })) } });
   const calls = (step, ...list) => ({
     kind: 'tool_calls',
     calls: list.map((call, index) => ({ id: 's' + step + '-' + index, ...call }))
@@ -173,7 +173,7 @@ export async function measureMissionModelCost() {
             ['Inspect source', 'in_progress'],
             ['Repair', 'pending'],
             ['Independent verification', 'pending'],
-            ['Next improvement', 'pending']
+            ['Next improvement', 'pending', true]
           ]));
         }
         if (turn === 2) return calls(2, { name: 'github_inspect_public_source', arguments: { repository: 'Neuralwiz/nyaninja', path: 'src/core/computer-working-set.mjs' } });
@@ -186,7 +186,7 @@ export async function measureMissionModelCost() {
             ['Inspect source', 'done'],
             ['Repair', 'done'],
             ['Independent verification', 'done'],
-            ['Next improvement', 'pending']
+            ['Next improvement', 'pending', true]
           ]));
         }
         return { kind: 'final', text: 'Repair inspected. Optional next improvement remains open.' };
