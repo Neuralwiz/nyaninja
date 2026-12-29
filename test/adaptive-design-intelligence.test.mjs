@@ -123,7 +123,7 @@ test('browser evidence attachment grounds observations to snapshot source withou
   assert.equal(attached.designQuality.layers.functional.status, 'partial');
 });
 
-test('design observation delta preserves unaffected evidence and refuses incomplete input', () => {
+test('design observation delta invalidates undeclared HTML impact and refuses incomplete input', () => {
   const files = [
     { path: 'index.html', content: '<h1>Keep</h1>' },
     { path: 'about.html', content: '<h1>About</h1>' }
@@ -138,8 +138,8 @@ test('design observation delta preserves unaffected evidence and refuses incompl
   });
   assert.equal(delta.status, 'computed');
   assert.equal(delta.baselinePreserved, true);
-  assert.ok(delta.preserved.includes('home'));
   assert.ok(delta.invalidated.includes('about'));
+  assert.ok(delta.invalidated.includes('home'));
   assert.equal(preserveDesignObservations({}).status, 'not_run');
 });
 
