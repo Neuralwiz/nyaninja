@@ -21,7 +21,8 @@ export function projectPriorMissionReceipts(runs, { currentRunId = null, limit =
       if (!receipt) continue;
       const verification = receipt.kind === 'verification' ||
         (receipt.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(receipt.name));
-      if (receipt.kind !== 'tool' && !verification) continue;
+      const pulse = receipt.kind === 'cognition' && receipt.name === 'intelligence.pulse';
+      if (receipt.kind !== 'tool' && !verification && !pulse) continue;
       const localId = typeof receipt.id === 'string' && receipt.id ? receipt.id : 'r' + (receipt.seq ?? projected.length + 1);
       projected.push(Object.freeze({
         ...receipt,
