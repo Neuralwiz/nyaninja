@@ -451,14 +451,24 @@ function skillPatternIds(skill) {
 }
 
 function successfulIndependentProof(entry) {
-  return entry?.kind === 'cognition' && entry.name === 'cognition.investigation_verified' &&
-    entry.status === 'completed' && entry.output?.independent === true &&
-    entry.output?.status === 'passed' && HASH.test(entry.output?.evidenceDigest ?? '');
+  if (entry?.kind !== 'cognition' || entry.status !== 'completed' ||
+      entry.output?.independent !== true || entry.output?.status !== 'passed' ||
+      !HASH.test(entry.output?.evidenceDigest ?? '')) {
+    return false;
+  }
+  if (entry.name === 'cognition.investigation_verified') return true;
+  return entry.name === 'cognition.skill_verified' &&
+    entry.output?.verifierId === FROZEN_SKILL_VERIFICATION.verifierId &&
+    HASH.test(entry.input?.skillSha256 ?? '') && entry.input.skillSha256 === entry.output?.skillSha256;
 }
 
 function skillRecord(entry) {
   return entry?.kind === 'cognition' && entry.name === 'cognition.skill_recorded' &&
     entry.output?.skill && HASH.test(entry.input?.skillSha256 ?? entry.output?.skill?.skillSha256 ?? '');
+}
+
+function skillSha256(entry) {
+  return entry?.input?.skillSha256 ?? entry?.output?.skillSha256 ?? entry?.output?.skill?.skillSha256 ?? null;
 }
 
 function proofCitesRef(entry, ref) {
@@ -495,12 +505,22 @@ export function createIndependentPatternVerifier({ journal } = {}) {
     if (cited.some(matches => matches.length < 1)) {
       return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
     }
-    const bound = skills.some(entry =>
+    const scoped = skills.filter(entry =>
       skillPatternIds(entry.output?.skill).includes(pattern.patternId) &&
       proofBindsScope(entry, scope) &&
       evidenceRefs.some(ref => proofCitesRef(entry, ref)));
-    if (!bound) {
+    if (!scoped.length) {
       return { verified: false, independent: true, status: 'failed', scope, reason: 'PATTERN_SCOPE_UNBOUND' };
+    }
+    const citedProofs = proofs.filter(proof => evidenceRefs.some(ref => proofCitesRef(proof, ref)));
+    const bound = scoped.some(entry => {
+      const sha = skillSha256(entry);
+      return citedProofs.some(proof => proof.name === 'cognition.skill_verified'
+        ? skillSha256(proof) === sha
+        : !entry.output?.skill?.algorithm);
+    });
+    if (!bound) {
+      return { verified: false, independent: true, status: 'failed', scope, reason: 'INDEPENDENT_OUTCOME_REQUIRED' };
     }
     return {
       verified: true, independent: true, status: 'passed', scope,
