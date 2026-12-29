@@ -2702,6 +2702,10 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
         outside_preserved = outside_preserved and len(after_outside) == len(outside_before)
     if not outside_preserved:
         raise ValueError("BLENDER_REFINEMENT_PRESERVATION_FAILED")
+    longest_after = 0.0
+    for edge in obj.data.edges:
+        left, right = edge.vertices
+        longest_after = max(longest_after, float(np.linalg.norm(after_world[left] - after_world[right])))
     report = {
         "name": obj.name,
         "verticesBefore": vertices_before,
@@ -2720,6 +2724,8 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4, center=None, radiu
             "estimatedExportBytesAfter": vertices_after * 32 + faces_after * 16,
             "budgetReached": budget_reached or vertices_after >= max_vertices,
             "precision": "edge length above tolerance",
+            "vertices": vertices_after,
+            "longestEdgeAfter": round(longest_after, 6),
             "visualQuality": "not_run"
         }
     }
