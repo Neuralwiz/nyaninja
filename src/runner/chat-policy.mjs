@@ -476,7 +476,7 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     remainingUsd: resourcePlan.remainingUsd,
     compactSelfModel: resourcePlan.promptScope === 'simple' || resourcePlan.promptScope === 'inspect' || isConstructionExecutionRequest(message) || isConstructionExecutionRequest(ownerGoal) || (Number.isFinite(resourcePlan.remainingUsd) && resourcePlan.remainingUsd <= 1),
     omitUnavailableTools: resourcePlan.toolScope === 'none' || resourcePlan.toolScope === 'source_inspect',
-    // Keep working while the plan is open. The stall stop remains the no-progress brake.
+    // Keep working while the plan is open. Stall stops only after identical failure fingerprints with no new observation.
     maxOpenPlanContinuations: greeting ? 2 : 6
   });
 }

@@ -40,7 +40,7 @@ test('a failed package check defers a stale write, informs replanning and clears
       const last = messages.filter(m => m.role === 'tool').at(-1);
       if (!last) return calls('check_package', 'repair_package');
       const { output, reason } = JSON.parse(last.content);
-      if (reason === 'REPLAN_AFTER_FAILED_CHECK' && messages.some(m => m.role === 'system' && m.content.includes('inspect_package') && m.content.includes('Strategy receipt'))) return calls('inspect_package');
+      if (reason === 'REPLAN_AFTER_FAILED_CHECK' && messages.some(m => m.role === 'system' && m.content.includes('EXECUTION RECOVERY ENVELOPE') && m.content.includes('inspect_package') && m.content.includes('strategyReceiptId'))) return calls('inspect_package');
       if (output?.main === 'missing.js') return calls('repair_package');
       if (output?.revision) return calls('check_package');
       if (output?.exitCode === 0) return { kind: 'final', text: 'Entry point verified.' };

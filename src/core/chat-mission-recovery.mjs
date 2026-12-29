@@ -86,6 +86,14 @@ export function resolveChatMissionRecovery(events, message, { continuation = fal
     return { status: 'fresh', runId: null };
   }
   if (resumable.length !== 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
-  if (latestUserMessage !== message && !continuation) return { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' };
-  return { status: 'resume', runId: resumable[0][0], ...(continuation ? { continuation: true } : {}) };
+  const [pausedRunId] = resumable[0];
+  const pausedSettled = pauseRuns.has(pausedRunId) && responseRuns.has(pausedRunId);
+  if (latestUserMessage !== message && !continuation) {
+    // A settled pause already delivered an owner-facing answer. A new owner
+    // message starts a fresh turn; continue/same-message still resumes. Unknown
+    // outcomes stay fail-closed above. Durable journal state is not discarded.
+    if (pausedSettled) return { status: 'fresh', runId: null, pausedRunId, previousTurn: 'paused' };
+    return { status: 'blocked', reason: 'MISSION_RECOVERY_REQUIRED' };
+  }
+  return { status: 'resume', runId: pausedRunId, ...(continuation ? { continuation: true } : {}) };
 }

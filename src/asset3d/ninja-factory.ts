@@ -49,7 +49,7 @@ export interface ClipTrack {joint:number;rotations:Float32Array}
 export interface ClipEvent {name:string;time:number}
 export interface AnimationClipData {name:string;duration:number;fps:number;loop:boolean;times:Float32Array;tracks:ClipTrack[];
  hips:Float32Array;speed:number;events:ClipEvent[];tags:string[]}
-export type AssetKind='humanoid'|'skeleton'|'wraith'|'horror'|'prop';
+export type AssetKind='humanoid'|'skeleton'|'wraith'|'horror'|'prop'|'custom';
 export const ASSET_KINDS:readonly AssetKind[]=['humanoid','skeleton','wraith','horror'];
 export const HORROR_RIG='ninja-horror/v1';
 export interface AssetRecipe {kind:AssetKind;seed:string;

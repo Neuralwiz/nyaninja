@@ -241,7 +241,9 @@ test('cwd denial recovery tells the model the allowed checkout directory and Lab
     diagnosis,
     availableTools: ['product_source_checkout', 'mission_commit_plan', 'mission_laboratory_checkout']
   });
-  assert.match(instruction, /\/opt\/nyaninja-source/);
-  assert.match(instruction, /mission_commit_plan/);
-  assert.match(instruction, /mission_laboratory_/);
+  const envelope = JSON.parse(instruction.slice(instruction.indexOf('\n') + 1));
+  assert.equal(envelope.schema, 'nyaninja/execution-recovery-envelope/v1');
+  assert.match(envelope.hint, /\/opt\/nyaninja-source/);
+  assert.match(envelope.hint, /mission_commit_plan/);
+  assert.match(envelope.hint, /mission_laboratory_/);
 });
