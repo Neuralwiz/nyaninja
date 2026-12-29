@@ -288,10 +288,15 @@ export function createApplicationBridgeTools({
     }
     const motion = currentMeasurement('sample_motion');
     const samples = Array.isArray(motion?.samples) ? motion.samples : [];
+    const pointMoved = (before, after) => Array.isArray(before) && Array.isArray(after) && before.length >= 3 && after.length >= 3
+      && Math.hypot(before[0] - after[0], before[1] - after[1], before[2] - after[2]) > 0.01;
     const displaced = samples.length >= 2 && samples.some((sample, index) => {
       if (index === 0) return false;
       const previous = samples[index - 1];
-      return JSON.stringify(sample?.bones ?? sample) !== JSON.stringify(previous?.bones ?? previous);
+      if (JSON.stringify(sample?.bones ?? null) !== JSON.stringify(previous?.bones ?? null)) return true;
+      if (pointMoved(previous?.meshBounds?.center, sample?.meshBounds?.center)) return true;
+      const previousObjects = new Map((previous?.objects ?? []).map(item => [item.name, item.worldLocation]));
+      return (sample?.objects ?? []).some(item => pointMoved(previousObjects.get(item.name), item.worldLocation));
     });
     const staticObjects = [];
     if (samples.length >= 2) {
