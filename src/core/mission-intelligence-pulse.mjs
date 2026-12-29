@@ -276,6 +276,7 @@ export async function runMissionIntelligencePulse({
     predictionSha256: prediction.predictionSha256,
     nextAction: prediction.nextAction,
     nextQuestionId: cycle.nextQuestionId ?? frontier.selected[0] ?? null,
+    nextQuestion: questions.find(item => item.id === (cycle.nextQuestionId ?? frontier.selected[0]))?.question?.slice(0, 240) ?? null,
     cycleStatus: cycle.status,
     calibrationSamples: calibration?.samples ?? 0,
     modelCalls: 0,

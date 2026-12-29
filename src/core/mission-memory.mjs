@@ -216,6 +216,7 @@ export function missionBrief(memory, receipts, {
   const historical = (Array.isArray(priorReceipts) ? priorReceipts : [])
     .filter(row => row?.historical === true && typeof row.priorRunId === 'string' &&
       (row.kind === 'tool' || row.kind === 'verification' ||
+        (row.kind === 'cognition' && row.name === 'intelligence.pulse') ||
         (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name))))
     .slice(-80);
   const evidence = [...historical, ...(Array.isArray(receipts) ? receipts : [])];

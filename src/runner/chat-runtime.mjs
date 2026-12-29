@@ -32,7 +32,7 @@ import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
-import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
+import { createGenesisExperimentTool, renderGenesisBeamSummary } from '../core/genesis-experiment-runtime.mjs';
 import { algorithmEnvironmentDigest as deriveAlgorithmEnvironmentDigest, createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
 import { createAlgorithmMethodLibrary, renderAlgorithmMethodSummary } from '../core/algorithm-method-library.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
@@ -56,7 +56,7 @@ import { createCapabilityAcquisitionTool, createCapabilityRevocationTool } from 
 import { rehydrateAdmittedCapabilities } from '../core/capability-acquisition.mjs';
 import { createProjectMemoryCapabilityPackageStore } from '../core/capability-package-store.mjs';
 import { contentDigest, deriveEnvironmentDigest } from '../core/capability-identity.mjs';
-import { compileMissionCapabilities, composeChatCapabilityView, environmentGenomeFromReceipts } from '../core/mission-capability-compile.mjs';
+import { compileMissionCapabilities, composeChatCapabilityView, environmentGenomeFromReceipts, journalReceiptsForCapabilityCompile } from '../core/mission-capability-compile.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -4362,7 +4362,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     registry.register(createBeamSearchTool({ emit }));
     registry.register(createDiscoveryAtlasTool({ emit }));
     registry.register(createCuriosityTool({ emit }));
-    registry.register(createGenesisExperimentTool({ emit, projectId: requestedProjectId }));
+    registry.register(createGenesisExperimentTool({
+      emit, projectId: requestedProjectId, missionId, runId: runtime.journal.runId,
+      projectMemoryStore: projectCoordinator && requestedProjectId &&
+        typeof projectCoordinator.rememberProjectMemory === 'function'
+        ? {
+          remember: input => projectCoordinator.rememberProjectMemory(input),
+          ...(typeof projectCoordinator.listProjectMemory === 'function' ? { list: input => projectCoordinator.listProjectMemory(input) } : {})
+        }
+        : null
+    }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
@@ -4477,7 +4486,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }));
     registry.register(createAlgorithmMethodTool({
       library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest, evaluateCandidate: evaluateAlgorithmCandidate, emit,
-      onVerified: method => reverifiedAlgorithmMethods.set(method.identity, method)
+      onVerified: method => reverifiedAlgorithmMethods.set(method.identity, method),
+      getReceipts: () => [
+        ...(Array.isArray(priorMissionReceipts) ? priorMissionReceipts : []),
+        ...(runtime.journal?.entries ?? [])
+      ]
     }));
     registry.register(createCapabilityAcquisitionTool({
       registry,
@@ -5909,14 +5922,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               ? await projectCoordinator.getMission({ projectId, missionId })
               : null;
             if (current?.compiledPlan) {
-              const receipts = typeof projectCoordinator.listMissionEvents === 'function'
-                ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => [])
-                : [];
+              const receipts = journalReceiptsForCapabilityCompile({
+                journalEntries: runtime.journal?.entries ?? [],
+                priorReceipts: priorMissionReceipts
+              });
               const environmentGenome = environmentGenomeFromReceipts(receipts);
               capabilityCompile = compileMissionCapabilities({
                 compiledPlan: current.compiledPlan,
                 capabilityGraph: runtime.getCapabilityGraph(),
-                environmentGenome
+                environmentGenome,
+                receipts
               });
               const chatView = composeChatCapabilityView({
                 receipts, compiledPlan: current.compiledPlan, capabilityGraph: runtime.getCapabilityGraph(),
@@ -6406,6 +6421,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const algorithmMethodSummary = resourcePlan.promptScope !== 'simple' && registry.get('algorithm_method_reuse')
     ? renderAlgorithmMethodSummary(projectMemoryRecords, { environmentDigest: deriveAlgorithmEnvironmentDigest() })
     : null;
+  const genesisBeamSummary = resourcePlan.promptScope !== 'simple' && registry.get('genesis_beam_evolution')
+    ? renderGenesisBeamSummary(projectMemoryRecords)
+    : null;
   const history = [
     { role: 'system', content: composeChatOperatorSystemPrompt({
       promptScope: resourcePlan.promptScope,
@@ -6434,6 +6452,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       content: renderProjectMemoryRecords(projectMemoryRecords, { missionId })
     }] : []),
     ...(algorithmMethodSummary ? [{ role: 'system', content: algorithmMethodSummary }] : []),
+    ...(genesisBeamSummary ? [{ role: 'system', content: genesisBeamSummary }] : []),
     ...(projectMemoryContext?.content ? [{
       role: 'system',
       content: projectMemoryContext.content

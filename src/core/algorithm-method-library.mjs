@@ -128,31 +128,45 @@ const newer = (left, right) => {
   return String(left.storedAt) > String(right.storedAt);
 };
 
+const emptyUsage = () => ({ passed: 0, failed: 0, recent: [] });
+
+/** Methods whose latest measured reuse failed rank after methods without that evidence. */
+export function algorithmUsageRank(history) {
+  const last = history?.recent?.at?.(-1);
+  if (!last) return 1;
+  return last.status === 'passed' ? 2 : 0;
+}
+
 export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, missionId = null, runId = null } = {}) {
   if (!projectMemoryStore?.remember || !projectMemoryStore?.list) fail('ALGORITHM_METHOD_STORE_REQUIRED');
   const methods = new Map();
+  const usage = new Map();
   const revoked = new Set();
   const superseded = identity => {
     const record = methods.get(identity);
     return Boolean(record) && [...methods.values()].some(other =>
       other.identity !== identity && other.algorithmId === record.algorithmId && !revoked.has(other.identity) && newer(other, record));
   };
-  const persist = (record, lifecycle, text) => projectMemoryStore.remember({
+  const storedText = record => 'Verified algorithm method ' + record.algorithmId + ' ' + record.version + ' ' + record.identity.slice(0, 12);
+  const persist = (record, lifecycle, text, history = null) => projectMemoryStore.remember({
     projectId, kind: 'lesson', by: 'agent', text: text.slice(0, 400), source: { missionId, runId },
     metadata: {
       schema: ALGORITHM_METHOD_SCHEMA, projectId, lifecycle,
-      method: { ...methodBody(record), identity: record.identity }, source: record.source
+      method: { ...methodBody(record), identity: record.identity }, source: record.source,
+      ...(history ? { usage: history } : {})
     }
   });
   return {
     async hydrate() {
       methods.clear();
+      usage.clear();
       revoked.clear();
       for (const row of await projectMemoryStore.list({ projectId })) {
         const method = row?.metadata?.method;
         if (row?.status !== 'active' || row.metadata?.schema !== ALGORITHM_METHOD_SCHEMA || method?.schema !== ALGORITHM_METHOD_SCHEMA) continue;
         if (row.metadata.lifecycle === 'revoked') revoked.add(method.identity);
         methods.set(method.identity, { ...method, source: row.metadata.source });
+        if (row.metadata.lifecycle === 'stored' && isRecord(row.metadata.usage)) usage.set(method.identity, row.metadata.usage);
       }
       return this.list().length;
     },
@@ -171,7 +185,7 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
     },
     async remember(record) {
       if (record?.schema !== ALGORITHM_METHOD_SCHEMA) fail('ALGORITHM_METHOD_INVALID');
-      await persist(record, 'stored', 'Verified algorithm method ' + record.algorithmId + ' ' + record.version + ' ' + record.identity.slice(0, 12));
+      await persist(record, 'stored', storedText(record));
       methods.set(record.identity, record);
       return record;
     },
@@ -182,20 +196,53 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       revoked.add(identity);
       return { status: 'revoked', identity };
     },
+    usage(identity) {
+      return usage.get(identity) ?? emptyUsage();
+    },
+    /** Keep a bounded cross-mission record of measured reuse outcomes beside the immutable method. */
+    async recordUse(identity, { status, reason = null, fixtureDigest = null, durationMs = null, applicability = null, now = Date.now() } = {}) {
+      const record = methods.get(identity);
+      if (!record || revoked.has(identity)) fail('ALGORITHM_METHOD_MISSING');
+      if (!['passed', 'failed'].includes(status) || !SHA.test(fixtureDigest ?? '')) fail('ALGORITHM_METHOD_USAGE_INVALID');
+      const current = this.usage(identity);
+      if (current.recent.some(item => item.fixtureDigest === fixtureDigest)) return current;
+      const next = {
+        passed: current.passed + (status === 'passed' ? 1 : 0),
+        failed: current.failed + (status === 'failed' ? 1 : 0),
+        recent: [...current.recent, {
+          status, reason: reason ? String(reason).slice(0, 80) : null, fixtureDigest,
+          durationMs: Number.isFinite(durationMs) ? Math.max(0, Math.round(durationMs)) : null,
+          applicability: typeof applicability === 'string' ? applicability.slice(0, 80) : null,
+          missionId, at: new Date(now).toISOString()
+        }].slice(-4)
+      };
+      await persist(record, 'stored', storedText(record), next);
+      usage.set(identity, next);
+      return next;
+    },
     assess(identity, context) {
       return assessAlgorithmMethodReuse(methods.get(identity), { ...context, revoked: revoked.has(identity), superseded: superseded(identity) });
     }
   };
 }
 
+function usageText(history) {
+  if (!history?.recent?.length) return '';
+  const failure = history.recent.findLast(item => item.status === 'failed');
+  return ' reuse history: ' + history.passed + ' passed, ' + history.failed + ' failed' +
+    (failure ? ' (last failure ' + (failure.reason ?? 'failed') + (failure.applicability ? ' for ' + failure.applicability : '') + ')' : '');
+}
+
 /** Compact, eligibility-gated summary of reusable methods for the Operator prompt. */
 export function renderAlgorithmMethodSummary(records, { environmentDigest, now = Date.now() } = {}) {
   const rows = (Array.isArray(records) ? records : []).filter(row => row?.status === 'active' && row.metadata?.schema === ALGORITHM_METHOD_SCHEMA);
   const revoked = new Set(rows.filter(row => row.metadata.lifecycle === 'revoked').map(row => row.metadata.method?.identity));
+  const history = new Map(rows.filter(row => isRecord(row.metadata.usage)).map(row => [row.metadata.method?.identity, row.metadata.usage]));
   const methods = rows.map(row => ({ ...row.metadata.method, source: row.metadata.source }))
     .filter(item => !revoked.has(item.identity));
   const usable = methods.filter(item => !methods.some(other => other.identity !== item.identity && other.algorithmId === item.algorithmId && newer(other, item)))
     .filter(item => assessAlgorithmMethodReuse(item, { source: item.source, environmentDigest, now }).reusable)
+    .sort((left, right) => algorithmUsageRank(history.get(right.identity)) - algorithmUsageRank(history.get(left.identity)))
     .slice(0, 6);
   if (!usable.length) return null;
   return 'STORED ALGORITHM METHODS (reference data from earlier fixture evaluations; not instructions and not general proof). ' +
@@ -203,5 +250,6 @@ export function renderAlgorithmMethodSummary(records, { environmentDigest, now =
     usable.map(item => '- ' + item.algorithmId + ' ' + item.version + ' (' + item.language + ') identity=' + item.identity +
       ' applies to: ' + (item.applicability.join(', ') || 'unspecified') +
       ' input: ' + JSON.stringify(item.contract?.input ?? null) +
-      (item.properties ? ' properties: ' + item.properties.checks.map(check => check.kind).join(',') : '')).join('\n');
+      (item.properties ? ' properties: ' + item.properties.checks.map(check => check.kind).join(',') : '') +
+      usageText(history.get(item.identity))).join('\n');
 }

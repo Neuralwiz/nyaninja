@@ -141,6 +141,20 @@ test('a repeated tool failure changes strategy instead of repeating the same dia
 });
 
 
+test('a prior intelligence pulse remains an unanswered observation need', () => {
+  const snapshot = composeMissionIntelligence({
+    receipts: [],
+    priorReceipts: [{
+      id: 'old:r9', priorRunId: 'old', historical: true, kind: 'cognition', name: 'intelligence.pulse',
+      status: 'completed', output: { nextQuestionId: 'q-clearance', nextQuestion: 'Why did clearance fail?', status: 'completed' }
+    }],
+    workspaceRevision: 2
+  });
+  assert.equal(snapshot.observe.priorPulseNextQuestionId, 'q-clearance');
+  assert.equal(snapshot.observe.priorPulseNextQuestion, 'Why did clearance fail?');
+  assert.match(formatMissionIntelligence(snapshot), /q-clearance unanswered: Why did clearance fail\?/);
+});
+
 test('a prior-run unknown write still forces reconcile and never authorizes a retry', () => {
   const priorReceipts = [{
     id: 'old:r4', priorRunId: 'old', historical: true, kind: 'tool', name: 'workspace_write_file',

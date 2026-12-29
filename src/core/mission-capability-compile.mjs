@@ -301,3 +301,18 @@ export function environmentGenomeFromReceipts(receipts = []) {
   if (view.environment.status === 'stale') return null;
   return view.environmentGenome ?? null;
 }
+
+/**
+ * Capability compile reads journal-shaped receipts. Mission activity events
+ * are not computer_observe rows and must not be treated as environment evidence.
+ */
+export function journalReceiptsForCapabilityCompile({ journalEntries = [], priorReceipts = [] } = {}) {
+  const rows = [
+    ...(Array.isArray(priorReceipts) ? priorReceipts : []),
+    ...(Array.isArray(journalEntries) ? journalEntries : [])
+  ];
+  return rows.filter(row => row && (
+    row.kind === 'tool' || row.kind === 'cognition' || row.kind === 'verification' ||
+    (row.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(row.name))
+  ));
+}
