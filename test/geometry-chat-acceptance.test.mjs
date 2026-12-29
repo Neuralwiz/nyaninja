@@ -179,6 +179,45 @@ test('a re-verified Python method constructs geometry inside Blender', { skip: !
   }
 });
 
+test('chat visual observe supplies labeled render pixels to the next model turn', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  try {
+    let observed = null;
+    let modelInput = null;
+    const run = await runFixtureChat({
+      ...context, missionId: 'geometry-visual-1', connectingIp: '198.51.100.88',
+      message: 'Build a 3D model in Blender of a core and inspect the rendered views.',
+      decide: ({ step, latest, input }) => {
+        if (step === 1) return invoke([
+          { op: 'add_primitive', args: { kind: 'cube', name: 'Core', location: [0, 0, 0.4], scale: [0.4, 0.4, 0.4] } }
+        ], { resetScene: true });
+        if (step === 2) return { name: 'application_visual_observe', args: { views: ['front', 'side', 'hero'] } };
+        modelInput = input;
+        observed = latest;
+        return null;
+      }
+    });
+    assert.equal(run.status, 200);
+    const toolOutput = [...modelInput].reverse().find(entry => entry?.type === 'function_call_output');
+    assert.equal(Array.isArray(toolOutput?.output), true, JSON.stringify(toolOutput).slice(0, 300));
+    const images = toolOutput.output.filter(part => part?.type === 'input_image');
+    const labels = toolOutput.output.filter(part => part?.type === 'input_text' && /^View /.test(part.text ?? ''));
+    assert.equal(images.length, 3, JSON.stringify(toolOutput.output.map(part => part?.type + ':' + String(part?.text ?? '').slice(0, 40))));
+    assert.equal(labels.length, 3);
+    assert.equal(images.every(part => typeof part.image_url === 'string' && part.image_url.startsWith('data:image/png;base64,')), true);
+    const receipt = run.receipts.find(row => row.kind === 'tool' && row.name === 'application_visual_observe');
+    assert.equal(receipt?.output?.modelImagesSupplied, 3);
+    assert.equal(receipt?.output?.visualQuality, 'not_run');
+    assert.equal(Array.isArray(receipt?.output?.renderArtifactHashes) && receipt.output.renderArtifactHashes.length, 3);
+    for (const hash of receipt.output.renderArtifactHashes) {
+      assert.equal(labels.some(label => label.text.includes(hash)), true);
+    }
+    void observed;
+  } finally {
+    context.execution.cleanup();
+  }
+});
+
 test('Blender refuses to save a scene other than the measured candidate', { skip: !blenderAvailable }, async () => {
   const workspace = mkdtempSync(path.join(tmpdir(), 'nyaninja-commit-'));
   try {
