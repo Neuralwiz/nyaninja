@@ -913,19 +913,33 @@ export function createApplicationBridgeTools({
         const plantTrial = trial ? { ...trial, sceneDigest: observation.sceneDigest, workspaceRevision } : null;
         const drift = trial?.status === 'measured' && trial.before?.maxDrift > 0
           ? [{ kind: 'foot_sliding', bone: trial.bone, armature: trial.armature, plantTrial }] : [];
+        const measuredObservation = {
+          ...observation,
+          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
+        };
+        const structural = structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
+        const connectionDefects = (structural.structuralVerification?.unsatisfied ?? [])
+          .filter(row => row.kind === 'connected' && row.reason === 'PARTS_NOT_IN_CONTACT' &&
+            typeof row.instance === 'string' && typeof row.object === 'string')
+          .map(row => ({ kind: 'unnatural_connection', object: row.instance, parent: row.object }));
         const grounded = groundVisualDefects({
-          defects: [...drift, ...visual.defects],
-          observation,
+          defects: [...drift, ...visual.defects, ...connectionDefects],
+          observation: measuredObservation,
           sceneDigest: observation.sceneDigest,
           renders,
           workspaceRevision
         });
-        const repair = proposeTargetedRepairs({ grounded, observation });
-        const structural = structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
+        const repair = proposeTargetedRepairs({ grounded, observation: measuredObservation });
+        // When an evidence-bound translation exists for one disconnection,
+        // do not also add a generic connector for that same object pair.
+        const correctedConnectionNames = new Set(connectionDefects
+          .filter(defect => repair.operations.some(op => op.op === 'transform' && op.args?.name === defect.object))
+          .map(defect => ('Join' + defect.object + defect.parent).replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 63)));
         const combinedRepair = Object.freeze({
           ...repair,
           operations: Object.freeze([
-            ...(structural.structuralRepair?.operations ?? []),
+            ...(structural.structuralRepair?.operations ?? []).filter(op =>
+              !(op.op === 'add_curve' && correctedConnectionNames.has(op.args?.name))),
             ...(repair.operations ?? [])
           ].slice(0, 8)),
           regenerateEntireAsset: false,
@@ -934,7 +948,7 @@ export function createApplicationBridgeTools({
         const hypotheses = (Array.isArray(grounded.defects) ? grounded.defects : [])
           .slice(0, 8)
           .map(defect => formulateCreativeRepairHypothesis({
-            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation })
+            defect, repair: proposeTargetedRepairs({ grounded: { defects: [defect] }, observation: measuredObservation })
           }));
         const measuredRenders = renders.filter(render => visual.views.some(view =>
           view.status === 'measured' && view.view === render.view && view.sha256 === render.sha256));
@@ -963,10 +977,6 @@ export function createApplicationBridgeTools({
             signal: context?.signal ?? null
           }) ?? assessed;
         }
-        const measuredObservation = {
-          ...observation,
-          ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
-        };
         const requirementSatisfaction = evaluateCreativeStructureSatisfaction({
           requirements: boundRequirements,
           observation: measuredObservation,

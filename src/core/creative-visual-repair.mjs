@@ -35,6 +35,44 @@ function namedMesh(meshes, defect) {
   return meshes.length === 1 ? meshes[0] : null;
 }
 
+function measuredBounds(object) {
+  const box = object?.worldBounds;
+  if (!box || !Array.isArray(box.min) || !Array.isArray(box.max) ||
+      box.min.length !== 3 || box.max.length !== 3 ||
+      ![...box.min, ...box.max].every(Number.isFinite) ||
+      !box.min.every((v, axis) => v <= box.max[axis])) return null;
+  return box;
+}
+
+function measuredConnectionMove(defect, observation) {
+  // A bounding box can nominate a correction, never prove physical contact.
+  // Refuse to mutate on names/positions alone or on stale scene evidence.
+  if (!/^[a-f0-9]{64}$/.test(defect.sceneDigest ?? '') ||
+      defect.sceneDigest !== observation?.sceneDigest ||
+      (Number.isSafeInteger(defect.workspaceRevision) &&
+        Number.isSafeInteger(observation?.workspaceRevision) &&
+        defect.workspaceRevision !== observation.workspaceRevision)) return null;
+  const objects = Array.isArray(observation?.objects) ? observation.objects : [];
+  const child = objects.find(o => o.type === 'MESH' && o.name === defect.object);
+  const parent = objects.find(o => o.type === 'MESH' && o.name === defect.parent);
+  if (!child || !parent || child === parent || child.parent ||
+      child.meshIdentity !== defect.meshIdentity ||
+      parent.meshIdentity !== defect.parentMeshIdentity ||
+      !/^[a-f0-9]{64}$/.test(child.meshIdentity ?? '') ||
+      !/^[a-f0-9]{64}$/.test(parent.meshIdentity ?? '')) return null;
+  const a = measuredBounds(child);
+  const b = measuredBounds(parent);
+  if (!a || !b || !Array.isArray(child.location) || child.location.length !== 3 ||
+      !child.location.every(Number.isFinite)) return null;
+  // Minimum per-axis translation to make the two world AABBs meet.
+  const delta = [0, 1, 2].map(axis => a.max[axis] < b.min[axis]
+    ? b.min[axis] - a.max[axis]
+    : a.min[axis] > b.max[axis] ? b.max[axis] - a.min[axis] : 0);
+  if (!delta.some(x => Math.abs(x) > 0.02)) return null;
+  const location = child.location.map((v, axis) => Number((v + delta[axis]).toFixed(4)));
+  return { op: 'transform', args: { name: child.name, location } };
+}
+
 export function groundVisualDefects({
   defects = [],
   observation = null,
@@ -65,6 +103,11 @@ export function groundVisualDefects({
       workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : null,
       view: defect.view ?? null,
       object: rig?.name ?? mesh?.name ?? null,
+      parent: typeof defect.parent === 'string' &&
+        objects.some(item => item.name === defect.parent && item.type === 'MESH') ? defect.parent : null,
+      meshIdentity: mesh?.meshIdentity ?? null,
+      parentMeshIdentity: objects.find(item => item.type === 'MESH' && item.name === defect.parent)?.meshIdentity ?? null,
+      worldBounds: measuredBounds(mesh),
       ...(isMotion && bone && defect.plantTrial?.sceneDigest === sceneDigest &&
         defect.plantTrial?.workspaceRevision === workspaceRevision && defect.plantTrial?.armature === rig.name &&
         defect.plantTrial?.bone === bone ? { plantTrial: defect.plantTrial } : {}),
@@ -95,8 +138,15 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
   const operations = [];
   const used = new Set();
   for (const defect of defects) {
-    if (used.has(defect.kind)) continue;
-    used.add(defect.kind);
+    const sceneWide = ['underexposed_presentation', 'cropped_presentation', 'empty_silhouette'].includes(defect.kind);
+    const key = sceneWide ? defect.kind : defect.kind + ':' + (defect.object ?? '');
+    if (used.has(key)) continue;
+    used.add(key);
+    if (defect.kind === 'unnatural_connection') {
+      const correction = measuredConnectionMove(defect, observation);
+      if (correction) operations.push(correction);
+      continue;
+    }
     if (defect.kind === 'underexposed_presentation') {
       operations.push({ op: 'add_light', args: { name: 'RepairFill', kind: 'AREA', location: [-2.4, 2.2, 2.6], energy: 220 } });
       continue;
