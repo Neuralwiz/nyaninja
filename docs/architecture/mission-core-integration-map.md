@@ -105,6 +105,8 @@ Each edge carries stable identity and digest references. Preserve distinctions b
 
 Plan extension keeps one Mission identity. Delivery binds to the current `planDigest` and required task ids. Task receipts from an earlier digest count only when the durable `mission.plan_extended` events link that digest to the current plan. Chat delivery, coworker evaluation and engineering metrics share one outcome snapshot. When an owner resumes an interrupted `mission_execute_committed`, the Operator reconciles that dispatch from the durable task store and then dispatches the remaining work through its normal policy and budget path. An unknown write stays unknown. An unknown read may be re-observed at most twice when its bound executor is a plain read.
 
+Laboratory verifiers inspect the checkout leased to the same Mission. Self-engineering writeback of `Neuralwiz/nyaninja` is authorized only after that Mission holds a passed independent verification of the exact patch and base commit, and the publish receipt carries that verification identity.
+
 ### Adaptive signal contract
 
 Progress Ledger, Mission Inertia, Browser stagnation, execution recovery, Echo/Tomography and cognitive attention may produce recommendations through one bounded signal shape:

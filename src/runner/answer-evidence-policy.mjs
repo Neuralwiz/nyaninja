@@ -1,7 +1,7 @@
 import { workspaceEditsChangedPaths } from '../tools/workspace-apply-edits.mjs';
 import { latestProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { isExplorationOnlyEvidence } from '../adapters/game/artifact-exploration.mjs';
-import { isTestCommand, engineeringFeedback } from './engineering-proof-integration.mjs';
+import { isTestCommand, engineeringFeedback, independentLaboratoryVerification } from './engineering-proof-integration.mjs';
 import { claimsLiveHandoff, claimsLoginSuccess, claimsScreenshot, hasDeliveredScreenshot, hasLiveHandoff, hasPostHandoffObservation } from '../adapters/browser/index.mjs';
 import { checkAnswerSources, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
 import { composeSourceKnowledgeState, unsubstantiatedSourceClaim } from '../core/investigation-target.mjs';
@@ -94,6 +94,25 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     const feedback = engineeringFeedback(receipts, attempt.output.workspaceRevision);
     return feedback?.next === 'review_diff';
   };
+  const publishedWriteback = receipts => (Array.isArray(receipts) ? receipts : []).findLast(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'github_writeback_publish' &&
+    receipt.output?.status === 'published' && /^[a-f0-9]{40}$/.test(receipt.output.commitSha ?? '') &&
+    typeof receipt.output.pullRequestUrl === 'string');
+  const laboratoryVerified = receipts => {
+    const rows = Array.isArray(receipts) ? receipts : [];
+    const unchangedSince = index => index >= 0 && !rows.slice(index + 1).some(row =>
+      (row?.kind === 'tool' && row.name === 'mission_laboratory_construct' && ['ok', 'unknown'].includes(row.status)) ||
+      projectMutation(row));
+    const publishReceipt = publishedWriteback(rows);
+    const published = publishReceipt?.output;
+    const bound = published?.laboratoryVerification;
+    if (bound?.status === 'passed' && bound.patchSha256 === published.patchSha256 && bound.commitSha === published.baseSha) {
+      return unchangedSince(rows.indexOf(publishReceipt));
+    }
+    const feedback = engineeringFeedback(rows, rows.findLast(row => Number.isSafeInteger(row?.output?.workspaceRevision))?.output.workspaceRevision ?? null);
+    if (!feedback?.patchSha256 || independentLaboratoryVerification(rows, feedback.patchSha256).status !== 'passed') return false;
+    return unchangedSince(rows.findLastIndex(row => row?.kind === 'tool' && ['laboratory_verify', 'mission_laboratory_verify'].includes(row.name)));
+  };
   const terminalEvidence = (verb, receipts) => {
     const builds = projectBuildRuns(receipts);
     if (['captured', 'fångat'].includes(verb)) return builds.some(receipt =>
@@ -112,7 +131,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       builds.some(receipt => receipt.output.buildCommandStatus === 'passed');
     if (['deployed', 'driftsatt'].includes(verb)) return commands.some(command =>
       /\bwrangler\s+deploy\b/i.test(command) && !/--dry-run/i.test(command));
-    if (verb === 'committed') return commands.some(command => /\bgit\s+commit\b/i.test(command));
+    if (verb === 'committed') return Boolean(publishedWriteback(receipts)) || commands.some(command => /\bgit\s+commit\b/i.test(command));
     return false;
   };
   const validate = async (text, receipts = []) => {
@@ -169,7 +188,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       const built = projectBuildRuns(receipts).some(receipt =>
         receipt.output?.status === 'commands_passed' && receipt.output?.workspaceIntegrityStatus === 'verified' &&
         receipt.output?.browserEvidence?.status === 'inspected');
-      if (!built && browserRuns(receipts).length === 0) violations.push('UNVERIFIED_VERIFICATION_CLAIM');
+      if (!built && browserRuns(receipts).length === 0 && !laboratoryVerified(receipts)) violations.push('UNVERIFIED_VERIFICATION_CLAIM');
     }
     if (/(?:öppnade|besökte|navigerade|klickade|\b(?:opened|visited|navigated|clicked)\b)/i.test(text) &&
         /(?:sajten|webbplatsen|hemsidan|startsidan|website|apple\.com|https?:\/\/|\b(?:site|page)\b)/i.test(text) &&
@@ -206,6 +225,11 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
       if (readPages.length) {
         return 'Lästa källor: ' + [...new Set(readPages)].slice(0, 6).join(', ') +
           '. Jag kan inte styrka andra åtgärder än att dessa sidor hämtades och lästes.';
+      }
+      const published = publishedWriteback(receipts)?.output;
+      if (published) {
+        return 'Pull request ' + published.pullRequestUrl + ' öppnades från grenen ' + published.headBranch +
+          ' med commit ' + published.commitSha.slice(0, 12) + '. Ändringen är inte mergad eller driftsatt.';
       }
       const writes = workspaceWrites(receipts);
       const runs = terminalRuns(receipts);

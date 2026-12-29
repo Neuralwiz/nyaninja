@@ -7,6 +7,8 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { verifyCompiledMissionPlan } from '../core/mission-task-graph.mjs';
+import { loadMissionToolReceipts } from '../core/mission-run-continuity.mjs';
 import { composeBoundExecutionIdentity, inspectBoundExecutionIdentity } from '../core/execution-identity.mjs';
 import { verifyDeclaredOutputCapture } from '../core/declared-output-capture.mjs';
 import { authorizeLaboratoryCheckoutWrite, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
@@ -728,7 +730,7 @@ export function createLaboratoryMissionTools({
       const committed = requireCommittedLaboratoryIdentity(getMissionFence(), context);
       if (typeof prepareWriteback !== 'function') throw new Error('GITHUB_WRITEBACK_UNAVAILABLE');
       const prepared = await prepareWriteback({
-        accountId, repository: PRODUCT_REPOSITORY, ref: commitSha, patchPath
+        accountId, repository: PRODUCT_REPOSITORY, ref: commitSha, patchPath, patchSha256
       });
       if (prepared?.baseSha !== commitSha || prepared?.patchSha256 !== patchSha256) {
         throw new Error('GITHUB_WRITEBACK_IDENTITY_MISMATCH');
@@ -762,10 +764,14 @@ export function createLaboratoryMissionTools({
 export function createLaboratoryMissionVerifierTools({
   executionAgent,
   projectCoordinator,
-  evaluateCandidate = null
+  evaluateCandidate = null,
+  getMissionFence = () => null
 } = {}) {
   if (!executionAgent) return [];
-  return [
+  // Verifiers must observe the checkout leased to this Mission. Without the
+  // fence the execution computer falls back to the shared canonical checkout.
+  const missionFence = () => getMissionFence() ?? null;
+  const tools = [
     verifierTool({
       name: 'mission_verify_laboratory_checkout',
       description: 'Independently inspect the product-source checkout and require the committed repository and commit.',
@@ -774,7 +780,7 @@ export function createLaboratoryMissionVerifierTools({
         if (!bound.ok) return verdict('failed', input?.resultDigest ?? '0'.repeat(64), 'mission_verify_laboratory_checkout@1.0.0');
         const commitSha = requestedCommit(input.task);
         if (!commitSha) return verdict('failed', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (!inspected || inspected.status === 'missing') {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_checkout@1.0.0');
         }
@@ -794,7 +800,7 @@ export function createLaboratoryMissionVerifierTools({
         const path = requestedPath(input.task);
         const commitSha = requestedCommit(input.task);
         if (!path || !commitSha) return verdict('failed', input.resultDigest, 'mission_verify_laboratory_inspect@1.0.0');
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha) {
           return verdict(inspected ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_inspect@1.0.0');
         }
@@ -804,7 +810,7 @@ export function createLaboratoryMissionVerifierTools({
             path,
             offset: Number.isSafeInteger(input.task?.context?.toolArguments?.offset) ? input.task.context.toolArguments.offset : 0,
             maxChars: Number.isSafeInteger(input.task?.context?.toolArguments?.maxChars) ? input.task.context.toolArguments.maxChars : 12000
-          });
+          }, missionFence());
         } catch {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_inspect@1.0.0');
         }
@@ -827,7 +833,7 @@ export function createLaboratoryMissionVerifierTools({
         if (!edits || !commitSha || allowedWritePaths.length < 1) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0');
         }
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha) {
           return verdict(inspected ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0');
         }
@@ -841,7 +847,7 @@ export function createLaboratoryMissionVerifierTools({
             return verdict('failed', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0');
           }
           let file;
-          try { file = await executionAgent.readProductSourceFile({ path: edit.path, offset: 0, maxChars: 24000 }); }
+          try { file = await executionAgent.readProductSourceFile({ path: edit.path, offset: 0, maxChars: 24000 }, missionFence()); }
           catch { return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_construct@1.0.0'); }
           const reported = Array.isArray(input.result?.files) ? input.result.files.find(item => item.path === edit.path) : null;
           if (file?.status !== 'ok' || !reported || reported.newSha256 !== file.sha256 ||
@@ -869,7 +875,7 @@ export function createLaboratoryMissionVerifierTools({
             !['focused', 'affected', 'integration', 'full'].includes(verificationScope)) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (!inspected || inspected.status === 'missing') {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_verify@1.0.0');
         }
@@ -923,7 +929,7 @@ export function createLaboratoryMissionVerifierTools({
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
         }
         if (input.result?.status === 'clean') {
-          const inspected = await inspectCheckout(executionAgent);
+          const inspected = await inspectCheckout(executionAgent, missionFence());
           if (inspected?.status !== 'ok' || inspected.dirtyFiles !== 0) {
             return verdict('failed', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
           }
@@ -939,7 +945,7 @@ export function createLaboratoryMissionVerifierTools({
         if (!file || file.sha256 !== input.result.sha256) {
           return verdict(file ? 'failed' : 'not_run', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
         }
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha ||
             inspected.patchSha256 !== input.result.sha256 || file.sha256 !== inspected.patchSha256) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_export@1.0.0');
@@ -971,11 +977,14 @@ export function createLaboratoryMissionVerifierTools({
         } catch {
           return verdict('not_run', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');
         }
+        // Revalidation runs after the owner may have published this same writeback.
+        const publishedLater = record?.status === 'published' && SHA1.test(record.commitSha ?? '') &&
+          record.headBranch === input.result.headBranch;
         if (!record || record.baseSha !== commitSha || record.patchSha256 !== patchSha256 ||
-            record.missionId !== input.missionId || record.status === 'published') {
+            record.missionId !== input.missionId || (record.status === 'published' && !publishedLater)) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');
         }
-        const inspected = await inspectCheckout(executionAgent);
+        const inspected = await inspectCheckout(executionAgent, missionFence());
         if (inspected?.status !== 'ok' || inspected.commitSha !== commitSha || inspected.patchSha256 !== patchSha256) {
           return verdict('failed', input.resultDigest, 'mission_verify_laboratory_writeback_prepare@1.0.0');
         }
@@ -983,4 +992,95 @@ export function createLaboratoryMissionVerifierTools({
       }
     })
   ];
+  return tools.map(tool => Object.freeze({
+    ...tool,
+    execute: async (input, context = {}) => {
+      const fence = getMissionFence();
+      if (fence?.missionId && fence.missionId !== input?.missionId) {
+        return verdict('failed', input?.resultDigest ?? '0'.repeat(64), tool.name + '@1.0.0');
+      }
+      return tool.execute(input, context);
+    }
+  }));
+}
+
+/** True only for a passed, independent Repair Sandbox evaluation of this exact patch. */
+export function revisionEvaluationPassed(evaluation, { commitSha, patchSha256 } = {}) {
+  if (evaluation?.status !== 'passed' || evaluation.testPassed !== true || evaluation.independent !== true ||
+      evaluation.evaluatorId !== 'NyaNinjaRepairSandbox' || !SHA256.test(evaluation.contractDigest ?? '')) return false;
+  if (evaluation.patchSha256 != null && evaluation.patchSha256 !== patchSha256) return false;
+  if (evaluation.commitSha != null && evaluation.commitSha !== commitSha) return false;
+  return evaluation.verification == null || evaluation.verification.status === 'accepted';
+}
+
+/**
+ * Find independent Laboratory evidence that this Mission verified the exact
+ * patch on the exact base commit. The newest matching verdict decides.
+ */
+export async function findVerifiedLaboratoryPatch({
+  coordinator, projectId, missionId, repository, commitSha, patchSha256, journal = null
+} = {}) {
+  const missing = reason => Object.freeze({ status: 'not_run', reason });
+  if (String(repository ?? '').toLowerCase() !== PRODUCT_REPOSITORY.toLowerCase() ||
+      !SHA1.test(commitSha ?? '') || !SHA256.test(patchSha256 ?? '')) {
+    return missing('LABORATORY_EVIDENCE_IDENTITY_INVALID');
+  }
+  const verdicts = [];
+  try {
+    const mission = await coordinator.getMission({ projectId, missionId });
+    const plan = mission?.compiledPlan;
+    if (plan) {
+      if (mission.planDigest !== plan.planDigest || !verifyCompiledMissionPlan(plan, { projectId, missionId })) {
+        return missing('LABORATORY_EVIDENCE_UNAVAILABLE');
+      }
+      const states = await coordinator.getMissionTaskStates({ projectId, missionId, planDigest: plan.planDigest });
+      for (const task of plan.tasks) {
+        if (task.capability?.id !== 'laboratory.verify') continue;
+        const state = states?.[task.id];
+        const result = state?.result;
+        if (!isRecord(result) || result.commitSha !== commitSha || result.patchSha256 !== patchSha256) continue;
+        const verification = state.verification;
+        if (task.context?.toolArguments?.commitSha !== commitSha ||
+            String(result.repository ?? '').toLowerCase() !== PRODUCT_REPOSITORY.toLowerCase() ||
+            sha256(canonicalJson(result)) !== state.resultDigest ||
+            verification?.resultDigest !== state.resultDigest ||
+            verification?.verifier !== 'mission_verify_laboratory_verify@1.0.0') continue;
+        if (verification.status === 'failed') {
+          verdicts.push({ status: 'failed', at: Date.parse(state.completedAt ?? '') || 0 });
+        } else if (state.status === 'completed' && verification.status === 'passed' && result.evaluationStatus === 'passed') {
+          verdicts.push({
+            status: 'passed', at: Date.parse(state.completedAt ?? '') || 0,
+            evidence: { source: 'mission.task', taskId: task.id, planDigest: plan.planDigest, resultDigest: state.resultDigest, verifier: verification.verifier }
+          });
+        }
+      }
+    }
+    const history = await loadMissionToolReceipts({
+      coordinator, projectId, missionId, toolName: 'laboratory_verify', currentJournal: journal
+    });
+    if (history.status !== 'loaded') return missing('LABORATORY_EVIDENCE_UNAVAILABLE');
+    for (const row of history.receipts) {
+      const verification = row.output?.verification;
+      if (verification?.commitSha !== commitSha || verification?.patchSha256 !== patchSha256) continue;
+      const at = Date.parse(row.finishedAt ?? '') || 0;
+      if (row.status === 'ok' && row.output.status === 'ok' && verification.status === 'accepted' &&
+          verification.independent === true && row.input?.artifactDigest === patchSha256 &&
+          verification.revisionBound === true && SHA256.test(verification.contractDigest ?? '') &&
+          verification.contractDigest === row.output.contractDigest) {
+        verdicts.push({
+          status: 'passed', at,
+          evidence: { source: 'journal', runId: row.runId, receiptId: row.id, receiptHash: row.hash, resultDigest: row.output.contractDigest }
+        });
+      } else if (verification.status === 'failed') {
+        verdicts.push({ status: 'failed', at });
+      }
+    }
+  } catch {
+    return missing('LABORATORY_EVIDENCE_UNAVAILABLE');
+  }
+  verdicts.sort((a, b) => a.at - b.at || (a.status === 'failed') - (b.status === 'failed'));
+  const latest = verdicts.at(-1);
+  if (!latest) return missing('LABORATORY_EVIDENCE_MISSING');
+  if (latest.status !== 'passed') return Object.freeze({ status: 'failed', reason: 'LABORATORY_EVIDENCE_FAILED' });
+  return Object.freeze({ status: 'passed', commitSha, patchSha256, ...latest.evidence });
 }
