@@ -166,6 +166,11 @@ test('chat carries a searched method into Blender, delivers it and refuses unbou
     assert.ok(first.run.outputs.some(item => JSON.stringify(item.value).includes(built.delivery.manifestSha256)), 'the model sees the delivery manifest');
     assert.equal(delivered.status, 'candidate_stored', JSON.stringify(delivered).slice(0, 500));
     assert.equal(delivered.chatAsset.sha256, built.delivery.glbSha256);
+    const summary = first.run.done.receipts;
+    for (const [name, outputStatus] of [['algorithm_evaluate', 'passed'], ['application_invoke', 'ok'], ['chat_asset_import_engine_manifest', 'candidate_stored']]) {
+      assert.ok(summary.some(row => row.name === name && row.status === 'ok' && row.outputStatus === outputStatus), name);
+    }
+    assert.equal(summary.find(row => row.name === 'chat_asset_import_engine_manifest').assetSha256, first.run.done.chatAsset.sha256);
 
     const later = await driveChat(context, 'chain-arm-2', 'Build a 3D model in Blender of an arm using the stored rod stiffness method.', [
       () => ({ name: 'algorithm_method_reuse', args: { action: 'reuse', identity, ...chain.rodSuite(0.05), search: armSearch } }),

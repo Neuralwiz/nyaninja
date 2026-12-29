@@ -217,7 +217,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   }
   if (body.maxMissionCostUsd != null) {
     // Lowering a Mission budget is durable, so only the owner's project key may do it.
-    if (agentGrant || grantToken || !executionKey) return response(403, { ok: false, error: 'CHAT_MISSION_COST_CAP_OWNER_REQUIRED' });
+    if (agentGrant || grantToken || missionContinuation != null || !executionKey) return response(403, { ok: false, error: 'CHAT_MISSION_COST_CAP_OWNER_REQUIRED' });
     const capMicroUsd = Math.floor(body.maxMissionCostUsd * 1_000_000);
     try {
       const capped = await coordinator(env, body.projectId).capMissionModelCostBudget({ missionId: body.missionId, capMicroUsd });

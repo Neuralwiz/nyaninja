@@ -252,7 +252,8 @@ async function runAssignment() {
   const spent = done?.missionBudget?.spentMicroUsd;
   const observedTools = Object.keys(CONSTRUCTION_CHECKS).filter(name => tools.has(name));
   const constructed = !construction || (observedTools.length === Object.keys(CONSTRUCTION_CHECKS).length &&
-    Boolean(asset?.assetId) && /^[a-f0-9]{64}$/.test(asset?.sha256 ?? '') && asset.sha256 === deliveredSha);
+    typeof asset?.assetId === 'string' && asset.assetId.length > 0 && /^[a-f0-9]{64}$/.test(asset.sha256 ?? '') && asset.sha256 === deliveredSha &&
+    Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) && done.missionBudget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD);
   const verified = live && constructed && done.missionId === missionId && done.projectId === projectId &&
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&

@@ -41,6 +41,7 @@ test('chat constructs, observes, edits locally, compares, rolls back, resumes an
     assert.equal(compared.visualQuality, 'not_run');
     assert.equal(rejected.status, 'rolled_back');
     assert.equal(rejected.sceneDigest, compared.sceneDigest);
+    assert.ok(first.run.done.receipts.some(row => row.name === 'application_visual_observe' && row.status === 'ok' && row.outputStatus === 'ok'));
 
     const second = await driveChat(context, missionId, 'Continue the existing construction and deliver it.', [
       () => ({ name: 'application_observe', args: {} }),
