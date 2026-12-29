@@ -926,6 +926,7 @@ export class RepairCoordinator extends DurableObject {
     return this.withRunnerLifecycle(() => this.missionTaskStore.claimTask(input));
   }
   recheckMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.recheckTask(input)); }
+  reopenMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.reopenTask(input)); }
   settleMissionTask(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.settleTask(input)); }
   renewMissionTaskLease(input) { return this.withRunnerLifecycle(() => this.missionTaskStore.renewTaskLease(input)); }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }

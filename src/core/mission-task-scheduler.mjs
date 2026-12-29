@@ -149,6 +149,29 @@ export async function runMissionTaskGraph({
   const identity = { missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest };
   let states = await store.getTaskStates(identity);
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  if (typeof store.reopenTask === 'function') {
+    for (const task of compiledPlan.tasks) {
+      const state = states[task.id];
+      const cancelledBeforeDispatch = state?.status === 'cancelled' &&
+        state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
+      const unknownRead = state?.status === 'unknown' && task.risk === 'read';
+      if (!cancelledBeforeDispatch && !unknownRead) continue;
+      const reopened = await store.reopenTask({
+        ...identity, taskId: task.id, risk: task.risk, now: now(),
+        reason: cancelledBeforeDispatch ? 'cancelled_before_dispatch' : 'unknown_read_reconcile',
+        ...(missionFence ? { missionFence } : {})
+      });
+      if (reopened?.reopened === true) {
+        await emit({
+          type: 'mission.task_reopened', taskId: task.id,
+          reason: cancelledBeforeDispatch ? 'cancelled_before_dispatch' : 'unknown_read_reconcile',
+          priorClaimId: reopened.priorClaimId ?? state.claimId ?? null
+        });
+      }
+    }
+    states = await store.getTaskStates(identity);
+    if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+  }
   // In-flight claims count against the same plan ceiling even before their async
   // authorization/claim writes become visible in the durable store.
   const inFlight = new Map();
@@ -605,6 +628,29 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         storage.kv.put(key, applyRecheck(storage.kv.get(key), requireMissionFence ? { ...input, now: Date.now() } : input));
       });
     },
+    async reopenTask(input) {
+      const key = rowKey(input);
+      if (typeof input.taskId !== 'string' || !Number.isFinite(input.now)) fail('MISSION_TASK_REOPEN_INVALID');
+      let result = { reopened: false, reason: 'NOT_REOPENABLE' };
+      storage.transactionSync(() => {
+        if (requireMissionFence || input.missionFence) {
+          if (input.missionFence?.missionId !== input.missionId) fail('MISSION_RUN_FENCE_REJECTED');
+          assertMissionRunFenceInTransaction(storage, input.missionFence, missionRunLeasePrefix);
+        }
+        const current = storage.kv.get(key);
+        if (!current) return;
+        const cancelledBeforeDispatch = current.state?.status === 'cancelled' &&
+          current.state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
+        const unknownRead = current.state?.status === 'unknown' && input.risk === 'read';
+        if (!cancelledBeforeDispatch && !unknownRead) {
+          result = { reopened: false, reason: 'UNSAFE_REOPEN', priorStatus: current.state?.status ?? null };
+          return;
+        }
+        storage.kv.delete(key);
+        result = { reopened: true, priorStatus: current.state.status, priorClaimId: current.claimId ?? current.state?.claimId ?? null };
+      });
+      return result;
+    },
     async settleTask(input) {
       const key = rowKey(input);
       if (!isRecord(input.state) || !['completed', 'failed', 'unknown', 'cancelled'].includes(input.state.status) ||
@@ -703,6 +749,9 @@ export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) 
     ...(typeof coordinator.recheckMissionTask === 'function' ? {
       async recheckTask(input) { return coordinator.recheckMissionTask(input); }
     } : {}),
+    ...(typeof coordinator.reopenMissionTask === 'function' ? {
+      async reopenTask(input) { return coordinator.reopenMissionTask(input); }
+    } : {}),
     async settleTask(input) { return coordinator.settleMissionTask(input); },
     async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); },
     ...(typeof coordinator.migrateMissionTaskPlanDigest === 'function' ? {
@@ -767,6 +816,19 @@ export function createMemoryMissionTaskStore() {
         copied += 1;
       }
       return { copied };
+    },
+    async reopenTask(input) {
+      const key = keyOf(input);
+      const row = rows.get(key);
+      if (!row) return { reopened: false, reason: 'NOT_REOPENABLE' };
+      const cancelledBeforeDispatch = row.state.status === 'cancelled' &&
+        row.state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
+      const unknownRead = row.state.status === 'unknown' && input.risk === 'read';
+      if (!cancelledBeforeDispatch && !unknownRead) {
+        return { reopened: false, reason: 'UNSAFE_REOPEN', priorStatus: row.state.status };
+      }
+      rows.delete(key);
+      return { reopened: true, priorStatus: row.state.status, priorClaimId: row.claimId ?? row.state.claimId ?? null };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));

@@ -579,6 +579,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
   let attemptId = randomUUID();
+  const runStartedAtMs = Date.now();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const continuationOwned = Boolean(hostedRun === true && missionContinuation &&
     missionContinuation.projectId === requestedProjectId &&
@@ -5977,6 +5978,38 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               missionId
             };
           }
+          // Re-open only tasks whose prior outcome cannot have committed a side effect:
+          // cancelled before dispatch, or an unknown read. Unknown writes stay unknown.
+          try {
+            const committed = await projectCoordinator.getMission({ projectId, missionId });
+            if (committed?.compiledPlan && typeof committed.planDigest === 'string' &&
+                typeof projectCoordinator.reopenMissionTask === 'function') {
+              const states = await projectCoordinator.getMissionTaskStates({
+                projectId, missionId, planDigest: committed.planDigest
+              });
+              const fence = currentMissionRunFence();
+              for (const task of committed.compiledPlan.tasks) {
+                const state = states?.[task.id];
+                const cancelledBeforeDispatch = state?.status === 'cancelled' &&
+                  state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
+                const unknownRead = state?.status === 'unknown' && task.risk === 'read';
+                if (!cancelledBeforeDispatch && !unknownRead) continue;
+                await projectCoordinator.reopenMissionTask({
+                  projectId, missionId, planDigest: committed.planDigest, taskId: task.id,
+                  risk: task.risk, now: Date.now(),
+                  reason: cancelledBeforeDispatch ? 'cancelled_before_dispatch' : 'unknown_read_reconcile',
+                  ...(fence ? { missionFence: fence } : {})
+                });
+              }
+            }
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_SAFE_TASK_RECONCILE_FAILED',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
           // Enforce the persisted requirement decision at the dispatch boundary as well
           // as in the model prompt. A read failure must never become permission to run.
           let requirementControl;
@@ -6594,6 +6627,35 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         remaining: dagFocus.remaining
       }) : ''
     ].filter(Boolean).join(' ');
+  }
+  if (missionContext?.resumed === true && !missionContinuationAuthorization &&
+      missionExecutionReady && projectCoordinator && missionId && runtime?.journal &&
+      registry.get('mission_execute_committed')) {
+    try {
+      const mission = await projectCoordinator.getMission({ projectId, missionId });
+      if (mission?.compiledPlan && ['planned', 'executing'].includes(mission.state)) {
+        const tool = registry.get('mission_execute_committed');
+        const decision = await authorizeChatTool({ tool, arguments: {} });
+        if (decision.allowed) {
+          emit({ type: 'mission.resume_dispatch_started', missionId, planDigest: mission.planDigest });
+          const output = await tool.execute({});
+          await runtime.journal.append({
+            kind: 'tool', name: tool.name,
+            status: output?.status === 'completed' ? 'ok' : (output?.status ?? 'not_run'),
+            input: {}, output
+          });
+          emit({
+            type: 'mission.resume_dispatch_completed', missionId,
+            status: output?.status ?? 'unknown', reason: output?.reason ?? null
+          });
+        }
+      }
+    } catch (error) {
+      emit({
+        type: 'mission.resume_dispatch_failed',
+        reason: String(error?.message ?? 'MISSION_RESUME_DISPATCH_FAILED').slice(0, 120)
+      });
+    }
   }
   let result;
   const clarificationAnswer = ownerClarificationAnswer(missionContext?.workUnderstanding);
@@ -7250,8 +7312,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     executionStatus: result.status,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null),
     costUsd: accruedRunCostUsd(result),
+    durationMs: Date.now() - runStartedAtMs,
     humanInterventions: result.status === 'awaiting_approval' || result.status === 'awaiting_input' ||
-      result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0
+      result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0,
+    planDigest,
+    revision: result.workspaceRevision ?? null,
+    chainIntegrity,
+    requiredTaskIds,
+    committedDelivery
   });
   const compactEvaluation = compactCoworkerEvaluation(coworkerEvaluation);
   let missionResponsePersisted = false;
@@ -7322,9 +7390,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ...(Array.isArray(result.events) ? result.events : [])
       ],
       status: result.status,
-      startedAt: missionContext?.startedAt ?? null,
+      startedAt: missionContext?.startedAt ?? new Date(runStartedAtMs).toISOString(),
       endedAt: new Date().toISOString(),
-      costUsd: accruedRunCostUsd(result)
+      costUsd: accruedRunCostUsd(result),
+      independentVerification: outcomeSnapshot.independentVerification
     })
     : null;
   let missionBudget = null;
@@ -7335,6 +7404,16 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ...result,
     missionBudget,
     projectOutcome,
+    planDigest,
+    requiredTaskIds,
+    durationMs: Date.now() - runStartedAtMs,
+    independentReceiptId: outcomeSnapshot.independentReceiptId ?? null,
+    recoveryNeeded: outcomeSnapshot.recoveryNeeded === true,
+    remainingLimitations: [
+      ...(outcomeSnapshot.outcomeVerification === 'passed' ? [] : ['independent_verification_' + (outcomeSnapshot.outcomeVerification ?? 'not_run')]),
+      ...(outcomeSnapshot.recoveryNeeded === true ? ['recovery_needed'] : []),
+      ...(Array.isArray(result.progress?.openPlanSteps) && result.progress.openPlanSteps > 0 ? ['open_plan_steps'] : [])
+    ],
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
     routingMeasurement,
     coworkerEvaluation,

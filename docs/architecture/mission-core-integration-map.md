@@ -103,6 +103,8 @@ Evidence is linked, never copied into an untraceable success flag:
 
 Each edge carries stable identity and digest references. Preserve distinctions between `passed`, `failed`, `unknown`, `not_run`, `needs_human` and `waiting_owner`. Missing or contradictory evidence never becomes success.
 
+Plan extension keeps one Mission identity. Delivery binds to the current `planDigest` and required task ids. Task receipts recorded under an earlier digest of that same extended plan remain in lineage; a superseded plan cannot verify the current plan. Chat delivery, coworker evaluation and engineering metrics use that same outcome snapshot. Owner resume of an unfinished committed plan re-dispatches remaining work through `mission_execute_committed`. An unknown write stays unknown. An unknown read may be re-observed because it has no side effect.
+
 ### Adaptive signal contract
 
 Progress Ledger, Mission Inertia, Browser stagnation, execution recovery, Echo/Tomography and cognitive attention may produce recommendations through one bounded signal shape:

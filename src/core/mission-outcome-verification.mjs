@@ -206,12 +206,59 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
   return taskDigests.length === 1 ? taskDigests[0] : null;
 }
 
-function scopeConflicts(rows, { projectId, missionId, planDigest, revision } = {}) {
+function receiptPlanDigest(entry) {
+  return digestOrNull(entry?.input?.planDigest ?? entry?.output?.planDigest ?? entry?.output?.manifest?.planDigest);
+}
+
+function receiptTaskId(entry) {
+  return typeof entry?.input?.taskId === 'string' && entry.input.taskId.trim()
+    ? entry.input.taskId.trim() : null;
+}
+
+function isMissionTaskReceipt(entry) {
+  return entry?.kind === 'mission' && ['mission.task_completed', 'mission.task_reverified'].includes(entry.name);
+}
+
+/**
+ * Keep evidence for the current committed plan. Plan extension rewrites the
+ * Mission plan digest while earlier task receipts keep the digest they were
+ * recorded under. Those required-task receipts stay in lineage. Evidence bound
+ * only to a superseded plan is ignored and cannot satisfy or poison delivery.
+ */
+export function receiptsForDeliveryScope(receipts, { planDigest = null, requiredTaskIds = null } = {}) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const current = digestOrNull(planDigest);
+  if (!current) return rows;
+  const required = new Set((Array.isArray(requiredTaskIds) ? requiredTaskIds : [])
+    .filter(id => typeof id === 'string' && id.trim())
+    .map(id => id.trim()));
+  const latestRequiredIndex = new Map();
+  rows.forEach((entry, index) => {
+    const taskId = receiptTaskId(entry);
+    if (isMissionTaskReceipt(entry) && taskId && required.has(taskId)) latestRequiredIndex.set(taskId, index);
+  });
+  return rows.filter((entry, index) => {
+    const taskId = receiptTaskId(entry);
+    if (isMissionTaskReceipt(entry) && taskId && required.has(taskId)) {
+      return latestRequiredIndex.get(taskId) === index;
+    }
+    const bound = receiptPlanDigest(entry);
+    return !bound || bound === current;
+  });
+}
+
+function scopeConflicts(rows, { projectId, missionId, planDigest, revision, requiredTaskIds = null } = {}) {
   const conflicts = [];
+  const required = new Set((Array.isArray(requiredTaskIds) ? requiredTaskIds : [])
+    .filter(id => typeof id === 'string' && id.trim())
+    .map(id => id.trim()));
   for (const row of rows) {
     if (projectId && row.projectId && row.projectId !== projectId) conflicts.push('project');
     if (missionId && row.missionId && row.missionId !== missionId) conflicts.push('mission');
-    if (planDigest && row.planDigest && row.planDigest !== planDigest) conflicts.push('plan');
+    if (planDigest && row.planDigest && row.planDigest !== planDigest &&
+        !(row.taskId && required.has(row.taskId))) {
+      conflicts.push('plan');
+    }
     if (revision && row.revision && row.revision !== revision) conflicts.push('revision');
   }
   return [...new Set(conflicts)];
@@ -276,16 +323,19 @@ export function composeMissionOutcomeVerification({
   requiredTaskIds = null,
   committedDelivery = false
 } = {}) {
-  const verification = latestIndependentVerification(receipts);
-  const taskSummary = taskVerificationStatus(receipts);
-  const savedPatch = savedPatchDigest(receipts);
+  const scopedReceipts = receiptsForDeliveryScope(receipts, { planDigest, requiredTaskIds });
+  const verification = latestIndependentVerification(scopedReceipts);
+  const taskSummary = taskVerificationStatus(scopedReceipts);
+  const savedPatch = savedPatchDigest(scopedReceipts);
   const evidence = toolEvidence(receipts);
-  const deliveredDigest = findDeliveredResultDigest(receipts, resultDigest);
+  const deliveredDigest = findDeliveredResultDigest(scopedReceipts, resultDigest);
   const taskRows = (taskSummary.tasks ?? verification.tasks ?? []).filter(row => row.kind === 'task');
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
-  const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision });
+  const conflicts = scopeConflicts(verification.tasks ?? [], {
+    projectId, missionId, planDigest, revision, requiredTaskIds
+  });
   const missingScope = missingScopeIdentities(taskRows, {
     projectId, missionId, planDigest, committedDelivery: committedDelivery && taskRows.length > 0
   });
@@ -293,7 +343,7 @@ export function composeMissionOutcomeVerification({
     requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));
   const taskVerification = taskSummary.status;
   const compositeBound = compositeDeliveryBound({
-    receipts, deliveredDigest, taskRows, requiredTaskIds, projectId, missionId, planDigest
+    receipts: scopedReceipts, deliveredDigest, taskRows, requiredTaskIds, projectId, missionId, planDigest
   });
   const singleDigestBound = Boolean(deliveredDigest) && (
     (verification.status === 'passed' &&
@@ -303,7 +353,7 @@ export function composeMissionOutcomeVerification({
     (!savedPatch && taskVerification === 'passed' && taskRows.length > 0 &&
       taskRows.every(row => row.resultDigest === deliveredDigest))
   );
-  const compositeReceipt = findCompositeDeliveryReceipt(receipts);
+  const compositeReceipt = findCompositeDeliveryReceipt(scopedReceipts);
   const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
 
   let outcomeVerification = 'not_run';

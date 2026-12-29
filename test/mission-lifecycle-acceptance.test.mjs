@@ -857,11 +857,13 @@ test('U: an interrupted DAG resume keeps the same run and does not rewrite a ver
     assert.equal(resumed.done.missionId, missionId);
     assert.equal(resumed.done.runId, resumeRunId);
     assert.equal(resumed.done.outcomeVerification, 'passed');
+    assert.equal(resumed.done.deliveryStatus, 'verified');
     const after = await coordinator.readWorkspaceFile({ path: 'src/out.mjs' });
     assert.equal(after.sha256, written.sha256);
     assert.equal(after.version, 1);
     const resumedStates = await missionTaskStates(coordinator, missionId);
     assert.equal(resumedStates['write-a'].claimId, firstClaim);
+    assert.equal(resumedStates['read-b'].verification.status, 'passed');
   } finally {
     holdB = false;
     coordinator.readWorkspaceFile = originalRead;

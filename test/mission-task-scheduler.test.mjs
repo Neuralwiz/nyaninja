@@ -1054,3 +1054,61 @@ test('dependents cannot consume stale, foreign, tampered or expired verification
   assert.notEqual(failedRun.status, 'completed');
   assert.equal(failedConsumed, 0);
 });
+
+test('resume reconciles an unknown read and never reopens an unknown write', async () => {
+  const readProfiles = [{ id: 'observe', version: '1', permissions: ['workspace.read'], maxRisk: 'read' }];
+  const compiled = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'm-resume', projectId: 'p1', maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Read the current file', capability: { id: 'observe', version: '1' },
+        risk: 'read', permissions: ['workspace.read'], dependsOn: [], context: {},
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: readProfiles
+  });
+  const store = createMemoryMissionTaskStore();
+  const now = Date.now();
+  await store.claimTask({
+    missionId: 'm-resume', projectId: 'p1', planDigest: compiled.planDigest, taskId: 'inspect',
+    claimId: 'claim-read-unknown', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(now + 60_000).toISOString(), now
+  });
+  await store.settleTask({
+    missionId: 'm-resume', projectId: 'p1', planDigest: compiled.planDigest, taskId: 'inspect',
+    claimId: 'claim-read-unknown', now: now + 1,
+    state: { status: 'unknown', reason: 'TASK_CANCELLED_OUTCOME_UNKNOWN' }
+  });
+  let reads = 0;
+  const resumed = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => { reads += 1; return { value: 'observed' }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(resumed.status, 'completed');
+  assert.equal(reads, 1);
+  assert.equal(resumed.taskStates.inspect.verification.status, 'passed');
+
+  const writePlan = plan([task('mutate')]);
+  const writeStore = createMemoryMissionTaskStore();
+  await writeStore.claimTask({
+    missionId: 'm1', projectId: 'p1', planDigest: writePlan.planDigest, taskId: 'mutate',
+    claimId: 'claim-write-unknown', ownerId: 'operator', maxParallelism: 1,
+    leaseExpiresAt: new Date(now + 60_000).toISOString(), now
+  });
+  await writeStore.settleTask({
+    missionId: 'm1', projectId: 'p1', planDigest: writePlan.planDigest, taskId: 'mutate',
+    claimId: 'claim-write-unknown', now: now + 1,
+    state: { status: 'unknown', reason: 'TASK_CANCELLED_OUTCOME_UNKNOWN' }
+  });
+  let writes = 0;
+  const blocked = await runMissionTaskGraph({
+    compiledPlan: writePlan, store: writeStore, authorizeTask: allow,
+    executeTask: async () => { writes += 1; return { value: 'mutated' }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(blocked.status, 'unknown');
+  assert.equal(writes, 0);
+  assert.equal(blocked.taskStates.mutate.status, 'unknown');
+});

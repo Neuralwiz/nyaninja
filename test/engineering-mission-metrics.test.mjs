@@ -44,3 +44,14 @@ test('missing evidence stays zeroed and verification stays not_run', () => {
   assert.equal(metrics.status, null);
   assert.equal(metrics.verification.independent, 'not_run');
 });
+
+test('bound independent verification is reported without inventing a pass', () => {
+  const passed = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'passed'
+  });
+  assert.equal(passed.verification.independent, 'passed');
+  const invented = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'verified'
+  });
+  assert.equal(invented.verification.independent, 'not_run');
+});

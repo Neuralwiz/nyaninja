@@ -652,6 +652,26 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         return { status: 'blocked', reason: 'COMMANDER_MISSION_STATE_NOT_EXECUTABLE', missionState: mission.state };
       }
 
+      if (typeof coordinator.reopenMissionTask === 'function' &&
+          typeof coordinator.getMissionTaskStates === 'function') {
+        const states = await coordinator.getMissionTaskStates({
+          projectId, missionId, planDigest: compiledPlan.planDigest
+        });
+        for (const task of compiledPlan.tasks) {
+          const state = states?.[task.id];
+          const cancelledBeforeDispatch = state?.status === 'cancelled' &&
+            state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
+          const unknownRead = state?.status === 'unknown' && task.risk === 'read';
+          if (!cancelledBeforeDispatch && !unknownRead) continue;
+          await coordinator.reopenMissionTask({
+            projectId, missionId, planDigest: compiledPlan.planDigest, taskId: task.id,
+            risk: task.risk, now: Date.now(),
+            reason: cancelledBeforeDispatch ? 'cancelled_before_dispatch' : 'unknown_read_reconcile',
+            ...(missionFence ? { missionFence } : {})
+          });
+        }
+      }
+
       if (mission.state === 'planned') {
         await append({
           projectId, missionId, type: 'mission.execution_started',

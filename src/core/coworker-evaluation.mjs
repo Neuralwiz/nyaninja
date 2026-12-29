@@ -49,7 +49,12 @@ export function composeCoworkerEvaluation({
   durationMs = null,
   humanInterventions = 0,
   weighting = null,
-  resultDigest = null
+  resultDigest = null,
+  planDigest = null,
+  revision = null,
+  chainIntegrity = null,
+  requiredTaskIds = null,
+  committedDelivery = false
 } = {}) {
   const toolReceipts = (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool' || typeof receipt?.name === 'string');
   const actions = toolReceipts.map(receipt => Object.freeze({
@@ -65,11 +70,13 @@ export function composeCoworkerEvaluation({
       status: 'observed'
     }));
   const outcome = composeMissionOutcomeVerification({
-    receipts, executionStatus, goal, projectId,
+    receipts, executionStatus, goal, projectId, missionId,
+    planDigest, revision, chainIntegrity, requiredTaskIds, committedDelivery,
     resultDigest
   });
   const metrics = projectEngineeringMissionMetrics({
-    receipts, events, status: executionStatus, costUsd
+    receipts, events, status: executionStatus, costUsd,
+    independentVerification: outcome.independentVerification
   });
   const claims = claimStatements(answer);
   const verified = outcome.outcomeVerification;
