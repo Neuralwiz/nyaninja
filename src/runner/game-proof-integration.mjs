@@ -104,6 +104,19 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
         quality.regressions.slice(0,6).join(', ') + ' since revision ' + quality.baselineRevision +
         '. Preserve the baseline. Trace the changed input and source path, test a different hypothesis and rebuild after a targeted correction.' };
     }
+    const selectedTool = typeof quality?.selected?.tool === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(quality.selected.tool)
+      ? quality.selected.tool : null;
+    if (ledger && selectedTool && !latest.changedAfter &&
+        !rows.slice(latest.index + 1).some(row => row?.kind === 'tool' && row.name === selectedTool && row.status !== 'duplicate') &&
+        !rows.slice(latest.index + 1).some(row => row.kind === 'mission' && row.name === 'finish_guard' &&
+          row.output?.reason === 'GAME_QUALITY_ACTION_PENDING')) {
+      return {
+        reason: 'GAME_QUALITY_ACTION_PENDING',
+        message: 'The quality decision recommended ' + selectedTool +
+          ' for the current playtested revision. That recommendation is advisory and does not authorize the tool. Call ' +
+          selectedTool + ' through the normal Operator policy if it is available, then use the resulting receipt. Do not treat the quality decision as a completed action.'
+      };
+    }
     if (ledger && !repairNudged && ['partial', 'unplayable'].includes(ledger.verdict) && remaining >= 1) {
       const open = ledger.claims.filter(row => row.status === 'failed' || row.status === 'not_implemented').slice(0, 8);
       if (open.length) {
@@ -479,6 +492,27 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
   };
 }
 
+const QUALITY_TOOL = /^[a-z][a-z0-9_]{1,63}$/;
+
+function qualityActionAttempted(rows, index, tool) {
+  return rows.slice(index + 1).some(row => row?.kind === 'tool' && row.name === tool && row.status !== 'duplicate');
+}
+
+/** Advisory projection of a bound quality decision. Never authorizes the selected tool. */
+function projectQualityFeedback(quality, rows, index, revision) {
+  const selectedTool = typeof quality?.selected?.tool === 'string' && QUALITY_TOOL.test(quality.selected.tool)
+    ? quality.selected.tool : null;
+  const attempted = selectedTool ? qualityActionAttempted(rows, index, selectedTool) : false;
+  return {
+    ...quality,
+    revision: Number.isSafeInteger(quality?.revision) ? quality.revision : revision,
+    authority: 'advisory_only',
+    promotionAuthorized: false,
+    toolHints: selectedTool && !attempted ? [selectedTool] : [],
+    selectedActionReceipt: selectedTool ? (attempted ? 'recorded' : 'not_run') : 'not_applicable'
+  };
+}
+
 export function gameFeedback(rows, revision, prior, contractDigest) {
   const { build, ledger, index, changedAfter } = latestBuildLedger(rows);
   const chain = build?.observationChain && !changedAfter && revision === build.workspaceRevision
@@ -499,7 +533,13 @@ export function gameFeedback(rows, revision, prior, contractDigest) {
   }
   if (index >= 0) {
     if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return withChain(null);
-    return withChain(summarizeProjectOutcome(rows, 'game', {workspaceRevision:revision}).qualityFeedback ?? null);
+    if (build.qualityFeedback.revision != null && build.qualityFeedback.revision !== revision) {
+      return { revision, next: 'verify_changed_source' };
+    }
+    if (build.qualityFeedback.artifactDigest && build.qualityFeedback.artifactDigest !== ledger.artifactDigest) {
+      return withChain(null);
+    }
+    return withChain(projectQualityFeedback(build.qualityFeedback, rows, index, revision));
   }
   // The coordinator returned authenticated history for the same project and
   // contract. A new run must build again to prove its current state.
