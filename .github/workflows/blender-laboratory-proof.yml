@@ -1,0 +1,50 @@
+name: Blender Laboratory real acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/blender-laboratory-proof.yml'
+      - 'container/Dockerfile'
+      - 'src/core/blender-bridge.py'
+      - 'src/core/blender-bridge-source.mjs'
+      - 'src/core/blender_geom_lib.py'
+      - 'src/core/creative-visual-repair.mjs'
+      - 'src/core/application-bridge-tools.mjs'
+      - 'src/core/creative-structural-verification.mjs'
+      - 'test/operator-geometry-construction.test.mjs'
+      - 'test/creative-reality-loop.test.mjs'
+      - 'test/blender-domain-evidence.test.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-lab-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-blender:
+    name: Headless Blender in NyaNinja Laboratory image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Install source dependencies for the mounted checkout
+        run: npm install --no-audit --no-fund
+      - name: Build the existing NyaNinja Linux Laboratory image
+        run: docker build --tag nyaninja-blender-proof:ci --file container/Dockerfile container
+      - name: Verify measured geometry and targeted repair using real headless Blender
+        env:
+          NYANINJA_MODEL_MODE: fixture
+        run: |
+          docker run --rm --network none \
+            -e NYANINJA_MODEL_MODE=fixture \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
+            --workdir /workspace nyaninja-blender-proof:ci \
+            bash -euo pipefail -c '
+              blender --background --factory-startup --version
+              node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs
+            '
