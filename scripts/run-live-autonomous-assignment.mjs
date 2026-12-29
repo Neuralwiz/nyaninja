@@ -26,7 +26,9 @@ const CONSTRUCTION_MESSAGE = 'Build a 3D model in Blender of a base and a bracke
   'Develop and verify an algorithm for the deflection of a 0.4 m aluminium bracket carrying 30 N, store the method, ' +
   'search for the lightest cross-section with at most 4 mm deflection, construct exactly that candidate, ' +
   'inspect the rendered views, repair any measured defect, and deliver the GLB.';
-const CONSTRUCTION_CHECKS = ['algorithm_evaluate', 'application_invoke', 'application_visual_observe', 'chat_asset_import_engine_manifest'];
+const CONSTRUCTION_CHECKS = {
+  algorithm_evaluate: 'passed', application_invoke: 'ok', application_visual_observe: 'ok', chat_asset_import_engine_manifest: 'candidate_stored'
+};
 const message = process.env.NYANINJA_ASSIGNMENT_MESSAGE || (construction ? CONSTRUCTION_MESSAGE : null) ||
   'Inspect NyaNinja’s own codebase Neuralwiz/nyaninja, identify one real bounded defect, repair it in an isolated workspace, run the relevant tests, and stop before GitHub writeback so the owner can approve publication.';
 
@@ -132,7 +134,7 @@ if (construction && !approved) {
     liveModelAutonomy: 'not_run',
     reason: 'LIVE_SPEND_NOT_APPROVED',
     message,
-    expectedTools: CONSTRUCTION_CHECKS,
+    expectedTools: Object.keys(CONSTRUCTION_CHECKS),
     command: 'NYANINJA_PROJECT_ID=... NYANINJA_PROJECT_KEY=... NYANINJA_EXPECTED_SHA=... NYANINJA_APPROVE_LIVE_SPEND=2USD node scripts/run-live-autonomous-assignment.mjs --construction',
     elapsedMs: Date.now() - started
   });
@@ -220,7 +222,16 @@ async function runAssignment() {
   let done = first.done;
   const turns = [turnEvidence(done)];
   const tools = new Set();
-  const noteTools = turn => (turn?.receipts ?? []).forEach(item => { if (item?.kind === 'tool' && item.status === 'ok') tools.add(item.name); });
+  let deliveredSha = null;
+  let asset = null;
+  const noteTools = turn => {
+    for (const item of turn?.receipts ?? []) {
+      if (item?.kind !== 'tool' || item.status !== 'ok' || !Object.hasOwn(CONSTRUCTION_CHECKS, item.name) || CONSTRUCTION_CHECKS[item.name] !== item.outputStatus) continue;
+      tools.add(item.name);
+      if (item.name === 'chat_asset_import_engine_manifest') deliveredSha = item.assetSha256 ?? null;
+    }
+    if (turn?.chatAsset) asset = turn.chatAsset;
+  };
   noteTools(done);
   let continued = false;
   const budget = done?.missionBudget;
@@ -239,7 +250,10 @@ async function runAssignment() {
   }
   const live = Boolean(done && ['completed', 'completed_with_caveat', 'awaiting_approval'].includes(done.status));
   const spent = done?.missionBudget?.spentMicroUsd;
-  const verified = live && done.missionId === missionId && done.projectId === projectId &&
+  const observedTools = Object.keys(CONSTRUCTION_CHECKS).filter(name => tools.has(name));
+  const constructed = !construction || (observedTools.length === Object.keys(CONSTRUCTION_CHECKS).length &&
+    Boolean(asset?.assetId) && /^[a-f0-9]{64}$/.test(asset?.sha256 ?? '') && asset.sha256 === deliveredSha);
+  const verified = live && constructed && done.missionId === missionId && done.projectId === projectId &&
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
@@ -255,11 +269,11 @@ async function runAssignment() {
     progress: done?.progress ?? null,
     spentMicroUsd: Number.isSafeInteger(spent) ? spent : null,
     ...(construction ? {
-      observedTools: CONSTRUCTION_CHECKS.filter(name => tools.has(name)),
-      chatAsset: done?.chatAsset ? { assetId: done.chatAsset.assetId ?? null, sha256: done.chatAsset.sha256 ?? null } : null
+      observedTools,
+      chatAsset: asset ? { assetId: asset.assetId ?? null, sha256: asset.sha256 ?? null } : null
     } : {}),
     answer: done?.answer ? redact(done.answer).slice(0, 2000) : null,
-    reason: verified ? null : live ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
+    reason: verified ? null : live ? (constructed ? 'VERIFIED_DELIVERY_EVIDENCE_MISSING' : 'CONSTRUCTION_EVIDENCE_MISSING') : (first.accessFailure || redact(done?.reason || first.stream).slice(0, 240)),
     elapsedMs: Date.now() - started
   });
   if (!verified) process.exitCode = 1;

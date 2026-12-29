@@ -506,8 +506,19 @@ function splitMethodInstructions(text) {
       const between = last ? head.slice(last.index + last[0].length).trim().split(/\s+/).filter(Boolean) : [];
       const cut = last && between.length <= 4 && between.every(word => /^[\p{L}-]+$/u.test(word) && parseCount(word.toLowerCase()) == null) ? last.index : -1;
       if (cut > 0) {
+        const tail = sentence.slice(cut);
+        const structural = tail.search(STRUCTURAL_CLAUSE);
+        if (structural >= 0) {
+          const before = tail.slice(0, structural);
+          const breaks = [...before.matchAll(/(?:,\s*(?:and|but|then|och|men)?\s*|\s(?:and|but|then|och|men)\s+)/giu)];
+          const resume = breaks.at(-1);
+          if (!resume) { kept.push(sentence); continue; }
+          kept.push(head.slice(0, cut).trimEnd() + '. ' + tail.slice(resume.index + resume[0].length));
+          method.push(tail.slice(0, resume.index).trim());
+          continue;
+        }
         kept.push(head.slice(0, cut).trimEnd() + '.');
-        method.push(sentence.slice(cut).trim());
+        method.push(tail.trim());
         continue;
       }
       kept.push(sentence);

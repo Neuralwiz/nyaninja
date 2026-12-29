@@ -126,3 +126,23 @@ test('MCP tool calls fail closed without a grant or owner key', async () => {
   }), env));
   assert.equal(denied.body.error.message, 'PROJECT_ACCESS_KEY_REQUIRED');
 });
+
+test('only the owner key may lower a durable mission cost cap', async () => {
+  const { env, store } = runtimeEnv();
+  const stub = env.REPAIR_COORDINATOR.getByName();
+  const caps = [];
+  stub.capMissionModelCostBudget = async input => { caps.push(input); return { budgetMicroUsd: input.capMicroUsd + 1 }; };
+  const minted = store.mint({ projectId, scopes: ['chat'], budgetUsd: 0.2, ttlMs: 60_000 });
+  const send = headers => handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.140', ...headers },
+    body: JSON.stringify({ message: 'inspect health', projectId, missionId: 'grant-mission-0001', clientMessageId: 'grantclientmessage02', maxMissionCostUsd: 0.01 })
+  }), env).then(parsed);
+  const delegated = await send({ 'x-nyaninja-agent-grant': minted.token });
+  assert.equal(delegated.status, 403);
+  assert.equal(delegated.body.error, 'CHAT_MISSION_COST_CAP_OWNER_REQUIRED');
+  assert.equal(caps.length, 0);
+  const owner = await send({ 'x-nyaninja-project-key': projectKey });
+  assert.equal(caps.length, 1);
+  assert.equal(owner.body.error, 'CHAT_MISSION_COST_CAP_UNAVAILABLE');
+});

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
+import { verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
 import { compareVisualCandidates, observeCreativeVisuals } from '../src/core/creative-visual-observation.mjs';
 import { encodePng } from '../src/core/game-asset-raster-tools.mjs';
 import { composeAlgorithmMethods } from '../src/core/algorithm-composition.mjs';
@@ -33,6 +34,27 @@ test('method instructions are not treated as physical parts', () => {
   assert.deepEqual(chair.methodInstructions, ['using an algorithm.']);
   const kept = deriveStructuralRequirements('Build a core and an arm. The arm must be connected to the core after the method runs.');
   assert.ok(kept.constraints.some(item => item.kind === 'connected'));
+});
+
+test('a structural requirement after a method clause in the same sentence is still enforced', () => {
+  const requirements = 'Build a base and a bracket using an algorithm, and the bracket must not intersect the base.';
+  const derived = deriveStructuralRequirements(requirements);
+  assert.deepEqual(derived.parts.map(part => part.name).sort(), ['base', 'bracket']);
+  assert.deepEqual(derived.methodInstructions, ['using an algorithm']);
+  const observe = penetrating => ({
+    sceneDigest: 'd'.repeat(64),
+    objects: ['Base', 'Bracket'].map((name, index) => {
+      const z = index * (penetrating ? 0.9 : 1.1);
+      return { name, type: 'MESH', location: [0, 0, z], scale: [1, 1, 1], vertices: 8, meshIdentity: String(index).repeat(64),
+        worldBounds: { min: [0, 0, z], max: [1, 1, z + 1] } };
+    }),
+    actions: [],
+    geometryMeasurements: { pairs: [{ kind: 'non_penetration', a: 'Bracket', b: 'Base', penetrating, depth: penetrating ? 0.1 : 0, distance: penetrating ? 0 : 0.1 }] }
+  });
+  const overlapping = verifyStructuralRequirements({ requirements, observation: observe(true) });
+  assert.equal(overlapping.status, 'failed');
+  assert.ok(overlapping.unsatisfied.some(item => item.kind === 'non_penetration' && item.instance === 'Bracket'));
+  assert.equal(verifyStructuralRequirements({ requirements, observation: observe(false) }).status, 'passed');
 });
 
 test('projected subject bounds keep the studio stage out of render measurements', async () => {

@@ -10,7 +10,7 @@ import { isDeterministicHealthObservation } from '../src/runner/deterministic-st
 const SHA = 'a'.repeat(40);
 const PROJECT = 'b'.repeat(32);
 
-async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args = [], capSupported = true } = {}) {
+async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args = [], capSupported = true, extra = {} } = {}) {
   const paid = [];
   const server = createServer(async (request, response) => {
     if (request.url === '/health') return response.end(JSON.stringify({ ok: true, version: { tag: SHA, id: 'v' } }));
@@ -31,7 +31,8 @@ async function run({ env = {}, budget = 2_000_000, delivery = 'verified', args =
       status: 'completed', answer: 'done', runId: 'chat-1', missionId: body.missionId, projectId: body.projectId,
       deliveryStatus: delivery, outcomeVerification: delivery === 'verified' ? 'passed' : 'not_run',
       chainIntegrity: 'verified', resultDigest: 'c'.repeat(64), planDigest: 'd'.repeat(64), independentReceiptId: 'r9',
-      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: probe ? 0 : 1000, remainingMicroUsd: budget - 1000 }
+      missionBudget: { budgetMicroUsd: budget, spentMicroUsd: probe ? 0 : 1000, remainingMicroUsd: budget - 1000 },
+      ...(probe ? {} : extra)
     };
     response.setHeader('content-type', 'text/event-stream');
     response.end('data: ' + JSON.stringify(done) + '\n\n');
@@ -89,4 +90,23 @@ test('construction acceptance needs approval and a server-enforced cost cap', as
   const started = await run({ args });
   assert.equal(started.paid[0].maxMissionCostUsd, 2);
   assert.match(started.paid[0].message, /Blender/);
+});
+
+test('construction acceptance is verified only with the construction chain and its delivered asset', async () => {
+  const args = ['--construction'];
+  const sha = '1'.repeat(64);
+  const receipt = (name, outputStatus, more = {}) => ({ kind: 'tool', name, status: 'ok', outputStatus, ...more });
+  const receipts = [receipt('algorithm_evaluate', 'passed'), receipt('application_invoke', 'ok'), receipt('application_visual_observe', 'ok'),
+    receipt('chat_asset_import_engine_manifest', 'candidate_stored', { assetSha256: sha })];
+  const chatAsset = { assetId: 'asset-1', sha256: sha };
+  for (const extra of [{}, { receipts }, { chatAsset }, { receipts, chatAsset: { ...chatAsset, sha256: '2'.repeat(64) } },
+    { receipts: receipts.map(row => row.name === 'application_invoke' ? { ...row, outputStatus: 'failed' } : row), chatAsset }]) {
+    const result = await run({ args, extra });
+    assert.equal(result.receipt.status, 'not_verified');
+    assert.equal(result.receipt.reason, 'CONSTRUCTION_EVIDENCE_MISSING');
+    assert.equal(result.code, 1);
+  }
+  const verified = await run({ args, extra: { receipts, chatAsset } });
+  assert.equal(verified.receipt.status, 'verified');
+  assert.equal(verified.code, 0);
 });
