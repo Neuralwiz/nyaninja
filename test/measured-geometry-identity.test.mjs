@@ -65,6 +65,7 @@ test('parented meshes without sampled weights cannot pass articulation', () => {
         {
           name: 'Boom', type: 'MESH', semanticId: 'boom', vertices: 12, meshIdentity: sha('c'), parent: 'Rig',
           worldBounds: { min: [0, -0.05, 0.4], max: [1, 0.05, 0.5], size: [1, 0.1, 0.1] },
+          vertexGroups: ['boom'],
           weightSummary: [{ group: 'boom', sampledVertices: 0, meanWeight: 0 }]
         },
         { name: 'Rig', type: 'ARMATURE', bones: [{ name: 'boom' }] }
