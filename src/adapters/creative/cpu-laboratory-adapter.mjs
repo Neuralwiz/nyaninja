@@ -45,6 +45,8 @@ export function composeLaboratoryPreflight(observation, { cached = null } = {}) 
     unavailableInImage: CPU_LAB_MISSING_FROM_IMAGE,
     gltfValidator: 'not_run',
     meshoptimizer: 'not_run',
+    numpy: present('numpy') ? (tools.numpy?.version ?? 'available') : 'not_run',
+    mujoco: present('mujoco') ? (tools.mujoco?.version ?? 'available') : 'not_run',
     trimesh: 'not_run',
     open3d: 'not_run',
     snapshotSafe: true,

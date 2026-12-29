@@ -58,6 +58,20 @@ export function discoverApplications({ observation = null, mcpServers = [] } = {
       preferredMethod: 'cli'
     }));
   }
+  const libraries = [];
+  for (const [name, use, interpreter] of [
+    ['numpy', 'array mathematics, linear algebra and field evaluation', 'python3'],
+    ['mujoco', 'rigid-body physics simulation', '/opt/mujoco/bin/python']
+  ]) {
+    const row = Array.isArray(observation?.toolchain) ? observation.toolchain.find(tool => tool?.name === name) : null;
+    libraries.push(Object.freeze({
+      name,
+      status: row ? (row.available === true ? 'available' : 'unavailable') : 'not_run',
+      version: row?.available === true && typeof row.version === 'string' ? row.version : null,
+      interpreter: row?.available === true ? interpreter : null,
+      use
+    }));
+  }
   const servers = Array.isArray(mcpServers) ? mcpServers.slice(0, 8) : [];
   for (const server of servers) {
     if (!isRecord(server) || typeof server.id !== 'string') continue;
@@ -77,6 +91,7 @@ export function discoverApplications({ observation = null, mcpServers = [] } = {
     status: 'observed',
     reason: null,
     applications: Object.freeze(applications),
+    libraries: Object.freeze(libraries),
     environmentDigest: observation?.digest ?? observation?.capabilitySnapshot?.environmentDigest ?? null,
     authority: 'reference_only'
   });

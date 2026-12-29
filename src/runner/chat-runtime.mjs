@@ -32,6 +32,8 @@ import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
 import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
+import { createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
+import { createAlgorithmMethodLibrary } from '../core/algorithm-method-library.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
 import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
@@ -2347,7 +2349,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     })) registry.register(tool);
     registry.register({
       name: 'engine_runtime_probe',
-      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=inventory to check Blender, Python and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
+      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=numpy for the system NumPy import. Use executable=inventory to check Blender, Python, NumPy and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute','workspace.read'], effects: ['process'],
       inputSchema: { type: 'object', properties: {
@@ -2364,7 +2366,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const command = executable === 'inventory'
-          ? "for engine in blender python3; do printf '\\n%s: ' \"$engine\"; if command -v \"$engine\" >/dev/null 2>&1; then timeout 5s \"$engine\" --version; printf 'exit=%s\\n' \"$?\"; else printf 'not_found\\n'; fi; done; printf '\\nmujoco: '; timeout 8s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'; printf 'exit=%s\\n' \"$?\""
+          ? "for engine in blender python3; do printf '\\n%s: ' \"$engine\"; if command -v \"$engine\" >/dev/null 2>&1; then timeout 5s \"$engine\" --version; printf 'exit=%s\\n' \"$?\"; else printf 'not_found\\n'; fi; done; printf '\\nnumpy: '; timeout 8s python3 -I -c 'import numpy; print(numpy.__version__)'; printf 'exit=%s\\n' \"$?\"; printf '\\nmujoco: '; timeout 8s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'; printf 'exit=%s\\n' \"$?\""
+          : executable === 'numpy'
+          ? "timeout 15s python3 -I -c 'import numpy; print(numpy.__version__)'"
           : executable === 'mujoco'
           ? "timeout 15s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'"
           : "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
@@ -4383,6 +4387,76 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         })
       });
     }
+    const evaluateLaboratoryCandidate = async ({ candidateFiles, acceptanceTests, holdoutTests = [], constructorId, evaluatorId, contract }) => {
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
+      if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+        return {
+          status: 'not_run', independent: true, evaluatorId,
+          reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
+        };
+      }
+      const files = candidateFiles;
+      const tests = [...acceptanceTests, ...holdoutTests];
+      const artifactDigest = contentDigest(files);
+      const environmentDigest = contract?.environmentDigest ?? deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+      const boundContract = contract ?? createCandidateVerificationContract({
+        candidateId: 'capability-candidate',
+        candidateFiles: files,
+        baselineFiles: files,
+        acceptanceTests: tests,
+        environmentDigest,
+        artifactDigest,
+        missionId
+      });
+      const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract: boundContract });
+      const bound = bindCandidateVerificationEvidence(boundContract, {
+        evaluatorId: evaluated?.evaluatorId,
+        contractDigest: evaluated?.contractDigest,
+        candidateDigest: evaluated?.candidateDigest,
+        missionId: evaluated?.missionId,
+        acceptanceTestDigest: evaluated?.acceptanceTestDigest,
+        environmentDigest: evaluated?.environmentDigest,
+        artifactDigest: evaluated?.artifactDigest,
+        status: evaluated?.testPassed === true ? 'passed' : 'failed',
+        testPassed: evaluated?.testPassed === true,
+        logsDigest: evaluated?.logsDigest,
+        stale: evaluated?.stale === true
+      });
+      return {
+        status: bound.status === 'accepted' ? 'passed' : 'failed',
+        independent: true,
+        evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
+        constructorId,
+        contractDigest: boundContract.digest,
+        logsDigest: evaluated?.logsDigest ?? null,
+        verification: bound,
+        ...(evaluated?.errorCode ? { sandboxErrorCode: evaluated.errorCode } : {})
+      };
+    };
+    const algorithmEnvironmentDigest = deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+    const algorithmMethodLibrary = projectCoordinator && requestedProjectId &&
+      typeof projectCoordinator.listProjectMemory === 'function' &&
+      typeof projectCoordinator.rememberProjectMemory === 'function'
+      ? createAlgorithmMethodLibrary({
+        projectMemoryStore: {
+          list: input => projectCoordinator.listProjectMemory(input),
+          remember: input => projectCoordinator.rememberProjectMemory(input)
+        },
+        projectId: requestedProjectId,
+        missionId,
+        runId: runtime.journal.runId
+      })
+      : null;
+    registry.register(createAlgorithmEvaluateTool({
+      emit,
+      methodLibrary: algorithmMethodLibrary,
+      environmentDigest: algorithmEnvironmentDigest,
+      evaluateCandidate: async input => {
+        const evaluated = await evaluateLaboratoryCandidate(input);
+        return evaluated.sandboxErrorCode ? { status: 'not_run', reason: evaluated.sandboxErrorCode } : evaluated;
+      }
+    }));
+    registry.register(createAlgorithmMethodTool({ library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest }));
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
@@ -4424,51 +4498,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (typeof file?.content !== 'string') throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
         return file.content;
       },
-      evaluateCandidate: async ({ candidateFiles, acceptanceTests, holdoutTests = [], constructorId, evaluatorId, contract }) => {
-        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
-        if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
-          return {
-            status: 'not_run', independent: true, evaluatorId,
-            reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
-          };
-        }
-        const files = candidateFiles;
-        const tests = [...acceptanceTests, ...holdoutTests];
-        const artifactDigest = contentDigest(files);
-        const environmentDigest = contract?.environmentDigest ?? deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
-        const boundContract = contract ?? createCandidateVerificationContract({
-          candidateId: 'capability-candidate',
-          candidateFiles: files,
-          baselineFiles: files,
-          acceptanceTests: tests,
-          environmentDigest,
-          artifactDigest,
-          missionId
-        });
-        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract: boundContract });
-        const bound = bindCandidateVerificationEvidence(boundContract, {
-          evaluatorId: evaluated?.evaluatorId,
-          contractDigest: evaluated?.contractDigest,
-          candidateDigest: evaluated?.candidateDigest,
-          missionId: evaluated?.missionId,
-          acceptanceTestDigest: evaluated?.acceptanceTestDigest,
-          environmentDigest: evaluated?.environmentDigest,
-          artifactDigest: evaluated?.artifactDigest,
-          status: evaluated?.testPassed === true ? 'passed' : 'failed',
-          testPassed: evaluated?.testPassed === true,
-          logsDigest: evaluated?.logsDigest,
-          stale: evaluated?.stale === true
-        });
-        return {
-          status: bound.status === 'accepted' ? 'passed' : 'failed',
-          independent: true,
-          evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
-          constructorId,
-          contractDigest: boundContract.digest,
-          logsDigest: evaluated?.logsDigest ?? null,
-          verification: bound
-        };
-      }
+      evaluateCandidate: evaluateLaboratoryCandidate
     }));
     registry.register(createCapabilityRevocationTool({
       registry,
@@ -5610,7 +5640,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update',
       'mission_research_role_protocol', 'mission_research_role_run',
-      'mission_intelligence_cycle'
+      'mission_intelligence_cycle',
+      'engineering_beam_screening', 'engineering_beam_search', 'engineering_aero_screening',
+      'engineering_discovery_atlas', 'engineering_curiosity_plan', 'genesis_beam_evolution',
+      'algorithm_evaluate', 'algorithm_method_reuse'
     ]);
     if (missionResearchReadTools.has(tool.name)) {
       if (!projectCoordinator || !missionId || !missionRunStarted) {

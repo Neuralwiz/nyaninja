@@ -1062,3 +1062,162 @@ def verify_structure(body_obj, support_targets, suspended_assemblies, ground_z=0
         },
         "clampIsNotGroundingProof": True,
     }
+
+
+def sdf_sphere(point, center, radius):
+    return math.sqrt(sum((point[i] - center[i]) ** 2 for i in range(3))) - radius
+
+
+def sdf_box(point, center, half_extents):
+    qx = abs(point[0] - center[0]) - half_extents[0]
+    qy = abs(point[1] - center[1]) - half_extents[1]
+    qz = abs(point[2] - center[2]) - half_extents[2]
+    outside = math.sqrt(max(qx, 0.0) ** 2 + max(qy, 0.0) ** 2 + max(qz, 0.0) ** 2)
+    inside = min(max(qx, max(qy, qz)), 0.0)
+    return outside + inside
+
+
+def sdf_capsule(point, start, end, radius):
+    ax, ay, az = start
+    bx, by, bz = end
+    px, py, pz = point[0] - ax, point[1] - ay, point[2] - az
+    dx, dy, dz = bx - ax, by - ay, bz - az
+    denom = dx * dx + dy * dy + dz * dz
+    t = 0.0 if denom <= 1e-12 else max(0.0, min(1.0, (px * dx + py * dy + pz * dz) / denom))
+    return math.sqrt((px - dx * t) ** 2 + (py - dy * t) ** 2 + (pz - dz * t) ** 2) - radius
+
+
+def sdf_smooth_union(left, right, k):
+    if k <= 1e-6:
+        return min(left, right)
+    h = max(k - abs(left - right), 0.0) / k
+    return min(left, right) - h * h * k * 0.25
+
+
+def _sdf_primitive(point, spec):
+    kind = spec.get("kind")
+    if kind == "sphere":
+        return sdf_sphere(point, spec["center"], float(spec["radius"]))
+    if kind == "box":
+        return sdf_box(point, spec["center"], spec["halfExtents"])
+    if kind == "capsule":
+        return sdf_capsule(point, spec["start"], spec["end"], float(spec["radius"]))
+    raise ValueError("BLENDER_SDF_INVALID")
+
+
+def evaluate_sdf(point, primitives, smooth_k=0.08):
+    value = None
+    for spec in primitives:
+        current = _sdf_primitive(point, spec)
+        if value is None:
+            value = current
+            continue
+        k = float(spec.get("smoothK", smooth_k))
+        mode = spec.get("mode", "union")
+        if mode == "subtract":
+            value = -sdf_smooth_union(-value, current, k)
+        elif mode == "intersect":
+            value = -sdf_smooth_union(-value, -current, k)
+        else:
+            value = sdf_smooth_union(value, current, k)
+    return 1.0 if value is None else value
+
+
+def _sdf_bounds(primitives, pad=0.2):
+    mins = [1e9, 1e9, 1e9]
+    maxs = [-1e9, -1e9, -1e9]
+    for spec in primitives:
+        if spec.get("kind") == "sphere":
+            center, radius = spec["center"], float(spec["radius"])
+            corners = [(center[i] - radius, center[i] + radius) for i in range(3)]
+        elif spec.get("kind") == "box":
+            center, half = spec["center"], spec["halfExtents"]
+            corners = [(center[i] - half[i], center[i] + half[i]) for i in range(3)]
+        elif spec.get("kind") == "capsule":
+            radius = float(spec["radius"])
+            corners = [(min(spec["start"][i], spec["end"][i]) - radius, max(spec["start"][i], spec["end"][i]) + radius) for i in range(3)]
+        else:
+            raise ValueError("BLENDER_SDF_INVALID")
+        for i in range(3):
+            mins[i] = min(mins[i], corners[i][0] - pad)
+            maxs[i] = max(maxs[i], corners[i][1] + pad)
+    return mins, maxs
+
+
+def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
+    """Polygonize an implicit union of general SDF primitives. Not an object recipe."""
+    if not primitives:
+        raise ValueError("BLENDER_SDF_INVALID")
+    mins, maxs = _sdf_bounds(primitives)
+    n = int(resolution)
+    step = [(maxs[i] - mins[i]) / max(1, n - 1) for i in range(3)]
+    field = [[[0.0 for _ in range(n)] for _ in range(n)] for _ in range(n)]
+    for ix in range(n):
+        for iy in range(n):
+            for iz in range(n):
+                point = (mins[0] + ix * step[0], mins[1] + iy * step[1], mins[2] + iz * step[2])
+                field[ix][iy][iz] = evaluate_sdf(point, primitives, smooth_k)
+    verts = []
+    faces = []
+    cell_vertex = {}
+
+    def edge_point(a, b, va, vb):
+        t = 0.5 if abs(vb - va) < 1e-9 else va / (va - vb)
+        t = max(0.0, min(1.0, t))
+        return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+    def cell_point(ix, iy, iz):
+        key = (ix, iy, iz)
+        if key in cell_vertex:
+            return cell_vertex[key]
+        corners = []
+        values = []
+        for dx, dy, dz in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)):
+            corners.append((mins[0] + (ix + dx) * step[0], mins[1] + (iy + dy) * step[1], mins[2] + (iz + dz) * step[2]))
+            values.append(field[ix + dx][iy + dy][iz + dz])
+        crossings = []
+        edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
+        for a, b in edges:
+            if (values[a] < 0) != (values[b] < 0):
+                crossings.append(edge_point(corners[a], corners[b], values[a], values[b]))
+        if not crossings:
+            return None
+        point = tuple(sum(item[i] for item in crossings) / len(crossings) for i in range(3))
+        cell_vertex[key] = len(verts)
+        verts.append(point)
+        return cell_vertex[key]
+
+    for ix in range(n - 1):
+        for iy in range(n - 1):
+            for iz in range(n - 1):
+                if field[ix][iy][iz] < 0:
+                    cell_point(ix, iy, iz)
+    for ix in range(n - 1):
+        for iy in range(1, n - 1):
+            for iz in range(1, n - 1):
+                if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
+                    quad = [cell_point(ix, iy - 1, iz - 1), cell_point(ix, iy, iz - 1), cell_point(ix, iy, iz), cell_point(ix, iy - 1, iz)]
+                    if all(item is not None for item in quad):
+                        faces.append(quad if field[ix][iy][iz] < 0 else list(reversed(quad)))
+    for ix in range(1, n - 1):
+        for iy in range(n - 1):
+            for iz in range(1, n - 1):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
+                    quad = [cell_point(ix - 1, iy, iz - 1), cell_point(ix, iy, iz - 1), cell_point(ix, iy, iz), cell_point(ix - 1, iy, iz)]
+                    if all(item is not None for item in quad):
+                        faces.append(quad if field[ix][iy][iz] >= 0 else list(reversed(quad)))
+    for ix in range(1, n - 1):
+        for iy in range(1, n - 1):
+            for iz in range(n - 1):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
+                    quad = [cell_point(ix - 1, iy - 1, iz), cell_point(ix, iy - 1, iz), cell_point(ix, iy, iz), cell_point(ix - 1, iy, iz)]
+                    if all(item is not None for item in quad):
+                        faces.append(quad if field[ix][iy][iz] < 0 else list(reversed(quad)))
+    if len(verts) < 4 or len(faces) < 4:
+        raise ValueError("BLENDER_SDF_EMPTY")
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
