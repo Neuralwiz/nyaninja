@@ -8,6 +8,7 @@ import { selectGeometryAlgorithms } from '../src/core/creative-construction-meth
 import { compileConstructionOperations, deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
 import {
   assessFormPreservation,
+  compareStructuralRevisions,
   measureAssemblyTransitions,
   measureFormDefinition,
   proposeStructuralCorrections,
@@ -121,6 +122,7 @@ test('a connected fused assembly can still fail anatomical transition measuremen
     assert.equal(transitions.hardTransitions.every(item => item.neckRatio < 0.75), true);
     const formBefore = measureFormDefinition(observation);
     assert.equal(formBefore.status, 'measured', JSON.stringify(formBefore));
+    assert.equal(Number.isFinite(formBefore.silhouetteContrast), true, JSON.stringify(formBefore));
     const repair = proposeStructuralCorrections({
       verification: connected,
       observation,
@@ -130,11 +132,14 @@ test('a connected fused assembly can still fail anatomical transition measuremen
     assert.equal(repair.method, 'sdf_smooth_transition');
     const sdf = repair.operations.find(item => item.op === 'add_sdf_mesh');
     const joinBlends = sdf.args.primitives.filter(item => item.kind === 'capsule' && item.start && item.end && Math.abs(item.start[0] - item.end[0]) > 0.2);
+    const partBlends = sdf.args.primitives.filter(item => !joinBlends.includes(item));
     assert.equal(joinBlends.length >= 2, true, JSON.stringify(sdf.args.primitives));
     assert.equal(new Set(joinBlends.map(item => item.smoothK)).size >= 1, true);
     assert.equal(sdf.args.smoothK <= 0.12, true, 'repair must not apply one wide global blend');
     assert.equal(joinBlends.every(item => item.smoothK <= 0.12), true, JSON.stringify(joinBlends));
     assert.equal(joinBlends.every(item => item.smoothK >= 0.04), true, JSON.stringify(joinBlends));
+    assert.equal(partBlends.every(item => item.smoothK <= 0.05), true, JSON.stringify(partBlends));
+    assert.equal(joinBlends.every(item => partBlends.every(part => item.smoothK > part.smoothK)), true, JSON.stringify({ joinBlends, partBlends }));
     const repaired = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',
       resumeBlend: 'assets/application/scene.blend',
@@ -156,6 +161,7 @@ test('a connected fused assembly can still fail anatomical transition measuremen
     assert.equal(after.hardTransitions.length, 0, JSON.stringify(after));
     assert.equal(after.minNeckRatio > transitions.minNeckRatio, true, JSON.stringify({ before: transitions, after }));
     assert.equal(preservation.preserved, true, JSON.stringify(preservation));
+    assert.equal(formAfter.silhouetteContrast >= formBefore.silhouetteContrast * 0.62, true, JSON.stringify({ formBefore, formAfter }));
     assert.equal(receipt(repaired, 'analyze_topology').components, 1);
     const assembly = afterInspect.objects.find(item => item.name === 'Assembly');
     assert.equal(assembly.fusedParts.every(item => item.present === true), true);
@@ -232,6 +238,74 @@ test('verified smooth transitions feed a fresh brief and transfer to a different
 
   const ingested = await ingestVerifiedConstructionCases(library, [], { environmentDigest: ENV });
   assert.equal(typeof ingested.stored, 'number');
+});
+
+test('a connected repair that erases form definition is refused as a regression', () => {
+  const digest = value => value.repeat(64);
+  const form = (silhouette, concavity, contrast) => ({
+    status: 'measured',
+    prominences: [
+      { name: 'Body', radius: 0.38, extent: 0.56 },
+      { name: 'ArmA', radius: 0.3, extent: 0.44 },
+      { name: 'ArmB', radius: 0.3, extent: 0.44 }
+    ],
+    concavities: [
+      { a: 'Body', b: 'ArmA', depth: concavity },
+      { a: 'Body', b: 'ArmB', depth: concavity }
+    ],
+    meanConcavity: concavity,
+    minConcavity: concavity,
+    curvatureContrast: contrast,
+    silhouetteContrast: silhouette,
+    asymmetry: 0,
+    asymmetric: false,
+    vertices: 2400
+  });
+  const observation = (scene, neck, formValue) => ({
+    sceneDigest: digest(scene),
+    objects: [{
+      name: 'Assembly',
+      type: 'MESH',
+      vertices: 2400,
+      meshIdentity: digest('a'),
+      worldBounds: { min: [-0.7, -0.22, 0.23], max: [0.7, 0.22, 0.67], size: [1.4, 0.44, 0.44] },
+      fusedParts: [
+        { name: 'Body', semanticId: 'body', present: true, points: [[0, 0, 0.45]], radii: [0.28], size: [0.56, 0.44, 0.48] },
+        { name: 'ArmA', semanticId: 'arm', present: true, points: [[0.62, 0, 0.45]], radii: [0.22], size: [0.16, 0.16, 0.44] },
+        { name: 'ArmB', semanticId: 'arm', present: true, points: [[-0.62, 0, 0.45]], radii: [0.22], size: [0.16, 0.16, 0.44] }
+      ]
+    }],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: true, gaps: [] },
+      pairs: [],
+      transitions: {
+        status: 'measured',
+        hardTransitions: neck < 0.75 ? [{ a: 'Body', b: 'ArmA', neckRatio: neck, reason: 'NECK_PINCH' }] : [],
+        pairs: [{ a: 'Body', b: 'ArmA', neckRatio: neck }],
+        minNeckRatio: neck,
+        form: formValue
+      }
+    }
+  });
+  const beforeObs = observation('1', 0.55, form(0.18, 0.34, 0.02));
+  const meltedObs = observation('2', 1.05, form(0.04, 0.08, 0.004));
+  const before = verifyStructuralRequirements({ requirements: BODY, observation: beforeObs });
+  const after = verifyStructuralRequirements({ requirements: BODY, observation: meltedObs });
+  const refused = assessFormPreservation({
+    before: measureFormDefinition(beforeObs),
+    after: measureFormDefinition(meltedObs),
+    beforeTransitions: measureAssemblyTransitions(beforeObs),
+    afterTransitions: measureAssemblyTransitions(meltedObs)
+  });
+  assert.equal(refused.preserved, false, JSON.stringify(refused));
+  const revision = compareStructuralRevisions({
+    before,
+    after,
+    beforeObservation: beforeObs,
+    afterObservation: meltedObs
+  });
+  assert.equal(revision.status, 'regressed', JSON.stringify({ before, after, revision }));
+  assert.match(String(revision.reason), /FORM_DEFINITION/);
 });
 
 test('an over-smoothed join repair is refused when it erases form definition', { skip: !blenderAvailable }, async () => {
@@ -370,6 +444,9 @@ test('feed-forward construction builds a hierarchical organic form with varied j
     assert.equal(form.status, 'measured', JSON.stringify(form));
     assert.equal(form.asymmetric, true, JSON.stringify(form));
     assert.equal(form.curvatureContrast > 0.01, true, JSON.stringify(form));
+    assert.equal(Number.isFinite(form.silhouetteContrast) && form.silhouetteContrast > 0.02, true, JSON.stringify(form));
+    const lobeExtents = form.prominences.filter(item => /^lobe/i.test(item.name)).map(item => item.extent);
+    assert.equal(lobeExtents.length >= 2 && Math.abs(lobeExtents[0] - lobeExtents[1]) > 0.01, true, JSON.stringify(form.prominences));
     assert.equal(curvature.maxCurvature > curvature.meanCurvature, true);
     await writeFile(path.join(ARTIFACTS, 'organic-keel-measurements.json'), JSON.stringify({ form, curvature, transitions: measure.transitions }, null, 2));
   });

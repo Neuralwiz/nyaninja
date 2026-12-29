@@ -936,6 +936,7 @@ export function measureFormDefinition(observation = null) {
     meanConcavity: Number.isFinite(measured.meanConcavity) ? measured.meanConcavity : null,
     minConcavity: Number.isFinite(measured.minConcavity) ? measured.minConcavity : null,
     curvatureContrast: Number.isFinite(measured.curvatureContrast) ? measured.curvatureContrast : null,
+    silhouetteContrast: Number.isFinite(measured.silhouetteContrast) ? measured.silhouetteContrast : null,
     asymmetry: Number.isFinite(measured.asymmetry) ? measured.asymmetry : null,
     asymmetric: measured.asymmetric === true,
     vertices: Number.isFinite(measured.vertices) ? measured.vertices : null,
@@ -966,6 +967,9 @@ export function assessFormPreservation({
     && after.curvatureContrast < before.curvatureContrast * 0.45
     && Number.isFinite(before.meanConcavity) && Number.isFinite(after.meanConcavity)
     && after.meanConcavity < before.meanConcavity * 0.7;
+  const silhouetteLost = Number.isFinite(before.silhouetteContrast) && Number.isFinite(after.silhouetteContrast)
+    && before.silhouetteContrast > 0.02
+    && after.silhouetteContrast < before.silhouetteContrast * 0.62;
   const overfilled = Number.isFinite(afterTransitions?.minNeckRatio) && afterTransitions.minNeckRatio > 1.28;
   if (drops.length) {
     return Object.freeze({ status: 'refused', preserved: false, reason: 'FORM_DEFINITION_PROMINENCE_LOST', drops });
@@ -988,6 +992,15 @@ export function assessFormPreservation({
       after: after.curvatureContrast
     });
   }
+  if (silhouetteLost) {
+    return Object.freeze({
+      status: 'refused',
+      preserved: false,
+      reason: 'FORM_DEFINITION_SILHOUETTE_LOST',
+      before: before.silhouetteContrast,
+      after: after.silhouetteContrast
+    });
+  }
   if (overfilled) {
     return Object.freeze({
       status: 'refused',
@@ -1008,10 +1021,35 @@ export function assessFormPreservation({
 function joinFillet(left, right, neighbor) {
   const role = String(left?.semanticId ?? left?.name ?? '') + ' ' + String(right?.semanticId ?? right?.name ?? '');
   const factor = /(?:stilt|leg|support|pillar|column|hull|deck|slab)/i.test(role) ? 0.7
-    : /(?:lobe|fin|fluke)/i.test(role) ? 1.05
-      : 1.45;
-  const cap = factor < 1 ? 0.08 : 0.12;
-  return Math.max(0.04, Math.min(cap, neighbor * factor));
+    : /(?:lobe|fin|fluke)/i.test(role) ? 0.95
+      : 1.15;
+  const cap = factor < 1 ? 0.07 : 0.09;
+  return Math.max(0.055, Math.min(cap, neighbor * factor));
+}
+
+function partThinRadius(part) {
+  if (Array.isArray(part?.size) && part.size.length === 3) {
+    return Math.max(0.02, Math.min(...part.size.map(value => Math.abs(Number(value) || 0))) / 2);
+  }
+  return Math.max(0.02, Number(part?.radii?.[0]) || 0.08);
+}
+
+function joinBridge(left, right, neighbor, smoothK) {
+  const startCenter = left.points[0];
+  const endCenter = right.points[0];
+  const delta = endCenter.map((value, axis) => value - startCenter[axis]);
+  const span = Math.hypot(delta[0], delta[1], delta[2]);
+  if (!(span > 0.05)) return null;
+  const direction = delta.map(value => value / span);
+  const leftReach = Math.min(partThinRadius(left) * 0.7, span * 0.36);
+  const rightReach = Math.min(partThinRadius(right) * 0.7, span * 0.36);
+  return {
+    kind: 'capsule',
+    start: startCenter.map((value, axis) => round3(value + direction[axis] * leftReach)),
+    end: endCenter.map((value, axis) => round3(value - direction[axis] * rightReach)),
+    radius: round3(Math.max(0.04, neighbor * 0.82)),
+    smoothK: round3(smoothK)
+  };
 }
 
 export function measureAssemblyTransitions(observation = null) {
@@ -1060,31 +1098,25 @@ function assemblyTransitionRepair(observation, transitions) {
   const assembly = geometryObjects(observation).find(object => Array.isArray(object.fusedParts) && object.fusedParts.length >= 2);
   if (!assembly) return null;
   const parts = assembly.fusedParts.filter(part => Array.isArray(part?.points?.[0]));
-  const primitives = parts.map(primitiveFromFusedPart).filter(Boolean);
+  const primitives = parts.map(primitiveFromFusedPart).filter(Boolean).map(item => ({ ...item, smoothK: 0.04 }));
   if (primitives.length < 2) return null;
   for (const join of transitions.hardTransitions) {
     const left = parts.find(part => part.name === join.a);
     const right = parts.find(part => part.name === join.b);
     if (!left || !right) continue;
     const neighbor = Number.isFinite(join.neighborRadius) ? join.neighborRadius : 0.08;
-    const radius = Math.max(0.04, neighbor * 0.94);
     const smoothK = joinFillet(left, right, neighbor);
-    primitives.push({
-      kind: 'capsule',
-      start: left.points[0].map(round3),
-      end: right.points[0].map(round3),
-      radius: round3(radius),
-      smoothK: round3(smoothK)
-    });
+    const bridge = joinBridge(left, right, neighbor, smoothK);
+    if (bridge) primitives.push(bridge);
   }
-  const smoothK = Math.min(0.12, Math.max(0.04, ...primitives.map(item => item.smoothK ?? 0.06)));
+  const joinSmooth = primitives.filter(item => item.kind === 'capsule' && item.start && item.end && item.smoothK > 0.04);
+  const smoothK = Math.min(0.09, Math.max(0.04, ...(joinSmooth.length ? joinSmooth : primitives).map(item => item.smoothK ?? 0.04)));
   const fusedParts = parts.map(part => ({
     name: part.name,
     semanticId: part.semanticId ?? part.name,
     points: part.points,
     radii: part.radii,
-    size: part.size,
-    semanticId: part.semanticId ?? part.name
+    size: part.size
   }));
   const operations = [
     {
@@ -1164,10 +1196,12 @@ export function proposeStructuralCorrections({
         repeatedWithoutNewObservation: false,
         grantsPermission: false,
         method: 'sdf_smooth_transition',
+        requiresFormPreservation: true,
         investigation: Object.freeze({
           reason: 'CONNECTED_ASSEMBLY_WITH_PINCHED_JOINS',
           minNeckRatio: transitions.minNeckRatio,
-          hardTransitions: transitions.hardTransitions
+          hardTransitions: transitions.hardTransitions,
+          form: measureFormDefinition(observation)
         })
       });
     }
@@ -1399,6 +1433,23 @@ export function compareStructuralRevisions({
   };
   if (introduced.length || worsened.length || newlyMissing.length || regressions.length) {
     return result('regressed', 'REVISION_REGRESSED', { ...evidence, rollbackRecommended: true });
+  }
+  const beforeForm = measureFormDefinition(beforeObservation);
+  const afterForm = measureFormDefinition(afterObservation);
+  if (beforeForm.status === 'measured' && afterForm.status === 'measured') {
+    const preservation = assessFormPreservation({
+      before: beforeForm,
+      after: afterForm,
+      beforeTransitions: measureAssemblyTransitions(beforeObservation),
+      afterTransitions: measureAssemblyTransitions(afterObservation)
+    });
+    if (!preservation.preserved) {
+      return result('regressed', preservation.reason ?? 'FORM_DEFINITION_LOST', {
+        ...evidence,
+        formPreservation: preservation,
+        rollbackRecommended: true
+      });
+    }
   }
   if (resolved.length || reduced.length || (after.missing ?? []).length < (before.missing ?? []).length) {
     return result('improved', after.status === 'passed' ? 'STRUCTURES_NOW_SATISFIED' : 'MEASURED_DEFECTS_REDUCED', evidence);

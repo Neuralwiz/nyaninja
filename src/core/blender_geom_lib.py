@@ -3940,26 +3940,34 @@ def measure_form_definition(obj):
                 "depth": round(max(left_r, right_r) - neck, 4)
             })
     mesh = obj.data
-    neighbors = {vertex.index: [] for vertex in mesh.vertices}
-    for edge in mesh.edges:
-        a, b = edge.vertices
-        neighbors[a].append(b)
-        neighbors[b].append(a)
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.normal_update()
     scores = []
-    for vertex in mesh.vertices:
-        linked = neighbors[vertex.index]
-        if not linked:
-            scores.append(0.0)
+    stride = max(1, len(bm.edges) // 2400)
+    for index, edge in enumerate(bm.edges):
+        if index % stride or len(edge.link_faces) != 2:
             continue
-        deviation = 0.0
-        for index in linked:
-            deviation += 1.0 - max(-1.0, min(1.0, vertex.normal.dot(mesh.vertices[index].normal)))
-        scores.append(deviation / len(linked))
+        scores.append(edge.link_faces[0].normal.angle(edge.link_faces[1].normal))
+    bm.free()
+    if not scores:
+        scores = [0.0]
     mean = sum(scores) / len(scores)
     variance = sum((score - mean) ** 2 for score in scores) / len(scores)
     xs = [point.x for point in world]
     ys = [point.y for point in world]
     asymmetry = abs((max(xs) + min(xs)) / 2) + abs((max(ys) + min(ys)) / 2)
+    cx = (max(xs) + min(xs)) * 0.5
+    cy = (max(ys) + min(ys)) * 0.5
+    bins = [0.0] * 16
+    for point in world:
+        angle = math.atan2(point.y - cy, point.x - cx)
+        index = int((angle + math.pi) / (2.0 * math.pi) * 16.0) % 16
+        radius = math.hypot(point.x - cx, point.y - cy)
+        if radius > bins[index]:
+            bins[index] = radius
+    silhouette_mean = sum(bins) / len(bins)
+    silhouette_var = sum((value - silhouette_mean) ** 2 for value in bins) / len(bins)
     depths = [item["depth"] for item in concavities]
     return {
         "status": "measured",
@@ -3969,6 +3977,7 @@ def measure_form_definition(obj):
         "meanConcavity": None if not depths else round(sum(depths) / len(depths), 4),
         "minConcavity": None if not depths else round(min(depths), 4),
         "curvatureContrast": round(variance ** 0.5, 6),
+        "silhouetteContrast": round(silhouette_var ** 0.5, 6),
         "meanCurvature": round(mean, 6),
         "asymmetry": round(asymmetry, 4),
         "asymmetric": asymmetry >= 0.012,
