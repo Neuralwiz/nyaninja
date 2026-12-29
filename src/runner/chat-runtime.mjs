@@ -1,3 +1,4 @@
+import { composeConstructionRequirements } from '../core/creative-identity.mjs';
 import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts, loadMissionCapabilityChargeReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
@@ -963,6 +964,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   // Curated records (Project Memory v2) are read first and on their own: a failure of the older
   // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
   let projectMemoryRecords = null;
+  const reverifiedAlgorithmMethods = new Map();
   const boundedExternalRead = isPublicResearchRequest(body.message) || isReadOnlyUrlInquiry(body.message) || isIndependentWebMission(body.message);
   const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message) || boundedExternalRead;
   const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true &&
@@ -2321,6 +2323,21 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
 
   if (executionAgent && projectCoordinator) {
     for (const tool of createApplicationBridgeTools({
+      resolveVerifiedMethod: async identity => {
+        const method = reverifiedAlgorithmMethods.get(identity);
+        if (!method) return null;
+        const library = createAlgorithmMethodLibrary({
+          projectMemoryStore: {
+            list: input => projectCoordinator.listProjectMemory(input),
+            remember: input => projectCoordinator.rememberProjectMemory(input)
+          },
+          projectId: requestedProjectId, missionId
+        });
+        await library.hydrate();
+        const current = library.get(identity);
+        return current && library.assess(identity, { source: current.source, environmentDigest: deriveAlgorithmEnvironmentDigest() }).reusable
+          ? current : null;
+      },
       executionAgent,
       projectCoordinator,
       projectId,
@@ -2342,7 +2359,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       getRemainingUsd: typeof projectCoordinator.getGameAssetBudget === 'function'
         ? async () => (await projectCoordinator.getGameAssetBudget())?.remainingUsd ?? 0
         : null,
-      missionRequirements: [ownerGoal, body.message].filter(value => typeof value === 'string' && value.trim()).join('\n'),
+      missionRequirements: composeConstructionRequirements(ownerGoal, body.message),
       assessVisuals: typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() && missionModelCostBudget
         ? createCreativeVisualAssessor({ apiKey: env.XAI_API_KEY, costBudget: missionModelCostBudget })
         : null
@@ -4459,7 +4476,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       evaluateCandidate: evaluateAlgorithmCandidate
     }));
     registry.register(createAlgorithmMethodTool({
-      library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest, evaluateCandidate: evaluateAlgorithmCandidate, emit
+      library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest, evaluateCandidate: evaluateAlgorithmCandidate, emit,
+      onVerified: method => reverifiedAlgorithmMethods.set(method.identity, method)
     }));
     registry.register(createCapabilityAcquisitionTool({
       registry,

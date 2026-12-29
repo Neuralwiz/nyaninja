@@ -58,6 +58,12 @@ Creative memory is a projection over Asset DNA identity, scene observation and r
 
 Production still uses repeated headless Blender invocations. Persistent Blender processes are not preserved across Cloudflare snapshots (`processesPreserved: false`). GPU is not assumed. Isolated cold and warm timings can be measured locally; persistent sessions stay disabled unless isolation and recovery remain intact.
 
+## General geometry operations
+
+`add_sdf_mesh` combines sphere, box, capsule, cylinder, torus, ellipsoid and polyline fields by union, subtraction or intersection. `add_mesh`, `analyze_topology`, `simplify_mesh`, `deform_region` and `repair_mesh` operate on any mesh. `run_isolated_script` accepts `inputs`, returns a bounded `result`, and can load a Python method that `algorithm_method_reuse` re-verified in the same run.
+
+`application_invoke` leads its output with `structuralRevision`, `operationResults` and a compact `constructionSummary`. With `rollbackOnRegression: true`, the candidate runs without saving and is committed only when the measured revision is neither regressed nor unmeasured. The commit must reproduce the measured candidate digest before saving. Operations that write files, including isolated scripts, are refused under this guard. Method-backed scripts require the method's input contract and dependencies that the isolated script can import. Follow-up turns keep the owner's original brief unless they add requirements.
+
 ## Verification boundary
 
 Local acceptance may prove Blender construction, visual measurement, two targeted revisions, export and resume. The 2026-12-25 fixture run used Blender 4.0.2, 0 model calls and $0. It constructed a generic articulated assembly (`recipeUsed: false`), measured a faceted-surface defect, repaired it with `shade_smooth`, applied a second `bevel` revision, exported a GLB (`d0bddc04c9a6e0995ab8d67fea9d2ed045d536eeed93093604031e899b1fbccc`, 5488 triangles, 4 joints, clip `Pulse`, doctor passed) and restored the same content digest after the `.blend` file was removed. Receipt `96f88885b16acc560c2dcb7acab8744c7f04cd79230f2bda1988bed2185026bc`. Time to first artifact was 1987 ms; elapsed time was 36024 ms. Hosted Fal/Voyager discovery was observed as unconfigured. Ordinary NyaNinja chat, a previously unseen boss request, a second morphology request, Studio delivery, settled paid cost and independent aesthetic review remain `not_run` until those paths actually run.

@@ -599,7 +599,7 @@ export function createAlgorithmEvaluateTool({
   };
 }
 
-export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null } = {}) {
+export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null, onVerified = null } = {}) {
   const evaluator = evaluateCandidate ?? unboundEvaluator;
   return {
     name: 'algorithm_method_reuse',
@@ -680,6 +680,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
           return { status: 'failed', reason: 'ALGORITHM_OUTPUT_CONTRACT_MISMATCH', identity: method.identity, verification, grantsPermission: false };
         }
       }
+      onVerified?.(method);
       emit?.({ type: 'algorithm.method_reused', algorithmId: method.algorithmId, identity: method.identity, status: 'passed' });
       return {
         status: 'passed',

@@ -1,0 +1,196 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
+import { composeConstructionRequirements, deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
+import { boundedPayload } from '../src/core/journal.mjs';
+import {
+  isolationAvailable, localCoordinator, localExecution, localRepairSandbox, repoRoot, runFixtureChat
+} from './support/algorithm-chat-harness.mjs';
+
+const blenderAvailable = await createLocalBlenderRunner({
+  workspace: '/tmp', scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+}).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
+
+const invoke = (operations, extra = {}) => ({ name: 'application_invoke', args: { applicationId: 'blender', operations, ...extra } });
+
+/** Run a scripted sequence and hand each step the full journaled output of the previous tool call. */
+async function scripted(context, missionId, message, steps) {
+  const results = [];
+  const run = await runFixtureChat({
+    ...context, missionId, message, maxSteps: steps.length + 1,
+    decide: async ({ step }) => {
+      if (step > 1) {
+        const rows = await context.coordinator.listJournalEntries({ prefix: 'run:' });
+        const tools = rows.filter(row => row.missionId === missionId && row.kind === 'tool' && row.name !== 'application_discover' && row.name !== 'computer_observe');
+        const latest = tools.sort((a, b) => String(a.finishedAt).localeCompare(String(b.finishedAt))).at(-1);
+        results.push(latest?.output ?? null);
+      }
+      const next = steps[step - 1];
+      return next ? next(results.at(-1), results) : null;
+    }
+  });
+  return { run, results };
+}
+
+const op = (output, name) => output?.operationResults?.find(item => item.op === name)?.output ?? null;
+
+test('tool names are not parts and pairwise connections are extracted', () => {
+  const derived = deriveStructuralRequirements('Build a 3D model in Blender of a core and an arm. The arm must be connected to the core.');
+  assert.deepEqual(derived.parts.map(part => part.name).sort(), ['arm', 'core']);
+  assert.ok(derived.constraints.some(item => item.kind === 'connected' && item.subject === 'arm' && item.object === 'core'));
+  assert.equal(composeConstructionRequirements('Build a core and an arm.', 'Continue the repair.'), 'Build a core and an arm.');
+  assert.match(composeConstructionRequirements('Hi', 'I want a chair with four legs'), /chair/);
+  const shared = ['Core'];
+  assert.deepEqual(boundedPayload({ a: shared, b: shared }), { a: ['Core'], b: ['Core'] });
+  const loop = {};
+  loop.self = loop;
+  assert.equal(boundedPayload(loop).self, '[circular]');
+});
+
+test('chat builds free, organic and mechanical geometry with real Blender', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  try {
+    const { results } = await scripted(context, 'geometry-build-1', 'Build a 3D model in Blender of a shell, a hub and a wedge.', [
+      () => invoke([
+        { op: 'add_sdf_mesh', args: { name: 'Shell', resolution: 22, smoothK: 0.1, primitives: [
+          { kind: 'ellipsoid', center: [0, 0, 0.5], radii: [0.4, 0.3, 0.25] },
+          { kind: 'polyline', points: [[0.2, 0, 0.5], [0.6, 0.2, 0.7], [0.8, 0.1, 1.0]], radii: [0.12, 0.09, 0.06] }
+        ] } },
+        { op: 'add_sdf_mesh', args: { name: 'Hub', resolution: 24, smoothK: 0, primitives: [
+          { kind: 'cylinder', start: [0, 2, 0], end: [0, 2, 0.4], radius: 0.35 },
+          { kind: 'cylinder', start: [0, 2, -0.1], end: [0, 2, 0.5], radius: 0.12, mode: 'subtract' },
+          { kind: 'torus', center: [0, 2, 0.4], majorRadius: 0.3, minorRadius: 0.05 }
+        ] } },
+        { op: 'add_mesh', args: { name: 'Wedge', vertices: [[2, 0, 0], [2.5, 0, 0], [2, 0.5, 0], [2, 0, 0.5]], faces: [[0, 2, 1], [0, 1, 3], [0, 3, 2]] } },
+        { op: 'repair_mesh', args: { name: 'Wedge' } },
+        { op: 'analyze_topology', args: { name: 'Shell' } },
+        { op: 'simplify_mesh', args: { name: 'Shell', ratio: 0.5, maxDeviation: 0.1 } },
+        { op: 'deform_region', args: { name: 'Hub', center: [0, 2, 0.4], radius: 0.2, offset: [0, 0, 0.02] } },
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/field.py', inputs: { radius: 0.3 },
+          source: 'import math\ngeom.build_field_mesh("Field", lambda p: math.dist(p, (0, -2, 0.4)) - inputs["radius"], (-0.5, -2.5, -0.1), (0.5, -1.5, 0.9), 16)\nresult = {"radius": inputs["radius"]}\n'
+        } }
+      ], { resetScene: true })
+    ]);
+    const built = results[0];
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 600));
+    assert.equal(op(built, 'add_sdf_mesh').components, 1);
+    assert.ok(op(built, 'repair_mesh').before.boundaryEdges > 0);
+    assert.equal(op(built, 'repair_mesh').after.closed, true);
+    assert.equal(op(built, 'analyze_topology').components, 1);
+    const simplified = op(built, 'simplify_mesh');
+    assert.equal(simplified.accepted, true);
+    assert.ok(simplified.facesAfter < simplified.facesBefore);
+    assert.ok(op(built, 'deform_region').movedVertices > 0);
+    assert.deepEqual(op(built, 'run_isolated_script').result, { radius: 0.3 });
+  } finally {
+    context.execution.cleanup();
+  }
+});
+
+test('chat rolls back a regression, refuses stale scenes and resumes an interrupted repair', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  const missionId = 'geometry-repair-1';
+  const brief = 'Build a 3D model in Blender of a core and an arm. The arm must be connected to the core.';
+  try {
+    const first = await scripted(context, missionId, brief, [
+      () => invoke([
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Core', location: [0, 0, 0.3], scale: [0.4, 0.4, 0.3] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Arm', location: [1.6, 0, 0.3], scale: [0.18, 0.12, 0.12] } }
+      ], { resetScene: true }),
+      built => invoke([{ op: 'transform', args: { name: 'Arm', location: [2.6, 0, 0.3] } }],
+        { expectedSceneDigest: built.constructionSummary.sceneDigest, rollbackOnRegression: true })
+    ]);
+    const [built, rolledBack] = first.results;
+    assert.ok(first.run.outputs.some(item => JSON.stringify(item.value).includes('constructionSummary')), 'the model sees the construction summary');
+    assert.equal(built.constructionSummary.structure.status, 'failed');
+    assert.equal(rolledBack.status, 'rolled_back', JSON.stringify(rolledBack).slice(0, 500));
+    assert.equal(rolledBack.structuralRevision.status, 'regressed');
+    assert.equal(rolledBack.sceneDigest, built.constructionSummary.sceneDigest);
+
+    const second = await scripted(context, missionId, 'Continue the repair.', [
+      () => ({ name: 'application_observe', args: {} }),
+      observed => invoke(built.constructionSummary.repairOperations, { expectedSceneDigest: 'f'.repeat(64) })
+    ]);
+    const [observed, stale] = second.results;
+    assert.equal(observed.sceneDigest, built.constructionSummary.sceneDigest, 'the saved scene survives the interrupted run');
+    assert.notEqual(stale.status, 'ok');
+
+    const third = await scripted(context, missionId, 'Continue the repair of the arm.', [
+      () => invoke(built.constructionSummary.repairOperations, { expectedSceneDigest: observed.sceneDigest, rollbackOnRegression: true })
+    ]);
+    const repaired = third.results[0];
+    assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 500));
+    assert.equal(repaired.structuralRevision.status, 'improved');
+    assert.equal(repaired.constructionSummary.structure.status, 'passed', JSON.stringify(repaired.constructionSummary));
+  } finally {
+    context.execution.cleanup();
+  }
+});
+
+test('a re-verified Python method constructs geometry inside Blender', { skip: !blenderAvailable || !isolationAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  const source = [
+    'import math',
+    'def solve(data):',
+    '    count, radius = data.get("count"), data.get("radius")',
+    '    if not isinstance(count, int) or count < 3:',
+    '        raise ValueError("count")',
+    '    return {"points": [[round(radius * math.cos(2 * math.pi * i / count), 6), round(radius * math.sin(2 * math.pi * i / count), 6), 0.0] for i in range(count)]}',
+    ''
+  ].join('\n');
+  const ring = (count, radius) => ({ points: Array.from({ length: count }, (_, i) => [
+    Number((radius * Math.cos(2 * Math.PI * i / count)).toFixed(6)), Number((radius * Math.sin(2 * Math.PI * i / count)).toFixed(6)), 0]) });
+  const suite = offset => ({
+    fixtures: [
+      { id: 'a', input: { count: 3 + offset, radius: 1 }, expected: ring(3 + offset, 1) },
+      { id: 'b', input: { count: 4 + offset, radius: 2 }, expected: ring(4 + offset, 2) }
+    ],
+    holdout: [{ id: 'c', input: { count: 5 + offset, radius: 0.5 }, expected: ring(5 + offset, 0.5) }],
+    negatives: [{ id: 'd', input: { count: 1, radius: 1 + offset } }]
+  });
+  try {
+    const developed = await scripted(context, 'method-develop-1', 'Develop and verify an algorithm that computes points on a ring and store the method.', [
+      () => ({ name: 'algorithm_evaluate', args: { algorithmId: 'ring_points', language: 'python', source, tolerance: 1e-5, ...suite(0), persistMethod: true, applicability: ['ring_points'] } })
+    ]);
+    const identity = developed.results[0].storedMethod?.identity;
+    assert.ok(identity, JSON.stringify(developed.results[0]).slice(0, 400));
+    const script = { op: 'run_isolated_script', args: {
+      path: 'assets/application/scripts/ring.py', methodIdentity: identity, inputs: { count: 8, radius: 0.6 },
+      source: 'points = solve(inputs)["points"]\ngeom.build_tube_object("Ring", points + [points[0]], [0.05] * (len(points) + 1))\nresult = {"count": len(points)}\n'
+    } };
+    const reused = await scripted(context, 'method-build-2', 'Build a 3D model in Blender of a ring using the stored ring method.', [
+      () => invoke([script], { resetScene: true }),
+      () => ({ name: 'algorithm_method_reuse', args: { action: 'reuse', identity, applicability: 'ring_points', ...suite(3) } }),
+      () => invoke([script], { resetScene: true })
+    ]);
+    assert.equal(reused.results[0].reason, 'ALGORITHM_METHOD_NOT_REVERIFIED');
+    assert.equal(reused.results[1].status, 'passed', JSON.stringify(reused.results[1]).slice(0, 400));
+    const built = reused.results[2];
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 600));
+    assert.equal(built.usedMethods[0].identity, identity);
+    assert.deepEqual(op(built, 'run_isolated_script').result, { count: 8 });
+    assert.ok(built.constructionSummary.objects.some(item => item.name === 'Ring' && item.vertices > 0));
+  } finally {
+    context.execution.cleanup();
+  }
+});
+
+test('Blender refuses to save a scene other than the measured candidate', { skip: !blenderAvailable }, async () => {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'nyaninja-commit-'));
+  try {
+    const runner = createLocalBlenderRunner({ workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') });
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1', resetScene: true, expectedCommitSceneDigest: 'a'.repeat(64),
+      operations: [{ op: 'add_primitive', args: { kind: 'cube', name: 'Core' } }, { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }]
+    });
+    assert.equal(ran.status, 'failed');
+    assert.match(ran.terminal.stdout + ran.terminal.stderr, /BLENDER_COMMIT_SCENE_MISMATCH/);
+    assert.equal(await runner.blendExists(), false);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});

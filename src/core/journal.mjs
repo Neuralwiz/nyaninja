@@ -38,8 +38,11 @@ export function boundedPayload(value,max=8000,depth=0,seen=new WeakSet()) {
  if(depth>5) return '[depth-limit]';
  if(typeof value==='object') {
   if(seen.has(value)) return '[circular]'; seen.add(value);
-  if(Array.isArray(value)) return value.slice(0,40).map(x=>boundedPayload(x,Math.min(max,1200),depth+1,seen));
-  const out={}; for(const [k,v] of Object.entries(value).slice(0,40)) out[k]=boundedPayload(v,max,depth+1,seen); return out;
+  // Only ancestors are circular; a value shared by siblings is kept.
+  let out;
+  if(Array.isArray(value)) out=value.slice(0,40).map(x=>boundedPayload(x,Math.min(max,1200),depth+1,seen));
+  else { out={}; for(const [k,v] of Object.entries(value).slice(0,40)) out[k]=boundedPayload(v,max,depth+1,seen); }
+  seen.delete(value); return out;
  }
  return String(value);
 }
