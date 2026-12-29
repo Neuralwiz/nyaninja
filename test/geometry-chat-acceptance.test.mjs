@@ -373,3 +373,26 @@ test('chat builds isolated construction candidates and commits the measured winn
     context.execution.cleanup();
   }
 });
+
+test('chat shows the whole Blender catalog and reports repeated construction failures', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  const bad = invoke([{ op: 'add_sdf_mesh', args: { name: 'X', primitives: [{ kind: 'nope' }] } }], { resetScene: true });
+  try {
+    const run = await runFixtureChat({
+      ...context, missionId: 'geometry-discovery-1', connectingIp: '198.51.100.93', maxSteps: 3,
+      message: 'Build a 3D model in Blender of a detailed organic lantern.',
+      decide: ({ step }) => step === 1 ? { name: 'application_discover', args: { operations: ['deform_region'] } } : bad
+    });
+    const text = index => JSON.stringify(run.inputs[index]);
+    for (const name of ['add_sdf_mesh', 'edit_sdf_mesh', 'deform_region', 'repair_mesh', 'geom.build_field_mesh']) assert.ok(text(0).includes(name), name);
+    assert.ok(text(1).includes('mode?: offset|scale|inflate|smooth|noise|refine'));
+    const failure = run.receipts.find(row => row.name === 'application_invoke')?.output;
+    assert.equal(failure.failedOperation.op, 'add_sdf_mesh');
+    const evidence = run.inputs[3].find(entry => String(entry.content).startsWith('CURRENT PROJECT EVIDENCE')).content;
+    assert.ok(evidence.includes('"repeatedFailure":true'), evidence);
+    assert.ok(evidence.includes('algorithm_evaluate'));
+    assert.deepEqual(deriveStructuralRequirements('Build a 3D model in Blender of a detailed organic lantern.').parts.map(part => part.name), ['lantern']);
+  } finally {
+    context.execution.cleanup();
+  }
+});

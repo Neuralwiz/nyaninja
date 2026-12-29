@@ -18,6 +18,7 @@ import {
   normalizeBlenderInvokeArguments,
   attachBlenderRecovery,
   BLENDER_BRIDGE_OPS,
+  blenderOperationSignatures,
   BLENDER_RENDER_VIEWS,
   BLENDER_REPORTED_OPS,
   BLENDER_SCRIPT_IMPORTS
@@ -303,6 +304,12 @@ async function currentWorkspaceRevision(projectCoordinator) {
   return null;
 }
 
+function failedBlenderOperation(text) {
+  const match = /BLENDER_FAILED_OPERATION (\d+) ([a-z_]+)/.exec(String(text ?? ''));
+  if (!match || !BLENDER_BRIDGE_OPS.includes(match[2])) return {};
+  return { failedOperation: { index: Number(match[1]), op: match[2], signature: blenderOperationSignatures([match[2]])[0] } };
+}
+
 const CANDIDATE_RENDER_ROOT = 'assets/application/experiment-renders/';
 const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
 
@@ -521,6 +528,7 @@ export function createApplicationBridgeTools({
       return {
         status: 'failed',
         reason: 'BLENDER_EXECUTION_FAILED',
+        ...failedBlenderOperation(streams.join('\n')),
         diagnostic: failure.slice(-400)
       };
     }
@@ -587,11 +595,13 @@ export function createApplicationBridgeTools({
   return [
     {
       name: 'application_discover',
-      description: 'Discover controllable applications from the current Linux computer observation. Does not select applications from prompt keywords. Discovery is not permission and not proof of conformance.',
+      description: 'Discover controllable applications from the current Linux computer observation. Lists every Blender operation signature and geom helper; pass operations to read the argument details of those operations. Does not select applications from prompt keywords. Discovery is not permission and not proof of conformance.',
       risk: 'read', version: '1.0.0',
       capabilities: ['process.execute'], effects: ['application.observe'],
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: async () => {
+      inputSchema: { type: 'object', properties: {
+        operations: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 63 } }
+      }, additionalProperties: false },
+      execute: async ({ operations = null } = {}) => {
         // Budget availability and computer observation are independent read-only
         // operations. Their serial latency used to delay every application discovery.
         const budgetRead = typeof getRemainingUsd === 'function'
@@ -620,8 +630,31 @@ export function createApplicationBridgeTools({
           blenderCapability: blender?.available ? blenderApplicationCapability() : null,
           blenderOperationCatalog: blender?.available ? blenderOperationCatalog() : null,
           method: blender ? selectApplicationMethod({ application: blender }) : null,
-          construction
+          construction,
+          ...(Array.isArray(operations) && operations.length ? { requestedOperations: operations } : {})
         };
+      },
+      toModelOutput: ({ output }) => {
+        if (!output?.blenderOperationCatalog) return undefined;
+        const catalog = output.blenderOperationCatalog;
+        const construction = output.construction ?? {};
+        const requested = output.requestedOperations ?? null;
+        const view = {
+          status: output.status,
+          applications: (output.applications ?? []).map(item => ({ applicationId: item.applicationId, available: item.available, version: item.version })),
+          construction: {
+            method: construction.method ?? null, reason: construction.reason ?? null,
+            needs: construction.feasibility?.needs ?? null,
+            parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({ part: item.part, count: item.count }))
+          },
+          operations: blenderOperationSignatures(requested).join('\n'),
+          ...(requested ? {} : {
+            operationDetails: 'Call application_discover with operations:[names] for argument details.',
+            geomHelpers: (catalog.geomLib?.primitives ?? []).map(item => 'geom.' + item.name + ': ' + item.use).join('\n'),
+            libraries: (output.libraries ?? []).map(item => item.name + ':' + item.status)
+          })
+        };
+        return JSON.stringify(view).slice(0, 12_000);
       }
     },
     {
@@ -705,7 +738,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
