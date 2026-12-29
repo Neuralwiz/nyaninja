@@ -39,7 +39,25 @@ jobs:
       - name: Install source dependencies for the mounted checkout
         run: npm install --no-audit --no-fund
       - name: Build the existing NyaNinja Linux Laboratory image
-        run: docker build --tag nyaninja-blender-proof:ci --file container/Dockerfile container
+        run: |
+          set -o pipefail
+          image=public.ecr.aws/docker/library/node:22.24.0-bookworm-slim
+          for attempt in 1 2 3; do
+            log=$(mktemp)
+            if docker build --build-arg "NODE_BASE_IMAGE=$image" --tag nyaninja-blender-proof:ci --file container/Dockerfile container 2>&1 | tee "$log"; then
+              rm -f "$log"
+              exit 0
+            fi
+            if ! grep -Eiq '429 Too Many Requests|toomanyrequests: Data limit exceeded' "$log" || [ "$attempt" -eq 3 ]; then
+              rm -f "$log"
+              exit 1
+            fi
+            rm -f "$log"
+            # Same official Node image version from another registry; production keeps its pinned digest.
+            image=docker.io/library/node:22.24.0-bookworm-slim
+            sleep "$((attempt * 15))"
+          done
+          exit 1
       - name: Verify measured geometry and targeted repair using real headless Blender
         env:
           NYANINJA_MODEL_MODE: fixture
