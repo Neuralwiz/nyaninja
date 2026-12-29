@@ -163,8 +163,10 @@ function partRole(part, relations) {
     return keys.some(key => subject === key || subject.includes(key) || key.includes(subject));
   });
   if (suspendedSubject) return 'suspended_payload';
+  // A limb may be suspended, floating or branching. Its noun alone cannot
+  // prove it supports the body. Only an observed/derived ground-contact
+  // relation may promote it to a support limb.
   if (partTouchesRelation(part, relations, 'ground_contact')
-      || (part.branching && /(?:leg|limb|root|rött|rot|stilt|support|ben|pelare|pillar|column)/i.test(part.role))
       || ((relations ?? []).some(item => item.kind === 'ground_contact') && /(?:root|rött|rot|leg|ben|pelare|pillar|column|support)/i.test(part.role))) {
     return 'support_limb';
   }
