@@ -2060,6 +2060,149 @@ def deform_region(obj, center, radius, offset):
     return {"name": obj.name, "movedVertices": moved}
 
 
+def region_weights(points, center, radius):
+    """Smooth 0..1 influence of a world-space sphere or ellipsoid region."""
+    radii = np.broadcast_to(np.asarray(radius, dtype=float), (3,))
+    if not (radii > 0).all():
+        raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+    distance = _norm((np.asarray(points, dtype=float) - np.asarray(center, dtype=float)) / radii)
+    t = np.clip(1.0 - distance, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _world_mesh_arrays(obj):
+    mesh = obj.data
+    co = np.empty(len(mesh.vertices) * 3)
+    mesh.vertices.foreach_get("co", co)
+    matrix = np.array(obj.matrix_world, dtype=float)
+    world = co.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+    # Accumulated in a fixed order so guarded reruns reproduce the same vertices.
+    loops = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("vertex_index", loops)
+    starts = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("loop_start", starts)
+    totals = np.empty(len(mesh.polygons), dtype=np.int64)
+    mesh.polygons.foreach_get("loop_total", totals)
+    world_normals = np.zeros_like(world)
+    if len(loops):
+        face = np.repeat(np.arange(len(starts)), totals)
+        index = np.arange(len(loops))
+        nxt = np.where(index + 1 < starts[face] + totals[face], index + 1, starts[face])
+        a, b = world[loops], world[loops[nxt]]
+        newell = np.stack([(a[:, 1] - b[:, 1]) * (a[:, 2] + b[:, 2]), (a[:, 2] - b[:, 2]) * (a[:, 0] + b[:, 0]),
+                           (a[:, 0] - b[:, 0]) * (a[:, 1] + b[:, 1])], 1)
+        face_normals = np.add.reduceat(newell, starts, axis=0)
+        np.add.at(world_normals, loops, face_normals[face])
+    world_normals /= np.maximum(_norm(world_normals), 1e-12)[:, None]
+    return co.reshape(-1, 3), world, world_normals, matrix
+
+
+def _write_vertices(obj, coordinates):
+    vertices = obj.data.vertices
+    vertices.foreach_set("co", coordinates.ravel())
+    # foreach_set alone leaves the cached bounding box stale.
+    if len(vertices):
+        vertices[0].co = vertices[0].co
+    obj.data.update()
+    bpy.context.view_layer.update()
+
+
+def edit_region(obj, center, radius, transform):
+    """Apply transform(points, normals, weights) -> points inside a world region only.
+
+    Vertices outside the region keep their exact coordinates.
+    """
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    if obj.data.shape_keys:
+        raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
+    bpy.context.view_layer.update()
+    local, world, normals, matrix = _world_mesh_arrays(obj)
+    weights = region_weights(world, center, radius)
+    inside = np.flatnonzero(weights > 0)
+    if not len(inside):
+        return {"name": obj.name, "movedVertices": 0, "maxDisplacement": 0.0, "outsidePreserved": True}
+    moved = np.asarray(transform(world[inside].copy(), normals[inside].copy(), weights[inside].copy()), dtype=float)
+    if moved.shape != (len(inside), 3) or not np.isfinite(moved).all():
+        raise ValueError("BLENDER_REGION_RESULT_INVALID")
+    inverse = np.linalg.inv(matrix)
+    updated = local.copy()
+    updated[inside] = moved @ inverse[:3, :3].T + inverse[:3, 3]
+    _write_vertices(obj, updated)
+    displacement = _norm(moved - world[inside])
+    return {"name": obj.name, "movedVertices": int((displacement > 1e-9).sum()),
+            "maxDisplacement": round(float(displacement.max()), 6), "outsidePreserved": True}
+
+
+def refine_region(obj, center, radius, cuts=1):
+    """Subdivide only edges that lie inside a world region."""
+    if np is None:
+        raise ValueError("BLENDER_NUMPY_REQUIRED")
+    if obj.data.shape_keys:
+        raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
+    bpy.context.view_layer.update()
+    _, world, _, _ = _world_mesh_arrays(obj)
+    inside = region_weights(world, center, radius) > 0
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    edges = [e for e in bm.edges if inside[e.verts[0].index] and inside[e.verts[1].index]]
+    before = len(bm.verts)
+    if before + len(edges) * cuts * cuts > FIELD_MESH_MAX_VERTICES * 2:
+        bm.free()
+        raise ValueError("BLENDER_REGION_BUDGET_EXCEEDED")
+    if edges:
+        bmesh.ops.subdivide_edges(bm, edges=edges, cuts=cuts, use_grid_fill=True)
+        bm.to_mesh(obj.data)
+    bm.free()
+    obj.data.update()
+    return {"name": obj.name, "verticesBefore": before, "verticesAfter": len(obj.data.vertices), "refinedEdges": len(edges)}
+
+
+def shape_region(obj, center, radius, mode, amount=0.0, factor=None, frequency=8.0, octaves=3, seed=0, iterations=2):
+    """General regional shaping: scale, inflate along normals, smooth or multiscale noise."""
+    origin = np.asarray(center, dtype=float)
+    if mode == "scale":
+        scale = np.broadcast_to(np.asarray(factor if factor is not None else amount, dtype=float), (3,))
+        return edit_region(obj, center, radius, lambda p, n, w: origin + (p - origin) * (1.0 + (scale - 1.0) * w[:, None]))
+    if mode == "inflate":
+        return edit_region(obj, center, radius, lambda p, n, w: p + n * (amount * w)[:, None])
+    if mode == "noise":
+        offset = Vector((seed * 17.13, seed * 31.7, seed * 7.91))
+
+        def displace(p, n, w):
+            values = np.array([noise.fractal(Vector(q) * frequency + offset, 1.0, 2.0, octaves) for q in p.tolist()])
+            return p + n * (amount * w * values)[:, None]
+        return edit_region(obj, center, radius, displace)
+    if mode == "smooth":
+        if obj.data.shape_keys:
+            raise ValueError("BLENDER_REGION_SHAPE_KEYS_UNSUPPORTED")
+        bpy.context.view_layer.update()
+        local, world, _, matrix = _world_mesh_arrays(obj)
+        weights = region_weights(world, center, radius)
+        edges = np.empty(len(obj.data.edges) * 2, dtype=np.int64)
+        obj.data.edges.foreach_get("vertices", edges)
+        a, b = edges.reshape(-1, 2).T
+        degree = np.bincount(np.concatenate([a, b]), minlength=len(world)).astype(float)
+        current = world.copy()
+        for _ in range(iterations):
+            total = np.zeros_like(current)
+            np.add.at(total, a, current[b])
+            np.add.at(total, b, current[a])
+            average = total / np.maximum(degree, 1.0)[:, None]
+            step = (amount * weights)[:, None] * (degree > 0)[:, None]
+            current = current + (average - current) * step
+        inside = np.flatnonzero(weights > 0)
+        inverse = np.linalg.inv(matrix)
+        updated = local.copy()
+        updated[inside] = current[inside] @ inverse[:3, :3].T + inverse[:3, 3]
+        _write_vertices(obj, updated)
+        displacement = _norm(current[inside] - world[inside]) if len(inside) else np.zeros(1)
+        return {"name": obj.name, "movedVertices": int((displacement > 1e-9).sum()),
+                "maxDisplacement": round(float(displacement.max()), 6), "outsidePreserved": True}
+    raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
+
+
 def repair_mesh(obj, merge_distance=0.0001, fill_holes=True):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
