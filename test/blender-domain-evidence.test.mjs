@@ -63,3 +63,10 @@ test('a later scene mutation invalidates visual feedback without a revision coun
   }
   assert.equal(creativeRealityFeedback([visual], 2).visualQuality, 'not_run');
 });
+
+test('Blender observation exposes measured world bounds and topology identity without asserting visual quality', () => {
+  assert.match(BLENDER_BRIDGE_SCRIPT, /def measured_mesh_identity\(obj\):/);
+  assert.match(BLENDER_BRIDGE_SCRIPT, /item\["meshIdentity"\] = measured_mesh_identity\(obj\)/);
+  assert.match(BLENDER_BRIDGE_SCRIPT, /item\["worldBounds"\] = \{/);
+  assert.match(BLENDER_BRIDGE_SCRIPT, /"center": \[round\(\(minimum\[i\] \+ maximum\[i\]\) \* 0\.5, 6\)/);
+});

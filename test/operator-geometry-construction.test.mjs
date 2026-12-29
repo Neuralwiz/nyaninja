@@ -69,6 +69,35 @@ test('composition compiler refuses to invent missing supports or a generic body'
   assert.deepEqual(empty.operations, []);
 });
 
+test('real Blender observation binds mesh topology and world bounds across translation', { skip: !blenderAvailable }, async () => {
+  const workspace = path.join(repoRoot, 'artifacts/operator-geometry-observation');
+  await rm(workspace, { recursive: true, force: true });
+  await mkdir(workspace, { recursive: true });
+  const toolRows = createApplicationBridgeTools({
+    localBlender: createLocalBlenderRunner({ workspace, scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py') }),
+    projectId: 'measured-evidence'
+  });
+  const tools = Object.fromEntries(toolRows.map(tool => [tool.name, tool]));
+  const built = await tools.application_invoke.execute({
+    applicationId: 'blender', resetScene: true,
+    operations: [{ op: 'reset_scene', args: {} },
+      { op: 'add_primitive', args: { kind: 'cube', name: 'MeasuredPart', location: [0, 0, 0.6] } }]
+  });
+  assert.equal(built.status, 'ok');
+  const before = (await tools.application_observe.execute({})).observation.objects.find(item => item.name === 'MeasuredPart');
+  assert.match(before.meshIdentity, /^[a-f0-9]{64}$/);
+  assert.ok(before.worldBounds.min[2] < before.worldBounds.max[2]);
+  assert.equal(before.worldBounds.center.length, 3);
+
+  const changed = await tools.application_invoke.execute({
+    applicationId: 'blender', operations: [{ op: 'transform', args: { name: 'MeasuredPart', location: [3, 0, 0.6] } }]
+  });
+  assert.equal(changed.status, 'ok');
+  const after = (await tools.application_observe.execute({})).observation.objects.find(item => item.name === 'MeasuredPart');
+  assert.equal(after.meshIdentity, before.meshIdentity, 'translation must not forge a topology mutation');
+  assert.ok(after.worldBounds.center[0] > before.worldBounds.center[0] + 2.5);
+});
+
 test('construction ranking keeps general Blender tools for tree and gantry briefs', () => {
   for (const goal of [TREE_SV, GANTRY]) {
     const ranked = rankMissionTools(catalogTools(), { goal, decisionExposure: true }).tools.map(tool => tool.name);
