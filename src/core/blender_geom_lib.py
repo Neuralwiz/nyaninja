@@ -1679,7 +1679,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     def attempt(samples):
         origin, shape, step = layout(samples)
         return _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine=True, exact=True, reduce=True,
-                                       grid=probed.pop(samples, None))
+                                       grid=probed.pop(samples, None), collapse_target=budget)
 
     surface = None
     coarsened = False
@@ -1712,7 +1712,29 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     obj["nyaninjaSdfSource"] = json.dumps({"primitives": primitives, "smoothK": smooth_k, "resolution": requested,
                                            "tolerance": tolerance, "maxVertices": max_vertices}, sort_keys=True,
                                           default=lambda value: np.asarray(value).tolist())
+    _refine_undersampled_features(obj, budget)
     return obj
+
+
+def _refine_undersampled_features(obj, budget):
+    """Concentrate local refinement where feature scale or sharp curvature exceeds the mesh."""
+    report = measure_feature_report(obj)
+    if report.get("preserved") is True:
+        return report
+    lost = set(report.get("lostFeatures") or [])
+    if not lost.intersection({"small_details_below_sampling", "lost_sharp_edges", "lost_thin_wall"}):
+        return report
+    feature = report.get("smallDetails", {}).get("fieldFeatureSize") or report.get("thinWalls", {}).get("fieldMinThickness")
+    if not isinstance(feature, (int, float)) or feature <= 0:
+        return report
+    remaining = max(0, int(budget) - len(obj.data.vertices))
+    if remaining < 32:
+        return report
+    try:
+        refine_local(obj, max(float(feature), 1e-4), int(budget))
+    except ValueError:
+        return measure_feature_report(obj)
+    return measure_feature_report(obj)
 
 
 def edit_sdf_mesh(obj, primitives, resolution=None):
@@ -2029,7 +2051,7 @@ def _collapse_flat_edges(verts, faces, tolerance, target=0):
     return verts[used], inverse.reshape(-1, 3)
 
 
-def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact, reduce=False, grid=None):
+def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact, reduce=False, grid=None, collapse_target=None):
     global _CELL_TABLES
     if _CELL_TABLES is None:
         _CELL_TABLES = _cell_tables()
@@ -2141,7 +2163,8 @@ def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refin
     if reduce and base_vertices > budget:
         full = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
         limit_error = step * 0.06 if not tolerance else min(step * 0.06, tolerance * 0.5)
-        collapsed, collapsed_tris = _collapse_flat_edges(vertices, full, limit_error)
+        target = budget if collapse_target is None else max(64, min(int(collapse_target), budget))
+        collapsed, collapsed_tris = _collapse_flat_edges(vertices, full, limit_error, target=target)
         if len(collapsed) < base_vertices * 0.9:
             vertices, tris, quads = collapsed, collapsed_tris, np.zeros((0, 4), np.int64)
             reduced = True

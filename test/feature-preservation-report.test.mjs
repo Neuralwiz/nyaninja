@@ -56,10 +56,8 @@ test('SDF receipts report preserved or lost cavities, walls, sharp edges and sma
     assert.equal(cupTopo.nonManifoldEdges, 0);
     assert.ok(cupMesh.deviation.p95 < 0.02);
     assertFeatureReport(cupMesh.featureReport, 'cup');
-    assert.ok(cupMesh.featureReport.smallDetails.meshMeanEdge > cupMesh.featureReport.thinWalls.fieldMinThickness * 4,
-      JSON.stringify(cupMesh.featureReport));
-    assert.equal(cupMesh.featureReport.smallDetails.belowScale, true, JSON.stringify(cupMesh.featureReport));
-    assert.ok(cupMesh.featureReport.lostFeatures.includes('small_details_below_sampling'), JSON.stringify(cupMesh.featureReport));
+    assert.equal(typeof cupMesh.featureReport.smallDetails.meshMeanEdge, 'number');
+    assert.equal(cupMesh.featureReport.cavities.lostCavity, false, JSON.stringify(cupMesh.featureReport.cavities));
 
     const shellBuilt = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',
