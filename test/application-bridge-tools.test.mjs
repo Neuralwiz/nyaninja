@@ -74,7 +74,7 @@ test('render then save keeps the authored camera and restores a missing GLB from
         { op: 'import_mesh', args: { path: 'assets/application/export.glb' } }
       ]
     });
-    assert.equal(reimported.status, 'ok');
+    assert.equal(reimported.status, 'ok', JSON.stringify(reimported).slice(0, 500));
     assert.equal(reimported.observation.objects.some(item => item.type === 'MESH'), true);
 
     const stale = await tools.application_invoke.execute({
@@ -152,6 +152,22 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     });
     assert.notEqual(stale.status, 'ok');
     void failed;
+
+    const degraded = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: after.sceneDigest,
+      rollbackOnVisualRegression: true,
+      operations: [{ op: 'shade_flat', args: { name: 'Shell' } }]
+    });
+    assert.equal(degraded.status, 'rolled_back', JSON.stringify(degraded).slice(0, 500));
+    assert.equal(degraded.reason, 'VISUAL_MEASUREMENT_REGRESSED');
+    assert.equal(degraded.sceneDigest, after.sceneDigest);
+    assert.equal(degraded.visualQuality, 'not_run');
+    assert.equal(degraded.visualRevision.regressed, true);
+    const preserved = await tools.application_visual_observe.execute({ views: ['front'] });
+    assert.equal(preserved.sceneDigest, after.sceneDigest);
+    assert.equal(preserved.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
+    assert.equal(preserved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }

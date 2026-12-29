@@ -18,6 +18,7 @@ import {
   normalizeBlenderInvokeArguments,
   attachBlenderRecovery,
   BLENDER_BRIDGE_OPS,
+  BLENDER_RENDER_VIEWS,
   BLENDER_REPORTED_OPS,
   BLENDER_SCRIPT_IMPORTS
 } from './blender-operations.mjs';
@@ -159,6 +160,69 @@ async function readVisualObservationRecord(projectCoordinator, localBlender) {
   } catch {
     return null;
   }
+}
+
+async function writeWorkspaceBytes(projectCoordinator, localBlender, relativePath, bytes, fence) {
+  const buffer = Buffer.from(bytes);
+  if (typeof localBlender?.workspace === 'string' && localBlender.workspace) {
+    const target = path.join(localBlender.workspace, relativePath);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, buffer);
+  }
+  if (!projectCoordinator) return;
+  const encoded = buffer.toString('base64');
+  const chunkSize = 180000;
+  const chunks = [];
+  for (let offset = 0, index = 0; offset < encoded.length; offset += chunkSize, index += 1) {
+    const piece = encoded.slice(offset, offset + chunkSize);
+    const chunkPath = relativePath + '.b64/chunk-' + String(index).padStart(3, '0') + '.txt';
+    await writeText(projectCoordinator, chunkPath, piece, fence);
+    chunks.push({ path: chunkPath, sha256: sha256(piece) });
+  }
+  await writeText(projectCoordinator, relativePath + '.b64.manifest.json', JSON.stringify({
+    schema: 'nyaninja/application-render-persist/v1',
+    renderPath: relativePath,
+    renderSha256: sha256(buffer),
+    chunks
+  }), fence);
+}
+
+function boundRenderItems(record) {
+  return (Array.isArray(record?.renders) ? record.renders : []).filter(item =>
+    BLENDER_RENDER_VIEWS.includes(item?.view) && item.path === 'assets/application/renders/' + item.view + '.png' &&
+    /^[a-f0-9]{64}$/.test(item.sha256 ?? ''));
+}
+
+const archivedRenderPath = view => 'assets/application/renders/previous/' + view + '.png';
+
+/** Copy the bound baseline renders aside before Blender overwrites them. */
+async function archiveBoundRenders({ record, projectCoordinator, localBlender, fence }) {
+  const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
+  const archived = [];
+  for (const item of boundRenderItems(record)) {
+    const target = archivedRenderPath(item.view);
+    const existing = await readBytes(target);
+    if (!existing || sha256(existing) !== item.sha256) {
+      const bytes = await readBytes(item.path);
+      if (!bytes || sha256(bytes) !== item.sha256) continue;
+      await writeWorkspaceBytes(projectCoordinator, localBlender, target, bytes, fence);
+    }
+    archived.push({ view: item.view, sha256: item.sha256, path: target });
+  }
+  return archived;
+}
+
+async function restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence }) {
+  const renders = boundRenderItems(previousVisual);
+  if (!renders.length || renders.length !== previousVisual.renders.length) return false;
+  for (const item of renders) {
+    const bytes = await readBytes(archivedRenderPath(item.view));
+    if (!bytes || sha256(bytes) !== item.sha256) return false;
+    await writeWorkspaceBytes(projectCoordinator, localBlender, item.path, bytes, fence);
+    const restored = await readBytes(item.path);
+    if (!restored || sha256(restored) !== item.sha256) return false;
+  }
+  return true;
 }
 
 async function writeVisualObservationRecord(projectCoordinator, localBlender, record, fence) {
@@ -530,6 +594,7 @@ export function createApplicationBridgeTools({
       description: 'Read structured application state from the current Blender project. Returns object identities, relationships, scene digest and process generation. A restart with the same content keeps the content digest.',
       risk: 'read', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read'], effects: ['application.observe'],
+      idempotency: 'per_call',
       inputSchema: {
         type: 'object',
         properties: { resumeBlend: { type: 'string', minLength: 1, maxLength: 240 } },
@@ -605,7 +670,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself: add_primitive, add_tube, add_loft, boolean, bevel, displace, subdivision_surface, add_material, add_light, add_camera, render_views, export_glb, and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -629,7 +694,8 @@ export function createApplicationBridgeTools({
           isolateVerification: { type: 'boolean' },
           expectedCandidateSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           useDiscoveredComposition: { type: 'boolean' },
-          rollbackOnRegression: { type: 'boolean' }
+          rollbackOnRegression: { type: 'boolean' },
+          rollbackOnVisualRegression: { type: 'boolean' }
         },
         required: ['applicationId'],
         additionalProperties: false
@@ -638,7 +704,7 @@ export function createApplicationBridgeTools({
       execute: async (rawInput) => {
         const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
         const {
-          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression
+          applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression, rollbackOnVisualRegression
         } = normalizedInput;
         let {
           resumeBlend, resetScene, expectedSceneDigest, saveBlend
@@ -776,13 +842,21 @@ export function createApplicationBridgeTools({
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         let expectedCommitSceneDigest = null;
-        if (rollbackOnRegression === true) {
+        let acceptedVisualRevision = null;
+        if (rollbackOnRegression === true || rollbackOnVisualRegression === true) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
-          if (!resumed || isolateVerification === true || !String(missionRequirements ?? '').trim()) {
+          if (!resumed || isolateVerification === true ||
+              (rollbackOnRegression === true && !String(missionRequirements ?? '').trim())) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_REQUIRES_RESUMED_MEASURED_SCENE' };
           }
           if (requestOps.some(item => ['export_glb', 'render_views', 'reset_scene', 'open_blend', 'run_isolated_script'].includes(item.op))) {
             return { status: 'blocked', reason: 'ROLLBACK_GUARD_OPERATION_UNSUPPORTED' };
+          }
+          const previousVisual = rollbackOnVisualRegression === true
+            ? boundVisualObservation(await readVisualObservationRecord(projectCoordinator, localBlender))
+            : null;
+          if (rollbackOnVisualRegression === true && !previousVisual) {
+            return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
           }
           const measure = [{ op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} }];
           const base = await runBlender({ schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, operations: measure });
@@ -791,36 +865,104 @@ export function createApplicationBridgeTools({
           if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
             return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
           }
+          if (previousVisual && previousVisual.sceneDigest !== baseObservation.sceneDigest) {
+            return { status: 'blocked', reason: 'VISUAL_ROLLBACK_BASELINE_STALE', sceneDigest: baseObservation.sceneDigest };
+          }
           const baseExtras = measurementExtras(base, baseObservation);
-          const baseVerification = structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification;
+          const baseVerification = rollbackOnRegression === true
+            ? structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
+            : null;
+          const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
+          const previousSettings = previousVisual?.renderConfig ?? {};
+          const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
+          const trialOperations = requestOps.filter(item => item.op !== 'save_blend');
+          if (previousVisual) {
+            if (!previousViews.length || previousViews.length !== previousVisual.renders.length ||
+                !['width', 'height', 'samples'].every(key => Number.isInteger(previousSettings[key])) ||
+                !['preview', 'final'].includes(previousSettings.quality)) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
+            }
+            const archived = await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() });
+            if (archived.length !== previousViews.length) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_BASELINE_RENDERS_MISSING', sceneDigest: baseObservation.sceneDigest };
+            }
+            // Render after inspection so preview cameras cannot change the digest that will be committed.
+            if (trialOperations.at(-1)?.op !== 'inspect') trialOperations.push({ op: 'inspect', args: {} });
+            trialOperations.push({
+              op: 'render_views',
+              args: {
+                views: previousViews,
+                width: previousSettings.width,
+                height: previousSettings.height,
+                samples: previousSettings.samples,
+                quality: previousSettings.quality,
+                ...(Number.isInteger(previousSettings.frame) ? { frame: previousSettings.frame } : {})
+              }
+            });
+            if (trialOperations.length > 64) return { status: 'blocked', reason: 'BLENDER_OPERATIONS_INVALID' };
+          }
           const trial = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
-            operations: requestOps.filter(item => item.op !== 'save_blend')
+            operations: trialOperations
           });
-          if (trial.status !== 'ok') return trial;
-          const trialObservation = trial.result.observation;
+          if (trial.status !== 'ok') {
+            if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
+            return trial;
+          }
+          const trialObservation = previousVisual
+            ? (trial.result.receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation)
+            : trial.result.observation;
           const trialExtras = measurementExtras(trial, trialObservation);
-          const trialVerification = structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification;
           const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
-          const revision = compareStructuralRevisions({
-            before: baseVerification, after: trialVerification,
+          const revision = rollbackOnRegression === true ? compareStructuralRevisions({
+            before: baseVerification,
+            after: structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification,
             beforeObservation: baseObservation,
             afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
             targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
-          });
-          if (revision.status === 'regressed' || revision.status === 'not_run') {
-            lastMeasured = { observation: baseObservation, verification: baseVerification };
+          }) : null;
+          let visualRevision = null;
+          if (previousVisual) {
+            const trialRenders = trial.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
+            const candidateVisual = await observeCreativeVisuals({
+              renders: trialRenders,
+              sceneDigest: trialObservation.sceneDigest,
+              objects: trialObservation.objects,
+              readBytes
+            });
+            const complete = previousViews.every(view => candidateVisual.views?.some(item => item.view === view && item.status === 'measured'));
+            visualRevision = !complete || candidateVisual.status !== 'measured'
+              ? Object.freeze({ status: 'not_run', reason: 'VISUAL_MEASUREMENT_INCOMPLETE', visualQuality: 'not_run' })
+              : Object.freeze({
+                ...compareVisualCandidates({ baseline: previousVisual.visual, candidate: candidateVisual }),
+                previousSceneDigest: previousVisual.sceneDigest,
+                currentSceneDigest: trialObservation.sceneDigest
+              });
+          }
+          const visualRejected = visualRevision && (visualRevision.status !== 'measured' ||
+            visualRevision.regressed === true || visualRevision.comparableFraming === false);
+          if (revision?.status === 'regressed' || revision?.status === 'not_run' || visualRejected) {
+            const restoreVerified = previousVisual
+              ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
+              : null;
+            if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
             return {
               status: 'rolled_back',
-              reason: revision.reason,
-              structuralRevision: revision,
+              reason: revision?.status === 'regressed' || revision?.status === 'not_run' ? revision.reason
+                : visualRevision.regressed === true ? 'VISUAL_MEASUREMENT_REGRESSED'
+                  : visualRevision.comparableFraming === false ? 'VISUAL_FRAMING_NOT_COMPARABLE'
+                    : visualRevision.reason ?? 'VISUAL_COMPARISON_NOT_RUN',
+              ...(restoreVerified === null ? {} : { restoreVerified }),
+              ...(revision ? { structuralRevision: revision } : {}),
+              ...(visualRevision ? { visualRevision } : {}),
               sceneDigest: baseObservation.sceneDigest,
               candidateSceneDigest: trialObservation.sceneDigest,
               observation: { ...baseObservation, geometryMeasurements: baseExtras.geometryMeasurements },
               visualQuality: 'not_run'
             };
           }
-          lastMeasured = { observation: baseObservation, verification: baseVerification };
+          acceptedVisualRevision = visualRevision;
+          if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
           const saves = requestOps.filter(item => item.op === 'save_blend');
@@ -929,6 +1071,7 @@ export function createApplicationBridgeTools({
         return {
           status: 'ok',
           structuralRevision,
+          ...(acceptedVisualRevision ? { visualRevision: acceptedVisualRevision } : {}),
           ...(operationResults.length ? { operationResults } : {}),
           ...(usedMethods.length ? { usedMethods } : {}),
           constructionSummary: constructionSummary(observation, structural),
@@ -995,6 +1138,7 @@ export function createApplicationBridgeTools({
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.observe'],
       timeoutMs: 180000,
+      idempotency: 'per_call',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1038,6 +1182,9 @@ export function createApplicationBridgeTools({
         ];
         const renderSettings = Object.freeze({ quality: 'preview', width: 512, height: 512, samples: 16 });
         const previousVisual = boundVisualObservation(await readVisualObservationRecord(projectCoordinator, localBlender));
+        const archivedRenders = previousVisual
+          ? await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() })
+          : [];
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
@@ -1066,22 +1213,13 @@ export function createApplicationBridgeTools({
           readBytes
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
-        const previousRenders = [];
-        if (previousVisual) {
-          for (const view of requested) {
-            const archived = 'assets/application/renders/previous/' + view + '.png';
-            const bytes = await readBytes(archived);
-            const expected = previousVisual.renders?.find(item => item.view === view)?.sha256 ?? null;
-            if (bytes && expected && sha256(bytes) === expected) {
-              previousRenders.push({ view, sha256: expected, path: archived });
-            }
-          }
-        }
+        const previousRenders = archivedRenders.filter(item => requested.includes(item.view));
         const comparableSettings = previousVisual &&
           previousVisual.renderConfig?.width === renderSettings.width &&
           previousVisual.renderConfig?.height === renderSettings.height &&
           previousVisual.renderConfig?.samples === renderSettings.samples &&
-          previousVisual.renderConfig?.quality === renderSettings.quality;
+          previousVisual.renderConfig?.quality === renderSettings.quality &&
+          (previousVisual.renderConfig?.frame ?? null) === (Number.isInteger(frame) ? frame : null);
         const visualComparison = !previousVisual
           ? Object.freeze({ status: 'not_run', reason: 'NO_BASELINE_VISUAL_OBSERVATION', visualQuality: 'not_run' })
           : previousVisual.sceneDigest === observation.sceneDigest
@@ -1251,32 +1389,35 @@ export function createApplicationBridgeTools({
         }
         return {
           status: visual.status === 'measured' ? 'ok' : visual.status,
+          sceneDigest: observation.sceneDigest,
+          visualQuality: critic.visualQuality ?? 'not_run',
+          independentVisualAssessment: critic.independentVisualAssessment,
+          visualComparison,
+          repair: combinedRepair,
+          hypotheses,
+          renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
+          renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
+          visual,
+          grounded,
+          observation,
+          workspaceRevision,
           plantTrial,
           supportDiscovery: sampled?.supportDiscovery
             ? { ...sampled.supportDiscovery, sceneDigest: observation.sceneDigest, workspaceRevision } : null,
           applicationState: state,
-          observation,
-          workspaceRevision,
           mission: missionBinding(),
-          sceneDigest: observation.sceneDigest,
           animationCurrent: animationObservationCurrent(animation, observation.sceneDigest),
           renders,
-          visual,
           identity,
-          grounded,
-          repair: combinedRepair,
           ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
           glbSha256,
           exportSceneDigest,
           exportContentDigest,
           contentDigest: observedContentDigest,
-          hypotheses,
           animation,
           memory,
           critic,
           modelImages,
-          visualQuality: critic.visualQuality ?? 'not_run',
-          independentVisualAssessment: critic.independentVisualAssessment,
           acceptance: projectCreativeAcceptanceLevels({
             applicationExecution: 'passed',
             technicalArtifactValidity: 'not_run',
@@ -1288,9 +1429,6 @@ export function createApplicationBridgeTools({
           }),
           requirementSatisfaction,
           candidateSha256: requirementSatisfaction.glbSha256 ?? null,
-          renderConfig: Object.freeze({ ...renderSettings, views: requested, frame: Number.isInteger(frame) ? frame : null }),
-          renderArtifactHashes: Object.freeze(measuredRenders.map(item => item.sha256)),
-          visualComparison,
           technique: proposeCreativeTechnique({
             kind: 'visual_defect_diagnosis',
             evidenceDigests: [state.contentDigest, ...renders.map(item => item.sha256)].filter(Boolean).slice(0, 12),
@@ -1307,7 +1445,12 @@ export function createApplicationBridgeTools({
             type: 'input_text',
             text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
-              JSON.stringify({ plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
+              JSON.stringify({
+                status: summary.status, reason: summary.reason, sceneDigest: summary.sceneDigest,
+                visualQuality: summary.visualQuality, visualComparison: summary.visualComparison, repair: summary.repair,
+                hypotheses: summary.hypotheses, renderConfig: summary.renderConfig, renderArtifactHashes: summary.renderArtifactHashes,
+                plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, ...summary
+              }).slice(0, 12_000)
           },
           ...attached.flatMap(item => ([
             { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 },
