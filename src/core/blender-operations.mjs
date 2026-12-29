@@ -14,7 +14,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
   'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
-  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
+  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh'
 ]);
 
 /** Modules an isolated Blender script may import. */
@@ -24,7 +24,7 @@ export const BLENDER_SCRIPT_IMPORTS = Object.freeze([
 
 /** Operations whose own output the Operator needs to read. */
 export const BLENDER_REPORTED_OPS = Object.freeze([
-  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
+  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'refine_local', 'repair_mesh', 'run_isolated_script'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -120,6 +120,14 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     amount: 'normal displacement for inflate and noise; 0-1 strength for smooth',
     frequency: 'noise frequency', octaves: '1-8 noise octaves', seed: 'integer', iterations: '1-20 for smooth', cuts: '1-3 for refine'
   } }),
+  refine_local: Object.freeze({
+    required: ['name', 'tolerance', 'maxVertices'],
+    args: {
+      name: 'mesh name',
+      tolerance: 'world-space edge length above which a region is refined',
+      maxVertices: 'integer 64-20000 vertex budget; refinement stops before exceeding it'
+    }
+  }),
   repair_mesh: Object.freeze({ required: ['name'], args: { name: 'mesh name', mergeDistance: '0-0.1', fillHoles: 'boolean' } }),
   shade_smooth: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
   shade_flat: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
@@ -156,6 +164,7 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds; vectorized=True passes an (n,3) numpy array and enables local refinement, tolerance sets its world-space deviation' }),
   Object.freeze({ name: 'edit_region', via: 'run_isolated_script', use: 'edit_region(obj, center, radius, transform) moves only vertices inside a world region; transform(points, normals, weights) returns new (n,3) points' }),
   Object.freeze({ name: 'refine_region', via: 'deform_region', use: 'subdivide only edges inside a world region before adding local detail' }),
+  Object.freeze({ name: 'refine_local', via: 'refine_local', use: 'find edges longer than tolerance and subdivide only those regions within maxVertices' }),
   Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
   Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
