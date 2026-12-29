@@ -116,6 +116,7 @@ export function projectCapabilityExperience({
       outcome,
       failureClass,
       verifiedExperience: row.verifiedExperience === true,
+      capabilities: Array.isArray(row.capabilities) ? row.capabilities.filter(value => typeof value === 'string') : [],
       identityComplete: observed != null || workspaceRevision == null
     });
     records.push(record);
@@ -157,12 +158,24 @@ export function projectCapabilityExperience({
     }
     if (failureClass === 'strategy') {
       increment(strategyFailures, key);
-      verifiedSuccess.delete(row.name);
     }
   }
   const toolFailures = aggregateToolFailures(
     strategyFailures, capabilityFailures, authorizationFailures, unknownSideEffects
   );
+  const capabilityExperience = new Map();
+  for (const record of records) {
+    const capability = Array.isArray(record.capabilities) && record.capabilities[0]
+      ? record.capabilities[0]
+      : record.tool;
+    const current = capabilityExperience.get(capability) ?? {
+      capability, verifiedSuccess: false, strategyFailures: 0, successes: 0
+    };
+    if (record.outcome === 'success') current.successes += 1;
+    if (record.verifiedExperience === true && record.outcome === 'success') current.verifiedSuccess = true;
+    if (record.failureClass === 'strategy') current.strategyFailures += 1;
+    capabilityExperience.set(capability, current);
+  }
   return Object.freeze({
     schema: CAPABILITY_EXPERIENCE_SCHEMA,
     toolFailures,
@@ -173,6 +186,7 @@ export function projectCapabilityExperience({
     authorizationFailures,
     unknownSideEffects,
     verifiedSuccess,
+    capabilityExperience,
     records: Object.freeze(records.slice(-48))
   });
 }

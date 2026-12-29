@@ -10,8 +10,10 @@ import { classifyExecutionFailure } from './preview-failure-scope.mjs';
 import { workspaceCheck, isProductSourceCheckCwd } from './engineering-check.mjs';
 import { invokesTestRunner } from './failed-candidate-evidence.mjs';
 import {
+  compareEvidenceIdentity,
   receiptAppliesToCurrentContext,
   receiptCommitSha,
+  receiptEnvironmentDigest,
   receiptRepository,
   receiptWorkspaceRevision
 } from './receipt-applicability.mjs';
@@ -21,6 +23,11 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const INFRA = /timeout|timed_out|unavailable|rate.?limit|econn|network|lease|abort|temporar|econnreset|enotfound|50[234]|browser_session|session.?lost|container.?not/i;
 const SHA256 = /^[a-f0-9]{64}$/;
 const BROWSER_TOOLS = new Set(['browser_snapshot', 'browser_read', 'browser_act', 'browser_act_sequence', 'browser_devtools', 'browser_upload']);
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  'workspace_write_file', 'workspace_apply_edits', 'workspace_delete_file',
+  'workspace_append_file', 'workspace_restore_file', 'workspace_edit_file',
+  'product_source_save_patch'
+]);
 
 function receiptEnvironment(entry) {
   const output = entry?.output && typeof entry.output === 'object' && !Array.isArray(entry.output) ? entry.output : {};
@@ -98,6 +105,7 @@ function applicability(entry, context) {
 export function projectNegativeKnowledge({ receipts = [], workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null } = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const records = [];
+  const history = [];
   let seenEnvironmentDigest = null;
   let seenBrowserDigest = null;
   for (const entry of rows) {
@@ -105,12 +113,19 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
     if (found?.environmentDigest) seenEnvironmentDigest = found.environmentDigest;
     if (found?.browserDigest) seenBrowserDigest = found.browserDigest;
     if (entry?.kind !== 'tool' || typeof entry.name !== 'string') continue;
+    history.push(Object.freeze({
+      receiptId: typeof entry.id === 'string' ? entry.id : null,
+      tool: entry.name,
+      status: entry.status ?? null,
+      workspaceRevision: receiptWorkspaceRevision(entry),
+      environmentDigest: receiptEnvironmentDigest(entry) ?? seenEnvironmentDigest
+    }));
     const klass = failureClass(entry);
     if (!klass) continue;
     const recordedRevision = receiptWorkspaceRevision(entry);
     const recordedRepository = receiptRepository(entry);
     const recordedCommit = receiptCommitSha(entry);
-    const recordedEnvironment = seenEnvironmentDigest;
+    const recordedEnvironment = receiptEnvironmentDigest(entry) ?? seenEnvironmentDigest;
     const recordedBrowser = seenBrowserDigest;
     const identityComplete = workspaceRevision == null || recordedRevision != null;
     records.push(Object.freeze({
@@ -133,28 +148,63 @@ export function projectNegativeKnowledge({ receipts = [], workspaceRevision = nu
       repository: recordedRepository,
       commitSha: recordedCommit,
       environmentDigest: recordedEnvironment,
-      browserDigest: recordedBrowser
+      browserDigest: recordedBrowser,
+      runId: typeof entry.runId === 'string' && entry.runId ? entry.runId : null
     }));
   }
   const body = {
     schema: NEGATIVE_KNOWLEDGE_SCHEMA,
     records: records.slice(-40),
+    history: history.slice(-40),
     disprovenCount: records.filter(record => record.disproven).length,
     infrastructureCount: records.filter(record => record.failureClass === 'infrastructure').length
   };
   return Object.freeze({ ...body, digest: sha256(canonicalJson(body)) });
 }
 
-export function strategyBlockedByNegativeKnowledge(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null } = {}) {
-  if (!knowledge || knowledge.schema !== NEGATIVE_KNOWLEDGE_SCHEMA || typeof tool !== 'string') return false;
-  return knowledge.records.some(record => {
-    if (record.disproven !== true || record.identityComplete !== true || record.tool !== tool) return false;
-    if ((workspaceRevision ?? null) !== (record.workspaceRevision ?? null) && workspaceRevision != null) return false;
-    if (workspaceRevision == null && record.workspaceRevision != null) return false;
-    if (record.repository && repository && record.repository !== repository) return false;
-    if (record.commitSha && commitSha && record.commitSha !== commitSha) return false;
-    if (record.environmentDigest && environmentDigest && record.environmentDigest !== environmentDigest) return false;
-    if (record.browserDigest && browserDigest && record.browserDigest !== browserDigest) return false;
+function requiredIdentitiesFor(record, context) {
+  const require = [];
+  if (record.workspaceRevision != null || context.workspaceRevision != null) require.push('workspaceRevision');
+  if (record.repository || context.repository) require.push('repository');
+  if (record.commitSha || context.commitSha) require.push('commitSha');
+  if (record.environmentDigest || context.environmentDigest) require.push('environmentDigest');
+  return require;
+}
+
+function interveningMutationState(receipts, receiptId) {
+  if (!Array.isArray(receipts) || typeof receiptId !== 'string' || !receiptId) return 'unknown';
+  const index = receipts.findIndex(row => row?.id === receiptId);
+  if (index < 0) return 'unknown';
+  let sawUnknown = false;
+  for (const entry of receipts.slice(index + 1)) {
+    if (entry?.kind !== 'tool' || !WORKSPACE_MUTATION_TOOLS.has(entry.name)) continue;
+    if (entry.status === 'ok') return 'changed';
+    if (entry.status === 'unknown') sawUnknown = true;
+  }
+  return sawUnknown ? 'unknown' : 'same';
+}
+
+/**
+ * Shared absence of workspaceRevision is not sameness.
+ * Unversioned reuse is allowed only when the same run is bound and the journal
+ * records no intervening mutation. Otherwise the comparison stays unknown.
+ */
+function proveUnversionedSameness(record, context) {
+  const recordedRun = typeof record.runId === 'string' && record.runId ? record.runId : null;
+  const currentRun = typeof context.runId === 'string' && context.runId ? context.runId : null;
+  if (recordedRun == null || currentRun == null) return 'unknown';
+  if (recordedRun !== currentRun) return 'changed';
+  return interveningMutationState(context.receipts, record.receiptId);
+}
+
+export function strategyApplicability(knowledge, { tool, workspaceRevision = null, repository = null, commitSha = null, environmentDigest = null, browserDigest = null, input = null, runId = null, receipts = null } = {}) {
+  if (!knowledge || knowledge.schema !== NEGATIVE_KNOWLEDGE_SCHEMA || typeof tool !== 'string') {
+    return Object.freeze({ state: 'unknown', blocked: false });
+  }
+  const context = { workspaceRevision, repository, commitSha, environmentDigest, browserDigest, runId, receipts };
+  let sawUnknown = false;
+  for (const record of knowledge.records) {
+    if (record.disproven !== true || record.tool !== tool) continue;
     const expected = sha256(canonicalJson({
       tool,
       input,
@@ -164,8 +214,50 @@ export function strategyBlockedByNegativeKnowledge(knowledge, { tool, workspaceR
       environmentDigest: record.environmentDigest ?? null,
       browserDigest: record.browserDigest ?? null
     }));
-    return record.applicabilityDigest === expected;
-  });
+    if (record.applicabilityDigest !== expected) continue;
+    const compared = compareEvidenceIdentity({
+      workspaceRevision: record.workspaceRevision,
+      repository: record.repository,
+      commitSha: record.commitSha,
+      environmentDigest: record.environmentDigest
+    }, context, { require: requiredIdentitiesFor(record, context) });
+    if (record.browserDigest || browserDigest) {
+      if (record.browserDigest == null || browserDigest == null) {
+        sawUnknown = true;
+        continue;
+      }
+      if (record.browserDigest !== browserDigest) {
+        return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+      }
+    }
+    if (compared.state === 'changed') {
+      return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+    }
+    if (compared.state === 'unknown') {
+      sawUnknown = true;
+      continue;
+    }
+    if (record.workspaceRevision == null && context.workspaceRevision == null) {
+      const unversioned = proveUnversionedSameness(record, context);
+      if (unversioned === 'same') {
+        return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
+      }
+      if (unversioned === 'changed') {
+        return Object.freeze({ state: 'changed', blocked: false, receiptId: record.receiptId });
+      }
+      sawUnknown = true;
+      continue;
+    }
+    if (compared.state === 'same') {
+      return Object.freeze({ state: 'same', blocked: true, receiptId: record.receiptId });
+    }
+    sawUnknown = true;
+  }
+  return Object.freeze({ state: sawUnknown ? 'unknown' : 'changed', blocked: false });
+}
+
+export function strategyBlockedByNegativeKnowledge(knowledge, context = {}) {
+  return strategyApplicability(knowledge, context).state === 'same';
 }
 
 export function formatNegativeKnowledge(knowledge) {
@@ -174,5 +266,5 @@ export function formatNegativeKnowledge(knowledge) {
   return 'NEGATIVE KNOWLEDGE (journal-derived; not permission): ' +
     knowledge.disprovenCount + ' disproven strateg' + (knowledge.disprovenCount === 1 ? 'y' : 'ies') +
     ', ' + knowledge.infrastructureCount + ' infrastructure failure' + (knowledge.infrastructureCount === 1 ? '' : 's') +
-    '. Do not repeat a disproven strategy while its applicability conditions are unchanged. Infrastructure failure is not a disproof. A changed revision or environment reopens the strategy. Receipts without original identity are not current evidence.';
+    '. Do not repeat a disproven strategy while its applicability conditions are unchanged. Infrastructure failure is not a disproof. A changed revision or environment reopens the strategy. Receipts without original identity are not current evidence. Shared absence of a workspace revision is unknown unless the same run is bound and no intervening mutation is recorded.';
 }

@@ -40,6 +40,77 @@ export function receiptArgumentFingerprint(entry) {
   return SHA256.test(value ?? '') ? value : null;
 }
 
+export function receiptSceneDigest(entry) {
+  const value = entry?.sceneDigest ?? entry?.output?.sceneDigest ?? entry?.output?.scene?.digest ??
+    entry?.input?.sceneDigest;
+  return SHA256.test(value ?? '') ? value : null;
+}
+
+const IDENTITY_READERS = Object.freeze({
+  workspaceRevision: receiptWorkspaceRevision,
+  repository: receiptRepository,
+  commitSha: receiptCommitSha,
+  environmentDigest: receiptEnvironmentDigest,
+  sceneDigest: receiptSceneDigest,
+  capabilityVersion: receiptCapabilityVersion
+});
+
+function currentIdentity(context, key) {
+  if (key === 'commitSha') {
+    const value = context?.commitSha ?? context?.sourceCommitSha;
+    return typeof value === 'string' && COMMIT.test(value) ? value.toLowerCase() : null;
+  }
+  if (key === 'workspaceRevision') {
+    return Number.isSafeInteger(context?.workspaceRevision) ? context.workspaceRevision : null;
+  }
+  const value = context?.[key];
+  if (key === 'environmentDigest' || key === 'sceneDigest') return SHA256.test(value ?? '') ? value : null;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Compare the identities a conclusion actually depends on.
+ * same: every required identity is present on both sides and matches.
+ * changed: both sides present and at least one differs.
+ * unknown: a required identity is missing. Unknown is never treated as same.
+ */
+export function compareEvidenceIdentity(entry, context = {}, { require = [] } = {}) {
+  const required = Array.isArray(require) ? require.filter(key => IDENTITY_READERS[key]) : [];
+  if (!required.length) {
+    const applicable = receiptAppliesToCurrentContext(entry, context);
+    return Object.freeze({
+      state: applicable ? 'same' : 'changed',
+      applicable,
+      missing: Object.freeze([]),
+      mismatched: Object.freeze([])
+    });
+  }
+  const missing = [];
+  const mismatched = [];
+  for (const key of required) {
+    const recorded = IDENTITY_READERS[key](entry);
+    const current = currentIdentity(context, key);
+    if (recorded == null || current == null) missing.push(key);
+    else if (recorded !== current) mismatched.push(key);
+  }
+  if (mismatched.length) {
+    return Object.freeze({
+      state: 'changed', applicable: false,
+      missing: Object.freeze(missing), mismatched: Object.freeze(mismatched)
+    });
+  }
+  if (missing.length) {
+    return Object.freeze({
+      state: 'unknown', applicable: false,
+      missing: Object.freeze(missing), mismatched: Object.freeze([])
+    });
+  }
+  return Object.freeze({
+    state: 'same', applicable: true,
+    missing: Object.freeze([]), mismatched: Object.freeze([])
+  });
+}
+
 /**
  * Current decisions may use a receipt only when required identity is present
  * on the receipt and matches. Absent optional receipt fields stay absent; they
@@ -50,8 +121,14 @@ export function receiptAppliesToCurrentContext(entry, {
   workspaceRevision = null,
   repository = null,
   commitSha = null,
-  environmentDigest = null
-} = {}) {
+  environmentDigest = null,
+  sceneDigest = null
+} = {}, { require = null } = {}) {
+  if (Array.isArray(require) && require.length) {
+    return compareEvidenceIdentity(entry, {
+      workspaceRevision, repository, commitSha, environmentDigest, sceneDigest
+    }, { require }).applicable === true;
+  }
   const recordedRevision = receiptWorkspaceRevision(entry);
   if (workspaceRevision != null) {
     if (recordedRevision == null || recordedRevision !== workspaceRevision) return false;

@@ -12,6 +12,27 @@ import { LABORATORY_REPORT_MARKER, LABORATORY_REPORT_MAX_CHARS } from './candida
 
 export const ALGORITHM_EVALUATE_SCHEMA = 'nyaninja/algorithm-evaluate/v1';
 
+export function measureHoldoutDiversity(holdout = []) {
+  const rows = Array.isArray(holdout) ? holdout : [];
+  const inputs = new Set(rows.map(item => digestValue(item?.input ?? null)));
+  const keys = new Set(rows.flatMap(item => item?.input && typeof item.input === 'object' && !Array.isArray(item.input)
+    ? Object.keys(item.input)
+    : []));
+  const shapes = new Set(rows.map(item => digestValue({
+    keys: item?.input && typeof item.input === 'object' && !Array.isArray(item.input) ? Object.keys(item.input).sort() : [],
+    types: item?.input && typeof item.input === 'object' && !Array.isArray(item.input)
+      ? Object.fromEntries(Object.entries(item.input).map(([key, value]) => [key, Array.isArray(value) ? 'array' : typeof value]))
+      : typeof item?.input
+  })));
+  return Object.freeze({
+    count: rows.length,
+    distinctInputs: inputs.size,
+    distinctKeys: keys.size,
+    distinctShapes: shapes.size,
+    varied: rows.length >= 2 && inputs.size >= 2 && (keys.size >= 2 || shapes.size >= 2)
+  });
+}
+
 const JS_RUNNER = [
   "import { readFileSync, writeSync } from 'node:fs';",
   'const write = writeSync;',

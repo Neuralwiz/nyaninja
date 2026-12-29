@@ -1767,7 +1767,8 @@ export async function runAgent({
    }
    if(strategyBlockedByNegativeKnowledge(negativeKnowledge,{
     tool:tool.name,workspaceRevision:revisionForStrategy,repository,commitSha:sourceCommitSha,
-    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest,input:call.arguments
+    environmentDigest:strategyEnvironment.environmentDigest,browserDigest:strategyEnvironment.browserDigest,input:call.arguments,
+    runId,receipts:currentReceipts()
    })) {
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
