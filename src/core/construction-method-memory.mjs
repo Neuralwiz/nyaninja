@@ -27,9 +27,9 @@ function strings(values, limit = 12) {
     .slice(0, limit);
 }
 
-function defectClass(lostFeatures, coveragePercent) {
+function defectClass(lostFeatures, coveragePercent, disconnected = false) {
   const lost = Array.isArray(lostFeatures) ? lostFeatures : [];
-  if (lost.some(item => STRUCTURAL_LOSSES.has(item)) || (Number.isFinite(coveragePercent) && coveragePercent < 95)) {
+  if (disconnected === true || lost.some(item => STRUCTURAL_LOSSES.has(item)) || (Number.isFinite(coveragePercent) && coveragePercent < 95)) {
     return 'structural';
   }
   if (lost.some(item => SAMPLING_LOSSES.has(item))) return 'sampling';
@@ -50,7 +50,8 @@ export function situationFromMeasurement(sample = {}) {
     remainingVertices,
     thinWall: sample.thinWall === true,
     cavity: sample.cavity === true,
-    defectClass: defectClass(lostFeatures, sample.coveragePercent),
+    disconnected: sample.disconnected === true,
+    defectClass: defectClass(lostFeatures, sample.coveragePercent, sample.disconnected === true),
     preserved: sample.preserved === true
   });
 }
@@ -180,7 +181,7 @@ export function assessConstructionMethodReuse(record, {
   if (needed.defectClass && current.defectClass !== needed.defectClass) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresThinWall && current.thinWall !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   if (needed.requiresCavity && current.cavity !== true) return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
-  if (Number.isFinite(needed.minRemainingVertices) &&
+  if (Number.isFinite(needed.minRemainingVertices) && needed.minRemainingVertices > 0 &&
       (current.remainingVertices == null || current.remainingVertices < needed.minRemainingVertices)) {
     return refuse('CONSTRUCTION_METHOD_PRECONDITION_FAILED');
   }
@@ -238,6 +239,41 @@ function measuredSamples(rows) {
     }
   }
   return samples;
+}
+
+export function verifiedStructuralCasesFromReceipts(rows = []) {
+  const cases = [];
+  let pending = null;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const verification = row.output?.structuralVerification;
+    const connected = verification?.unsatisfied?.some(item => item.kind === 'connected')
+      || row.output?.geometryMeasurements?.connected?.connected === false;
+    if (connected && verification?.status === 'failed') {
+      pending = {
+        object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
+        situation: situationFromMeasurement({
+          object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
+          disconnected: true,
+          preserved: false
+        })
+      };
+      continue;
+    }
+    const fused = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh');
+    if (pending && fused && (verification?.status === 'passed' || row.output?.geometryMeasurements?.connected?.connected === true)) {
+      cases.push({
+        technique: 'change_method',
+        caseId: pending.object + ':disconnected:' + (row.output?.sceneDigest ?? cases.length),
+        object: pending.object,
+        situation: pending.situation,
+        quality: { coveragePercent: 100, preserved: true },
+        cost: { vertices: Number.isFinite(row.output?.vertices) ? row.output.vertices : null, elapsedMs: null }
+      });
+      pending = null;
+    }
+  }
+  return cases;
 }
 
 export function verifiedCasesFromReceipts(rows = []) {
@@ -337,6 +373,11 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
     const list = grouped.get(methodId) ?? [];
     list.push(item);
     grouped.set(methodId, list);
+  }
+  for (const item of verifiedStructuralCasesFromReceipts(rows)) {
+    const list = grouped.get('sdf_fuse_disconnected') ?? [];
+    list.push(item);
+    grouped.set('sdf_fuse_disconnected', list);
   }
   let stored = 0;
   for (const [methodId, cases] of grouped) {

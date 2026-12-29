@@ -766,6 +766,151 @@ function connectionRepair(observation, defect) {
   };
 }
 
+function round3(value) {
+  return Number(Number(value).toFixed(3));
+}
+
+function primitiveFromMeasuredObject(object) {
+  const box = measuredBox(object);
+  const center = worldPoint(object);
+  if (!box || !center) return null;
+  const size = box.size.map(value => Math.max(0.02, Math.abs(value)));
+  const axes = [0, 1, 2].sort((left, right) => size[right] - size[left]);
+  const longest = axes[0];
+  const radius = Math.max(0.02, Math.min(size[axes[1]], size[axes[2]]) / 2);
+  const slab = size[axes[2]] < size[axes[1]] * 0.55 && size[longest] > size[axes[2]] * 2.2;
+  if (slab) {
+    return {
+      kind: 'box',
+      center: center.map(round3),
+      halfExtents: size.map(value => round3(value / 2)),
+      smoothK: 0.06
+    };
+  }
+  if (size[longest] > Math.min(size[axes[1]], size[axes[2]]) * 1.7) {
+    const start = [...center];
+    const end = [...center];
+    start[longest] = round3(center[longest] - size[longest] / 2 + radius);
+    end[longest] = round3(center[longest] + size[longest] / 2 - radius);
+    return {
+      kind: 'capsule',
+      start: start.map(round3),
+      end: end.map(round3),
+      radius: round3(radius),
+      smoothK: 0.1
+    };
+  }
+  return {
+    kind: 'ellipsoid',
+    center: center.map(round3),
+    radii: size.map(value => round3(value / 2)),
+    smoothK: 0.1
+  };
+}
+
+function connectingCapsule(left, right, gap) {
+  const a = worldPoint(left);
+  const b = worldPoint(right);
+  if (!a || !b) return null;
+  const leftBox = measuredBox(left);
+  const rightBox = measuredBox(right);
+  const radius = Math.max(0.025, Math.min(
+    Math.min(...(leftBox?.size ?? [0.12])) / 2,
+    Math.min(...(rightBox?.size ?? [0.12])) / 2
+  ) * 0.55);
+  const direction = [0, 1, 2].map(axis => b[axis] - a[axis]);
+  const length = Math.hypot(...direction) || 1;
+  const inset = axis => {
+    const leftHalf = (leftBox?.size?.[axis] ?? 0.08) / 2;
+    const rightHalf = (rightBox?.size?.[axis] ?? 0.08) / 2;
+    return [leftHalf, rightHalf];
+  };
+  const start = a.map((value, axis) => value + direction[axis] / length * inset(axis)[0] * 0.72);
+  const end = b.map((value, axis) => value - direction[axis] / length * inset(axis)[1] * 0.72);
+  return {
+    kind: 'capsule',
+    start: start.map(round3),
+    end: end.map(round3),
+    radius: round3(radius),
+    smoothK: 0.08
+  };
+}
+
+function assemblyFuseRepair(observation, defect) {
+  const meshes = geometryObjects(observation).filter(object => object.type === 'MESH' && measuredBox(object));
+  if (meshes.length < 2 || meshes.length > 12) return null;
+  const primitives = meshes.map(primitiveFromMeasuredObject).filter(Boolean);
+  const gaps = (Array.isArray(defect?.gaps) ? defect.gaps : [])
+    .filter(gap => Number.isFinite(gap?.distance))
+    .sort((left, right) => left.distance - right.distance);
+  const parent = new Map(meshes.map(object => [object.name, object.name]));
+  const find = name => {
+    const current = parent.get(name) ?? name;
+    if (current === name) return name;
+    const root = find(current);
+    parent.set(name, root);
+    return root;
+  };
+  for (const gap of gaps) {
+    if (primitives.length >= 16) break;
+    const left = meshes.find(object => object.name === gap.a);
+    const right = meshes.find(object => object.name === gap.b);
+    if (!left || !right) continue;
+    const leftRoot = find(left.name);
+    const rightRoot = find(right.name);
+    if (leftRoot === rightRoot) continue;
+    const bridge = connectingCapsule(left, right, gap.distance);
+    if (!bridge) continue;
+    primitives.push(bridge);
+    parent.set(leftRoot, rightRoot);
+  }
+  if (primitives.length < 2 || primitives.length > 16) return null;
+  const thin = Math.min(...primitives.map(item => item.radius ?? Math.min(...(item.radii ?? [0.12]))));
+  const resolution = thin < 0.07 ? 32 : 24;
+  const fusedParts = meshes.map(object => ({
+    name: object.name,
+    semanticId: object.semanticId ?? object.name,
+    points: [worldPoint(object).map(round3)],
+    radii: [Math.max(...measuredBox(object).size) / 2]
+  }));
+  const remove = meshes.map(object => object.name);
+  return [
+    {
+      op: 'add_sdf_mesh',
+      args: {
+        name: 'Assembly',
+        resolution,
+        smoothK: 0.1,
+        maxVertices: 8000,
+        primitives
+      },
+      method: 'sdf_smooth_union',
+      reason: 'MEASURED_ASSEMBLY_DISCONNECTED'
+    },
+    {
+      op: 'run_isolated_script',
+      args: {
+        path: 'assets/application/scripts/retain-fused-assembly.py',
+        inputs: { fusedPartsJson: JSON.stringify(fusedParts), remove },
+        source: [
+          'obj = bpy.data.objects.get("Assembly")',
+          'if obj is None:',
+          '    raise RuntimeError("ASSEMBLY_MISSING")',
+          'obj["fusedParts"] = inputs["fusedPartsJson"]',
+          'removed = []',
+          'for name in inputs["remove"]:',
+          '    other = bpy.data.objects.get(name)',
+          '    if other is not None and other.name != "Assembly":',
+          '        bpy.data.objects.remove(other, do_unlink=True)',
+          '        removed.append(name)',
+          'result = {"removed": removed, "fusedParts": len(inputs["remove"])}'
+        ].join('\n')
+      }
+    },
+    { op: 'shade_smooth', args: { name: 'Assembly' } }
+  ];
+}
+
 function relocatedOrigin(object, target) {
   const center = worldPoint(object);
   const origin = Array.isArray(object?.worldLocation) ? object.worldLocation : (object?.parent ? null : object?.location);
@@ -875,6 +1020,11 @@ export function proposeStructuralCorrections({
         });
       }
     }
+    if (defect.kind === 'connected' && defect.reason === 'PARTS_NOT_IN_CONTACT' && !defect.object && !defect.instance) {
+      const fused = assemblyFuseRepair(observation, defect);
+      if (fused) operations.push(...fused);
+      continue;
+    }
     if ((defect.kind === 'connected' || defect.kind === 'suspended') && (defect.reason === 'PARTS_NOT_IN_CONTACT' || defect.reason === 'SUSPENSION_DETACHED')) {
       const repair = connectionRepair(observation, defect);
       if (repair) operations.push(repair);
@@ -900,7 +1050,9 @@ export function proposeStructuralCorrections({
     preservedObjects: Object.freeze(verification.preservedObjects ?? []),
     comparedMeasurements: true,
     requiresMeasuredImprovement: true,
-    repeatedWithoutNewObservation: false
+    repeatedWithoutNewObservation: false,
+    grantsPermission: false,
+    method: operations.some(item => item.op === 'add_sdf_mesh') ? 'sdf_smooth_union' : null
   });
 }
 
