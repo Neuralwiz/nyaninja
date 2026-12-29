@@ -81,3 +81,34 @@ test('local refinement raises detail only where edges exceed tolerance and keeps
     assert.equal(receipt(capped, 'refine_local').tradeoff.budgetReached, true);
   });
 });
+
+test('local refinement never exceeds maxVertices when faces add interior vertices', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const built = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'add_sdf_mesh', args: {
+          name: 'Body', resolution: 12, smoothK: 0, tolerance: 0,
+          primitives: [{ kind: 'sphere', center: [0, 0, 0.5], radius: 0.5 }]
+        } },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 400));
+    const before = objectNamed(built, 'Body').vertices;
+    const tight = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'refine_local', args: { name: 'Body', tolerance: 0.08, maxVertices: before + 26 } },
+        { op: 'inspect', args: {} }
+      ]
+    });
+    assert.equal(tight.status, 'ok', JSON.stringify(tight).slice(0, 600));
+    const report = receipt(tight, 'refine_local');
+    assert.ok(report.verticesAfter <= before + 26, JSON.stringify(report));
+    assert.equal(objectNamed(tight, 'Body').vertices, report.verticesAfter);
+  });
+});
