@@ -1518,12 +1518,16 @@ def _sdf_bounds(primitives, pad=0.2):
 FIELD_MESH_MAX_VERTICES = 20000
 FIELD_MESH_MAX_FACES = 40000
 FIELD_MESH_DEFAULT_BUDGET = 6000
+FIELD_MESH_THIN_SAMPLES = 96
+FIELD_MESH_MAX_SAMPLES = 1200000
 
 
 def _sdf_feature_radius(spec):
     kind = spec.get("kind")
-    if kind in ("sphere", "capsule", "cylinder"):
+    if kind in ("sphere", "capsule"):
         return float(spec["radius"])
+    if kind == "cylinder":
+        return min(float(spec["radius"]), 0.5 * math.dist(tuple(spec["start"]), tuple(spec["end"])))
     if kind == "box":
         return float(min(spec["halfExtents"]))
     if kind == "torus":
@@ -1652,15 +1656,30 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     thinnest = min(_sdf_feature_radius(spec) for spec in primitives)
     # Keep thin features at least about two cells across, within a bounded increase.
     wanted = int(math.ceil(extent / max(thinnest, 1e-9))) + 1
-    effective = max(requested, min(wanted, max(requested, min(64, requested * 2))))
+    def layout(samples):
+        step = extent / (samples - 1)
+        return low - 1.5 * step, np.ceil((high - low) / step).astype(int) + 4, step
+
+    ceiling = max(requested, FIELD_MESH_THIN_SAMPLES)
+    while ceiling > requested and int(np.prod(layout(ceiling)[1])) > FIELD_MESH_MAX_SAMPLES:
+        ceiling -= 4
+    effective = max(requested, min(wanted, ceiling))
     field = lambda points: evaluate_sdf_batch(points, primitives, smooth_k)
     budget = max_vertices or FIELD_MESH_DEFAULT_BUDGET
+    # Walls formed by subtraction or intersection are only visible once sampled.
+    probed = {}
+    while effective < ceiling:
+        origin, shape, step = layout(effective)
+        grid, _ = _sample_grid(field, origin, shape, step)
+        if not _undersampled_walls(grid):
+            probed[effective] = grid
+            break
+        effective = min(ceiling, int(math.ceil(effective * 1.5)))
 
     def attempt(samples):
-        step = extent / (samples - 1)
-        origin = low - 1.5 * step
-        shape = np.ceil((high - low) / step).astype(int) + 4
-        return _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine=True, exact=True)
+        origin, shape, step = layout(samples)
+        return _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine=True, exact=True, reduce=True,
+                                       grid=probed.pop(samples, None))
 
     surface = None
     coarsened = False
@@ -1681,7 +1700,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
         missed = [index for index, spec in enumerate(primitives)
                   if spec.get("mode", "union") == "union" and owners[index] == 0 and _sdf_visible(field, spec)]
         if missed and effective < 64 and len(surface["vertices"]) < budget and not coarsened:
-            effective = min(64, int(effective * 1.5))
+            effective = min(64, ceiling, int(effective * 1.5))
             continue
         break
     obj = _field_object(name, surface, requested, effective)
@@ -1694,6 +1713,46 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
                                            "tolerance": tolerance, "maxVertices": max_vertices}, sort_keys=True,
                                           default=lambda value: np.asarray(value).tolist())
     return obj
+
+
+def edit_sdf_mesh(obj, primitives, resolution=None):
+    """Append primitives to a stored SDF construction and rebuild only that object."""
+    stored = obj.get("nyaninjaSdfSource")
+    if not isinstance(stored, str) or obj.type != "MESH":
+        raise ValueError("BLENDER_SDF_SOURCE_MISSING")
+    if obj.data.shape_keys or obj.vertex_groups or obj.modifiers:
+        raise ValueError("BLENDER_SDF_EDIT_UNSUPPORTED")
+    spec = json.loads(stored)
+    combined = spec["primitives"] + list(primitives)
+    if len(combined) > 32:
+        raise ValueError("BLENDER_SDF_INVALID")
+    rebuilt = build_sdf_mesh(obj.name + "Edit", combined, resolution=spec["resolution"] if resolution is None else resolution,
+                             smooth_k=spec["smoothK"], tolerance=spec.get("tolerance"), max_vertices=spec.get("maxVertices"))
+    previous, replacement = obj.data, rebuilt.data
+    for material in previous.materials:
+        replacement.materials.append(material)
+    if any(poly.use_smooth for poly in previous.polygons):
+        for poly in replacement.polygons:
+            poly.use_smooth = True
+    for key in ("nyaninjaSdfSource", "nyaninjaFieldMesh", "nyaninjaRequestedResolution", "nyaninjaMeshingResolution"):
+        obj[key] = rebuilt[key]
+    obj.data = replacement
+    bpy.data.objects.remove(rebuilt, do_unlink=True)
+    if previous.users == 0:
+        bpy.data.meshes.remove(previous)
+    replacement.name = obj.name
+    return obj
+
+
+def _undersampled_walls(grid):
+    """True when many inside samples have outside neighbours on both sides of one axis."""
+    inside = grid < 0
+    thin = np.zeros(grid.shape, dtype=bool)
+    thin[1:-1] |= inside[1:-1] & ~inside[:-2] & ~inside[2:]
+    thin[:, 1:-1] |= inside[:, 1:-1] & ~inside[:, :-2] & ~inside[:, 2:]
+    thin[:, :, 1:-1] |= inside[:, :, 1:-1] & ~inside[:, :, :-2] & ~inside[:, :, 2:]
+    crossings = sum(int((np.diff(inside.astype(np.int8), axis=axis) != 0).sum()) for axis in range(3))
+    return int(thin.sum()) > max(8, crossings // 50)
 
 
 def _sdf_owners(vertices, primitives):
@@ -1866,13 +1925,120 @@ def _keep_orientation(before, after, quads):
     return after
 
 
-def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact):
+def _collapse_flat_edges(verts, faces, tolerance, target=0):
+    """Deterministic half-edge collapse bounded by accumulated normal deviation."""
+    points = [tuple(p) for p in verts.tolist()]
+    tris = faces.tolist()
+    owners = [set() for _ in points]
+    for index, (a, b, c) in enumerate(tris):
+        owners[a].add(index)
+        owners[b].add(index)
+        owners[c].add(index)
+    error = [0.0] * len(points)
+    sqrt = math.sqrt
+    count = len(points)
+    live = list(range(len(points)))
+    for _ in range(30):
+        touched = bytearray(len(points))
+        changed = 0
+        for u in live:
+            around = owners[u]
+            if not around or touched[u]:
+                continue
+            if count <= target:
+                break
+            ux, uy, uz = points[u]
+            nx = ny = nz = 0.0
+            ring = set()
+            fan = []
+            for index in around:
+                a, b, c = tris[index]
+                ax, ay, az = points[a]
+                bx, by, bz = points[b]
+                cx, cy, cz = points[c]
+                px, py, pz, qx, qy, qz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+                x, y, z = py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx
+                nx += x
+                ny += y
+                nz += z
+                fan.append((a, b, c, x, y, z))
+                ring.update((a, b, c))
+            ring.discard(u)
+            length = sqrt(nx * nx + ny * ny + nz * nz)
+            if length <= 1e-20:
+                continue
+            nx, ny, nz = nx / length, ny / length, nz / length
+            best = None
+            for w in ring:
+                if touched[w]:
+                    continue
+                wx, wy, wz = points[w]
+                dx, dy, dz = wx - ux, wy - uy, wz - uz
+                cost = max(error[u], error[w]) + abs(dx * nx + dy * ny + dz * nz)
+                if cost > tolerance:
+                    continue
+                key = (cost + 0.01 * sqrt(dx * dx + dy * dy + dz * dz), w, cost)
+                if best is None or key < best:
+                    best = key
+            if best is None:
+                continue
+            _, w, cost = best
+            keep = owners[w]
+            other = set()
+            for index in keep:
+                other.update(tris[index])
+            if len(ring & other) != 3:
+                continue
+            target_point = points[w]
+            valid = True
+            for a, b, c, x, y, z in fan:
+                if w in (a, b, c):
+                    continue
+                ax, ay, az = target_point if a == u else points[a]
+                bx, by, bz = target_point if b == u else points[b]
+                cx, cy, cz = target_point if c == u else points[c]
+                px, py, pz, qx, qy, qz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+                mx, my, mz = py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx
+                scale = (mx * mx + my * my + mz * mz) * (x * x + y * y + z * z)
+                if scale <= 1e-30 or mx * x + my * y + mz * z <= 0.5 * sqrt(scale):
+                    valid = False
+                    break
+            if not valid:
+                continue
+            for index in around:
+                tri = tris[index]
+                if w in tri:
+                    for corner in tri:
+                        if corner != u:
+                            owners[corner].discard(index)
+                    tris[index] = None
+                else:
+                    tri[tri.index(u)] = w
+                    keep.add(index)
+            owners[u] = ()
+            error[w] = cost
+            for corner in ring:
+                touched[corner] = 1
+            count -= 1
+            changed += 1
+        if changed < 8 or count <= target:
+            break
+        live = [i for i in live if owners[i]]
+    reduced = np.array([tri for tri in tris if tri is not None], dtype=np.int64)
+    used, inverse = np.unique(reduced.ravel(), return_inverse=True)
+    return verts[used], inverse.reshape(-1, 3)
+
+
+def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact, reduce=False, grid=None):
     global _CELL_TABLES
     if _CELL_TABLES is None:
         _CELL_TABLES = _cell_tables()
     corners, edges, edge_index, faces, simple_table = _CELL_TABLES
     shape = np.asarray(shape, dtype=int)
-    grid, evaluated = _sample_grid(field, origin, shape, step)
+    if grid is None:
+        grid, evaluated = _sample_grid(field, origin, shape, step)
+    else:
+        evaluated = grid.size
     if not np.isfinite(grid).all():
         raise ValueError("BLENDER_SDF_INVALID")
     flips = _untangle_grid(grid, corners, edges, faces, simple_table)
@@ -1971,6 +2137,14 @@ def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refin
 
     base_vertices = len(vertices)
     tris = np.zeros((0, 3), np.int64)
+    reduced = False
+    if reduce and base_vertices > budget:
+        full = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+        limit_error = step * 0.06 if not tolerance else min(step * 0.06, tolerance * 0.5)
+        collapsed, collapsed_tris = _collapse_flat_edges(vertices, full, limit_error)
+        if len(collapsed) < base_vertices * 0.9:
+            vertices, tris, quads = collapsed, collapsed_tris, np.zeros((0, 4), np.int64)
+            reduced = True
     levels = 0
     if refine and tolerance != 0:
         target = tolerance if tolerance is not None else step * 0.1
@@ -1992,7 +2166,7 @@ def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refin
         dist = _field_distance(field, sample, eps) if exact else np.abs(field(sample))
         deviation = {"mean": round(float(dist.mean()), 6), "p95": round(float(np.percentile(dist, 95)), 6), "max": round(float(dist.max()), 6)}
     return {"vertices": vertices, "quads": quads, "tris": tris, "step": step, "baseVertices": base_vertices,
-            "refinementLevels": levels, "tolerance": target, "deviation": deviation, "samples": evaluated, "untangled": flips}
+            "refinementLevels": levels, "tolerance": target, "deviation": deviation, "samples": evaluated, "untangled": flips, "reduced": reduced}
 
 
 def _refine_surface(field, vertices, quads, tris, target, step, limit, eps):
@@ -2080,6 +2254,7 @@ def _field_object(name, surface, requested, effective):
         "tolerance": round(float(surface["tolerance"]), 6),
         "deviation": surface["deviation"],
         "untangledSamples": int(surface["untangled"]),
+        "reduced": bool(surface.get("reduced", False)),
     }, sort_keys=True)
     return obj
 

@@ -14,7 +14,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
   'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
-  'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
+  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
 ]);
 
 /** Modules an isolated Blender script may import. */
@@ -24,7 +24,7 @@ export const BLENDER_SCRIPT_IMPORTS = Object.freeze([
 
 /** Operations whose own output the Operator needs to read. */
 export const BLENDER_REPORTED_OPS = Object.freeze([
-  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
+  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -96,6 +96,15 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
       maxVertices: 'optional integer 64-20000 vertex budget for refinement',
       smoothK: 'number',
       semanticId: 'optional string'
+    }
+  }),
+  edit_sdf_mesh: Object.freeze({
+    required: ['name', 'primitives'],
+    args: {
+      name: 'object created by add_sdf_mesh whose mesh has not been edited since',
+      primitives: 'array of 1-16 add_sdf_mesh primitives in the object local coordinates, appended to the stored construction (32 total)',
+      resolution: 'optional integer 8-48',
+      smoothK: 'optional number for the appended primitives'
     }
   }),
   add_mesh: Object.freeze({ required: ['name', 'vertices', 'faces'], args: { name: 'string', vertices: '[[x,y,z],...] within the 8000-character args limit; compute larger meshes with geom.build_mesh in run_isolated_script', faces: '[[i,j,k,...],...]', semanticId: 'optional string' } }),
