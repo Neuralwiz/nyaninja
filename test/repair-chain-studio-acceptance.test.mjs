@@ -234,9 +234,10 @@ function githubAndModelFetch({ commitSha, treeSha, decide, costTicks = null }) {
         appendFileSync(process.env.NYANINJA_COST_CAPTURE, JSON.stringify({ input: body.input ?? [], tools: body.tools ?? [] }) + '\n');
       }
       const next = await decide(body.input ?? []);
+      const ticks = typeof costTicks === 'function' ? costTicks(next) : costTicks;
       return new Response('data: ' + JSON.stringify({
         type: 'response.completed',
-        response: { model: 'grok-4.3', usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240, ...(costTicks ? { cost_in_usd_ticks: costTicks } : {}) }, output: [next] }
+        response: { model: 'grok-4.3', usage: { input_tokens: 200, output_tokens: 40, total_tokens: 240, ...(ticks ? { cost_in_usd_ticks: ticks } : {}) }, output: [next] }
       }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
     }
     throw new Error('UNEXPECTED_FETCH ' + href);
@@ -686,7 +687,9 @@ test('Studio chat resumes the same dirty checkout without replacing it', async t
   const first = await runStudioRepair(t, {
     computer,
     storage,
-    missionCostBudgetUsd: 0.152,
+    missionCostBudgetUsd: 1,
+    // Spend the budget on the dirty write so the pause does not depend on catalog size.
+    costTicks: next => String(next.call_id ?? '').startsWith('bad-') ? 9_900_000_000 : null,
     clientMessageId: 'repair-dirty-resume-0001',
     message: REPAIR_MESSAGE,
     decide: ({ input, computer, modelCalls }) => {
@@ -706,7 +709,7 @@ test('Studio chat resumes the same dirty checkout without replacing it', async t
   });
   assert.equal(first.done?.status, 'blocked', first.stream.slice(-2000));
   assert.equal(first.done.reason, 'COST_CEILING_EXCEEDED', JSON.stringify({ reason: first.done.reason, commands: computer.commands.filter(command => !command.startsWith('set -euo')), source: readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8') }));
-  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), WRONG);
+  assert.equal(readFileSync(join(computer.checkout, 'src/expiry.mjs'), 'utf8'), WRONG, JSON.stringify(computer.commands.filter(command => !command.startsWith('set -euo'))));
   const wrongWrites = computer.commands.filter(command => command.includes(JSON.stringify(WRONG))).length;
 
   const resumedCoordinator = new RepairCoordinator({ storage }, {
