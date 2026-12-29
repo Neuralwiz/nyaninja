@@ -2,8 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classifyExecutionBlocker,
-  buildExecutionRecoveryInstruction
+  buildExecutionRecoveryInstruction,
+  parseRecoveryEnvelopeMessage
 } from '../src/core/execution-recovery.mjs';
+
+function recoveryEnvelope(instruction) {
+  const envelope = parseRecoveryEnvelopeMessage(instruction);
+  assert.equal(envelope?.schema, 'nyaninja/execution-recovery-envelope/v1');
+  return envelope;
+}
 
 test('GitHub authentication failures become a reconnect handoff, not a blind retry', () => {
   const diagnosis = classifyExecutionBlocker({ code: 'GITHUB_TOKEN_REAUTH_REQUIRED', toolName: 'github_list_repositories' });
@@ -36,8 +43,11 @@ test('a recovered browser session requires a fresh observation instead of repeat
     diagnosis,
     availableTools: ['browser_snapshot', 'search_web']
   });
-  assert.match(instruction, /fresh browser_snapshot/);
-  assert.match(instruction, /Do not blindly repeat the previous action/);
+  const envelope = recoveryEnvelope(instruction);
+  assert.equal(envelope.category, 'browser_session_failure');
+  assert.deepEqual(envelope.allowed_actions, ['recover_and_reobserve']);
+  assert.match(envelope.hint, /fresh browser_snapshot/);
+  assert.match(envelope.hint, /Do not blindly repeat the previous action/);
 });
 
 test('blocked shell/container execution selects a different capability without retrying shell', () => {
@@ -54,11 +64,12 @@ test('recovery instruction is grounded in the actual available tool list', () =>
     availableTools: ['web_read', 'workspace_search', 'terminal_exec', 'invalid name'],
     missingCapabilities: ['process.execute']
   });
-  assert.match(instruction, /Do not call the same unavailable or failed tool again/);
-  assert.match(instruction, /web_read, workspace_search/);
-  assert.match(instruction, /Missing capabilities: process.execute/);
-  assert.doesNotMatch(instruction, /invalid name/);
-  assert.doesNotMatch(instruction, /terminal_exec, workspace_search/);
+  const envelope = recoveryEnvelope(instruction);
+  assert.equal(envelope.category, 'capability_unavailable');
+  assert.match(envelope.hint, /Do not call the same unavailable or failed tool again/);
+  assert.deepEqual(envelope.available_alternatives, ['web_read', 'workspace_search']);
+  assert.deepEqual(envelope.missing_capabilities, ['process.execute']);
+  assert.equal(envelope.available_alternatives.includes('terminal_exec'), false);
 });
 
 test('unclassified diagnostics remain non-retryable and do not infer provider access', () => {
@@ -68,13 +79,18 @@ test('unclassified diagnostics remain non-retryable and do not infer provider ac
   assert.equal(diagnosis.safeToRetry, false);
 });
 
+test('new timeout and unavailable codes are classified from evidence instead of a static set', () => {
+  assert.equal(classifyExecutionBlocker({ code: 'WORKSPACE_INDEX_TIMEOUT' }).category, 'transient_failure');
+  assert.equal(classifyExecutionBlocker({ code: 'ASSET_PIPELINE_NOT_READY' }).category, 'capability_unavailable');
+});
+
 test('invalid arguments can be corrected while transient errors require bounded retry', () => {
   const invalid = classifyExecutionBlocker({ code: 'TOOL_ARGUMENTS_INVALID' });
   assert.equal(invalid.category, 'invalid_arguments');
-  assert.match(buildExecutionRecoveryInstruction({ toolName: 'workspace_search', diagnosis: invalid }), /corrected call to this same tool is allowed/i);
+  assert.match(recoveryEnvelope(buildExecutionRecoveryInstruction({ toolName: 'workspace_search', diagnosis: invalid })).hint, /corrected call to this same tool is allowed/i);
   const transient = classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT' });
   assert.equal(transient.category, 'transient_failure');
-  assert.match(buildExecutionRecoveryInstruction({ toolName: 'web_read', diagnosis: transient }), /at most one bounded retry/i);
+  assert.match(recoveryEnvelope(buildExecutionRecoveryInstruction({ toolName: 'web_read', diagnosis: transient })).hint, /at most one bounded retry/i);
 });
 
 test('natural-language shell blocked errors are classified as unavailable execution capability', () => {
@@ -93,9 +109,11 @@ test('natural-language shell blocked errors are classified as unavailable execut
     assert.equal(diagnosis.category, 'outcome_unknown');
     assert.equal(diagnosis.safeToRetry, false);
     assert.equal(diagnosis.action, 'reconcile_operation');
-    const instruction = buildExecutionRecoveryInstruction({ diagnosis });
-    assert.match(instruction, /Reconcile the exact prior operation/);
-    assert.doesNotMatch(instruction, /at most one bounded retry/);
+    const envelope = recoveryEnvelope(buildExecutionRecoveryInstruction({ diagnosis }));
+    assert.equal(envelope.category, 'outcome_unknown');
+    assert.deepEqual(envelope.allowed_actions, ['reconcile_operation']);
+    assert.match(envelope.hint, /Reconcile the exact prior operation/);
+    assert.doesNotMatch(envelope.hint, /at most one bounded retry/);
   }
   assert.equal(classifyExecutionBlocker({ code: 'NETWORK_TIMEOUT', outcomeStatus: 'unknown', toolRisk: 'read' }).category, 'transient_failure');
 });

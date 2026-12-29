@@ -135,7 +135,7 @@ test('Mission Replay exposes a failed tool code and safe asset identity', async 
   assert.equal(JSON.stringify(snapshot).includes('must-not-leak'), false);
 });
 
-test('construction budget pressure keeps preview tools and drops unrelated catalog entries', () => {
+test('construction budget pressure keeps preview tools and the rest of the authorized catalog', () => {
   const tools = [
     { name: 'chat_asset_render_preview', description: 'preview', capabilities: ['process.execute'] },
     { name: 'chat_asset_inspect', description: 'inspect', capabilities: ['workspace.read'] },
@@ -147,7 +147,9 @@ test('construction budget pressure keeps preview tools and drops unrelated catal
     goal: 'Create an original animated creature and a rendered preview',
     budgetPressure: true
   });
-  assert.deepEqual(focused.map(tool => tool.name).sort(), ['chat_asset_inspect', 'chat_asset_render_preview']);
+  assert.deepEqual(focused.map(tool => tool.name).sort(), tools.map(tool => tool.name).sort());
+  assert.equal(focused.some(tool => tool.name === 'chat_asset_render_preview'), true);
+  assert.equal(focused.some(tool => tool.name === 'chat_asset_inspect'), true);
 });
 
 test('preview delivery accepts the rendered files even when terminal redaction rewrites the manifest path', () => {

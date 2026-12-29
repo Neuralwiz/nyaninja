@@ -11,6 +11,7 @@ import math
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 from mathutils import Euler, Vector
 from mathutils.bvhtree import BVHTree
@@ -117,10 +118,15 @@ def select_only(obj):
     bpy.context.view_layer.objects.active = obj
 
 
+def is_studio_stage_object(obj):
+    name = getattr(obj, "name", "") or ""
+    return name.startswith("NinjaStudio") or name in {"PreviewCamera", "PreviewSun"}
+
+
 def mesh_bounds():
     points = []
     for obj in bpy.context.scene.objects:
-        if obj.type != "MESH":
+        if obj.type != "MESH" or is_studio_stage_object(obj):
             continue
         for corner in obj.bound_box:
             points.append(obj.matrix_world @ Vector(corner))
@@ -142,7 +148,7 @@ def bounds_payload():
     center, radius = mesh_bounds()
     points = []
     for obj in bpy.context.scene.objects:
-        if obj.type != "MESH":
+        if obj.type != "MESH" or is_studio_stage_object(obj):
             continue
         for corner in obj.bound_box:
             points.append(obj.matrix_world @ Vector(corner))
@@ -672,6 +678,8 @@ def op_add_material(args):
             ("transmission", ("Transmission Weight", "Transmission"), 0.0, 1.0),
             ("coat", ("Coat Weight", "Clearcoat"), 0.0, 1.0),
             ("ior", ("IOR",), 1.0, 3.0),
+            ("alpha", ("Alpha",), 0.0, 1.0),
+            ("emissionStrength", ("Emission Strength",), 0.0, 64.0),
         )
         for key, names, low, high in extras:
             value = args.get(key)
@@ -681,6 +689,13 @@ def op_add_material(args):
             for socket in names:
                 if socket in principled.inputs:
                     principled.inputs[socket].default_value = clamped
+                    break
+        emission = args.get("emission")
+        if isinstance(emission, (list, tuple)) and len(emission) >= 3:
+            color = rgb(emission)
+            for socket in ("Emission Color", "Emission"):
+                if socket in principled.inputs:
+                    principled.inputs[socket].default_value = color
                     break
     target = args.get("object")
     if target:
@@ -846,21 +861,87 @@ def op_add_light(args):
     return {"name": obj.name, "kind": kind}
 
 
+def _studio_material(name, color, roughness=0.72):
+    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    material.use_nodes = True
+    principled = material.node_tree.nodes.get("Principled BSDF")
+    if principled:
+        if "Base Color" in principled.inputs:
+            principled.inputs["Base Color"].default_value = (*color, 1.0)
+        if "Roughness" in principled.inputs:
+            principled.inputs["Roughness"].default_value = roughness
+        if "Metallic" in principled.inputs:
+            principled.inputs["Metallic"].default_value = 0.0
+    return material
+
+
+def _ensure_studio_mesh(name, kind, location, scale, rotation=(0.0, 0.0, 0.0)):
+    existing = bpy.data.objects.get(name)
+    if existing:
+        return existing
+    if kind == "plane":
+        bpy.ops.mesh.primitive_plane_add(size=1.0, location=location, rotation=rotation)
+    else:
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=location, rotation=rotation)
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = scale
+    return obj
+
+
 def ensure_preview_stage():
     scene = bpy.context.scene
     center, radius = mesh_bounds()
     if scene.camera is None:
         op_add_camera({"name": "PreviewCamera", "location": [center.x + radius * 2.2, center.y - radius * 2.2, center.z + radius * 1.1], "lookAt": list(center)})
-    if not any(obj.type == "LIGHT" for obj in scene.objects):
-        op_add_light({"name": "PreviewSun", "kind": "SUN", "location": [center.x + radius * 2, center.y - radius * 2, center.z + radius * 3]})
+    authored_lights = [obj for obj in scene.objects if obj.type == "LIGHT" and not is_studio_stage_object(obj)]
+    if not authored_lights:
+        span = max(radius, 0.6)
+        op_add_light({"name": "NinjaStudioKey", "kind": "AREA", "location": [center.x + span * 2.4, center.y - span * 2.1, center.z + span * 2.8], "energy": 900})
+        op_add_light({"name": "NinjaStudioFill", "kind": "AREA", "location": [center.x - span * 2.2, center.y + span * 1.8, center.z + span * 2.1], "energy": 380})
+        op_add_light({"name": "NinjaStudioRim", "kind": "SUN", "location": [center.x - span * 1.4, center.y - span * 2.4, center.z + span * 3.0], "energy": 2.4})
+        for light_name, size in (("NinjaStudioKey", max(1.6, span * 1.8)), ("NinjaStudioFill", max(2.2, span * 2.4))):
+            light = bpy.data.objects.get(light_name)
+            if light and light.data and hasattr(light.data, "size"):
+                light.data.size = size
+    if bpy.data.objects.get("NinjaStudioGround") is None:
+        lowest = center.z - radius
+        ground = _ensure_studio_mesh(
+            "NinjaStudioGround",
+            "plane",
+            (center.x, center.y, lowest - 0.002),
+            (max(8.0, radius * 10.0), max(8.0, radius * 10.0), 1.0)
+        )
+        material = _studio_material("NinjaStudioGroundMat", (0.62, 0.63, 0.66), 0.86)
+        if ground.data.materials:
+            ground.data.materials[0] = material
+        else:
+            ground.data.materials.append(material)
+    if bpy.data.objects.get("NinjaStudioBackdrop") is None:
+        backdrop = _ensure_studio_mesh(
+            "NinjaStudioBackdrop",
+            "plane",
+            (center.x, center.y + max(3.2, radius * 4.2), center.z + radius * 0.8),
+            (max(10.0, radius * 12.0), max(6.0, radius * 8.0), 1.0),
+            (1.5708, 0.0, 0.0)
+        )
+        material = _studio_material("NinjaStudioBackdropMat", (0.74, 0.75, 0.78), 0.92)
+        if backdrop.data.materials:
+            backdrop.data.materials[0] = material
+        else:
+            backdrop.data.materials.append(material)
     if scene.world is None:
         world = bpy.data.worlds.new("PreviewWorld")
         world.use_nodes = True
         background = world.node_tree.nodes.get("Background")
         if background:
-            background.inputs[0].default_value = (0.16, 0.17, 0.19, 1.0)
-            background.inputs[1].default_value = 1.15
+            background.inputs[0].default_value = (0.78, 0.80, 0.84, 1.0)
+            background.inputs[1].default_value = 0.85
         scene.world = world
+    try:
+        scene.view_settings.view_transform = "AgX"
+    except Exception:
+        pass
     return center, radius
 
 
@@ -904,7 +985,7 @@ def restore_inspection_presentation(state):
     scene.frame_set(int(state.get("frame") or scene.frame_current))
     prior = set(state.get("object_names") or [])
     for obj in list(scene.objects):
-        if obj.name not in prior and obj.name in {"PreviewCamera", "PreviewSun"}:
+        if obj.name not in prior and is_studio_stage_object(obj):
             bpy.data.objects.remove(obj, do_unlink=True)
     camera_name = state.get("camera_name")
     camera = bpy.data.objects.get(camera_name) if isinstance(camera_name, str) else None
@@ -929,9 +1010,12 @@ def op_render_views(args, workspace):
     if not isinstance(views, list) or not views or len(views) > MAX_RENDER_VIEWS:
         fail("BLENDER_VIEWS_INVALID")
     mode = args.get("mode") or "studio"
-    width = int(args.get("width", 384))
-    height = int(args.get("height", 384))
-    if not 64 <= width <= 640 or not 64 <= height <= 640:
+    quality = args.get("quality") if args.get("quality") in {"preview", "final"} else "preview"
+    default_size = 768 if quality == "final" else 512
+    default_samples = 32 if quality == "final" else 16
+    width = int(args.get("width", default_size))
+    height = int(args.get("height", default_size))
+    if not 64 <= width <= 1024 or not 64 <= height <= 1024:
         fail("BLENDER_RESOLUTION_INVALID")
     frame = int(args.get("frame", bpy.context.scene.frame_start))
     scene = bpy.context.scene
@@ -956,10 +1040,16 @@ def op_render_views(args, workspace):
     }
     scene.render.engine = "CYCLES"
     scene.cycles.device = "CPU"
-    scene.cycles.samples = int(args.get("samples", 8))
-    scene.cycles.use_denoising = False
+    samples = int(args.get("samples", default_samples))
+    scene.cycles.samples = max(1, min(128, samples))
+    denoise = args.get("denoise") is True
+    scene.cycles.use_denoising = denoise
     if hasattr(bpy.context.view_layer, "cycles"):
-        bpy.context.view_layer.cycles.use_denoising = False
+        bpy.context.view_layer.cycles.use_denoising = denoise
+    try:
+        scene.view_settings.view_transform = "AgX"
+    except Exception:
+        pass
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
@@ -1510,12 +1600,12 @@ def world_bounds_z(obj):
     return min(point.z for point in corners), max(point.z for point in corners)
 
 
-def mesh_island_count(obj, merge_distance=0.0001):
+def mesh_island_groups(obj, merge_distance=0.0001):
     # glTF import often splits vertices per face, so edge islands over-count.
     # Cluster evaluated world vertices that occupy the same solid.
     _tree, verts = evaluated_bvh(obj)
     if not verts:
-        return 0
+        return [], []
     parent = list(range(len(verts)))
 
     def find(index):
@@ -1553,7 +1643,15 @@ def mesh_island_count(obj, merge_distance=0.0001):
                     union(face[0], face[offset])
     finally:
         evaluated.to_mesh_clear()
-    return len({find(index) for index in range(len(verts))})
+    groups = {}
+    for index in range(len(verts)):
+        groups.setdefault(find(index), []).append(index)
+    return verts, list(groups.values())
+
+
+def mesh_island_count(obj, merge_distance=0.0001):
+    verts, groups = mesh_island_groups(obj, merge_distance)
+    return len(groups) if verts else 0
 
 
 def lowest_evaluated_z(verts, obj):
@@ -1561,6 +1659,73 @@ def lowest_evaluated_z(verts, obj):
         return min(point.z for point in verts)
     low, _high = world_bounds_z(obj)
     return low
+
+
+def measure_object_grounding(obj, ground_z, contact):
+    verts, groups = mesh_island_groups(obj) if obj.type == "MESH" else (evaluated_bvh(obj)[1], [])
+    if obj.type != "MESH":
+        low = lowest_evaluated_z(verts, obj)
+        gap = low - ground_z
+        grounded = abs(gap) <= contact
+        island = {
+            "index": 0,
+            "lowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "grounded": grounded,
+            "floating": not grounded,
+            "vertices": len(verts),
+        }
+        return {
+            "lowestZ": island["lowestZ"],
+            "wholeObjectLowestZ": island["lowestZ"],
+            "gap": island["gap"],
+            "contact": grounded,
+            "islands": 1,
+            "islandMeasurements": [island],
+            "floatingIslands": 0 if grounded else 1,
+            "measurement": "evaluated_vertex",
+        }
+    if not groups:
+        low = lowest_evaluated_z(verts, obj)
+        gap = low - ground_z
+        return {
+            "lowestZ": round(low, 6),
+            "wholeObjectLowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "contact": False,
+            "islands": 0,
+            "islandMeasurements": [],
+            "floatingIslands": 0,
+            "measurement": "per_island_evaluated_vertex",
+        }
+    islands = []
+    for index, members in enumerate(groups):
+        low = min(verts[member].z for member in members)
+        gap = low - ground_z
+        grounded = abs(gap) <= contact
+        islands.append({
+            "index": index,
+            "lowestZ": round(low, 6),
+            "gap": round(gap, 6),
+            "grounded": grounded,
+            "floating": not grounded,
+            "vertices": len(members),
+        })
+    floating = [item for item in islands if item["floating"]]
+    whole_low = min(item["lowestZ"] for item in islands)
+    # Whole-object lowest Z is telemetry only. A grounded base cannot hide a
+    # disconnected floating island such as an unattached arch.
+    contact_ok = bool(islands) and not floating
+    return {
+        "lowestZ": round(whole_low, 6),
+        "wholeObjectLowestZ": round(whole_low, 6),
+        "gap": round(max(item["gap"] for item in islands), 6),
+        "contact": contact_ok,
+        "islands": len(islands),
+        "islandMeasurements": islands,
+        "floatingIslands": len(floating),
+        "measurement": "per_island_evaluated_vertex",
+    }
 
 
 def op_measure_geometry(args):
@@ -1574,25 +1739,31 @@ def op_measure_geometry(args):
         tree, verts = evaluated_bvh(obj)
         trees[obj.name] = tree
         samples[obj.name] = verts
+        grounding = measure_object_grounding(obj, ground_z, contact)
         instances.append({
             "name": obj.name,
             "semanticId": obj.get("semanticId") if isinstance(obj.get("semanticId"), str) else None,
-            "islands": mesh_island_count(obj) if obj.type == "MESH" else 1,
-            "lowestZ": round(lowest_evaluated_z(verts, obj), 6),
+            "islands": grounding["islands"],
+            "lowestZ": grounding["lowestZ"],
+            "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+            "floatingIslands": grounding["floatingIslands"],
+            "islandMeasurements": grounding["islandMeasurements"],
             "vertices": len(verts),
         })
     pairs = []
     gaps = []
     for obj in meshes[:64]:
-        low = lowest_evaluated_z(samples.get(obj.name) or [], obj)
-        gap = low - ground_z
+        grounding = measure_object_grounding(obj, ground_z, contact)
         pairs.append({
             "kind": "ground_contact",
             "subject": obj.name,
             "object": "ground",
-            "gap": round(gap, 6),
-            "contact": abs(gap) <= contact,
-            "measurement": "evaluated_vertex",
+            "gap": grounding["gap"],
+            "contact": grounding["contact"] is True,
+            "floatingIslands": grounding["floatingIslands"],
+            "islandMeasurements": grounding["islandMeasurements"],
+            "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+            "measurement": grounding["measurement"],
         })
     names = [obj.name for obj in meshes[:32]]
     for index, left in enumerate(names):
@@ -2165,7 +2336,15 @@ def op_run_isolated_script(args, workspace):
     rel = args.get("path")
     if not isinstance(rel, str) or not rel.startswith("assets/application/scripts/") or not rel.endswith(".py"):
         fail("BLENDER_SCRIPT_PATH_INVALID")
-    path = workspace_path(workspace, rel, must_exist=True, suffix=".py")
+    source_arg = args.get("source")
+    if isinstance(source_arg, str) and source_arg:
+        if len(source_arg.encode("utf-8")) > MAX_SCRIPT_BYTES:
+            fail("BLENDER_SCRIPT_TOO_LARGE")
+        path = workspace_path(workspace, rel, must_exist=False, suffix=".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source_arg, encoding="utf-8")
+    else:
+        path = workspace_path(workspace, rel, must_exist=True, suffix=".py")
     source = path.read_text(encoding="utf-8")
     if len(source.encode("utf-8")) > MAX_SCRIPT_BYTES:
         fail("BLENDER_SCRIPT_TOO_LARGE")
@@ -2174,10 +2353,17 @@ def op_run_isolated_script(args, workspace):
         if token.replace(" ", "") in lowered:
             fail("BLENDER_SCRIPT_FORBIDDEN")
     allowed = {
-        "bpy": bpy, "math": math, "Vector": Vector, "Euler": Euler,
+        "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
         "geom": geom, "blender_geom_lib": geom,
     }
-    exec(compile(source, str(path), "exec"), {"__builtins__": {"range": range, "len": len, "min": min, "max": max, "float": float, "int": int, "str": str, "list": list, "dict": dict, "tuple": tuple, "zip": zip, "enumerate": enumerate, "abs": abs}}, allowed)
+    exec(compile(source, str(path), "exec"), {"__builtins__": {
+        "range": range, "len": len, "min": min, "max": max, "float": float, "int": int,
+        "str": str, "list": list, "dict": dict, "tuple": tuple, "zip": zip,
+        "enumerate": enumerate, "abs": abs, "True": True, "False": False, "None": None,
+        "bool": bool, "isinstance": isinstance, "getattr": getattr, "hasattr": hasattr,
+        "setattr": setattr, "sorted": sorted, "reversed": reversed, "sum": sum,
+        "any": any, "all": all, "print": print, "round": round,
+    }}, allowed)
     ensure_object_budget()
     return {"path": rel, "isolated": True}
 
@@ -2316,7 +2502,23 @@ def op_solve_ground_contact(args):
         obj.location.z -= (low - ground_z)
         bpy.context.view_layer.update()
         geom.clamp_mesh_to_ground(obj, ground_z)
-    return {"name": obj.name, "groundZ": ground_z, "lowestZ": round(min((obj.matrix_world @ v.co).z for v in obj.data.vertices), 6)}
+    grounding = measure_object_grounding(obj, ground_z, 0.02)
+    # Clamping vertices onto the plane is a construction convenience. It does
+    # not prove attachment, support, or that disconnected upper parts sit on
+    # the ground.
+    return {
+        "name": obj.name,
+        "groundZ": ground_z,
+        "lowestZ": grounding["lowestZ"],
+        "wholeObjectLowestZ": grounding["wholeObjectLowestZ"],
+        "floatingIslands": grounding["floatingIslands"],
+        "islandMeasurements": grounding["islandMeasurements"],
+        "contact": grounding["contact"] is True,
+        "clamped": True,
+        "attachmentProven": False,
+        "clampIsNotAttachment": True,
+        "clampIsNotGroundingProof": True,
+    }
 
 
 def op_add_chain(args):
@@ -2425,7 +2627,7 @@ def op_apply_surface_material(args):
     style = args.get("style") or "organic_fissured"
     if style not in {"organic_fissured", "weathered_metal", "transmissive_enclosure", "emissive_core", "ground"}:
         fail("BLENDER_MATERIAL_STYLE_INVALID")
-    color = rgb(args.get("color"), (0.14, 0.095, 0.062))[:3]
+    color = rgb(args.get("color"), (0.62, 0.62, 0.64))[:3]
     material = geom.make_surface_material(args.get("material") or (obj.name + "Surface"), style=style, base_color=color)
     geom.assign_material(obj, material)
     baked = None

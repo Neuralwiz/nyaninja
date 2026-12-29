@@ -1,6 +1,6 @@
 # Game production standard
 
-NyaNinja's chat agent receives a game-specific production standard when handling game creation or substantial game changes. The standard is deliberately a model instruction layered onto the existing Operator and project workspace; it is **not** a new engine, asset registry, game template system, or independent gameplay verifier.
+NyaNinja's chat agent receives 1–3 compact game-production guidance chunks when handling game creation or substantial game changes. The full production corpus in `src/core/game-production-guidance.mjs` remains a reference library for tools, tests and on-demand lookup; it is not injected wholesale into every game turn. The standard is deliberately a model instruction layered onto the existing Operator and project workspace; it is **not** a new engine, asset registry, game template system, or independent gameplay verifier.
 
 ## Contract
 

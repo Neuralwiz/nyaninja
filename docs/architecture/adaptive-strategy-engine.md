@@ -41,7 +41,8 @@ On resume, the runtime hydrates the same journal and checkpoint through the exis
 
 Implemented in this phase:
 - runtime-derived capability/environment snapshot with SHA-256 digest;
-- deterministic candidate filtering and ranking from registry metadata;
+- deterministic candidate filtering and evidence ranking from capability overlap, admitted lessons and bounded tool history, without a numeric score game;
+- recommendations remain advisory: the model chooses the next authorized tool;
 - same-run tool receipt history with explicit non-proof semantics;
 - exact-scope retrieval of previously admitted causal lessons from existing project memory;
 - bounded ranking influence only for lessons with matching project, task, failure, environment, evaluator and toolchain identity, and a candidate-matching intervention ID;

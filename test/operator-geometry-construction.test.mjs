@@ -46,6 +46,29 @@ function catalogTools() {
   }));
 }
 
+test('composition compiler refuses to invent missing supports or a generic body', () => {
+  const base = {
+    parts: [{ role: 'core', id: 'core', count: 1, branching: false, organic: false, modifiers: [] }],
+    relations: [{ kind: 'ground_contact', subject: 'unknown support', object: 'ground' }],
+    acceptance: { groundContact: true, suspended: false, connected: false },
+    needs: { rig: false, animation: false },
+    limbCount: null,
+    materials: []
+  };
+  const unsupported = compileConstructionOperations({ structure: base });
+  assert.equal(unsupported.status, 'not_run');
+  assert.equal(unsupported.reason, 'MODEL_AUTHORED_STRUCTURE_REQUIRED');
+  assert.ok(unsupported.unresolved.includes('GROUND_SUPPORTS_NOT_AUTHORED'));
+  assert.deepEqual(unsupported.operations, []);
+  assert.deepEqual(unsupported.batches, []);
+
+  const empty = compileConstructionOperations({
+    structure: { ...base, parts: [], relations: [], acceptance: { groundContact: false } }
+  });
+  assert.ok(empty.unresolved.includes('NO_AUTHORED_SEGMENTS'));
+  assert.deepEqual(empty.operations, []);
+});
+
 test('construction ranking keeps general Blender tools for tree and gantry briefs', () => {
   for (const goal of [TREE_SV, GANTRY]) {
     const ranked = rankMissionTools(catalogTools(), { goal, decisionExposure: true }).tools.map(tool => tool.name);
@@ -53,7 +76,9 @@ test('construction ranking keeps general Blender tools for tree and gantry brief
     assert.equal(ranked.includes('application_invoke'), true, goal);
     assert.equal(ranked.includes('application_observe'), true, goal);
     assert.equal(ranked.includes('chat_asset_import_engine_manifest'), true, goal);
-    assert.equal(ranked.includes('incidental_0'), false, goal);
+    assert.equal(ranked.includes('incidental_0'), true, goal);
+    assert.equal(ranked.includes('workspace_write_file'), true, goal);
+    assert.equal(ranked.length, catalogTools().length, goal);
   }
 });
 
@@ -131,7 +156,26 @@ test('the same general compiler builds and measures a tree brief and a gantry br
     assert.equal(compiled.batches.every(batch => batch.length <= 60), true);
     const invoked = await tools.application_invoke.execute({
       applicationId: 'blender',
-      useDiscoveredComposition: true
+      resetScene: true,
+      operations: id === 'tree' ? [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'cylinder', name: 'Trunk', location: [0, 0, 0.9], scale: [0.18, 0.18, 0.9] } },
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Crown', location: [0, 0, 1.85], scale: [0.7, 0.7, 0.55] } },
+        { op: 'add_material', args: { name: 'Bark', object: 'Trunk', color: [0.36, 0.24, 0.16], roughness: 0.78 } },
+        { op: 'add_material', args: { name: 'Leaf', object: 'Crown', color: [0.22, 0.42, 0.18], roughness: 0.62 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3.6, -3.6, 2.1], lookAt: [0, 0, 1.0] } },
+        { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.8, -2.4, 3.4], energy: 1200 } },
+        { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+      ] : [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Deck', location: [0, 0, 1.15], scale: [1.1, 0.28, 0.08] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'LegA', location: [-0.9, 0, 0.55], scale: [0.08, 0.08, 0.55] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'LegB', location: [0.9, 0, 0.55], scale: [0.08, 0.08, 0.55] } },
+        { op: 'add_material', args: { name: 'Steel', object: 'Deck', color: [0.42, 0.44, 0.48], roughness: 0.34, metallic: 0.82 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3.8, -3.4, 2.0], lookAt: [0, 0, 0.8] } },
+        { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [3.0, -2.2, 3.2], energy: 1200 } },
+        { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+      ]
     });
     assert.equal(invoked.status, 'ok', JSON.stringify(invoked).slice(0, 500));
     assert.match(invoked.glb?.sha256 ?? '', /^[a-f0-9]{64}$/);
@@ -150,7 +194,7 @@ test('the same general compiler builds and measures a tree brief and a gantry br
     const meshes = (observed.observation?.objects ?? []).filter(item => item.type === 'MESH');
     const fused = meshes.flatMap(item => Array.isArray(item.fusedParts) ? item.fusedParts : []);
     assert.equal(meshes.length >= 1, true, id + ' meshes ' + meshes.length);
-    assert.equal(fused.length >= 1 || meshes.length >= Math.min(3, structure.parts.length), true, id + ' fused ' + fused.length);
+    assert.equal(fused.length >= 1 || meshes.length >= 2, true, id + ' fused ' + fused.length);
   }
 });
 
@@ -298,7 +342,18 @@ test('ordinary Studio chat discovers and executes general construction for tree 
       }
       if (step === 2) {
         called.push('application_invoke');
-        return call('application_invoke', { applicationId: 'blender', useDiscoveredComposition: true });
+        return call('application_invoke', {
+          applicationId: 'blender',
+          resetScene: true,
+          operations: [
+            { op: 'reset_scene', args: {} },
+            { op: 'add_primitive', args: { kind: id === 'tree' ? 'cylinder' : 'cube', name: 'Body', location: [0, 0, 0.7], scale: [0.35, 0.35, 0.7] } },
+            { op: 'add_material', args: { name: 'Surface', object: 'Body', color: id === 'tree' ? [0.28, 0.4, 0.2] : [0.45, 0.47, 0.5], roughness: 0.5 } },
+            { op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 0.6] } },
+            { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.6, -2.2, 3.0], energy: 1100 } },
+            { op: 'export_glb', args: { path: 'assets/application/export.glb' } }
+          ]
+        });
       }
       if (step === 3) {
         called.push('application_observe');

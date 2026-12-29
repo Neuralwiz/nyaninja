@@ -52,6 +52,15 @@ test('unknown transitions are ignored and invalid times fail closed', () => {
   assert.throws(() => controller.observe({ transitions: [], nowMs: -1 }), /MISSION_INERTIA_TIME_INVALID/);
 });
 
+test('a changed revision or argument fingerprint is not frozen with the previous identical failure', () => {
+  const controller = createMissionInertiaController(null, config);
+  const scoped = { ...repeatedFailure, scope: '1:aaa' };
+  controller.observe({ transitions: [scoped, scoped], nowMs: 1000 });
+  assert.equal(controller.getActionFreeze('terminal', 'a'.repeat(64), 1001, '1:aaa').failure, 'TEST_FAILURE');
+  assert.equal(controller.getActionFreeze('terminal', 'a'.repeat(64), 1001, '2:aaa'), null);
+  assert.equal(controller.getActionFreeze('terminal', 'c'.repeat(64), 1001, '1:aaa'), null);
+});
+
 test('a verified recovery breaks the failure streak for only the resolved action', () => {
   const controller = createMissionInertiaController(null, config);
   const other = { ...repeatedFailure, actionFingerprint: 'd'.repeat(64) };

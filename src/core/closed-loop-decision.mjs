@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { composeObservationWorkingSet, formatObservationWorkingSet } from './investigation-target.mjs';
 import { composeCausalHypothesisSet, formatCausalHypothesisSet } from './causal-hypothesis.mjs';
+import { progressActionFingerprint } from './progress-ledger.mjs';
+import { receiptWorkspaceRevision, receiptCommitSha, receiptRepository } from './receipt-applicability.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 import { composeObservationBatch, composeTypedObservations, formatObservationBatch, formatTypedObservations, observationBatchRemainsIncomplete } from './observation-batch.mjs';
 import { composeObservationEfficiency, composeObservationFeedback, formatObservationFeedback } from './adaptive-observation.mjs';
@@ -192,7 +194,8 @@ export function decideClosedLoopAction({
     execute: {
       nextAction,
       retryAllowed: unknownMutation ? false : retryAllowed,
-      equivalentMutationAllowed: false
+      equivalentMutationAllowed: false,
+      modelChoosesTool: true
     },
     verify: verification,
     learn: {
@@ -216,13 +219,14 @@ export function formatClosedLoopInstruction(decision) {
   const lines = [
     'CLOSED LOOP DECISION (runtime-derived next step; not permission and not proof):',
     'Next action: ' + decision.execute.nextAction + '.',
+    'The model chooses the next authorized tool. This record is evidence, not a dispatch order.',
     decision.execute.retryAllowed
       ? 'A bounded retry is allowed only after the stated recovery condition.'
       : 'Do not retry the failed operation from this decision.',
     decision.execute.nextAction === 'reconcile'
       ? 'The prior effect is unknown. Reconcile that exact operation with read-only evidence before any new mutation.'
       : decision.plan.selectedTool
-        ? 'Highest-ranked registered alternative: ' + decision.plan.selectedTool + '. Normal authorization still applies.'
+        ? 'Registered alternative available: ' + decision.plan.selectedTool + '. Normal authorization still applies.'
         : 'No equivalent registered alternative was selected.',
     'Experiment: ' + decision.experiment.status + '. Verification: ' + decision.verify.status + '. Learning: ' + decision.learn.status + '.',
     'A tool receipt is not goal success. Missing verification stays not_run.'
@@ -325,7 +329,11 @@ export function composeMissionIntelligence({
   const previousToolFailure = toolRows.at(-2);
   const repeatedToolFailure = Boolean(
     lastToolFailure && previousToolFailure &&
-    lastToolFailure.name === previousToolFailure.name &&
+    progressActionFingerprint(lastToolFailure.name, lastToolFailure.input) ===
+      progressActionFingerprint(previousToolFailure.name, previousToolFailure.input) &&
+    receiptWorkspaceRevision(lastToolFailure) === receiptWorkspaceRevision(previousToolFailure) &&
+    receiptCommitSha(lastToolFailure) === receiptCommitSha(previousToolFailure) &&
+    receiptRepository(lastToolFailure) === receiptRepository(previousToolFailure) &&
     classifyToolOutcome(lastToolFailure) === 'failure' &&
     classifyToolOutcome(previousToolFailure) === 'failure'
   );
@@ -339,10 +347,10 @@ export function composeMissionIntelligence({
   const observationEfficiency = composeObservationEfficiency({
     receipts: evidence.filter(entry => entry?.kind === 'tool' || entry?.kind === 'model')
   });
-  const lastReadRepeated = Boolean(lastTool && observations.radar.repeatedIdenticalReads > 0 &&
-    ['workspace_read_file', 'mission_workspace_read', 'workspace_search',
-      'github_inspect_public_source', 'github_inspect_source', 'terminal_exec'].includes(lastTool.name) &&
-    observations.retained.some(item => item.receiptId && item.receiptId === lastTool.id));
+  const trajectory = analyzeMissionTrajectory({
+    receipts, verificationStatus: verification.status, claimedComplete: false
+  });
+  const lastReadRepeated = trajectory.nextAction === 'reuse_observations';
   const priorLessons = (Array.isArray(priorVerifiedLessons) ? priorVerifiedLessons : [])
     .filter(lesson => lesson && (lesson.schema === 'nyaninja/verified-experience-memory/v1' ||
       lesson.metadata?.schema === 'nyaninja/verified-experience-memory/v1') &&
@@ -367,7 +375,7 @@ export function composeMissionIntelligence({
   else if (failedCandidate && ['awaiting_correction', 'correction_untested'].includes(failedCandidate.status)) nextAction = 'diagnose';
   else if (failedCandidate && failedCandidate.status === 'awaiting_verification') nextAction = 'verify';
   else if (engineeringNext === 'verify' || engineeringNext === 'review_check_inputs') nextAction = 'verify';
-  else if (stalled >= 3 || repeatedToolFailure) nextAction = 'change_strategy';
+  else if (repeatedToolFailure) nextAction = 'change_strategy';
   else if (lastReadRepeated && !open.length) nextAction = 'reuse_observations';
   else if (capability?.nextAction === 'report_known_blocker') nextAction = 'report_known_blocker';
   else if (capability?.nextAction === 'use_authorized_identity') nextAction = 'use_authorized_identity';
@@ -417,9 +425,6 @@ export function composeMissionIntelligence({
     environmentDigest: strategyEnvironment.environmentDigest, browserDigest: strategyEnvironment.browserDigest
   });
   const product = constructionProductUnderstanding(evidence);
-  const trajectory = analyzeMissionTrajectory({
-    receipts: evidence, verificationStatus: verification.status, claimedComplete: false
-  });
   if (!unknownWrite && nextAction !== 'reconcile' &&
       (trajectory.nextAction === 'change_strategy' || trajectory.nextAction === 'reuse_observations' || trajectory.nextAction === 'diagnose') &&
       ['observe', 'advance_plan', 'review'].includes(nextAction)) {
@@ -498,7 +503,8 @@ export function composeMissionIntelligence({
     execute: {
       nextAction,
       retryAllowed: false,
-      equivalentMutationAllowed: false
+      equivalentMutationAllowed: false,
+      modelChoosesTool: true
     },
     verify: verification,
     learn: {
@@ -541,6 +547,7 @@ export function formatMissionIntelligence(snapshot) {
   return [
     'MISSION INTELLIGENCE (runtime-derived; not permission and not proof):',
     'Next action: ' + snapshot.execute.nextAction + '.',
+    'The model chooses the next authorized tool from current evidence. This snapshot does not dispatch a tool.',
     snapshot.execute.nextAction === 'reconcile'
       ? 'An unknown write is still open. Reconcile that exact operation with read-only evidence before any new mutation.'
       : snapshot.execute.nextAction === 'change_strategy'

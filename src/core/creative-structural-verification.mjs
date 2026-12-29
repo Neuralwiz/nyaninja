@@ -60,15 +60,7 @@ function emptyGeometry(object) {
   return Boolean(size) && size.every(value => Number.isFinite(value) && Math.abs(value) < 0.001);
 }
 
-function islandCount(object, observation) {
-  const rows = Array.isArray(observation?.geometryMeasurements?.instances)
-    ? observation.geometryMeasurements.instances : [];
-  const measured = rows.find(row => row?.name === object?.name);
-  if (Number.isSafeInteger(measured?.islands) && measured.islands > 0) return measured.islands;
-  return 1;
-}
-
-function bindPart(part, objects, observation) {
+function bindPart(part, objects) {
   const matches = objects.filter(object => matchesPart(object, part));
   const collapsed = [];
   const seen = new Set();
@@ -79,19 +71,18 @@ function bindPart(part, objects, observation) {
     collapsed.push(matches.find(candidate => candidate.name === key) ?? item);
   }
   const solid = collapsed.filter(item => !emptyGeometry(item));
-  const requiredGuess = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   const aliases = [part?.name, part?.id, ...(part?.aliases ?? [])].map(objectStem).filter(Boolean);
   const fusedMatches = solid.flatMap(object => (Array.isArray(object.fusedParts) ? object.fusedParts : [])
     .filter(item => aliases.includes(objectStem(item?.semanticId)) || aliases.includes(objectStem(item?.name))));
   const fusedMeasured = fusedMatches.length > 0 && fusedMatches.every(item => typeof item.present === 'boolean');
   const fusedCount = fusedMeasured ? fusedMatches.filter(item => item.present === true).length : 0;
+  // Island counts are disconnected-geometry telemetry. They are not named
+  // multi-part identity and cannot satisfy a required part count.
   const observed = fusedMeasured
     ? fusedCount
     : fusedMatches.length > 0
       ? 0
-      : solid.length === 1 && requiredGuess > 1
-        ? islandCount(solid[0], observation)
-        : solid.length;
+      : solid.length;
   const required = Number.isSafeInteger(part.count) && part.count > 0 ? part.count : 1;
   const exact = part.countMode === 'exact' && Number.isSafeInteger(part.count);
   return Object.freeze({
@@ -128,9 +119,21 @@ function touches(measured, contact = 0.02) {
 
 function measurementFor(observation, kind, subject, object) {
   const rows = Array.isArray(observation?.geometryMeasurements?.pairs) ? observation.geometryMeasurements.pairs : [];
+  const exact = rows.find(row => {
+    if (row?.kind !== kind) return false;
+    if (subject && object) {
+      return (row.subject === subject && row.object === object)
+        || (row.a === subject && row.b === object)
+        || (row.a === object && row.b === subject);
+    }
+    if (subject) return row.subject === subject || row.a === subject || row.b === subject;
+    if (object) return row.object === object || row.a === object || row.b === object;
+    return true;
+  });
+  if (exact) return exact;
   const subjectStem = subject ? objectStem(subject) : null;
   const objectStemValue = object ? objectStem(object) : null;
-  return rows.find(row => {
+  const stemmed = rows.filter(row => {
     if (row?.kind !== kind) return false;
     const ends = [row.subject, row.object, row.a, row.b].map(objectStem).filter(Boolean);
     if (subjectStem && objectStemValue) {
@@ -139,7 +142,8 @@ function measurementFor(observation, kind, subject, object) {
     if (subjectStem) return ends.includes(subjectStem);
     if (objectStemValue) return ends.includes(objectStemValue);
     return true;
-  }) ?? null;
+  });
+  return stemmed.length === 1 ? stemmed[0] : null;
 }
 
 export function verifyStructuralRequirements({
@@ -188,7 +192,7 @@ export function verifyStructuralRequirements({
     });
   }
   const objects = geometryObjects(observation);
-  const bindings = structural.parts.map(part => bindPart(part, objects, observation));
+  const bindings = structural.parts.map(part => bindPart(part, objects));
   const byPart = new Map(bindings.map(item => [item.part, item]));
   const missing = bindings.filter(item => item.observed === 0 && item.empty.length === 0).map(item => item.part);
   const unsatisfied = [];
@@ -253,9 +257,37 @@ export function verifyStructuralRequirements({
             && Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.max)
             && subject.bounds.max[2] <= object.bounds.max[2] + 0.02
             && subjectZ < object.bounds.max[2] - 0.04;
+          let hangingAttached = false;
+          if (hangingBelowTop && !separated) {
+            const measured = measurementFor(observation, 'non_penetration', subject.name, object.name);
+            if (!measured) {
+              unchecked.push(Object.freeze({
+                kind: 'elevation',
+                instance: subject.name,
+                object: object.name,
+                reason: 'HANGING_ATTACHMENT_UNMEASURED'
+              }));
+              continue;
+            }
+            hangingAttached = touches(measured);
+            if (!hangingAttached) {
+              unsatisfied.push(Object.freeze({
+                kind: 'elevation',
+                subject: constraint.subject,
+                instance: subject.name,
+                relation: constraint.relation,
+                object: constraint.object,
+                reason: 'HANGING_PART_UNATTACHED',
+                observedSubjectZ: subjectZ,
+                observedObjectZ: objectZ,
+                distance: measured.distance ?? null
+              }));
+              continue;
+            }
+          }
           const ok = separated
             || (constraint.relation === 'above' ? delta > 0.02 : delta < -0.02)
-            || hangingBelowTop;
+            || (hangingBelowTop && hangingAttached);
           if (!ok) {
             unsatisfied.push(Object.freeze({
               kind: 'elevation',
@@ -322,12 +354,14 @@ export function verifyStructuralRequirements({
           unchecked.push(Object.freeze({ kind: 'ground_contact', instance: subject.name, reason: 'MESH_CONTACT_UNMEASURED' }));
           continue;
         }
-        if (measured.contact !== true) {
+        if (measured.contact !== true || Number(measured.floatingIslands) > 0) {
           unsatisfied.push(Object.freeze({
             kind: 'ground_contact',
             subject: constraint.subject,
             instance: subject.name,
-            gap: measured.gap ?? null
+            gap: measured.gap ?? null,
+            floatingIslands: measured.floatingIslands ?? 0,
+            reason: Number(measured.floatingIslands) > 0 ? 'FLOATING_DISCONNECTED_COMPONENT' : 'GROUND_CONTACT_MISSING'
           }));
         }
       }

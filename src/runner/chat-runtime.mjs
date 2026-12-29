@@ -714,7 +714,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     message: earlyPolicyMessage, ownerGoal, webSearch
   });
   const earlyNamedFileTarget = resolveNamedFileInspectionTarget(earlyPolicyMessage);
-  const executionCatalogNeeded = earlyResourcePlan.toolScope === 'full' || earlyResourcePlan.toolScope === 'compact';
+  const executionCatalogNeeded = earlyResourcePlan.toolScope === 'full';
   const browserExecutionReady = Boolean(executionCatalogNeeded && executionAgent && projectCoordinator && missionId);
   const handoffReadiness = executionCatalogNeeded
     ? resolveBrowserHandoffReadiness({ executionAgent, projectCoordinator, missionId })
@@ -6458,19 +6458,6 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     }
   }
 
-  // Capability-first recovery: public search is not a substitute for private, authenticated account state.
-  if (resourcePlan.promptScope === 'inspect') history.push({
-    role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. For public repository inspection, call github_diagnose_source if access is unclear, then github_inspect_public_source. Distinguish API routes, URLs, file paths, symbols and functions. Search for the implementing route, handler or symbol; a URL path is not automatically a file path. A failed source call is not a successful read. If the source remains unread, classify the result as incomplete. Do not treat a blocked account connector as proof that a public repository is private. Do not modify files, publish, or treat a tool receipt as independent outcome verification.'
-  });
-  else if (resourcePlan.promptScope === 'compact') history.push({
-    role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Use only the tools currently offered. Prefer a read-only observation. If the offered catalog cannot observe the requested fact, report the missing capability. Do not invent a health tag, file content or verification result.'
-  });
-  else if (resourcePlan.promptScope !== 'simple') history.push({
-    role: 'system',
-    content: 'CAPABILITY-FIRST EXECUTION CONTRACT: Before choosing a tool, inspect the runtime-derived operational self-model and the exact tools currently offered. A tool omitted from the available catalog, unavailable in this run, or missing a required capability must not be retried. After a blocked tool, follow the trusted recovery diagnosis and choose only a materially different available alternative when it can satisfy the same objective safely. Distinguish an observed tool failure from a conclusion about the target itself. Before declaring an investigation blocked, inspect the exact failure scope and test an available independent read-only route when it could resolve the uncertainty. Preserve the requested target and continue gathering relevant evidence; do not substitute an unrelated workspace or ask the owner to choose a workaround that you can safely evaluate yourself. Report partial findings and the exact remaining access gap if no route succeeds. For GitHub work requiring private access or account-specific grants, call github_connection_check first when it is listed. For public repository inspection, use github_inspect_public_source. It confirms the repository is public and reads pinned source without a GitHub connection. A blocked account connector is not evidence that a repository is private. An empty Studio workspace is not the product source. For NyaNinja’s own codebase, inspect Neuralwiz/nyaninja. Do not use web_read of GitHub HTML or terminal_exec as a substitute for that source tool. If public inspection reports the repository unavailable, then ask for a connection only if the requested operation actually requires private access. Do not send credentials, bypass access controls, or infer private access from public visibility. Ask for a connection only if the requested operation actually requires it. If it returns account_selection_required, ask the owner to choose one of the returned account IDs and wait; do not call github_list_repositories until an accountId is known. Then call github_list_repositories with that explicit accountId only to establish actual repository grants. After confirming the repository grant, use github_inspect_source to inspect its actual commit and source files. Pin subsequent reads to the returned commit SHA. When the owner asks to repair, build, test or continue work on that repository, pin it with github_snapshot_repository and then call github_materialize_workspace. Materialization writes the pinned files into an empty project workspace only after the owner approves the exact snapshot. Do not claim the workspace contains the repository until materialization returns materialization=verified. After a verified import, use the existing workspace, build, repair and browser tools. Never substitute an unrelated workspace for the requested repository. GitHub writeback may create a mission branch and pull request only after owner approval and only when the grant has contents write. It never updates the default branch, force-pushes, or changes branch protection, secrets or repository administration settings. Never use terminal_exec as a substitute GitHub API adapter. Never use public web search to infer private GitHub repository settings, branch protection, secrets, collaborators or account permissions. If a GitHub operation reports authentication_required, stop private operations and ask the owner to connect or reconnect GitHub through NyaNinja Connections; never request passwords, tokens or secrets in chat. If it reports authorization_required, explain the missing repository grant or permission instead of repeatedly asking for login. Use browser_handoff for interactive login/MFA only when an authenticated browser session is actually required.'
-  });
   const continuationResume = missionContext?.continuationResume === true ||
     (missionContext?.resumed === true && shouldResumeRepairVerification(body.message) &&
       String(missionContext.ownerGoal || '') !== String(body.message || '').trim());
@@ -6660,15 +6647,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     deterministicNamedFile: resourcePlan.toolScope === 'source_inspect' && namedFileTarget.ready && !isEngineeringRepairRequest(policyMessage)
       ? namedFileTarget : null,
     toolCapabilities: (() => {
-      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'research' ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : resourcePlan.toolScope === 'source_inspect' ? [
+      const planned = resourcePlan.toolScope === 'none' ? [] : resourcePlan.toolScope === 'source_inspect' ? [
         ...sourceInspectCapabilities({ connectionValidationRequired: true }),
         ...(projectCoordinator && projectOwned ? ['workspace.read'] : [])
-      ] : resourcePlan.toolScope === 'compact' ? [
-        'web.read',
-        ...(projectCoordinator && projectOwned ? ['workspace.read', 'workspace.history.read'] : []),
-        ...(projectCoordinator && projectOwned ? ['github.repositories.read'] : []),
-        'mission.plan.commit'
-      ] : isPublicResearchRequest(policyMessage, { ownerGoal }) ? ['web.search', 'web.read', ...(browserExecutionReady ? ['browser.inspect'] : [])] : [
+      ] : [
         ...(subNinjaEnabled ? ['agent.review'] : []),
         'web.search',
         'web.read',
@@ -6757,7 +6739,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { receiptId: row.id, answer: 'Bilden är skapad och sparad i projektet.' };
       } : null,
     finishGuard: resourcePlan.promptScope === 'simple' && !isModelDeliveryRequest(policyMessage) && !isCreativeRevisionRequest(policyMessage) ? null : async (rows, context) => {
-      const constructionGuard = constructionFinishGuard(rows, { goal: isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage) || /\b(?:preview|render\w*|förhands\w*)\b/i.test(String(policyMessage ?? '')) ? policyMessage : (ownerGoal || policyMessage), available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID, workspaceRevision: context?.workspaceRevision ?? null, missionId });
+      const constructionGuard = constructionFinishGuard(rows, { goal: ownerGoal || policyMessage, available: Boolean(registry.get('chat_asset_compile_graph') || registry.get('application_invoke')), implementationId: PREVIEW_IMPLEMENTATION_ID, workspaceRevision: context?.workspaceRevision ?? null, missionId });
       if (constructionGuard) return constructionGuard;
       const sourceGuard = sourceInvestigationFinishGuard(rows);
       if (sourceGuard) return sourceGuard;
@@ -7117,20 +7099,14 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       committedDelivery = Boolean(mission?.compiledPlan);
     } catch {}
   }
-  const constructionGoal = isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) ||
-    requiresVisualReview(policyMessage) || isModelDeliveryRequest(ownerGoal) || isCreativeRevisionRequest(ownerGoal)
-    ? (isModelDeliveryRequest(policyMessage) || isCreativeRevisionRequest(policyMessage) || requiresVisualReview(policyMessage)
-      ? policyMessage : ownerGoal)
-    : null;
-  const constructionGuard = constructionGoal
-    ? constructionFinishGuard(result.receipts ?? [], {
-      goal: constructionGoal,
-      available: true,
-      implementationId: PREVIEW_IMPLEMENTATION_ID,
-      workspaceRevision: result.workspaceRevision ?? null,
-      missionId
-    })
-    : null;
+  const constructionGoal = ownerGoal || policyMessage;
+  const constructionGuard = constructionFinishGuard(result.receipts ?? [], {
+    goal: constructionGoal,
+    available: true,
+    implementationId: PREVIEW_IMPLEMENTATION_ID,
+    workspaceRevision: result.workspaceRevision ?? null,
+    missionId
+  });
   if (constructionGuard && ['completed', 'completed_with_caveat'].includes(result.status)) {
     result = {
       ...result,

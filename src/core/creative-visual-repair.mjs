@@ -131,8 +131,13 @@ export function proposeTargetedRepairs({ grounded = null, observation = null } =
     if (defect.kind === 'flat_surface_response' && (defect.object || defect.meshRegion)) {
       const target = defect.object || defect.meshRegion;
       operations.push({
-        op: 'apply_surface_material',
-        args: { object: target, style: 'organic_fissured', color: [0.16, 0.10, 0.07], bake: true }
+        op: 'add_material',
+        args: {
+          name: defect.material || 'RepairSurface',
+          object: target,
+          roughness: 0.42,
+          metallic: 0.08
+        }
       });
       continue;
     }

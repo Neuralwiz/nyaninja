@@ -63,6 +63,6 @@ export function compileAssetGraph(g:AssetGraph):Uint8Array {
  if(!part.positions.length||!part.groups.some(x=>x.indices.length))fail('empty geometry');
  const min:Vec3=[Infinity,Infinity,Infinity],max:Vec3=[-Infinity,-Infinity,-Infinity];
  for(let i=0;i<part.positions.length;i++){const v=part.positions[i],k=i%3;if(!Number.isFinite(v))fail('nonfinite mesh');min[k]=Math.min(min[k],v);max[k]=Math.max(max[k],v);}
- const asset:FactoryAsset={recipe:{kind:g.joints.length?'humanoid':'prop',seed:g.name,generator:'nyaninja-asset-graph',generatorVersion:1},rig:{id:'nyaninja-custom/v1',joints:g.joints,feet:[],hands:[]},materials:g.materials,parts:[part],clips,stats:{vertices:part.positions.length/3,triangles:part.groups.reduce((n,x)=>n+x.indices.length/3,0),bounds:{min,max},height:max[1]-min[1]}};
+ const asset:FactoryAsset={recipe:{kind:g.joints.length?'custom':'prop',seed:g.name,generator:'nyaninja-asset-graph',generatorVersion:1},rig:{id:'nyaninja-custom/v1',joints:g.joints,feet:[],hands:[]},materials:g.materials,parts:[part],clips,stats:{vertices:part.positions.length/3,triangles:part.groups.reduce((n,x)=>n+x.indices.length/3,0),bounds:{min,max},height:max[1]-min[1]}};
  return exportGlb(asset);
 }

@@ -3,6 +3,8 @@
  * Reuses Product Reality Loop rules: stale revisions are not_run, pixel
  * measurement is not aesthetic proof, and the generator cannot attest quality.
  */
+import { creativeRenderCoverage } from './creative-visual-critic.mjs';
+
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function creativeRealityFeedback(rows = [], revision = null) {
@@ -49,7 +51,14 @@ export function creativeRealityFeedback(rows = [], revision = null) {
       /^[a-f0-9]{64}$/.test(scene ?? '') && discovery.sceneDigest === scene &&
       discovery.workspaceRevision === boundRevision && Array.isArray(discovery.windows)
       ? discovery.windows.slice(0, 8) : [];
-    const independent = output.independentVisualAssessment ?? 'not_run';
+    const critic = output.critic;
+    const independent = ['passed', 'failed'].includes(output.independentVisualAssessment) &&
+      critic?.independentVisualAssessment === output.independentVisualAssessment &&
+      critic.visualQuality === output.independentVisualAssessment &&
+      critic.sceneDigest === scene && /^[a-f0-9]{64}$/.test(scene ?? '') &&
+      critic.workspaceRevision === boundRevision &&
+      creativeRenderCoverage(output.renders, critic.assessedRenders)
+      ? output.independentVisualAssessment : 'not_run';
     const defects = Array.isArray(output.visual?.defects) ? output.visual.defects : [];
     return Object.freeze({
       schema: 'nyaninja/creative-reality-feedback/v1',
