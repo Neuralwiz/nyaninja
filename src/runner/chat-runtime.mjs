@@ -32,7 +32,8 @@ import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
 import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
-import { createAlgorithmEvaluateTool } from '../core/algorithm-evaluate.mjs';
+import { createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
+import { createAlgorithmMethodLibrary } from '../core/algorithm-method-library.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
 import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
@@ -4432,13 +4433,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ...(evaluated?.errorCode ? { sandboxErrorCode: evaluated.errorCode } : {})
       };
     };
+    const algorithmEnvironmentDigest = deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+    const algorithmMethodLibrary = projectCoordinator && requestedProjectId &&
+      typeof projectCoordinator.listProjectMemory === 'function' &&
+      typeof projectCoordinator.rememberProjectMemory === 'function'
+      ? createAlgorithmMethodLibrary({
+        projectMemoryStore: {
+          list: input => projectCoordinator.listProjectMemory(input),
+          remember: input => projectCoordinator.rememberProjectMemory(input)
+        },
+        projectId: requestedProjectId,
+        missionId,
+        runId: runtime.journal.runId
+      })
+      : null;
     registry.register(createAlgorithmEvaluateTool({
       emit,
+      methodLibrary: algorithmMethodLibrary,
+      environmentDigest: algorithmEnvironmentDigest,
       evaluateCandidate: async input => {
         const evaluated = await evaluateLaboratoryCandidate(input);
         return evaluated.sandboxErrorCode ? { status: 'not_run', reason: evaluated.sandboxErrorCode } : evaluated;
       }
     }));
+    registry.register(createAlgorithmMethodTool({ library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest }));
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
@@ -5625,7 +5643,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       'mission_intelligence_cycle',
       'engineering_beam_screening', 'engineering_beam_search', 'engineering_aero_screening',
       'engineering_discovery_atlas', 'engineering_curiosity_plan', 'genesis_beam_evolution',
-      'algorithm_evaluate'
+      'algorithm_evaluate', 'algorithm_method_reuse'
     ]);
     if (missionResearchReadTools.has(tool.name)) {
       if (!projectCoordinator || !missionId || !missionRunStarted) {

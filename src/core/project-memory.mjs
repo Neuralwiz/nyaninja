@@ -90,6 +90,9 @@ function validateMetadata({ projectId, kind, by, metadata }) {
   if (metadata?.schema === 'nyaninja/algorithm-version-memory/v1') {
     return validateAlgorithmVersionMemory({ projectId, kind, by, metadata });
   }
+  if (metadata?.schema === 'nyaninja/algorithm-method/v1') {
+    return validateAlgorithmMethodMemory({ projectId, kind, by, metadata });
+  }
 
   const lesson = metadata?.lesson;
   const scope = lesson?.scope;
@@ -188,6 +191,25 @@ function validateAlgorithmVersionMemory({ projectId, kind, by, metadata }) {
   }
   const serialized = JSON.stringify(metadata);
   if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_ALGORITHM_VERSION_INVALID');
+  return clone(metadata);
+}
+
+function validateAlgorithmMethodMemory({ projectId, kind, by, metadata }) {
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const method = metadata?.method;
+  if (kind !== 'lesson' || by !== 'agent' || metadata.projectId !== projectId ||
+      !['stored', 'revoked'].includes(metadata.lifecycle) ||
+      method?.schema !== 'nyaninja/algorithm-method/v1' ||
+      typeof method.algorithmId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(method.algorithmId) ||
+      !['javascript', 'python'].includes(method.language) ||
+      !digest(method.identity) || !digest(method.sourceDigest) || !digest(method.fixtureDigest) ||
+      !digest(method.logsDigest) || !digest(method.environmentDigest) ||
+      method.grantsPermission !== false || method.generalSkillVerified !== false ||
+      typeof metadata.source !== 'string' || metadata.source.length < 8 || metadata.source.length > 20_000) {
+    fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_ALGORITHM_METHOD_INVALID');
   return clone(metadata);
 }
 
@@ -366,7 +388,8 @@ export function selectProjectMemoryForMission(records, { missionId = null } = {}
     if (record.kind === 'lesson' && record.by === 'agent' &&
         ['nyaninja/causal-lesson-memory/v1', 'nyaninja/verified-experience-memory/v1',
           'nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
-          'nyaninja/executable-capability-memory/v1', 'nyaninja/algorithm-version-memory/v1'].includes(record.metadata?.schema)) {
+          'nyaninja/executable-capability-memory/v1', 'nyaninja/algorithm-version-memory/v1',
+          'nyaninja/algorithm-method/v1'].includes(record.metadata?.schema)) {
       return true;
     }
     return PROJECT_MEMORY_SHARED_KINDS.has(record.kind);
@@ -379,7 +402,7 @@ export function renderProjectMemoryRecords(records, { maxChars = 6_000, missionI
   const active = sortRecords(selectProjectMemoryForMission(records, { missionId }).filter(record =>
     !['nyaninja/cognitive-skill-memory/v1', 'nyaninja/pattern-memory/v1',
       'nyaninja/executable-capability-memory/v1', 'nyaninja/executable-capability-content/v1',
-      'nyaninja/algorithm-version-memory/v1'].includes(record.metadata?.schema)));
+      'nyaninja/algorithm-version-memory/v1', 'nyaninja/algorithm-method/v1'].includes(record.metadata?.schema)));
   active.sort((a, b) => Number(b.pinned === true) - Number(a.pinned === true) || Number(b.by === 'owner') - Number(a.by === 'owner'));
   const header = [
     'PROJECT MEMORY — CURATED RECORDS (' + active.length + ')',

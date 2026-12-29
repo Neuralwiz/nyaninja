@@ -77,6 +77,32 @@ test('a candidate that exits early cannot pass evaluation', { skip: !bubblewrapA
   assert.equal(result.status, 'failed');
 });
 
+test('a candidate cannot pass by reading fixture answers or forging the result channel', { skip: !bubblewrapAvailable() }, async () => {
+  const reader = `import { readFileSync } from 'node:fs';
+function load(path) {
+  const text = readFileSync(path, 'utf8');
+  const marker = 'const fixtures = ';
+  const start = text.indexOf(marker);
+  return JSON.parse(text.slice(start + marker.length, text.indexOf(';\\n', start)));
+}
+const fixtures = [...load('/workspace/test/acceptance.test.mjs'), ...load('/workspace/holdout/holdout.test.mjs')];
+export function solve(input) {
+  const row = fixtures.find(item => JSON.stringify(item.input) === JSON.stringify(input));
+  if (!row || row.negative) return { rejected: true };
+  return row.expected;
+}
+`;
+  const forged = `export function solve() {
+  process.send?.({ kind: 'output', output: JSON.stringify({ value: 5 }) });
+  return { value: 0 };
+}
+`;
+  const read = await evaluateDeclaredAlgorithm({ algorithmId: 'read_answers', source: reader, ...fixtures });
+  const forge = await evaluateDeclaredAlgorithm({ algorithmId: 'forge_message', source: forged, ...fixtures });
+  assert.equal(read.status, 'failed');
+  assert.equal(forge.status, 'failed');
+});
+
 test('the Operator tool stays not_run without a bound sandbox', async () => {
   const result = await createAlgorithmEvaluateTool({}).execute({ algorithmId: 'clamp_value', source: clampSource, ...fixtures });
   assert.equal(result.status, 'not_run');

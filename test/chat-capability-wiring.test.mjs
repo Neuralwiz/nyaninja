@@ -21,7 +21,9 @@ test('chat Operator authorizes registered GitHub, repair and product-inspection 
   assert.match(source, /MISSION_RESEARCH_NOT_REQUESTED/);
   assert.match(source, /'genesis_beam_evolution'/);
   assert.match(source, /'algorithm_evaluate'/);
+  assert.match(source, /'algorithm_method_reuse'/);
   assert.match(source, /createAlgorithmEvaluateTool/);
+  assert.match(source, /createAlgorithmMethodTool/);
   assert.match(source, /CURRENT PROJECT STATE:/);
   assert.match(source, /renderCurrentProjectTask/);
   assert.match(source, /resolveCurrentProjectTask/);

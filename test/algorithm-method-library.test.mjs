@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assessAlgorithmMethodReuse, createAlgorithmMethodLibrary, createAlgorithmMethodRecord
+} from '../src/core/algorithm-method-library.mjs';
+import { evaluateDeclaredAlgorithm } from '../src/core/algorithm-evaluate.mjs';
+import { bubblewrapAvailable } from '../src/core/isolated-capability-runner.mjs';
+import { deriveEnvironmentDigest } from '../src/core/capability-identity.mjs';
+import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
+
+const source = 'def solve(data):\n    values = data.get("values")\n    if not isinstance(values, list):\n        raise ValueError("values")\n    return {"total": sum(values)}\n';
+const first = {
+  fixtures: [
+    { id: 'a', input: { values: [1, 2] }, expected: { total: 3 } },
+    { id: 'b', input: { values: [5] }, expected: { total: 5 } }
+  ],
+  holdout: [{ id: 'c', input: { values: [] }, expected: { total: 0 } }],
+  negatives: [{ id: 'd', input: { values: 'x' } }]
+};
+const second = {
+  fixtures: [
+    { id: 'e', input: { values: [7, 8, 9] }, expected: { total: 24 } },
+    { id: 'f', input: { values: [-1, 1] }, expected: { total: 0 } }
+  ],
+  holdout: [{ id: 'g', input: { values: [100] }, expected: { total: 100 } }],
+  negatives: [{ id: 'h', input: { values: null } }]
+};
+
+function memory() {
+  const rows = [];
+  return {
+    rows,
+    async remember(record) { rows.push({ ...record, status: 'active' }); return record; },
+    async list() { return rows; }
+  };
+}
+
+test('a verified python method is stored, re-verified on a new task, and refused when stale', { skip: !bubblewrapAvailable() }, async () => {
+  const environmentDigest = deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: 'a'.repeat(64) });
+  const evaluation = await evaluateDeclaredAlgorithm({ algorithmId: 'sum_values', language: 'python', source, ...first });
+  assert.equal(evaluation.status, 'passed');
+  const store = memory();
+  const library = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId: 'p1' });
+  const record = createAlgorithmMethodRecord({
+    algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest,
+    applicability: ['sum_numeric_list'], limitations: ['fixture_declared'], dependencies: []
+  });
+  await library.remember(record);
+
+  const restored = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId: 'p1' });
+  assert.equal(await restored.hydrate(), 1);
+  const found = restored.list().find(item => item.applicability.includes('sum_numeric_list'));
+  assert.equal(restored.assess(found.identity, { source: found.source, environmentDigest, language: 'python' }).reusable, true);
+
+  const reuse = await evaluateDeclaredAlgorithm({ algorithmId: 'sum_values', language: 'python', source: found.source, ...second });
+  assert.equal(reuse.status, 'passed');
+  assert.equal(reuse.sourceDigest, record.sourceDigest);
+
+  assert.equal(assessAlgorithmMethodReuse(record, { source, environmentDigest: 'b'.repeat(64) }).reason, 'ALGORITHM_ENVIRONMENT_CHANGED');
+  assert.equal(assessAlgorithmMethodReuse(record, { source: source + '\n', environmentDigest }).reason, 'ALGORITHM_SOURCE_CHANGED');
+  assert.equal(assessAlgorithmMethodReuse(record, { source, environmentDigest, language: 'javascript' }).reason, 'ALGORITHM_LANGUAGE_MISMATCH');
+  await restored.revoke(record.identity, 'superseded');
+  assert.equal(restored.assess(record.identity, { source, environmentDigest }).reason, 'ALGORITHM_METHOD_REVOKED');
+});
+
+test('project memory accepts a method record and keeps it available to a later mission', { skip: !bubblewrapAvailable() }, async () => {
+  let rows = new Map();
+  const storage = {
+    kv: {
+      get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+      put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { return rows.delete(key); },
+      list({ prefix = '' } = {}) { return [...rows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator](); }
+    },
+    transactionSync(callback) {
+      const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
+      try { return callback(); } catch (error) { rows = before; throw error; }
+    }
+  };
+  const projectId = 'c'.repeat(32);
+  const store = createDurableObjectProjectMemoryStore({ storage });
+  const environmentDigest = deriveEnvironmentDigest({ isolation: 'bubblewrap', genomeDigest: 'a'.repeat(64) });
+  const evaluation = await evaluateDeclaredAlgorithm({ algorithmId: 'sum_values', language: 'python', source, ...first });
+  const library = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-a' });
+  const record = createAlgorithmMethodRecord({
+    algorithmId: 'sum_values', language: 'python', source, evaluation, environmentDigest,
+    applicability: ['sum_numeric_list'], limitations: ['fixture_declared'], dependencies: []
+  });
+  await library.remember(record);
+  const later = selectProjectMemoryForMission(await store.list({ projectId }), { missionId: 'mission-b' });
+  assert.equal(later.some(item => item.metadata?.schema === 'nyaninja/algorithm-method/v1' && item.metadata.method.identity === record.identity), true);
+  const restored = createAlgorithmMethodLibrary({ projectMemoryStore: store, projectId, missionId: 'mission-b' });
+  assert.equal(await restored.hydrate(), 1);
+});
+
+test('an unverified evaluation cannot be stored as a method', () => {
+  assert.throws(() => createAlgorithmMethodRecord({
+    algorithmId: 'sum_values', language: 'python', source,
+    evaluation: { status: 'failed', sourceDigest: 'a'.repeat(64) },
+    environmentDigest: 'b'.repeat(64)
+  }), /ALGORITHM_METHOD_EVIDENCE_REQUIRED/);
+});
