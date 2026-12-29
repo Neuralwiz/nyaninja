@@ -2595,11 +2595,42 @@ def _temp_write_snapshot():
     return found
 
 
+def _process_open_paths():
+    found = set()
+    fd_dir = Path("/proc/self/fd")
+    if not fd_dir.is_dir():
+        return found
+    for entry in fd_dir.iterdir():
+        try:
+            found.add(str(entry.resolve()))
+        except OSError:
+            continue
+    return found
+
+
 def _new_temp_writes(before):
+    """Flag a new temp artifact only when this process wrote or opened it.
+
+    Laboratory tests run concurrent Blender processes that share /tmp. A blend
+    created by another process is not a side effect of this script.
+    """
     created = []
     after = _temp_write_snapshot()
+    open_paths = _process_open_paths()
+    current = ""
+    if bpy.data.filepath:
+        try:
+            current = str(Path(bpy.data.filepath).resolve())
+        except OSError:
+            current = bpy.data.filepath
     for path, stamp in after.items():
-        if before.get(path) != stamp:
+        if before.get(path) == stamp:
+            continue
+        try:
+            resolved = str(Path(path).resolve())
+        except OSError:
+            resolved = path
+        if resolved in open_paths or resolved == current or path == current:
             created.append(path)
     return created
 
