@@ -305,3 +305,32 @@ test('Blender refuses to save a scene other than the measured candidate', { skip
     rmSync(workspace, { recursive: true, force: true });
   }
 });
+
+test('chat commits a scoped local edit and discards a rejected isolated script', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  const region = { center: [0, 0, 1.4], radius: 0.5 };
+  const changeScope = { objects: ['Shell'], region, preserve: ['topology', 'placement'] };
+  try {
+    const { results } = await scripted({ ...context, connectingIp: '198.51.100.91' }, 'geometry-scope-1', 'Build a 3D model in Blender of a shell and a base.', [
+      () => invoke([
+        { op: 'add_primitive', args: { kind: 'uv_sphere', name: 'Shell', location: [0, 0, 0.4] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Base', location: [3, 0, 0] } }
+      ], { resetScene: true }),
+      () => invoke([{ op: 'run_isolated_script', args: {
+        path: 'assets/application/scripts/rejected.py', source: 'bpy.data.objects["Base"].location.z += 1\n'
+      } }], { changeScope }),
+      () => invoke([{ op: 'deform_region', args: { name: 'Shell', ...region, mode: 'inflate', amount: 0.1 } }], { changeScope })
+    ]);
+    const [built, rejected, edited] = results;
+    assert.equal(rejected.status, 'rolled_back', JSON.stringify(rejected).slice(0, 500));
+    assert.equal(rejected.reason, 'CHANGE_SCOPE_VIOLATED');
+    assert.equal(rejected.sceneDigest, built.constructionSummary.sceneDigest);
+    const files = await context.coordinator.listWorkspaceFiles();
+    assert.equal(files.some(file => file.path.endsWith('scripts/rejected.py')), false);
+    assert.equal(edited.status, 'ok', JSON.stringify(edited).slice(0, 500));
+    assert.equal(edited.changeScope.status, 'preserved');
+    assert.deepEqual(edited.changeScope.changed, ['Shell']);
+  } finally {
+    context.execution.cleanup();
+  }
+});

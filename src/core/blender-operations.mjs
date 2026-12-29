@@ -106,7 +106,13 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   add_mesh: Object.freeze({ required: ['name', 'vertices', 'faces'], args: { name: 'string', vertices: '[[x,y,z],...] within the 8000-character args limit; compute larger meshes with geom.build_mesh in run_isolated_script', faces: '[[i,j,k,...],...]', semanticId: 'optional string' } }),
   analyze_topology: Object.freeze({ required: ['name'], args: { name: 'mesh name; reports manifoldness, holes, normals, area and volume' } }),
   simplify_mesh: Object.freeze({ required: ['name', 'ratio'], args: { name: 'mesh name', ratio: '0.05-1', maxDeviation: 'optional world-space limit; the original mesh is kept when exceeded' } }),
-  deform_region: Object.freeze({ required: ['name', 'center', 'radius', 'offset'], args: { name: 'mesh name', center: 'world [x,y,z]', radius: 'number', offset: 'world [x,y,z]' } }),
+  deform_region: Object.freeze({ required: ['name', 'center', 'radius'], args: {
+    name: 'mesh name', center: 'world [x,y,z]', radius: 'number, or [x,y,z] ellipsoid for modes other than offset',
+    mode: ['offset', 'scale', 'inflate', 'smooth', 'noise', 'refine'],
+    offset: 'world [x,y,z] for offset', factor: 'number or [x,y,z] for scale',
+    amount: 'normal displacement for inflate and noise; 0-1 strength for smooth',
+    frequency: 'noise frequency', octaves: '1-8 noise octaves', seed: 'integer', iterations: '1-20 for smooth', cuts: '1-3 for refine'
+  } }),
   repair_mesh: Object.freeze({ required: ['name'], args: { name: 'mesh name', mergeDistance: '0-0.1', fillHoles: 'boolean' } }),
   shade_smooth: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
   shade_flat: Object.freeze({ required: ['name'], args: { name: 'mesh name' } }),
@@ -133,6 +139,8 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
   Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
   Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds; vectorized=True passes an (n,3) numpy array and enables local refinement, tolerance sets its world-space deviation' }),
+  Object.freeze({ name: 'edit_region', via: 'run_isolated_script', use: 'edit_region(obj, center, radius, transform) moves only vertices inside a world region; transform(points, normals, weights) returns new (n,3) points' }),
+  Object.freeze({ name: 'refine_region', via: 'deform_region', use: 'subdivide only edges inside a world region before adding local detail' }),
   Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
   Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
