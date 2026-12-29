@@ -148,6 +148,11 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   const rawGrant = request.headers.get('x-nyaninja-agent-grant');
   if (rawGrant != null && !/^[a-f0-9]{64}$/.test(rawGrant)) return response(400, { ok: false, error: 'DELEGATED_AGENT_GRANT_INVALID' });
   const grantToken = delegatedAgentGrantFromRequest(request);
+  // A delegated chat grant (or internal continuation capability) cannot mutate an
+  // owner's durable Mission budget. Enforce this before any coordinator write.
+  if (body.maxMissionCostUsd != null && (grantToken || missionContinuation != null)) {
+    return response(403, { ok: false, error: 'OWNER_MISSION_COST_CAP_DENIED' });
+  }
   const delegationDepth = request.headers.get('x-nyaninja-delegation-depth') ?? body.delegationDepth ?? null;
   if (delegationDepth != null && String(delegationDepth) !== '1') {
     return response(403, { ok: false, error: 'DELEGATION_DEPTH_EXCEEDED' });
