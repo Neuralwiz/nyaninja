@@ -7,6 +7,18 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { createProgressLedger } from './progress-ledger.mjs';
 import { receiptWorkspaceRevision, receiptRepository, receiptCommitSha, receiptEnvironmentDigest } from './receipt-applicability.mjs';
+
+function verificationApplies(entry, { workspaceRevision = null, currentSubgoal = null } = {}) {
+  if (workspaceRevision != null) {
+    const recorded = receiptWorkspaceRevision(entry);
+    if (recorded == null || recorded !== workspaceRevision) return false;
+  }
+  if (typeof currentSubgoal === 'string' && currentSubgoal) {
+    const bound = entry?.subgoal ?? entry?.output?.subgoal ?? entry?.input?.subgoal ?? entry?.output?.taskId ?? null;
+    if (typeof bound === 'string' && bound && bound !== currentSubgoal) return false;
+  }
+  return true;
+}
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 
 export const MISSION_TRAJECTORY_SCHEMA = 'nyaninja/mission-trajectory/v1';
@@ -18,11 +30,15 @@ const READ_TOOLS = new Set([
 ]);
 const PROGRESS = new Set(['PROGRESSED', 'RESOLVED']);
 
-export function analyzeMissionTrajectory({ receipts = [], verificationStatus = 'not_run', claimedComplete = false } = {}) {
+export function analyzeMissionTrajectory({
+  receipts = [], verificationStatus = 'not_run', claimedComplete = false,
+  workspaceRevision = null, currentSubgoal = null
+} = {}) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const tools = rows.filter(entry => entry?.kind === 'tool' && !['duplicate', 'in_progress'].includes(entry.status));
   const verified = rows.filter(entry =>
-    entry?.kind === 'verification' && (entry.status === 'passed' || entry.output?.status === 'passed'));
+    entry?.kind === 'verification' && (entry.status === 'passed' || entry.output?.status === 'passed') &&
+    verificationApplies(entry, { workspaceRevision, currentSubgoal }));
   let ledger = createProgressLedger();
   let episode = [];
   let repeatedReads = 0;
@@ -30,6 +46,7 @@ export function analyzeMissionTrajectory({ receipts = [], verificationStatus = '
   let contradictory = false;
   for (const entry of rows) {
     if (entry?.kind === 'verification' && (entry.status === 'passed' || entry.output?.status === 'passed')) {
+      if (!verificationApplies(entry, { workspaceRevision, currentSubgoal })) continue;
       episode = [];
       contradictory = false;
       continue;
