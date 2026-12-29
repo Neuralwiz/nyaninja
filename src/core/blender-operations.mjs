@@ -87,7 +87,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     args: {
       name: 'string',
       primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
-      resolution: 'integer 8-40',
+      resolution: 'integer 8-48; nearby resolutions are retried when the extracted surface is not closed',
       smoothK: 'number',
       semanticId: 'optional string'
     }

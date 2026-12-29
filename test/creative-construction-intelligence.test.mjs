@@ -283,6 +283,7 @@ test('pixel measurement records occupancy without claiming visual quality', asyn
     candidate: { status: 'measured', views: [{ ...measured, occupancy: measured.occupancy + 0.05 }], defects: [] }
   });
   assert.equal(comparison.improved, true);
+  assert.equal(comparison.regressed, false);
   assert.equal(comparison.visualQuality, 'not_run');
   const occupancyOnly = compareVisualCandidates({
     baseline: { status: 'measured', views: [measured], defects: [] },
