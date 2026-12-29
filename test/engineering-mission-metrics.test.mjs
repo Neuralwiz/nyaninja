@@ -55,3 +55,16 @@ test('bound independent verification is reported without inventing a pass', () =
   });
   assert.equal(invented.verification.independent, 'not_run');
 });
+
+test('only tool receipts count as tool calls and unverified completion is not success', () => {
+  const metrics = projectEngineeringMissionMetrics({
+    status: 'completed', independentVerification: 'not_run',
+    receipts: [
+      { kind: 'model', name: 'complete', status: 'ok' },
+      { kind: 'mission', name: 'finish_guard', status: 'ok' },
+      { kind: 'tool', name: 'workspace_read_file', status: 'ok' }
+    ]
+  });
+  assert.equal(metrics.toolCalls, 1);
+  assert.equal(metrics.success, false);
+});

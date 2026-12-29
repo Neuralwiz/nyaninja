@@ -260,7 +260,7 @@ export async function runAgent({
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,getToolInputDigest=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,evidenceCompletion=null,maxFinishGuardContinuations=2,initialInspection=null,projectFeedback=null,toolNameAllowlist=null,deterministicNamedFile=null,
  voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,priorVerifiedLessons=[],priorMissionReceipts=[],specialistRoster=[],workerProfiles=[],capabilityGraph=null,systemContextFocusCapabilityIds=[],
- resumeNote=null,requiredCapabilities=[],previousFailureClass=null,adaptiveToolOrderingCandidate=false
+ resumeNote=null,resumeDispatch=null,requiredCapabilities=[],previousFailureClass=null,adaptiveToolOrderingCandidate=false
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -269,6 +269,11 @@ export async function runAgent({
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
  let firstToolExecutionObserved=false;
  const pendingDeterministicCalls=[];
+ // A resumed committed Mission re-enters through the ordinary dispatcher. The
+ // first call reconciles an interrupted dispatch; the second continues it.
+ if(resumeDispatch?.name==='mission_execute_committed'){
+  pendingDeterministicCalls.push({name:resumeDispatch.name,arguments:{},resume:true});
+ }
  let namedFilePinnedSha=typeof deterministicNamedFile?.revision==='string'?deterministicNamedFile.revision.toLowerCase():null;
  // Mission verification and other runtime receipts are appended to the same
  // journal during a tool call. Intelligence must read that live journal, not
@@ -833,6 +838,7 @@ export async function runAgent({
   const inspect=!forceFinal&&inspectCalls.length>0&&toolCalls+inspectCalls.length<=policy.maxToolCalls&&
    inspectCalls.every(call=>
     (registry.get(call.name)?.risk==='read'||(queuedDeterministic&&(
+      (queuedDeterministic.resume===true&&call.name==='mission_execute_committed')||
       (call.name==='chat_asset_render_preview'&&registry.get(call.name)?.risk==='write')||
       (call.name==='application_invoke'&&call.arguments?.isolateVerification===true&&registry.get(call.name)?.risk==='write')
     )))&&
@@ -1782,6 +1788,15 @@ export async function runAgent({
     const legacy=await idempotency.get(legacyKey);
     if(legacy?.status==='completed'&&reusableRead){key=legacyKey;prior=legacy;}
    }
+   const resumeCall=inspect&&queuedDeterministic?.resume===true&&tool.name===resumeDispatch?.name;
+   if(resumeCall){
+    // Continue from each settled, reconciled dispatch under its own operation key.
+    for(let hop=0;hop<4&&prior?.status==='completed'&&prior.reconciliation?.status==='completed'&&
+        prior.contractDigest===tool.contractDigest;hop++){
+     key='act_'+digest(key+':resume').slice(0,32);
+     prior=await idempotency.get(key);
+    }
+   }
    const readTimeoutRetry=tool.risk==='read'&&prior?.status==='unknown'&&
     prior.recoveryReason==='READ_TIMEOUT_RETRYABLE'&&
     (!Number.isSafeInteger(prior.readRetries)||prior.readRetries<1);
@@ -1871,6 +1886,10 @@ export async function runAgent({
     }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
+    if(inspect&&queuedDeterministic?.resume===true&&tool.name===resumeDispatch?.name&&prior.status==='completed'&&
+       prior.reconciliation?.status==='completed'){
+     pendingDeterministicCalls.push({name:tool.name,arguments:{},resume:true});
+    }
     continue;
    }
    // Existing-operation lookups above may reconcile, but another tool,

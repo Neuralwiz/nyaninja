@@ -38,7 +38,7 @@ export function projectEngineeringMissionMetrics({
   independentVerification = null
 } = {}) {
   const toolReceipts = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
-    isRecord(receipt) && (receipt.kind === 'tool' || typeof receipt.name === 'string')
+    isRecord(receipt) && (receipt.kind === 'tool' || (receipt.kind == null && typeof receipt.name === 'string'))
   );
   const toolCalls = toolReceipts.length;
   const failedTools = toolReceipts.filter(receipt =>
@@ -90,7 +90,8 @@ export function projectEngineeringMissionMetrics({
 
   const normalizedStatus = typeof status === 'string' && status ? status : null;
   const terminal = normalizedStatus ? TERMINAL_STATUSES.has(normalizedStatus) : false;
-  const success = normalizedStatus === 'completed';
+  const success = normalizedStatus === 'completed' &&
+    (independentVerification == null || independentVerification === 'passed');
   const partial = normalizedStatus === 'completed_with_caveat';
 
   const settledCost = Number.isFinite(costUsd) && costUsd >= 0

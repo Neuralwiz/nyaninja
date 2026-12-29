@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { composeCompositeDeliveryManifest } from '../src/core/composite-delivery-manifest.mjs';
-import { composeMissionDeliveryStatus, composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, missionPlanLineage } from '../src/core/mission-outcome-verification.mjs';
 
 test('completed execution without independent verification is not a verified outcome', () => {
   const result = composeMissionOutcomeVerification({
@@ -197,8 +197,18 @@ test('plan extension keeps required-task receipts from the previous plan digest'
     receipts, executionStatus: 'completed', goal: 'Extend the committed plan',
     chainIntegrity: 'verified', projectId: 'project-extend', missionId: 'mission-extend',
     planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds,
+    committedDelivery: true,
+    planLineage: missionPlanLineage([{ type: 'mission.plan_extended',
+      payload: { planDigest: extendedWave.planDigest, previousPlanDigest: firstWave.planDigest } }], extendedWave.planDigest)
+  });
+  const unproven = composeMissionOutcomeVerification({
+    receipts, executionStatus: 'completed', goal: 'Extend the committed plan',
+    chainIntegrity: 'verified', projectId: 'project-extend', missionId: 'mission-extend',
+    planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds,
     committedDelivery: true
   });
+  assert.equal(unproven.outcomeVerification, 'not_run');
+  assert.ok(unproven.scopeConflicts.includes('plan'));
   assert.equal(outcome.scopeConflicts.includes('plan'), false);
   assert.equal(outcome.compositeDelivery, true);
   assert.equal(outcome.outcomeVerification, 'passed');
@@ -234,7 +244,8 @@ test('a superseded plan cannot verify the current committed plan', () => {
     missionId: 'mission-extend',
     planDigest: extendedWave.planDigest,
     requiredTaskIds: ['write-api', 'write-ui'],
-    committedDelivery: true
+    committedDelivery: true,
+    planLineage: [firstWave.planDigest]
   });
   assert.equal(outcome.outcomeVerification, 'not_run');
   assert.notEqual(outcome.compositeDelivery, true);

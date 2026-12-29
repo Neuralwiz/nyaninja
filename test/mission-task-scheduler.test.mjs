@@ -1082,7 +1082,7 @@ test('resume reconciles an unknown read and never reopens an unknown write', asy
   });
   let reads = 0;
   const resumed = await runMissionTaskGraph({
-    compiledPlan: compiled, store, authorizeTask: allow,
+    compiledPlan: compiled, store, authorizeTask: allow, isReobservableTask: () => true,
     executeTask: async () => { reads += 1; return { value: 'observed' }; },
     verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });
@@ -1104,7 +1104,7 @@ test('resume reconciles an unknown read and never reopens an unknown write', asy
   });
   let writes = 0;
   const blocked = await runMissionTaskGraph({
-    compiledPlan: writePlan, store: writeStore, authorizeTask: allow,
+    compiledPlan: writePlan, store: writeStore, authorizeTask: allow, isReobservableTask: () => true,
     executeTask: async () => { writes += 1; return { value: 'mutated' }; },
     verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });

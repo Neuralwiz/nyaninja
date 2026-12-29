@@ -2,7 +2,7 @@ import { explorationStatusLabel } from '../adapters/game/artifact-exploration.mj
 import { toolOutcomeTone, toolOutputScreenshot } from '../adapters/browser/index.mjs';
 import { chatFailureMessage } from '../core/chat-experience.mjs';
 import { sanitizeOwnerFacingAnswer } from '../core/construction-finish-guard.mjs';
-import { composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
+import { MISSION_OUTCOME_VERIFICATION_SCHEMA, composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
 import { normalizeOwnerContinuation, publicOwnerDecision } from '../core/owner-decision.mjs';
 import { buildArtifactStreamEvents, buildPlayableArtifactEvent } from './artifact-browser-contract.mjs';
 import { projectChatAgentActivityFromEvent } from './chat-activity-projection.mjs';
@@ -671,25 +671,30 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
           ...sources.filter(source => !confirmedUrls.has(source.url)).map(source => ({ ...source, read: false }))
         ].slice(0, 8);
         send('sources', { sources: finalSources });
-        let chainIntegrity = null;
-        try {
-          if (result.journal && typeof result.journal.verify === 'function') {
-            chainIntegrity = (await result.journal.verify()) ? 'verified' : 'failed';
+        let outcome = result.outcomeSnapshot?.schema === MISSION_OUTCOME_VERIFICATION_SCHEMA ? result.outcomeSnapshot : null;
+        if (!outcome) {
+          let chainIntegrity = null;
+          try {
+            if (result.journal && typeof result.journal.verify === 'function') {
+              chainIntegrity = (await result.journal.verify()) ? 'verified' : 'failed';
+            }
+          } catch {
+            chainIntegrity = 'failed';
           }
-        } catch {
-          chainIntegrity = 'failed';
+          const planDigest = (Array.isArray(result.receipts) ? result.receipts : [])
+            .map(row => row?.input?.planDigest ?? row?.output?.planDigest)
+            .find(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) ?? null;
+          outcome = composeMissionOutcomeVerification({
+            receipts: result.receipts, executionStatus: result.status, goal: body.message,
+            projectId: body.projectId ?? null, missionId: result.missionId ?? body.missionId ?? null,
+            planDigest, revision: result.workspaceRevision ?? null, chainIntegrity,
+            committedDelivery: Boolean(result.missionId ?? body.missionId) &&
+              Array.isArray(result.receipts) &&
+              result.receipts.some(row => row?.kind === 'mission' &&
+                ['mission.task_completed', 'mission.task_reverified'].includes(row?.name)),
+            resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
+          });
         }
-        const planDigest = typeof result.planDigest === 'string' && /^[a-f0-9]{64}$/.test(result.planDigest)
-          ? result.planDigest
-          : null;
-        const outcome = composeMissionOutcomeVerification({
-          receipts: result.receipts, executionStatus: result.status, goal: body.message,
-          projectId: body.projectId ?? null, missionId: result.missionId ?? body.missionId ?? null,
-          planDigest, revision: result.workspaceRevision ?? null, chainIntegrity,
-          committedDelivery: Boolean(planDigest),
-          requiredTaskIds: Array.isArray(result.requiredTaskIds) ? result.requiredTaskIds : null,
-          resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
-        });
         const accruedCostUsd = accruedRunCostUsd(result);
         if (agentGrant && Number.isFinite(accruedCostUsd) && accruedCostUsd > 0) {
           try {
@@ -700,7 +705,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
             send('status', { phase: 'grant_spend', tone: 'warning', label: 'Delegationsbudgeten kunde inte bokföras' });
           }
         }
-        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: typeof result.outcomeVerification === 'string' ? result.outcomeVerification : outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: typeof result.resultDigest === 'string' ? result.resultDigest : outcome.resultDigest, recoveryNeeded: typeof result.recoveryNeeded === 'boolean' ? result.recoveryNeeded : outcome.recoveryNeeded, planDigest, independentReceiptId: result.independentReceiptId ?? outcome.independentReceiptId ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
+        send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded, planDigest: outcome.scope?.planDigest ?? null, independentReceiptId: outcome.independentReceiptId ?? null, chainIntegrity: outcome.chainIntegrity ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

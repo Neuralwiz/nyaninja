@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
-import { composeMissionOutcomeVerification } from '../src/core/mission-outcome-verification.mjs';
+import { composeMissionOutcomeVerification, missionPlanLineage } from '../src/core/mission-outcome-verification.mjs';
 import { composeExecutionIdentity } from '../src/core/execution-identity.mjs';
 import {
   PRODUCT_SOURCE_IDENTITY_SCRIPT,
@@ -535,7 +535,8 @@ test('saved-patch Laboratory chain delivers one independently verified repair of
     planDigest: mission.planDigest,
     requiredTaskIds: mission.compiledPlan.tasks.map(task => task.id),
     committedDelivery: true,
-    chainIntegrity: 'verified'
+    chainIntegrity: 'verified',
+    planLineage: missionPlanLineage(await result.coordinator.listMissionEvents({ projectId: PROJECT_ID, missionId: MISSION_ID }), mission.planDigest)
   });
   assert.equal(runtimeOutcome.outcomeVerification, 'passed');
   assert.equal(runtimeOutcome.compositeDelivery, true);

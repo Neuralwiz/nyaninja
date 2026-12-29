@@ -4,7 +4,7 @@
  * verification. A finished model turn is never a pass.
  */
 import { createHash } from 'node:crypto';
-import { composeMissionOutcomeVerification } from './mission-outcome-verification.mjs';
+import { MISSION_OUTCOME_VERIFICATION_SCHEMA, composeMissionOutcomeVerification } from './mission-outcome-verification.mjs';
 import { projectEngineeringMissionMetrics } from './engineering-mission-metrics.mjs';
 import { classifyToolOutcome } from './tool-outcome-classification.mjs';
 
@@ -54,7 +54,9 @@ export function composeCoworkerEvaluation({
   revision = null,
   chainIntegrity = null,
   requiredTaskIds = null,
-  committedDelivery = false
+  committedDelivery = false,
+  planLineage = [],
+  outcomeSnapshot = null
 } = {}) {
   const toolReceipts = (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool' || typeof receipt?.name === 'string');
   const actions = toolReceipts.map(receipt => Object.freeze({
@@ -69,14 +71,14 @@ export function composeCoworkerEvaluation({
       receiptId: receipt.id ?? null,
       status: 'observed'
     }));
-  const outcome = composeMissionOutcomeVerification({
+  const outcome = outcomeSnapshot?.schema === MISSION_OUTCOME_VERIFICATION_SCHEMA ? outcomeSnapshot : composeMissionOutcomeVerification({
     receipts, executionStatus, goal, projectId, missionId,
-    planDigest, revision, chainIntegrity, requiredTaskIds, committedDelivery,
+    planDigest, revision, chainIntegrity, requiredTaskIds, committedDelivery, planLineage,
     resultDigest
   });
   const metrics = projectEngineeringMissionMetrics({
     receipts, events, status: executionStatus, costUsd,
-    independentVerification: outcome.independentVerification
+    independentVerification: outcome.outcomeVerification
   });
   const claims = claimStatements(answer);
   const verified = outcome.outcomeVerification;
@@ -123,7 +125,7 @@ export function composeCoworkerEvaluation({
     actions: Object.freeze(actions),
     observations: Object.freeze(observations),
     verifiedResults: Object.freeze({
-      independentVerification: outcome.independentVerification,
+      independentVerification: outcome.outcomeVerification,
       outcomeVerification: outcome.outcomeVerification,
       resultDigest: outcome.resultDigest,
       modelCompletionIsNotOutcomeVerification: true

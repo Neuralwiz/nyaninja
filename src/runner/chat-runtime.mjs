@@ -163,7 +163,7 @@ import {
 } from './ops-agent-tools.mjs';
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
-import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest } from '../core/mission-outcome-verification.mjs';
+import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -197,7 +197,9 @@ import { buildMissionContinuationFocus } from '../core/mission-supervisor.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { requirementProofFinishGuard } from '../core/requirement-proof-finish-guard.mjs';
-import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier, reopenInterruptedMissionTasks, revalidateCommittedMissionEvidence } from '../core/mission-commander-bridge.mjs';
+import { createReobservableTaskCheck } from '../core/mission-task-dispatcher.mjs';
+import { safeTaskReopenReason } from '../core/mission-task-scheduler.mjs';
 import {
   compiledPlanOmitsAllRequirementIds,
   compiledPlanUsesOnlyFallbackRequirement,
@@ -5978,30 +5980,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               missionId
             };
           }
-          // Re-open only tasks whose prior outcome cannot have committed a side effect:
-          // cancelled before dispatch, or an unknown read. Unknown writes stay unknown.
           try {
-            const committed = await projectCoordinator.getMission({ projectId, missionId });
-            if (committed?.compiledPlan && typeof committed.planDigest === 'string' &&
-                typeof projectCoordinator.reopenMissionTask === 'function') {
-              const states = await projectCoordinator.getMissionTaskStates({
-                projectId, missionId, planDigest: committed.planDigest
-              });
-              const fence = currentMissionRunFence();
-              for (const task of committed.compiledPlan.tasks) {
-                const state = states?.[task.id];
-                const cancelledBeforeDispatch = state?.status === 'cancelled' &&
-                  state.reason === 'OWNER_CANCELLED_BEFORE_TASK_DISPATCH';
-                const unknownRead = state?.status === 'unknown' && task.risk === 'read';
-                if (!cancelledBeforeDispatch && !unknownRead) continue;
-                await projectCoordinator.reopenMissionTask({
-                  projectId, missionId, planDigest: committed.planDigest, taskId: task.id,
-                  risk: task.risk, now: Date.now(),
-                  reason: cancelledBeforeDispatch ? 'cancelled_before_dispatch' : 'unknown_read_reconcile',
-                  ...(fence ? { missionFence: fence } : {})
-                });
-              }
-            }
+            await reopenInterruptedMissionTasks({
+              coordinator: projectCoordinator, registry, bindings: executionBindings, projectId, missionId,
+              missionFence: currentMissionRunFence(), journal: runtime.journal
+            });
           } catch (error) {
             return {
               status: 'blocked',
@@ -6116,6 +6099,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             taskStates: result.taskStates ?? {},
             deliveryDigest: result.deliveryDigest ?? null,
             subninjaReview
+          };
+        },
+        // The durable task store records what an interrupted dispatch did.
+        // Settle that dispatch only when no ambiguous side effect remains.
+        reconcile: async (_args, { operationId }) => {
+          const mission = await projectCoordinator.getMission({ projectId, missionId });
+          if (!mission?.compiledPlan || mission.planDigest !== mission.compiledPlan.planDigest) {
+            return { status: 'unknown', evidence: { operationId, state: 'plan_unavailable' } };
+          }
+          const states = await projectCoordinator.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+          const reobservable = createReobservableTaskCheck({ registry, bindings: executionBindings });
+          const ambiguous = mission.compiledPlan.tasks.filter(task => {
+            const state = states?.[task.id];
+            return state?.status === 'running' ||
+              (state?.status === 'unknown' && !safeTaskReopenReason(task, state, reobservable));
+          });
+          if (ambiguous.length) {
+            return { status: 'unknown', evidence: { operationId, state: 'ambiguous_tasks', taskIds: ambiguous.map(task => task.id) } };
+          }
+          const completedTaskIds = mission.compiledPlan.tasks.filter(task => states?.[task.id]?.status === 'completed').map(task => task.id);
+          return {
+            status: 'completed',
+            output: { status: 'reconciled', missionId, planDigest: mission.planDigest, completedTaskIds },
+            evidence: { operationId, state: 'task_store_settled', planDigest: mission.planDigest, completedTaskIds }
           };
         }
       });
@@ -6628,33 +6635,26 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       }) : ''
     ].filter(Boolean).join(' ');
   }
-  if (missionContext?.resumed === true && !missionContinuationAuthorization &&
-      missionExecutionReady && projectCoordinator && missionId && runtime?.journal &&
-      registry.get('mission_execute_committed')) {
+  let resumeCommittedMission = false;
+  const resumeJournal = runtime?.journal?.entries ?? [];
+  const lastDispatchIndex = resumeJournal.findLastIndex(row =>
+    row.kind === 'tool' && row.name === 'mission_execute_committed' && row.status !== 'duplicate');
+  const lastDispatch = resumeJournal[lastDispatchIndex];
+  const interruptedDispatch = ['unknown', 'in_progress'].includes(lastDispatch?.status) ||
+    resumeJournal.slice(lastDispatchIndex + 1).some(row => row.kind === 'mission' && row.name === 'mission.task_started' &&
+      !resumeJournal.slice(lastDispatchIndex + 1).some(other => other.kind === 'tool' && String(other.name).startsWith('mission_laboratory_')));
+  if (missionContext?.resumed === true && !missionContinuationAuthorization && !agentGrant &&
+      missionExecutionReady && projectCoordinator && missionId && registry.get('mission_execute_committed') &&
+      interruptedDispatch) {
     try {
       const mission = await projectCoordinator.getMission({ projectId, missionId });
       if (mission?.compiledPlan && ['planned', 'executing'].includes(mission.state)) {
-        const tool = registry.get('mission_execute_committed');
-        const decision = await authorizeChatTool({ tool, arguments: {} });
-        if (decision.allowed) {
-          emit({ type: 'mission.resume_dispatch_started', missionId, planDigest: mission.planDigest });
-          const output = await tool.execute({});
-          await runtime.journal.append({
-            kind: 'tool', name: tool.name,
-            status: output?.status === 'completed' ? 'ok' : (output?.status ?? 'not_run'),
-            input: {}, output
-          });
-          emit({
-            type: 'mission.resume_dispatch_completed', missionId,
-            status: output?.status ?? 'unknown', reason: output?.reason ?? null
-          });
-        }
+        const states = await projectCoordinator.getMissionTaskStates({ projectId, missionId, planDigest: mission.planDigest });
+        resumeCommittedMission = mission.compiledPlan.tasks.some(task =>
+          states?.[task.id]?.status !== 'completed' || states[task.id].verification?.status !== 'passed');
       }
     } catch (error) {
-      emit({
-        type: 'mission.resume_dispatch_failed',
-        reason: String(error?.message ?? 'MISSION_RESUME_DISPATCH_FAILED').slice(0, 120)
-      });
+      emit({ type: 'mission.resume_dispatch_failed', reason: String(error?.message ?? 'MISSION_RESUME_DISPATCH_FAILED').slice(0, 120) });
     }
   }
   let result;
@@ -6699,6 +6699,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionMemory: resourcePlan.promptScope !== 'simple',
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
+    resumeDispatch: resumeCommittedMission ? { name: 'mission_execute_committed', arguments: {} } : null,
     getToolInputDigest: async ({ tool, arguments: args }) => {
       if (tool === 'terminal_exec') {
         let cwd = typeof args?.cwd === 'string' ? args.cwd : null;
@@ -7213,6 +7214,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let planDigest = null;
   let requiredTaskIds = null;
   let committedDelivery = false;
+  let planLineage = [];
   if (projectCoordinator && missionId && typeof projectCoordinator.getMission === 'function') {
     try {
       const mission = await projectCoordinator.getMission({ projectId, missionId });
@@ -7221,7 +7223,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         ? mission.compiledPlan.tasks.map(task => task.id).filter(id => typeof id === 'string')
         : null;
       committedDelivery = Boolean(mission?.compiledPlan);
-    } catch {}
+      if (planDigest && (result.receipts ?? []).some(row => row?.kind === 'mission' &&
+          ['mission.task_completed', 'mission.task_reverified'].includes(row.name) &&
+          typeof row.input?.planDigest === 'string' && row.input.planDigest !== planDigest)) {
+        planLineage = missionPlanLineage(await projectCoordinator.listMissionEvents({ projectId, missionId }), planDigest);
+      }
+    } catch {
+      // Unreadable Mission state cannot prove a committed delivery.
+      if ((result.receipts ?? []).some(row => row?.kind === 'mission' && row.name === 'mission.task_completed')) {
+        committedDelivery = true;
+        planDigest = null;
+      }
+    }
   }
   const constructionGoal = ownerGoal || policyMessage;
   const constructionGuard = constructionFinishGuard(result.receipts ?? [], {
@@ -7257,7 +7270,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
     missionId, planDigest, revision: result.workspaceRevision ?? null,
-    chainIntegrity, requiredTaskIds, committedDelivery,
+    chainIntegrity, requiredTaskIds, committedDelivery, planLineage,
     resultDigest: findDeliveredResultDigest(result.receipts, result.resultDigest ?? result.projectOutcome?.artifactDigest ?? null)
   });
   const substantialEngineering = engineering === true ||
@@ -7315,11 +7328,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     durationMs: Date.now() - runStartedAtMs,
     humanInterventions: result.status === 'awaiting_approval' || result.status === 'awaiting_input' ||
       result.reason === 'CLARIFICATION_REQUIRED' ? 1 : 0,
-    planDigest,
-    revision: result.workspaceRevision ?? null,
-    chainIntegrity,
-    requiredTaskIds,
-    committedDelivery
+    outcomeSnapshot
   });
   const compactEvaluation = compactCoworkerEvaluation(coworkerEvaluation);
   let missionResponsePersisted = false;
@@ -7338,7 +7347,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           message: result.answer, runId, status: result.status,
           ownerApprovals: ownerApprovalRequests.slice(0, 12),
           ownerDecisions: result.status === 'awaiting_input' ? ownerDecisionRequests.slice(0, 4) : [],
-          outcomeVerification: compactEvaluation?.outcomeVerification ?? outcomeSnapshot.outcomeVerification,
+          outcomeVerification: outcomeSnapshot.outcomeVerification,
           deliveryStatus,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           ...(typeof result.reason === 'string' && result.reason ? { reason: result.reason.slice(0, 80) } : {}),
@@ -7378,7 +7387,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       toolCalls: Array.isArray(result?.receipts) ? result.receipts.filter(row => row.kind === 'tool').length : null,
       repeatedReads: null,
       cacheHits: null,
-      durationMs: null,
+      durationMs: Date.now() - runStartedAtMs,
       costUsd: Number.isFinite(result?.progress?.costUsd) ? result.progress.costUsd : (Number.isFinite(result?.runCostUsd) ? result.runCostUsd : null)
     }
   });
@@ -7393,7 +7402,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       startedAt: missionContext?.startedAt ?? new Date(runStartedAtMs).toISOString(),
       endedAt: new Date().toISOString(),
       costUsd: accruedRunCostUsd(result),
-      independentVerification: outcomeSnapshot.independentVerification
+      independentVerification: outcomeSnapshot.outcomeVerification
     })
     : null;
   let missionBudget = null;
@@ -7404,15 +7413,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ...result,
     missionBudget,
     projectOutcome,
-    planDigest,
-    requiredTaskIds,
+    outcomeSnapshot,
     durationMs: Date.now() - runStartedAtMs,
-    independentReceiptId: outcomeSnapshot.independentReceiptId ?? null,
-    recoveryNeeded: outcomeSnapshot.recoveryNeeded === true,
     remainingLimitations: [
-      ...(outcomeSnapshot.outcomeVerification === 'passed' ? [] : ['independent_verification_' + (outcomeSnapshot.outcomeVerification ?? 'not_run')]),
+      ...(outcomeSnapshot.outcomeVerification === 'passed' ? [] : ['independent_verification_' + outcomeSnapshot.outcomeVerification]),
       ...(outcomeSnapshot.recoveryNeeded === true ? ['recovery_needed'] : []),
-      ...(Array.isArray(result.progress?.openPlanSteps) && result.progress.openPlanSteps > 0 ? ['open_plan_steps'] : [])
+      ...(result.progress?.openPlanSteps > 0 ? ['open_plan_steps'] : []),
+      ...outcomeSnapshot.scopeConflicts.map(scope => 'scope_conflict_' + scope)
     ],
     ...(engineeringMetrics ? { engineeringMetrics } : {}),
     routingMeasurement,

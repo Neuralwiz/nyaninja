@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
-import { canonicalJson } from '../src/core/journal.mjs';
+import { canonicalJson, RunJournal } from '../src/core/journal.mjs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import './support/cloudflare-stubs.mjs';
 import { projectStorage } from './support/project-storage.mjs';
@@ -849,6 +849,7 @@ test('U: an interrupted DAG resume keeps the same run and does not rewrite a ver
     assert.equal(typeof resumeRunId, 'string');
     holdB = false;
     coordinator.readWorkspaceFile = originalRead;
+    const budgetBefore = await coordinator.getMissionModelCostBudget({ missionId });
     globalThis.fetch = async () => answer('The interrupted Mission continued without rewriting the confirmed file.');
     const resumed = await chat(env, {
       missionId, message, clientMessageId: 'accept-dag-interrupt-0001'
@@ -864,6 +865,17 @@ test('U: an interrupted DAG resume keeps the same run and does not rewrite a ver
     const resumedStates = await missionTaskStates(coordinator, missionId);
     assert.equal(resumedStates['write-a'].claimId, firstClaim);
     assert.equal(resumedStates['read-b'].verification.status, 'passed');
+    const journal = new RunJournal({ runId: resumeRunId, projectId, missionId,
+      store: { list: prefix => coordinator.listJournalEntries({ prefix }) } });
+    await journal.hydrate();
+    assert.equal(await journal.verify(), true);
+    assert.equal(resumed.done.chainIntegrity, 'verified');
+    assert.ok(journal.entries.some(row => row.name === 'mission.task_reopened' && row.input?.taskId === 'read-b'));
+    assert.equal(journal.entries.filter(row => row.name === 'mission.task_started' && row.input?.taskId === 'write-a').length, 1);
+    const budget = await coordinator.getMissionModelCostBudget({ missionId });
+    assert.equal(budget.reservedMicroUsd, 0);
+    assert.ok(budget.remainingMicroUsd <= budgetBefore.remainingMicroUsd);
+    assert.equal(resumed.done.missionBudget.remainingMicroUsd, budget.remainingMicroUsd);
   } finally {
     holdB = false;
     coordinator.readWorkspaceFile = originalRead;
