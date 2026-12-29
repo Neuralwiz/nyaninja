@@ -32,8 +32,8 @@ import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
 import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
-import { createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
-import { createAlgorithmMethodLibrary } from '../core/algorithm-method-library.mjs';
+import { algorithmEnvironmentDigest as deriveAlgorithmEnvironmentDigest, createAlgorithmEvaluateTool, createAlgorithmMethodTool } from '../core/algorithm-evaluate.mjs';
+import { createAlgorithmMethodLibrary, renderAlgorithmMethodSummary } from '../core/algorithm-method-library.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
 import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
@@ -4429,11 +4429,12 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         constructorId,
         contractDigest: boundContract.digest,
         logsDigest: evaluated?.logsDigest ?? null,
+        report: bound.status === 'accepted' ? (evaluated?.report ?? null) : null,
         verification: bound,
         ...(evaluated?.errorCode ? { sandboxErrorCode: evaluated.errorCode } : {})
       };
     };
-    const algorithmEnvironmentDigest = deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+    const algorithmEnvironmentDigest = deriveAlgorithmEnvironmentDigest();
     const algorithmMethodLibrary = projectCoordinator && requestedProjectId &&
       typeof projectCoordinator.listProjectMemory === 'function' &&
       typeof projectCoordinator.rememberProjectMemory === 'function'
@@ -4447,16 +4448,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         runId: runtime.journal.runId
       })
       : null;
+    const evaluateAlgorithmCandidate = async input => {
+      const evaluated = await evaluateLaboratoryCandidate(input);
+      return evaluated.sandboxErrorCode ? { status: 'not_run', reason: evaluated.sandboxErrorCode } : evaluated;
+    };
     registry.register(createAlgorithmEvaluateTool({
       emit,
       methodLibrary: algorithmMethodLibrary,
       environmentDigest: algorithmEnvironmentDigest,
-      evaluateCandidate: async input => {
-        const evaluated = await evaluateLaboratoryCandidate(input);
-        return evaluated.sandboxErrorCode ? { status: 'not_run', reason: evaluated.sandboxErrorCode } : evaluated;
-      }
+      evaluateCandidate: evaluateAlgorithmCandidate
     }));
-    registry.register(createAlgorithmMethodTool({ library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest }));
+    registry.register(createAlgorithmMethodTool({
+      library: algorithmMethodLibrary, environmentDigest: algorithmEnvironmentDigest, evaluateCandidate: evaluateAlgorithmCandidate, emit
+    }));
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
@@ -6381,6 +6385,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const model = deterministicHealth ? null : localModelSelected
     ? createConfiguredChatModel(8192)
     : createXaiResponsesModel({ apiKey: env.XAI_API_KEY, model: selectedChatModel, allowEconomyFallback: true, maxOutputTokens: selectedChatMaxOutputTokens, reasoningEffort: resourcePlan.reasoningEffort, costBudget: missionModelCostBudget, requireCostBudget: true, creditsAvailable: paidCreditsAvailable, readCredits: readPaidCredits });
+  const algorithmMethodSummary = resourcePlan.promptScope !== 'simple' && registry.get('algorithm_method_reuse')
+    ? renderAlgorithmMethodSummary(projectMemoryRecords, { environmentDigest: deriveAlgorithmEnvironmentDigest() })
+    : null;
   const history = [
     { role: 'system', content: composeChatOperatorSystemPrompt({
       promptScope: resourcePlan.promptScope,
@@ -6408,6 +6415,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       role: 'system',
       content: renderProjectMemoryRecords(projectMemoryRecords, { missionId })
     }] : []),
+    ...(algorithmMethodSummary ? [{ role: 'system', content: algorithmMethodSummary }] : []),
     ...(projectMemoryContext?.content ? [{
       role: 'system',
       content: projectMemoryContext.content

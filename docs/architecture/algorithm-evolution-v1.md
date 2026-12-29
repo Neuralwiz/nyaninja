@@ -48,3 +48,14 @@ A later runtime rehydrates the admitted package through the existing capability 
 `npm run algorithm:evolution` and `node --test test/algorithm-evolution.test.mjs`.
 
 Blender memory is `not_run` unless a separate measurement is recorded. CI without Blender still runs the contract and falsification tests; the live plant mission requires Blender.
+
+## Operator algorithm evaluation and method reuse
+
+`algorithm_evaluate` (`src/core/algorithm-evaluate.mjs`) runs a declared JavaScript or Python `solve(input)` through the existing repair sandbox. Each fixture runs in a confined child process that cannot read the staged fixtures: Node's permission model for JavaScript and Landlock for Python. Python fails closed when Landlock is unavailable.
+
+- Evaluation requires two acceptance fixtures, one holdout and one negative control with distinct inputs. `alternatives` are tried in order until one passes. `baseline` is evaluated on the same fixtures.
+- `search` samples a bounded parameter space in one sandbox run, rejects samples that violate any declared invariant, and replays the winner. Visual quality stays `not_run`.
+- `persistMethod` stores a passing method in project memory as `nyaninja/algorithm-method/v1` with its contract, version, dependencies, resource limits, applicability, limitations and evidence digests.
+- `algorithm_method_reuse` discovers stored methods, re-verifies one on new fixtures and applies it to new inputs. Revoked, superseded, stale, tampered, incompatible and environment-mismatched methods are refused.
+
+Stored methods are reference data. They grant no permission and are not treated as generally correct. Fixture-driven chat acceptance lives in `test/algorithm-chat-acceptance.test.mjs`.
