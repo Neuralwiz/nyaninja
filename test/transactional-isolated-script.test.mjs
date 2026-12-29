@@ -75,6 +75,43 @@ test('isolated script records a candidate and keeps unrelated objects unchanged'
   });
 });
 
+test('a foreign temp blend created during a read-only script is not treated as a side effect', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const foreign = path.join(tmpdir(), 'nyaninja-foreign-' + Date.now() + '.blend');
+    const seeded = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: seedScene
+    });
+    assert.equal(seeded.status, 'ok');
+    const pending = runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      expectedSceneDigest: seeded.result.observation.sceneDigest,
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/measure-only.py',
+          source: 'total = 0\nfor i in range(4000000):\n    total = total + i\nobj = bpy.data.objects["Core"]\nresult = {"vertices": len(obj.data.vertices), "total": total}\n'
+        } }
+      ]
+    });
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    await writeFile(foreign, 'foreign-blend');
+    const ran = await pending;
+    try {
+      assert.equal(ran.status, 'ok', JSON.stringify({
+        status: ran.status,
+        reason: ran.reason,
+        stderr: ran.terminal?.stderr,
+        stdout: String(ran.terminal?.stdout || '').slice(-1500)
+      }));
+      assert.equal(existsSync(foreign), true);
+    } finally {
+      await unlink(foreign).catch(() => {});
+    }
+  });
+});
+
 test('isolated script blocks a disallowed external file write and restores the scene', { skip: !blenderAvailable }, async () => {
   await withRunner(async (runner) => {
     const escape = path.join(tmpdir(), 'nyaninja-script-escape-' + Date.now() + '.blend');

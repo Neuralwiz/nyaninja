@@ -31,6 +31,20 @@ function receipt(ran, op) {
   return ran.result?.receipts?.findLast(item => item.op === op)?.output ?? null;
 }
 
+function blenderFailure(ran) {
+  const stdout = String(ran.terminal?.stdout || '');
+  const stderr = String(ran.terminal?.stderr || '');
+  return JSON.stringify({
+    status: ran.status,
+    reason: ran.reason,
+    diagnostic: ran.diagnostic,
+    timedOut: ran.terminal?.timedOut ?? null,
+    exitCode: ran.terminal?.exitCode ?? null,
+    stderrTail: stderr.slice(-2000),
+    stdoutTail: stdout.slice(-4000)
+  });
+}
+
 async function withRunner(fn) {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-reuse-holdout-'));
   try {
@@ -108,13 +122,13 @@ test('incremental and full verification agree on varied holdout constructions', 
           { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
         ]
       });
-      assert.equal(built.status, 'ok', item.id + ' ' + JSON.stringify(built).slice(0, 600));
+      assert.equal(built.status, 'ok', item.id + ' ' + blenderFailure(built));
       const ran = await runner.run({
         schema: 'nyaninja/blender-bridge-request/v1',
         resumeBlend: 'assets/application/scene.blend',
         operations: [{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/compare-holdout.py', source: compareScript } }]
       });
-      assert.equal(ran.status, 'ok', item.id + ' ' + JSON.stringify(ran).slice(0, 800));
+      assert.equal(ran.status, 'ok', item.id + ' ' + blenderFailure(ran));
       const compare = receipt(ran, 'run_isolated_script')?.result;
       const agreed = compare.fullPreserved === compare.reusedPreserved
         && JSON.stringify(compare.fullLost) === JSON.stringify(compare.reusedLost)
