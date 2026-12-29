@@ -143,3 +143,50 @@ test('local refinement still subdivides a triangle that fits the remaining verte
     assert.equal(objectNamed(refined, 'Sheet').vertices, 67);
   });
 });
+
+test('region-scoped refinement leaves the rest of the same mesh unchanged', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const source = [
+      'obj = bpy.data.objects["Body"]',
+      'bottom = sorted((round(v.co.x, 6), round(v.co.y, 6), round(v.co.z, 6)) for v in obj.data.vertices if v.co.z < 0.25)',
+      'result = {"count": len(bottom), "vertices": bottom}'
+    ].join('\n');
+    const built = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'add_sdf_mesh', args: {
+          name: 'Body', resolution: 12, smoothK: 0, tolerance: 0,
+          primitives: [{ kind: 'sphere', center: [0, 0, 0.5], radius: 0.5 }]
+        } },
+        { op: 'run_isolated_script', args: { path: 'assets/application/scripts/before.py', source } },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+      ]
+    });
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 400));
+    const before = receipt(built, 'run_isolated_script').result;
+    const refined = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'refine_local', args: {
+          name: 'Body', tolerance: 0.08, maxVertices: 2500,
+          center: [0, 0, 0.95], radius: 0.18
+        } },
+        { op: 'run_isolated_script', args: { path: 'assets/application/scripts/after.py', source } }
+      ]
+    });
+    assert.equal(refined.status, 'ok', JSON.stringify(refined).slice(0, 600));
+    const report = receipt(refined, 'refine_local');
+    assert.deepEqual(report.region, { center: [0, 0, 0.95], radius: 0.18 });
+    assert.equal(report.outsidePreserved, true, JSON.stringify(report));
+    assert.ok(report.verticesAfter > report.verticesBefore, JSON.stringify(report));
+    assert.ok(report.regions.every(region => {
+      const dx = region.center[0] - 0;
+      const dy = region.center[1] - 0;
+      const dz = region.center[2] - 0.95;
+      return Math.hypot(dx, dy, dz) <= 0.18;
+    }), JSON.stringify(report.regions));
+    assert.deepEqual(receipt(refined, 'run_isolated_script').result, before);
+  });
+});
