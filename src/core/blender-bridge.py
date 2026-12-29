@@ -3359,6 +3359,10 @@ def op_add_sdf_mesh(args):
         "deviationP95": None if not isinstance(receipt.get("deviation"), dict) else receipt["deviation"].get("p95"),
         "coveragePercent": None if not isinstance(receipt.get("coverage"), dict) else receipt["coverage"].get("percent"),
         "coverageMissP95": None if not isinstance(receipt.get("coverage"), dict) else receipt["coverage"].get("missP95"),
+        "volumeRatio": None if not isinstance(receipt.get("featureReport"), dict) else receipt["featureReport"].get("cavities", {}).get("volumeRatio"),
+        "budgetSaturated": bool(max_vertices is not None and receipt["vertices"] >= max_vertices) or (
+            max_vertices is None and receipt["vertices"] >= geom.FIELD_MESH_DEFAULT_BUDGET),
+        "allocation": geom._vertex_allocation(obj) if numpy_module is not None else None,
         "peakMemoryBytes": receipt["peakMemoryBytes"],
         "meshingElapsedMs": receipt["meshingElapsedMs"],
         "estimatedExportBytes": receipt["estimatedExportBytes"],

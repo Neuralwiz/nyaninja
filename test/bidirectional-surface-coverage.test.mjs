@@ -125,6 +125,45 @@ test('SDF receipts measure source-to-mesh coverage independently of mesh vertice
     assert.ok(missed.coverage.missedRegions.length > 0, JSON.stringify(missed.coverage));
     assert.ok(missed.coverage.missedRegions[0].center[2] > 0.4, JSON.stringify(missed.coverage.missedRegions));
 
+    const cupAgain = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [
+        { op: 'add_sdf_mesh', args: { name: 'Body', resolution: 24, smoothK: 0, maxVertices: 6000, primitives: cup } },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+      ]
+    });
+    assert.equal(cupAgain.status, 'ok', JSON.stringify(cupAgain).slice(0, 800));
+    const openedCup = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/remove-inner-walls.py',
+          source: [
+            'import bmesh',
+            'obj = bpy.data.objects["Body"]',
+            'bm = bmesh.new()',
+            'bm.from_mesh(obj.data)',
+            'remove = [face for face in bm.faces if abs(face.calc_center_median().x) < 0.39 and abs(face.calc_center_median().y) < 0.29 and face.calc_center_median().z > 0.08]',
+            'bmesh.ops.delete(bm, geom=remove, context="FACES")',
+            'bm.to_mesh(obj.data)',
+            'bm.free()',
+            'obj.data.update()',
+            'result = {"removedFaces": len(remove), "faces": len(obj.data.polygons)}'
+          ].join('\n')
+        } },
+        { op: 'measure_coverage', args: { name: 'Body', tolerance: 0.01 } }
+      ]
+    });
+    assert.equal(openedCup.status, 'ok', JSON.stringify(openedCup).slice(0, 1200));
+    const innerMiss = receipt(openedCup, 'measure_coverage');
+    assertCoverageShape(innerMiss.coverage, 'cup-inner-walls-removed');
+    assert.ok(innerMiss.coverage.percent < 90, JSON.stringify(innerMiss.coverage));
+    assert.ok(innerMiss.coverage.missedSamples > 0, JSON.stringify(innerMiss.coverage));
+    assert.ok(innerMiss.coverage.missedRegions.length > 0, JSON.stringify(innerMiss.coverage));
+    assert.ok(innerMiss.coverage.samples !== cupMesh.vertices);
+
     const report = {
       schema: 'nyaninja/bidirectional-surface-coverage/v1',
       visualQuality: 'not_run',

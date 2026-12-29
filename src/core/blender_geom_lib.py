@@ -1679,7 +1679,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     def attempt(samples):
         origin, shape, step = layout(samples)
         return _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine=True, exact=True, reduce=True,
-                                       grid=probed.pop(samples, None))
+                                       grid=probed.pop(samples, None), collapse_target=budget)
 
     surface = None
     coarsened = False
@@ -1712,7 +1712,30 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     obj["nyaninjaSdfSource"] = json.dumps({"primitives": primitives, "smoothK": smooth_k, "resolution": requested,
                                            "tolerance": tolerance, "maxVertices": max_vertices}, sort_keys=True,
                                           default=lambda value: np.asarray(value).tolist())
+    _refine_undersampled_features(obj, budget)
+    _coarsen_while_preserved(obj, budget)
     return obj
+
+
+def _refine_undersampled_features(obj, budget):
+    """Concentrate local refinement where feature scale or sharp curvature exceeds the mesh."""
+    report = measure_feature_report(obj)
+    if report.get("preserved") is True:
+        return report
+    lost = set(report.get("lostFeatures") or [])
+    if not lost.intersection({"small_details_below_sampling", "lost_sharp_edges", "lost_thin_wall"}):
+        return report
+    feature = report.get("smallDetails", {}).get("fieldFeatureSize") or report.get("thinWalls", {}).get("fieldMinThickness")
+    if not isinstance(feature, (int, float)) or feature <= 0:
+        return report
+    remaining = max(0, int(budget) - len(obj.data.vertices))
+    if remaining < 32:
+        return report
+    try:
+        refine_local(obj, max(float(feature), 1e-4), int(budget))
+    except ValueError:
+        return measure_feature_report(obj)
+    return measure_feature_report(obj)
 
 
 def edit_sdf_mesh(obj, primitives, resolution=None):
@@ -2029,7 +2052,7 @@ def _collapse_flat_edges(verts, faces, tolerance, target=0):
     return verts[used], inverse.reshape(-1, 3)
 
 
-def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact, reduce=False, grid=None):
+def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact, reduce=False, grid=None, collapse_target=None):
     global _CELL_TABLES
     if _CELL_TABLES is None:
         _CELL_TABLES = _cell_tables()
@@ -2141,7 +2164,8 @@ def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refin
     if reduce and base_vertices > budget:
         full = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
         limit_error = step * 0.06 if not tolerance else min(step * 0.06, tolerance * 0.5)
-        collapsed, collapsed_tris = _collapse_flat_edges(vertices, full, limit_error)
+        target = budget if collapse_target is None else max(64, min(int(collapse_target), budget))
+        collapsed, collapsed_tris = _collapse_flat_edges(vertices, full, limit_error, target=target)
         if len(collapsed) < base_vertices * 0.9:
             vertices, tris, quads = collapsed, collapsed_tris, np.zeros((0, 4), np.int64)
             reduced = True
@@ -2733,6 +2757,109 @@ def _field_sharp_samples(field, points, step):
     return int(sharp.sum())
 
 
+def _field_solid_volume(field, low, high, feature_size=None):
+    """Integrate the source solid on a grid fine enough for the measured feature size."""
+    low = np.asarray(low, dtype=float)
+    high = np.asarray(high, dtype=float)
+    extent = float((high - low).max())
+    feature = float(feature_size) if isinstance(feature_size, (int, float)) and feature_size > 0 else extent / 48.0
+    # Thin walls are missed when the voxel is coarser than about one third of the wall.
+    step_target = max(extent / 96.0, min(feature / 4.0, extent / 64.0))
+    samples = int(min(96, max(48, math.ceil(extent / max(step_target, 1e-6)) + 1)))
+    points, step = _sample_bounds_grid(low, high, samples)
+    inside = field(points) < 0
+    return float(inside.sum()) * (step ** 3), step, samples
+
+
+def _mesh_triangles(obj):
+    local, _, _, _ = _world_mesh_arrays(obj)
+    tris = []
+    for poly in obj.data.polygons:
+        ids = list(poly.vertices)
+        for index in range(1, len(ids) - 1):
+            tris.append((ids[0], ids[index], ids[index + 1]))
+    return local, np.asarray(tris, dtype=np.int64) if tris else np.zeros((0, 3), np.int64)
+
+
+def _vertex_allocation(obj):
+    sharp_edges, _ = _mesh_sharp_edges(obj)
+    sharp_vertices = set()
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    for edge in bm.edges:
+        if len(edge.link_faces) == 2 and edge.calc_face_angle() >= 0.6:
+            sharp_vertices.update(vertex.index for vertex in edge.verts)
+    bm.free()
+    _, _, _, _ = _world_mesh_arrays(obj)
+    thickness_hits = 0
+    tree, _ = _world_bvh(obj)
+    _, world, normals, _ = _world_mesh_arrays(obj)
+    thin_vertices = set()
+    for poly in obj.data.polygons:
+        center = world[list(poly.vertices)].mean(0)
+        normal = normals[list(poly.vertices)].mean(0)
+        length = float(np.linalg.norm(normal))
+        if length <= 1e-9:
+            continue
+        direction = Vector((-(normal / length)).tolist())
+        hit = tree.ray_cast(Vector(center.tolist()) + direction * 1e-4, direction)
+        if hit and hit[3] is not None and hit[3] < 0.08:
+            thickness_hits += 1
+            thin_vertices.update(poly.vertices)
+    total = len(obj.data.vertices)
+    sharp = len(sharp_vertices)
+    thin = len(thin_vertices - sharp_vertices)
+    return {
+        "vertices": total,
+        "sharpEdgeVertices": sharp,
+        "thinWallVertices": thin,
+        "otherVertices": max(0, total - sharp - thin),
+        "sharpEdges": sharp_edges,
+        "thinWallFaces": thickness_hits
+    }
+
+
+def _write_collapsed_mesh(obj, vertices, tris):
+    mesh = obj.data
+    mesh.clear_geometry()
+    mesh.from_pydata(vertices.tolist(), [], tris.tolist())
+    mesh.update()
+
+
+def _coarsen_while_preserved(obj, budget):
+    """Drop surplus vertices only while coverage and feature checks still pass."""
+    report = measure_feature_report(obj)
+    coverage = measure_surface_coverage(obj)
+    if report.get("preserved") is not True or (coverage.get("percent") or 0) < 95:
+        return report
+    floor = 256
+    while len(obj.data.vertices) > floor:
+        target = max(floor, int(len(obj.data.vertices) * 0.7))
+        if target >= len(obj.data.vertices) - 8:
+            break
+        vertices, tris = _mesh_triangles(obj)
+        if not len(tris):
+            break
+        collapsed, collapsed_tris = _collapse_flat_edges(vertices, tris, 0.0008, target=target)
+        if len(collapsed) >= len(obj.data.vertices) * 0.95:
+            break
+        backup = obj.data.copy()
+        _write_collapsed_mesh(obj, collapsed, collapsed_tris)
+        next_report = measure_feature_report(obj)
+        next_coverage = measure_surface_coverage(obj)
+        if (next_report.get("preserved") is True and (next_coverage.get("percent") or 0) >= 95
+                and len(obj.data.vertices) <= budget):
+            bpy.data.meshes.remove(backup)
+            report = next_report
+            continue
+        stale = obj.data
+        obj.data = backup
+        bpy.data.meshes.remove(stale)
+        break
+    return report
+
+
 def measure_feature_report(obj):
     """Compare stored source-field features with the current mesh."""
     spec, field = sdf_source_field(obj)
@@ -2752,9 +2879,13 @@ def measure_feature_report(obj):
     lost_cavity_samples = int((cavity & mesh_inside).sum())
     topology = analyze_topology(obj)
     mesh_volume = topology.get("signedVolume")
-    field_volume = float(field_inside.mean() * np.prod(np.maximum(high - low, step)))
-    volume_ratio = None if not field_volume or mesh_volume is None else round(abs(mesh_volume) / field_volume, 4)
     field_min, field_med = _field_wall_thickness(field, points, values, step)
+    field_volume, volume_step, volume_samples = _field_solid_volume(
+        field, low, high, field_min if field_min is not None else min(_sdf_feature_radius(item) for item in primitives))
+    volume_ratio = None if not field_volume or mesh_volume is None else round(abs(mesh_volume) / field_volume, 4)
+    volume_mismatch = bool(
+        mesh_volume is None or volume_ratio is None or volume_ratio < 0.8 or volume_ratio > 1.25
+    )
     mesh_min, mesh_med = _mesh_wall_thickness(obj)
     mean_edge, p95_edge, max_edge = _mesh_edge_stats(obj)
     mesh_sharp, mesh_edges = _mesh_sharp_edges(obj)
@@ -2774,6 +2905,8 @@ def measure_feature_report(obj):
     lost = []
     if lost_cavity:
         lost.append("lost_cavity")
+    if volume_mismatch:
+        lost.append("volume_mismatch")
     if lost_thin:
         lost.append("lost_thin_wall")
     if lost_sharp:
@@ -2785,6 +2918,9 @@ def measure_feature_report(obj):
             "fieldVolume": round(field_volume, 6),
             "meshVolume": mesh_volume,
             "volumeRatio": volume_ratio,
+            "volumeStep": round(float(volume_step), 6),
+            "volumeSamples": int(volume_samples),
+            "volumeMismatch": volume_mismatch,
             "interiorAgreement": round(agreement, 4),
             "enclosedCavitySamples": enclosed,
             "lostCavitySamples": lost_cavity_samples,

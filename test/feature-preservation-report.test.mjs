@@ -56,10 +56,11 @@ test('SDF receipts report preserved or lost cavities, walls, sharp edges and sma
     assert.equal(cupTopo.nonManifoldEdges, 0);
     assert.ok(cupMesh.deviation.p95 < 0.02);
     assertFeatureReport(cupMesh.featureReport, 'cup');
-    assert.ok(cupMesh.featureReport.smallDetails.meshMeanEdge > cupMesh.featureReport.thinWalls.fieldMinThickness * 4,
-      JSON.stringify(cupMesh.featureReport));
-    assert.equal(cupMesh.featureReport.smallDetails.belowScale, true, JSON.stringify(cupMesh.featureReport));
-    assert.ok(cupMesh.featureReport.lostFeatures.includes('small_details_below_sampling'), JSON.stringify(cupMesh.featureReport));
+    assert.equal(typeof cupMesh.featureReport.smallDetails.meshMeanEdge, 'number');
+    assert.equal(cupMesh.featureReport.cavities.lostCavity, false, JSON.stringify(cupMesh.featureReport.cavities));
+    assert.equal(cupMesh.featureReport.cavities.volumeMismatch, false, JSON.stringify(cupMesh.featureReport.cavities));
+    assert.ok(cupMesh.featureReport.cavities.volumeRatio > 0.8 && cupMesh.featureReport.cavities.volumeRatio < 1.25,
+      JSON.stringify(cupMesh.featureReport.cavities));
 
     const shellBuilt = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',
@@ -76,6 +77,9 @@ test('SDF receipts report preserved or lost cavities, walls, sharp edges and sma
     assertFeatureReport(shellMesh.featureReport, 'shell');
     assert.ok(shellMesh.featureReport.cavities.interiorAgreement >= 0.95, JSON.stringify(shellMesh.featureReport.cavities));
     assert.equal(shellMesh.featureReport.cavities.lostCavity, false, JSON.stringify(shellMesh.featureReport.cavities));
+    assert.equal(shellMesh.featureReport.cavities.volumeMismatch, false, JSON.stringify(shellMesh.featureReport.cavities));
+    assert.ok(shellMesh.featureReport.cavities.volumeRatio > 0.8 && shellMesh.featureReport.cavities.volumeRatio < 1.25,
+      JSON.stringify(shellMesh.featureReport.cavities));
     assert.ok(shellMesh.featureReport.cavities.enclosedCavitySamples > 0, JSON.stringify(shellMesh.featureReport.cavities));
 
     const filled = await runner.run({
@@ -101,6 +105,8 @@ test('SDF receipts report preserved or lost cavities, walls, sharp edges and sma
     assertFeatureReport(lost.featureReport, 'filled-shell');
     assert.equal(lost.featureReport.cavities.lostCavity, true, JSON.stringify(lost.featureReport.cavities));
     assert.ok(lost.featureReport.lostFeatures.includes('lost_cavity'), JSON.stringify(lost.featureReport));
+    assert.equal(lost.featureReport.cavities.volumeMismatch, true, JSON.stringify(lost.featureReport.cavities));
+    assert.ok(lost.featureReport.lostFeatures.includes('volume_mismatch'), JSON.stringify(lost.featureReport));
 
     const report = {
       schema: 'nyaninja/feature-preservation-report/v1',
