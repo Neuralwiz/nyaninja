@@ -1109,7 +1109,17 @@ def evaluate_sdf(point, primitives, smooth_k=0.08):
     value = None
     for spec in primitives:
         current = _sdf_primitive(point, spec)
-        value = current if value is None else sdf_smooth_union(value, current, float(spec.get("smoothK", smooth_k)))
+        if value is None:
+            value = current
+            continue
+        k = float(spec.get("smoothK", smooth_k))
+        mode = spec.get("mode", "union")
+        if mode == "subtract":
+            value = -sdf_smooth_union(-value, current, k)
+        elif mode == "intersect":
+            value = -sdf_smooth_union(-value, -current, k)
+        else:
+            value = sdf_smooth_union(value, current, k)
     return 1.0 if value is None else value
 
 

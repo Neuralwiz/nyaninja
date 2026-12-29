@@ -185,7 +185,9 @@ test('computer observe reports capacity, disk, jobs and toolchain without proces
     assert.equal(result.jobs[0].state, 'running');
     assert.equal(Object.hasOwn(result.jobs[0], 'command'), false);
     assert.ok(result.toolchain.some(tool => tool.name === 'python3' && tool.available === true));
-    assert.ok(result.toolchain.some(tool => tool.name === 'numpy'));
+    const numpy = result.toolchain.find(tool => tool.name === 'numpy');
+    assert.ok(numpy);
+    assert.equal(numpy.path, result.toolchain.find(tool => tool.name === 'python3').path);
     assert.equal(typeof result.os, 'string');
     assert.equal(typeof result.arch, 'string');
     assert.equal(result.toolchainReused, false);

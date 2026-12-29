@@ -16,6 +16,11 @@ import bpy
 from mathutils import Euler, Vector
 from mathutils.bvhtree import BVHTree
 
+try:
+    import numpy as numpy_module
+except ImportError:
+    numpy_module = None
+
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
@@ -2377,22 +2382,21 @@ def op_run_isolated_script(args, workspace):
     for token in BLOCKED_SCRIPT:
         if token.replace(" ", "") in lowered:
             fail("BLENDER_SCRIPT_FORBIDDEN")
-    try:
-        import numpy as numpy_module
-    except ImportError:
-        numpy_module = None
     allowed = {
         "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
         "geom": geom, "blender_geom_lib": geom, "numpy": numpy_module,
     }
-    exec(compile(source, str(path), "exec"), {"__builtins__": {
+    # One namespace so script-defined helper functions can reach each other
+    # and the preloaded modules.
+    namespace = {"__builtins__": {
         "range": range, "len": len, "min": min, "max": max, "float": float, "int": int,
         "str": str, "list": list, "dict": dict, "tuple": tuple, "zip": zip,
         "enumerate": enumerate, "abs": abs, "True": True, "False": False, "None": None,
         "bool": bool, "isinstance": isinstance, "getattr": getattr, "hasattr": hasattr,
         "setattr": setattr, "sorted": sorted, "reversed": reversed, "sum": sum,
         "any": any, "all": all, "print": print, "round": round,
-    }}, allowed)
+    }, **allowed}
+    exec(compile(source, str(path), "exec"), namespace)
     ensure_object_budget()
     return {"path": rel, "isolated": True}
 
@@ -2475,15 +2479,44 @@ def op_add_sdf_mesh(args):
         fail("BLENDER_NAME_INVALID")
     if not isinstance(primitives, list) or not primitives or len(primitives) > 16:
         fail("BLENDER_SDF_INVALID")
-    resolution = int(args.get("resolution", 24))
-    if resolution < 8 or resolution > 40:
+    resolution = args.get("resolution", 24)
+    if not isinstance(resolution, int) or resolution < 8 or resolution > 40:
         fail("BLENDER_SDF_INVALID")
-    smooth_k = float(args.get("smoothK", 0.08))
-    obj = geom.build_sdf_mesh(name, primitives, resolution=resolution, smooth_k=smooth_k)
+
+    def number(value, low, high):
+        if not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+            fail("BLENDER_SDF_INVALID")
+        return float(value)
+
+    def point(value):
+        if value is None:
+            fail("BLENDER_SDF_INVALID")
+        return [number(v, -100.0, 100.0) for v in vec3(value)]
+
+    smooth_k = number(args.get("smoothK", 0.08), 0.0, 2.0)
+    cleaned = []
+    for spec in primitives:
+        if not isinstance(spec, dict) or spec.get("mode", "union") not in {"union", "subtract", "intersect"}:
+            fail("BLENDER_SDF_INVALID")
+        kind = spec.get("kind")
+        item = {"kind": kind, "mode": spec.get("mode", "union"), "smoothK": number(spec.get("smoothK", smooth_k), 0.0, 2.0)}
+        if kind == "sphere":
+            item.update(center=point(spec.get("center")), radius=number(spec.get("radius"), 0.001, 50.0))
+        elif kind == "box":
+            item.update(center=point(spec.get("center")), halfExtents=[number(v, 0.001, 50.0) for v in point(spec.get("halfExtents"))])
+        elif kind == "capsule":
+            item.update(start=point(spec.get("start")), end=point(spec.get("end")), radius=number(spec.get("radius"), 0.001, 50.0))
+        else:
+            fail("BLENDER_SDF_INVALID")
+        cleaned.append(item)
+    if cleaned[0]["mode"] != "union":
+        fail("BLENDER_SDF_INVALID")
+    obj = geom.build_sdf_mesh(name, cleaned, resolution=resolution, smooth_k=smooth_k)
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
-    return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution}
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
+            "components": geom.count_connected_components(obj)}
 
 
 def op_build_skeleton(args):

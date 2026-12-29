@@ -36,7 +36,7 @@ import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-r
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
 import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
-import { proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
+import { compareStructuralRevisions, proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
 import { assessCreativeVisualsIndependently, creativeRenderCoverage } from './creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis } from './creative-revision-loop.mjs';
@@ -214,6 +214,9 @@ export function createApplicationBridgeTools({
   assessVisuals = null
 } = {}) {
   const fence = () => (typeof getMissionRunFence === 'function' ? getMissionRunFence() : null);
+  // Per-run cache of the latest measured scene; only reused when the resumed
+  // .blend baseline has the same scene digest.
+  let lastMeasured = null;
   const missionBinding = () => {
     const current = fence();
     return current ? {
@@ -510,14 +513,16 @@ export function createApplicationBridgeTools({
           ],
           workspaceRevision
         });
-        const structural = structuralFeedback(observation, missionRequirements, measurementExtras(ran, observation, { glbSha256, workspaceRevision }));
+        const extras = measurementExtras(ran, observation, { glbSha256, workspaceRevision });
+        const structural = structuralFeedback(observation, missionRequirements, extras);
+        lastMeasured = { observation, verification: structural.structuralVerification };
         return {
           status: 'observed',
           applicationState: state,
           observation: {
             ...observation,
-            geometryMeasurements: measurementExtras(ran, observation).geometryMeasurements,
-            motionMeasurement: measurementExtras(ran, observation).motionMeasurement
+            geometryMeasurements: extras.geometryMeasurements,
+            motionMeasurement: extras.motionMeasurement
           },
           ...structural,
           workspaceRevision,
@@ -745,6 +750,27 @@ export function createApplicationBridgeTools({
             catch (error) { motionEvidence = { status: 'not_run', reason: String(error?.message || error).slice(0, 160), glbSha256: glb.sha256, physicalValidity: 'not_run' }; }
           }
         }
+        const extras = measurementExtras(ran, observation, { glbSha256: boundGlbSha256, workspaceRevision });
+        const structural = structuralFeedback(observation, missionRequirements, extras);
+        let structuralRevision = null;
+        if (isolateVerification !== true) {
+          const baselineDigest = ran.result.baseline?.sceneDigest ?? null;
+          if (baselineDigest && structural.structuralVerification && lastMeasured?.verification &&
+              lastMeasured.observation?.sceneDigest === baselineDigest && baselineDigest !== observation.sceneDigest) {
+            const mutations = validated.filter(item => !readOnlyMeasurement(item) && !['save_blend', 'export_glb', 'render_views'].includes(item.op));
+            const targetedObjects = mutations.every(item => item.op === 'transform' && typeof item.args?.name === 'string')
+              ? mutations.map(item => item.args.name) : null;
+            structuralRevision = compareStructuralRevisions({
+              before: lastMeasured.verification,
+              after: structural.structuralVerification,
+              beforeObservation: lastMeasured.observation,
+              afterObservation: { ...observation, geometryMeasurements: extras.geometryMeasurements },
+              targetedObjects,
+              artifactSha256: boundGlbSha256 ?? blend?.sha256 ?? null
+            });
+          }
+          if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
+        }
         return {
           status: 'ok',
           applicationState: state,
@@ -764,7 +790,8 @@ export function createApplicationBridgeTools({
           })),
           memory: projectCreativeMemory({ observation, workspaceRevision, previous: baselineMemory(ran.result) }),
           observation,
-          ...structuralFeedback(observation, missionRequirements, measurementExtras(ran, observation, { glbSha256: boundGlbSha256, workspaceRevision })),
+          ...structural,
+          structuralRevision,
           glbSha256: boundGlbSha256,
           isolateVerification: isolateVerification === true,
           importedSha256: imported?.sha256 ?? null,

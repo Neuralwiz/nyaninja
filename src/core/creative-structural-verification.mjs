@@ -688,16 +688,14 @@ function connectionRepair(observation, defect) {
   if (!from || !to) return null;
   const gap = Math.hypot(from[0] - to[0], from[1] - to[1], from[2] - to[2]);
   if (!(gap > 0.02)) return null;
+  const origin = [0, 1, 2].map(axis => Number(((from[axis] + to[axis]) / 2).toFixed(3)));
   return {
     op: 'add_curve',
     args: {
       name: ('Join' + left.name + right.name).replace(/[^\p{L}\p{N}]+/gu, '').slice(0, 63),
-      location: [
-        Number(((from[0] + to[0]) / 2).toFixed(3)),
-        Number(((from[1] + to[1]) / 2).toFixed(3)),
-        Number(((from[2] + to[2]) / 2).toFixed(3))
-      ],
-      points: [from, to],
+      location: origin,
+      // Curve points are local to the curve origin.
+      points: [from, to].map(point => point.map((value, axis) => Number((value - origin[axis]).toFixed(4)))),
       bevelDepth: 0.018,
       semanticId: 'connector'
     },
@@ -705,6 +703,13 @@ function connectionRepair(observation, defect) {
     to: to.map(value => Number(value.toFixed(3))),
     measuredGap: Number(gap.toFixed(4))
   };
+}
+
+function relocatedOrigin(object, target) {
+  const center = worldPoint(object);
+  const origin = Array.isArray(object?.worldLocation) ? object.worldLocation : (object?.parent ? null : object?.location);
+  if (!center || !Array.isArray(origin) || origin.length !== 3) return target;
+  return target.map((value, axis) => Number((origin[axis] + (value - center[axis])).toFixed(3)));
 }
 
 export function proposeStructuralCorrections({
@@ -761,8 +766,8 @@ export function proposeStructuralCorrections({
           op: 'transform',
           args: {
             name: subject.name,
-            space: subject.parent ? 'world' : 'local',
-            location: [current?.[0] ?? 0, current?.[1] ?? 0, Number(targetZ.toFixed(3))]
+            space: 'world',
+            location: relocatedOrigin(subject, [current?.[0] ?? 0, current?.[1] ?? 0, Number(targetZ.toFixed(3))])
           },
           before: { z: defect.observedSubjectZ },
           preserves: verification.preservedObjects
@@ -792,8 +797,8 @@ export function proposeStructuralCorrections({
           op: 'transform',
           args: {
             name: subject.name,
-            space: subject.parent ? 'world' : 'local',
-            location: [current[0], current[1], Number((current[2] + defect.depth + 0.01).toFixed(3))]
+            space: 'world',
+            location: relocatedOrigin(subject, [current[0], current[1], Number((current[2] + defect.depth + 0.01).toFixed(3))])
           }
         });
       }
@@ -805,7 +810,7 @@ export function proposeStructuralCorrections({
         const x = defect.relation === 'left' ? defect.referenceX - 0.12 : defect.referenceX + 0.12;
         operations.push({
           op: 'transform',
-          args: { name: subject.name, space: subject.parent ? 'world' : 'local', location: [Number(x.toFixed(3)), current[1], current[2]] }
+          args: { name: subject.name, space: 'world', location: relocatedOrigin(subject, [Number(x.toFixed(3)), current[1], current[2]]) }
         });
       }
     }
@@ -836,4 +841,105 @@ export function proposeStructuralCorrections({
     requiresMeasuredImprovement: true,
     repeatedWithoutNewObservation: false
   });
+}
+
+function defectKey(defect) {
+  return [defect.kind, defect.instance ?? defect.part ?? defect.subject ?? '', defect.object ?? defect.via ?? ''].join('|');
+}
+
+function defectMagnitude(defect) {
+  const value = defect.distance ?? defect.gap ?? defect.depth;
+  return Number.isFinite(value) ? Math.abs(value) : null;
+}
+
+/**
+ * Compare two structural verifications of the same requirements.
+ * An improvement is only reported when both sides are bound to distinct,
+ * measured scenes and no new defect or unrelated regression appeared.
+ */
+export function compareStructuralRevisions({
+  before = null, after = null, beforeObservation = null, afterObservation = null,
+  targetedObjects = null, artifactSha256 = null
+} = {}) {
+  const sha = value => /^[a-f0-9]{64}$/.test(value ?? '');
+  const result = (status, reason, extra = {}) => Object.freeze({
+    schema: 'nyaninja/creative-structural-revision/v1',
+    status,
+    reason,
+    improved: status === 'improved',
+    beforeSceneDigest: before?.sceneDigest ?? null,
+    afterSceneDigest: after?.sceneDigest ?? null,
+    artifactSha256: sha(artifactSha256) ? artifactSha256 : null,
+    visualQuality: 'not_run',
+    ...extra
+  });
+  if (!isRecord(before) || !isRecord(after) || !sha(before.sceneDigest) || !sha(after.sceneDigest)) {
+    return result('not_run', 'REVISION_EVIDENCE_UNBOUND');
+  }
+  if (beforeObservation?.sceneDigest !== before.sceneDigest || afterObservation?.sceneDigest !== after.sceneDigest) {
+    return result('not_run', 'STALE_REVISION_EVIDENCE');
+  }
+  if (before.sceneDigest === after.sceneDigest) return result('unchanged', 'SCENE_UNCHANGED');
+  if (JSON.stringify(before.structural) !== JSON.stringify(after.structural)) {
+    return result('not_run', 'REQUIREMENTS_CHANGED');
+  }
+  const measured = value => value.status === 'passed' || value.status === 'failed';
+  if (!measured(before) || !measured(after) || (after.unchecked ?? []).length) {
+    return result('not_run', 'REVISION_MEASUREMENT_INCOMPLETE');
+  }
+  const previous = new Map((before.unsatisfied ?? []).map(item => [defectKey(item), item]));
+  const current = new Map((after.unsatisfied ?? []).map(item => [defectKey(item), item]));
+  const resolved = [...previous.keys()].filter(key => !current.has(key));
+  const introduced = [...current.keys()].filter(key => !previous.has(key));
+  const changes = [...previous.entries()].map(([key, item]) => {
+    const next = current.get(key);
+    const remeasured = !next && item.kind === 'connected' && item.instance && item.object
+      ? measurementFor(afterObservation, 'non_penetration', item.instance, item.object) : null;
+    return Object.freeze({
+      defect: key,
+      before: defectMagnitude(item),
+      after: next ? defectMagnitude(next) : (Number.isFinite(remeasured?.distance) ? remeasured.distance : null),
+      resolved: !next
+    });
+  });
+  const worsened = changes.filter(item => !item.resolved && item.before != null && item.after != null && item.after > item.before + 1e-4);
+  const reduced = changes.filter(item => !item.resolved && item.before != null && item.after != null && item.after < item.before - 1e-4);
+  const newlyMissing = (after.missing ?? []).filter(part => !(before.missing ?? []).includes(part));
+  const regressions = [];
+  if (Array.isArray(targetedObjects)) {
+    const targeted = new Set(targetedObjects);
+    const all = Array.isArray(beforeObservation.objects) ? beforeObservation.objects : [];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const item of all) {
+        if (item?.parent && targeted.has(item.parent) && !targeted.has(item.name)) {
+          targeted.add(item.name);
+          grew = true;
+        }
+      }
+    }
+    const later = new Map(geometryObjects(afterObservation).map(item => [item.name, item]));
+    for (const object of geometryObjects(beforeObservation)) {
+      if (targeted.has(object.name)) continue;
+      const next = later.get(object.name);
+      if (!next || next.meshIdentity !== object.meshIdentity ||
+          JSON.stringify(measuredBox(next)) !== JSON.stringify(measuredBox(object))) {
+        regressions.push(object.name);
+      }
+    }
+  }
+  const evidence = {
+    resolved: Object.freeze(resolved),
+    introduced: Object.freeze(introduced),
+    changes: Object.freeze(changes),
+    regressions: Object.freeze(regressions),
+    rollbackRecommended: false
+  };
+  if (introduced.length || worsened.length || newlyMissing.length || regressions.length) {
+    return result('regressed', 'REVISION_REGRESSED', { ...evidence, rollbackRecommended: true });
+  }
+  if (resolved.length || reduced.length || (after.missing ?? []).length < (before.missing ?? []).length) {
+    return result('improved', after.status === 'passed' ? 'STRUCTURES_NOW_SATISFIED' : 'MEASURED_DEFECTS_REDUCED', evidence);
+  }
+  return result('unchanged', 'NO_MEASURED_IMPROVEMENT', evidence);
 }

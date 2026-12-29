@@ -360,7 +360,7 @@ try:
     disk_total = int(usage.f_blocks * usage.f_frsize)
 except Exception: pass
 def probe(executable, argv):
-    path = argv[0] if argv[0].startswith('/') else shutil.which(executable)
+    path = argv[0] if argv[0].startswith('/') else shutil.which(argv[0])
     if not path or (argv[0].startswith('/') and not os.path.exists(path)):
         return {'name': executable, 'available': False, 'version': None, 'path': None}
     try:

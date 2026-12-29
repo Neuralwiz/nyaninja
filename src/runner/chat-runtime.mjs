@@ -4345,7 +4345,6 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     registry.register(createDiscoveryAtlasTool({ emit }));
     registry.register(createCuriosityTool({ emit }));
     registry.register(createGenesisExperimentTool({ emit, projectId: requestedProjectId }));
-    registry.register(createAlgorithmEvaluateTool({ emit }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
@@ -4387,6 +4386,59 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         })
       });
     }
+    const evaluateLaboratoryCandidate = async ({ candidateFiles, acceptanceTests, holdoutTests = [], constructorId, evaluatorId, contract }) => {
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
+      if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
+        return {
+          status: 'not_run', independent: true, evaluatorId,
+          reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
+        };
+      }
+      const files = candidateFiles;
+      const tests = [...acceptanceTests, ...holdoutTests];
+      const artifactDigest = contentDigest(files);
+      const environmentDigest = contract?.environmentDigest ?? deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
+      const boundContract = contract ?? createCandidateVerificationContract({
+        candidateId: 'capability-candidate',
+        candidateFiles: files,
+        baselineFiles: files,
+        acceptanceTests: tests,
+        environmentDigest,
+        artifactDigest,
+        missionId
+      });
+      const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract: boundContract });
+      const bound = bindCandidateVerificationEvidence(boundContract, {
+        evaluatorId: evaluated?.evaluatorId,
+        contractDigest: evaluated?.contractDigest,
+        candidateDigest: evaluated?.candidateDigest,
+        missionId: evaluated?.missionId,
+        acceptanceTestDigest: evaluated?.acceptanceTestDigest,
+        environmentDigest: evaluated?.environmentDigest,
+        artifactDigest: evaluated?.artifactDigest,
+        status: evaluated?.testPassed === true ? 'passed' : 'failed',
+        testPassed: evaluated?.testPassed === true,
+        logsDigest: evaluated?.logsDigest,
+        stale: evaluated?.stale === true
+      });
+      return {
+        status: bound.status === 'accepted' ? 'passed' : 'failed',
+        independent: true,
+        evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
+        constructorId,
+        contractDigest: boundContract.digest,
+        logsDigest: evaluated?.logsDigest ?? null,
+        verification: bound,
+        ...(evaluated?.errorCode ? { sandboxErrorCode: evaluated.errorCode } : {})
+      };
+    };
+    registry.register(createAlgorithmEvaluateTool({
+      emit,
+      evaluateCandidate: async input => {
+        const evaluated = await evaluateLaboratoryCandidate(input);
+        return evaluated.sandboxErrorCode ? { status: 'not_run', reason: evaluated.sandboxErrorCode } : evaluated;
+      }
+    }));
     registry.register(createCapabilityAcquisitionTool({
       registry,
       getJournal: () => runtime.journal,
@@ -4428,51 +4480,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         if (typeof file?.content !== 'string') throw new Error('CAPABILITY_AUDIT_SOURCE_REQUIRED');
         return file.content;
       },
-      evaluateCandidate: async ({ candidateFiles, acceptanceTests, holdoutTests = [], constructorId, evaluatorId, contract }) => {
-        const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName?.(requestedProjectId);
-        if (!sandbox || typeof sandbox.evaluateLaboratoryCandidate !== 'function') {
-          return {
-            status: 'not_run', independent: true, evaluatorId,
-            reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE', constructorId
-          };
-        }
-        const files = candidateFiles;
-        const tests = [...acceptanceTests, ...holdoutTests];
-        const artifactDigest = contentDigest(files);
-        const environmentDigest = contract?.environmentDigest ?? deriveEnvironmentDigest({ isolation: 'repair_sandbox' });
-        const boundContract = contract ?? createCandidateVerificationContract({
-          candidateId: 'capability-candidate',
-          candidateFiles: files,
-          baselineFiles: files,
-          acceptanceTests: tests,
-          environmentDigest,
-          artifactDigest,
-          missionId
-        });
-        const evaluated = await sandbox.evaluateLaboratoryCandidate({ contract: boundContract });
-        const bound = bindCandidateVerificationEvidence(boundContract, {
-          evaluatorId: evaluated?.evaluatorId,
-          contractDigest: evaluated?.contractDigest,
-          candidateDigest: evaluated?.candidateDigest,
-          missionId: evaluated?.missionId,
-          acceptanceTestDigest: evaluated?.acceptanceTestDigest,
-          environmentDigest: evaluated?.environmentDigest,
-          artifactDigest: evaluated?.artifactDigest,
-          status: evaluated?.testPassed === true ? 'passed' : 'failed',
-          testPassed: evaluated?.testPassed === true,
-          logsDigest: evaluated?.logsDigest,
-          stale: evaluated?.stale === true
-        });
-        return {
-          status: bound.status === 'accepted' ? 'passed' : 'failed',
-          independent: true,
-          evaluatorId: evaluated?.evaluatorId ?? evaluatorId,
-          constructorId,
-          contractDigest: boundContract.digest,
-          logsDigest: evaluated?.logsDigest ?? null,
-          verification: bound
-        };
-      }
+      evaluateCandidate: evaluateLaboratoryCandidate
     }));
     registry.register(createCapabilityRevocationTool({
       registry,
@@ -4486,10 +4494,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       'mission_active_experiment_select', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan', 'mission_research_independent_verify',
       'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run',
-      'mission_intelligence_cycle',
-      'engineering_beam_screening', 'engineering_beam_search', 'engineering_aero_screening',
-      'engineering_discovery_atlas', 'engineering_curiosity_plan', 'genesis_beam_evolution',
-      'algorithm_evaluate'
+      'mission_intelligence_cycle'
     ]) {
       if (!registry.get(name)) continue;
       const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment' || name === 'mission_discovery_cycle';

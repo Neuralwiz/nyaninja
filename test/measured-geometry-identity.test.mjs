@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compareStructuralRevisions, verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
+import { createApplicationBridgeTools } from '../src/core/application-bridge-tools.mjs';
+import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from '../src/core/creative-visual-repair.mjs';
 import { discoverApplications } from '../src/core/application-discovery.mjs';
 
@@ -101,7 +107,81 @@ test('application discovery reports observed numpy and mujoco without inventing 
       ]
     }
   });
-  assert.equal(discovered.applications.find(item => item.applicationId === 'numpy')?.available, true);
-  assert.equal(discovered.applications.find(item => item.applicationId === 'mujoco')?.available, false);
-  assert.equal(discovered.applications.some(item => item.applicationId === 'trimesh'), false);
+  assert.equal(discovered.libraries.find(item => item.name === 'numpy')?.status, 'available');
+  assert.equal(discovered.libraries.find(item => item.name === 'mujoco')?.status, 'unavailable');
+  assert.equal(discovered.libraries.some(item => item.name === 'trimesh'), false);
+  const unobserved = discoverApplications({ observation: { toolchain: [] } });
+  assert.equal(unobserved.libraries.find(item => item.name === 'numpy')?.status, 'not_run');
+});
+
+test('structural revision comparison rejects regressions and stale evidence', () => {
+  const requirements = {
+    sourceText: 'arm connected to core',
+    parts: [{ name: 'core', count: 1 }, { name: 'arm', count: 1 }],
+    constraints: [{ kind: 'connected', subject: 'arm', relation: 'touches', object: 'core' }]
+  };
+  const scene = (digest, distance, marker = 0) => ({
+    sceneDigest: sha(digest),
+    objects: [
+      { name: 'Core', type: 'MESH', vertices: 8, meshIdentity: sha('a'), worldBounds: { min: [0, 0, 0], max: [1, 1, 1] } },
+      { name: 'Arm', type: 'MESH', vertices: 8, meshIdentity: sha('b'), worldBounds: { min: [1 + distance, 0, 0], max: [2 + distance, 1, 1] } },
+      { name: 'Marker', type: 'MESH', vertices: 8, meshIdentity: sha('c'), worldBounds: { min: [marker, 3, 0], max: [marker + 1, 4, 1] } }
+    ],
+    geometryMeasurements: { pairs: [{ kind: 'non_penetration', a: 'Arm', b: 'Core', distance, penetrating: false }] }
+  });
+  const compare = (before, after) => compareStructuralRevisions({
+    before: verifyStructuralRequirements({ requirements, observation: before }),
+    after: verifyStructuralRequirements({ requirements, observation: after }),
+    beforeObservation: before, afterObservation: after, targetedObjects: ['Arm'], artifactSha256: sha('f')
+  });
+  const improved = compare(scene('1', 1), scene('2', 0));
+  assert.equal(improved.status, 'improved');
+  assert.equal(improved.changes[0].after, 0);
+  assert.equal(improved.artifactSha256, sha('f'));
+  assert.equal(compare(scene('1', 1), scene('2', 2)).status, 'regressed');
+  const collateral = compare(scene('1', 1), scene('2', 0, 0.5));
+  assert.equal(collateral.status, 'regressed');
+  assert.deepEqual(collateral.regressions, ['Marker']);
+  const before = scene('1', 1);
+  const stale = compareStructuralRevisions({
+    before: verifyStructuralRequirements({ requirements, observation: before }),
+    after: verifyStructuralRequirements({ requirements, observation: scene('2', 0) }),
+    beforeObservation: scene('3', 1), afterObservation: scene('2', 0)
+  });
+  assert.equal(stale.reason, 'STALE_REVISION_EVIDENCE');
+});
+
+const scriptPath = fileURLToPath(new URL('../src/core/blender-bridge.py', import.meta.url));
+const blenderAvailable = await createLocalBlenderRunner({ workspace: tmpdir(), scriptPath })
+  .observe().then(observation => observation.blenderAvailable === true).catch(() => false);
+
+test('application_invoke reports a measured structural revision against the resumed scene', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-revision-'));
+  try {
+    const tools = Object.fromEntries(createApplicationBridgeTools({
+      localBlender: createLocalBlenderRunner({ workspace, scriptPath }),
+      projectId: 'revision', missionRequirements: 'a hull above the shell'
+    }).map(tool => [tool.name, tool]));
+    const built = await tools.application_invoke.execute({
+      applicationId: 'blender', resetScene: true,
+      operations: [
+        { op: 'reset_scene', args: {} },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Shell', location: [0, 0, 0.5], scale: [0.3, 0.3, 0.3] } },
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Hull', location: [0, 0, -0.5], scale: [0.2, 0.2, 0.2] } }
+      ]
+    });
+    assert.equal(built.structuralVerification.status, 'failed');
+    assert.equal(built.structuralRevision, null);
+    const fixed = await tools.application_invoke.execute({
+      applicationId: 'blender', expectedSceneDigest: built.sceneDigest,
+      operations: built.structuralRepair.operations
+    });
+    assert.equal(fixed.structuralVerification.status, 'passed');
+    assert.equal(fixed.structuralRevision.status, 'improved');
+    assert.equal(fixed.structuralRevision.beforeSceneDigest, built.sceneDigest);
+    assert.equal(fixed.structuralRevision.afterSceneDigest, fixed.sceneDigest);
+    assert.equal(fixed.structuralRevision.artifactSha256, fixed.blendSha256);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });

@@ -76,7 +76,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     required: ['name', 'primitives'],
     args: {
       name: 'string',
-      primitives: 'array of {kind: sphere|box|capsule, ...}',
+      primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule, start, end, radius}, each with optional mode union|subtract|intersect and smoothK',
       resolution: 'integer 8-40',
       smoothK: 'number',
       semanticId: 'optional string'
@@ -102,7 +102,7 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'procedural PBR and emissive materials' }),
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
   Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
-  Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives with smooth unions' })
+  Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
 ]);
 
 export const BLENDER_CONSTRUCTION_LOOP = Object.freeze([

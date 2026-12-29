@@ -150,10 +150,12 @@ export function engineProbeFromCapabilitySnapshot(snapshot, executable) {
   }
   if (typeof executable !== 'string' || !executable) return null;
   if (executable === 'inventory') {
-    const lines = ['blender', 'python3', 'numpy', 'mujoco'].map(name => toolLine(snapshot.executables?.[name] ?? { name, available: false, version: null, path: null }));
-    const confirmed = ['blender', 'python3', 'numpy', 'mujoco'].every(name => snapshot.executables?.[name]);
+    const engines = ['blender', 'python3', 'mujoco'];
+    const confirmed = engines.every(name => snapshot.executables?.[name]);
     if (!confirmed) return null;
-    const available = ['blender', 'python3', 'numpy', 'mujoco'].some(name => snapshot.executables[name].available === true);
+    const lines = engines.map(name => toolLine(snapshot.executables[name]));
+    lines.push(snapshot.executables.numpy ? toolLine(snapshot.executables.numpy) : 'numpy: unobserved');
+    const available = engines.some(name => snapshot.executables[name].available === true);
     return {
       executable,
       exitCode: available ? 0 : 1,
