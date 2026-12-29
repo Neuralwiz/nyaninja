@@ -24,7 +24,8 @@ on:
       - 'test/local-construction-scope.test.mjs'
       - 'test/transactional-isolated-script.test.mjs'
       - 'test/procedural-material-graph.test.mjs'
-      - 'test/progressive-local-refinement.test.mjs' 'test/construction-closure-chat.test.mjs'
+      - 'test/progressive-local-refinement.test.mjs'
+      - 'test/construction-closure-chat.test.mjs'
       - 'scripts/run-algorithmic-construction-experiments.mjs'
   workflow_dispatch:
 
