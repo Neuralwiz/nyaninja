@@ -96,6 +96,29 @@ test('verified raster identities without supplied pixels do not suppress visual 
 });
 
 
+test('persistent measured defects across sampling ask for a different geometric method',()=>{
+  const invoke=(resolution,nonManifoldEdges,vertices)=>({
+    kind:'tool',name:'application_invoke',status:'ok',
+    input:{operations:[{op:'add_sdf_mesh',args:{name:'Lattice',resolution,primitives:[]}},{op:'analyze_topology',args:{name:'Lattice'}}]},
+    output:{status:'ok',operationResults:[
+      {op:'add_sdf_mesh',output:{name:'Lattice',resolution,meshingResolution:resolution,vertices,nonManifoldEdges,closed:nonManifoldEdges===0}},
+      {op:'analyze_topology',output:{name:'Lattice',vertices,nonManifoldEdges,closed:nonManifoldEdges===0}}
+    ]}
+  });
+  const tools=['application_discover','application_invoke','algorithm_evaluate'];
+  const first=constructionFeedback([invoke(24,24,1200)],options.goal,tools);
+  assert.equal(first.methodEscalation,null);
+  const persisted=constructionFeedback([invoke(24,24,1200),invoke(36,16,2400)],options.goal,tools);
+  assert.equal(persisted.methodEscalation.reason,'DEFECT_PERSISTS_ACROSS_SAMPLING');
+  assert.equal(persisted.methodEscalation.object,'Lattice');
+  assert.equal(persisted.next,'change_method_or_resolve_missing_prerequisite');
+  assert.ok(persisted.toolHints.includes('algorithm_evaluate'));
+  assert.equal(JSON.stringify(persisted).includes('Surface Nets'),false);
+  assert.equal(JSON.stringify(persisted).includes('dual contouring'),false);
+  const cleared=constructionFeedback([invoke(24,24,1200),invoke(36,0,2400)],options.goal,tools);
+  assert.equal(cleared.methodEscalation,null);
+});
+
 test('prior mission receipts keep the stored candidate in continuation feedback',()=>{
  const prior=[{kind:'tool',name:'chat_asset_compile_graph',status:'ok',historical:true,priorRunId:'old',output:{status:'candidate_stored',chatAsset:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}},{kind:'tool',name:'chat_asset_inspect',status:'ok',historical:true,priorRunId:'old',output:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}];
  const feedback=constructionFeedback(prior,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence','chat_asset_inspect']);

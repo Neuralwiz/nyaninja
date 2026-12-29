@@ -356,6 +356,74 @@ export function sanitizeOwnerFacingAnswer(answer, { status = '', reason = '', go
   return text;
 }
 
+function measuredDefectSamples(rows = []) {
+  const samples = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
+    if (row.output?.status && row.output.status !== 'ok') continue;
+    const operations = Array.isArray(row.input?.operations) ? row.input.operations : [];
+    const results = Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+    for (const item of results) {
+      if (!['add_sdf_mesh', 'edit_sdf_mesh', 'analyze_topology'].includes(item?.op)) continue;
+      const output = item.output ?? {};
+      if (typeof output.name !== 'string' || !output.name) continue;
+      const requested = operations.find(operation => operation?.args?.name === output.name);
+      const sampling = Number.isFinite(output.meshingResolution) ? output.meshingResolution
+        : Number.isFinite(output.resolution) ? output.resolution
+          : Number.isFinite(requested?.args?.resolution) ? requested.args.resolution
+            : Number.isFinite(output.vertices) ? output.vertices : null;
+      const nonManifoldEdges = Number.isFinite(output.nonManifoldEdges) ? output.nonManifoldEdges : null;
+      if (sampling == null || (nonManifoldEdges == null && typeof output.closed !== 'boolean')) continue;
+      samples.push({
+        object: output.name,
+        sampling,
+        vertices: Number.isFinite(output.vertices) ? output.vertices : null,
+        nonManifoldEdges,
+        closed: typeof output.closed === 'boolean' ? output.closed : null
+      });
+    }
+  }
+  return samples;
+}
+
+function defectPersists(sample) {
+  return (Number.isFinite(sample?.nonManifoldEdges) && sample.nonManifoldEdges > 0) || sample?.closed === false;
+}
+
+/** Detect a measured geometric defect that survived a sampling change. Does not name a replacement method. */
+export function persistentGeometricDefect(rows = []) {
+  const byObject = new Map();
+  for (const sample of measuredDefectSamples(rows)) {
+    const list = byObject.get(sample.object) ?? [];
+    list.push(sample);
+    byObject.set(sample.object, list);
+  }
+  for (const [object, samples] of byObject) {
+    const distinct = [];
+    for (const sample of samples) {
+      if (!distinct.some(item => item.sampling === sample.sampling)) distinct.push(sample);
+      else distinct[distinct.findIndex(item => item.sampling === sample.sampling)] = sample;
+    }
+    if (distinct.length < 2) continue;
+    const previous = distinct.at(-2);
+    const latest = distinct.at(-1);
+    if (defectPersists(previous) && defectPersists(latest)) {
+      return Object.freeze({
+        reason: 'DEFECT_PERSISTS_ACROSS_SAMPLING',
+        object,
+        measurements: Object.freeze([previous, latest].map(item => Object.freeze({
+          sampling: item.sampling,
+          vertices: item.vertices,
+          nonManifoldEdges: item.nonManifoldEdges,
+          closed: item.closed
+        }))),
+        guidance: 'The measured defect remained after a sampling change. A different geometric method is required. This is not visual quality.'
+      });
+    }
+  }
+  return null;
+}
+
 /** Bounded feedback for the existing Operator loop, not a second planner. */
 export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null } = {}) {
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal)) return null;
@@ -417,12 +485,14 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       ? prerequisiteHints
     : constrained ? ['chat_asset_inspect']
     : [...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
-  const laboratory = !candidate && !constrained && (repeatedFailure || structureRequiresObservation(goal))
+  const methodEscalation = persistentGeometricDefect(rows);
+  const laboratory = !candidate && !constrained && (repeatedFailure || methodEscalation || structureRequiresObservation(goal))
     ? ['algorithm_method_reuse', 'algorithm_evaluate'] : [];
-  const hints = [...preferred, ...laboratory];
+  const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:hints.filter((name,index) => available.has(name) && hints.indexOf(name) === index),
     repeatedFailure,
+    methodEscalation,
     evolution,
     selectionPolicy:'Hints are advisory only. The model chooses the next authorized tool from owner requirements, actual inputs, tool contracts and budget. Do not repeat an unchanged failed call.',
     candidate:candidate ? {assetId:candidate.assetId,sha256:candidate.sha256,parentId:candidate.parentId ?? null} : null,
@@ -434,7 +504,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
     publishedRaster:state.publishedRaster || state.render?.inputEvidence === 'verified' ? 'published' : 'not_published',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
-    next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : !candidate ? 'construct_candidate' :
+    next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : methodEscalation ? 'change_method_or_resolve_missing_prerequisite' : !candidate ? 'construct_candidate' :
       !state.inspection ? 'inspect_current_revision' : !hasSuppliedViews && !(state.publishedRaster || state.render?.inputEvidence === 'verified') ? 'produce_current_revision_raster' :
       requiresVisualReview(goal) && !hasSuppliedViews ? 'obtain_current_revision_visual_inputs' : 'evaluate_remaining_owner_requirements'};
 }
