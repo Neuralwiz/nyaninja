@@ -2626,24 +2626,25 @@ def op_add_sdf_mesh(args):
         cleaned.append(item)
     if cleaned[0]["mode"] != "union":
         fail("BLENDER_SDF_INVALID")
-    obj = geom.build_sdf_mesh(name, cleaned, resolution=resolution, smooth_k=smooth_k)
+    tolerance = args.get("tolerance")
+    if tolerance is not None:
+        tolerance = number(tolerance, 0.0, 10.0)
+    max_vertices = args.get("maxVertices")
+    if max_vertices is not None and (not isinstance(max_vertices, int) or not 64 <= max_vertices <= geom.FIELD_MESH_MAX_VERTICES):
+        fail("BLENDER_SDF_INVALID")
+    obj = geom.build_sdf_mesh(name, cleaned, resolution=resolution, smooth_k=smooth_k, tolerance=tolerance, max_vertices=max_vertices)
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
     topology = geom.analyze_topology(obj)
-    candidates = obj.get("nyaninjaMeshCandidates")
-    try:
-        candidate_rows = json.loads(candidates) if isinstance(candidates, str) else []
-    except json.JSONDecodeError:
-        candidate_rows = []
+    report = geom.field_mesh_report(obj) or {}
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
             "meshingResolution": int(obj.get("nyaninjaMeshingResolution", resolution)),
             "closed": topology.get("closed") is True,
             "components": topology.get("components"),
-            "nonManifoldEdges": topology.get("nonManifoldEdges"),
-            "mesher": obj.get("nyaninjaMesher") if isinstance(obj.get("nyaninjaMesher"), str) else None,
-            "refinedFaces": int(obj.get("nyaninjaRefinedFaces", 0) or 0),
-            "candidates": candidate_rows[:8]}
+            "deviation": report.get("deviation"),
+            "refinementLevels": report.get("refinementLevels", 0),
+            "missedPrimitives": report.get("missedPrimitives", [])}
 
 
 def op_build_skeleton(args):

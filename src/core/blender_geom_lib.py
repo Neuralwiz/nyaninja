@@ -7,12 +7,16 @@ not encode a tree, creature or other object recipe.
 """
 import json
 import math
-import time
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector, noise
 from mathutils.bvhtree import BVHTree
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 
 def eval_catmull_rom(points, t):
@@ -1208,15 +1212,582 @@ def _sdf_bounds(primitives, pad=0.2):
     return mins, maxs
 
 
-def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
+FIELD_MESH_MAX_VERTICES = 20000
+FIELD_MESH_MAX_FACES = 40000
+FIELD_MESH_DEFAULT_BUDGET = 6000
+
+
+def _sdf_feature_radius(spec):
+    kind = spec.get("kind")
+    if kind in ("sphere", "capsule", "cylinder"):
+        return float(spec["radius"])
+    if kind == "box":
+        return float(min(spec["halfExtents"]))
+    if kind == "torus":
+        return float(spec["minorRadius"])
+    if kind == "ellipsoid":
+        return float(min(spec["radii"]))
+    if kind == "polyline":
+        return float(min(spec["radii"]))
+    raise ValueError("BLENDER_SDF_INVALID")
+
+
+def _norm(values):
+    return np.sqrt((values * values).sum(-1))
+
+
+def _sdf_primitive_batch(points, spec):
+    kind = spec.get("kind")
+    if kind == "sphere":
+        return _norm(points - np.asarray(spec["center"], dtype=float)) - float(spec["radius"])
+    if kind == "box":
+        q = np.abs(points - np.asarray(spec["center"], dtype=float)) - np.asarray(spec["halfExtents"], dtype=float)
+        return _norm(np.maximum(q, 0.0)) + np.minimum(q.max(-1), 0.0)
+    if kind == "capsule":
+        start = np.asarray(spec["start"], dtype=float)
+        delta = np.asarray(spec["end"], dtype=float) - start
+        rel = points - start
+        denom = float(delta @ delta)
+        t = np.zeros(len(points)) if denom <= 1e-12 else np.clip(rel @ delta / denom, 0.0, 1.0)
+        return _norm(rel - t[:, None] * delta) - float(spec["radius"])
+    if kind == "cylinder":
+        start, end = np.asarray(spec["start"], dtype=float), np.asarray(spec["end"], dtype=float)
+        axis = end - start
+        length = float(np.linalg.norm(axis))
+        if length <= 1e-9:
+            raise ValueError("BLENDER_SDF_INVALID")
+        direction = axis / length
+        rel = points - (start + end) * 0.5
+        along = rel @ direction
+        radial = _norm(rel - along[:, None] * direction) - float(spec["radius"])
+        axial = np.abs(along) - length * 0.5
+        return np.minimum(np.maximum(radial, axial), 0.0) + np.hypot(np.maximum(radial, 0.0), np.maximum(axial, 0.0))
+    if kind == "torus":
+        rel = points - np.asarray(spec["center"], dtype=float)
+        return np.hypot(np.hypot(rel[:, 0], rel[:, 1]) - float(spec["majorRadius"]), rel[:, 2]) - float(spec["minorRadius"])
+    if kind == "ellipsoid":
+        radii = np.asarray(spec["radii"], dtype=float)
+        q = (points - np.asarray(spec["center"], dtype=float)) / radii
+        k0, k1 = _norm(q), _norm(q / radii)
+        tiny = k1 <= 1e-12
+        return np.where(tiny, -radii.min(), k0 * (k0 - 1.0) / np.where(tiny, 1.0, k1))
+    if kind == "polyline":
+        path = np.asarray(spec["points"], dtype=float)
+        radii = np.asarray(spec["radii"], dtype=float)
+        best = np.full(len(points), np.inf)
+        for index in range(len(path) - 1):
+            start, delta = path[index], path[index + 1] - path[index]
+            rel = points - start
+            denom = float(delta @ delta)
+            t = np.zeros(len(points)) if denom <= 1e-12 else np.clip(rel @ delta / denom, 0.0, 1.0)
+            radius = radii[index] + (radii[index + 1] - radii[index]) * t
+            best = np.minimum(best, _norm(rel - t[:, None] * delta) - radius)
+        return best
+    raise ValueError("BLENDER_SDF_INVALID")
+
+
+def _smooth_min_batch(left, right, k):
+    low = np.minimum(left, right)
+    if k <= 1e-6:
+        return low
+    h = np.maximum(k - np.abs(left - right), 0.0) / k
+    return low - h * h * k * 0.25
+
+
+def evaluate_sdf_batch(points, primitives, smooth_k=0.08):
+    """Vectorized evaluate_sdf for an (n, 3) array of points."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if len(points) > 65536:
+        return np.concatenate([evaluate_sdf_batch(points[i:i + 65536], primitives, smooth_k) for i in range(0, len(points), 65536)])
+    value = None
+    for spec in primitives:
+        current = _sdf_primitive_batch(points, spec)
+        if value is None:
+            value = current
+            continue
+        k = float(spec.get("smoothK", smooth_k))
+        mode = spec.get("mode", "union")
+        if mode == "subtract":
+            value = -_smooth_min_batch(-value, current, k)
+        elif mode == "intersect":
+            value = -_smooth_min_batch(-value, -current, k)
+        else:
+            value = _smooth_min_batch(value, current, k)
+    return np.ones(len(points)) if value is None else value
+
+
+def _field_options(tolerance, max_vertices):
+    if tolerance is not None:
+        tolerance = float(tolerance)
+        if not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("BLENDER_SDF_INVALID")
+    if max_vertices is not None:
+        max_vertices = int(max_vertices)
+        if not 64 <= max_vertices <= FIELD_MESH_MAX_VERTICES:
+            raise ValueError("BLENDER_SDF_INVALID")
+    return tolerance, max_vertices
+
+
+def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=None, max_vertices=None):
     """Polygonize an implicit union of general SDF primitives. Not an object recipe."""
     if not primitives:
         raise ValueError("BLENDER_SDF_INVALID")
-    mins, maxs = _sdf_bounds(primitives)
-    return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
+    if np is None:
+        mins, maxs = _sdf_bounds(primitives)
+        return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
+    requested = int(resolution)
+    if not 8 <= requested <= 48:
+        raise ValueError("BLENDER_SDF_INVALID")
+    tolerance, max_vertices = _field_options(tolerance, max_vertices)
+    additive = [spec for spec in primitives if spec.get("mode", "union") == "union"] or list(primitives)
+    low, high = (np.asarray(v, dtype=float) for v in _sdf_bounds(additive, pad=0.0))
+    blend = max(float(spec.get("smoothK", smooth_k)) for spec in primitives)
+    low, high = low - blend * 0.5, high + blend * 0.5
+    extent = float((high - low).max())
+    if not math.isfinite(extent) or extent <= 0:
+        raise ValueError("BLENDER_SDF_INVALID")
+    thinnest = min(_sdf_feature_radius(spec) for spec in primitives)
+    # Keep thin features at least about two cells across, within a bounded increase.
+    wanted = int(math.ceil(extent / max(thinnest, 1e-9))) + 1
+    effective = max(requested, min(wanted, max(requested, min(64, requested * 2))))
+    field = lambda points: evaluate_sdf_batch(points, primitives, smooth_k)
+    budget = max_vertices or FIELD_MESH_DEFAULT_BUDGET
+
+    def attempt(samples):
+        step = extent / (samples - 1)
+        origin = low - 1.5 * step
+        shape = np.ceil((high - low) / step).astype(int) + 4
+        return _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine=True, exact=True)
+
+    surface = None
+    coarsened = False
+    while True:
+        try:
+            surface = attempt(effective)
+        except ValueError as error:
+            if str(error) != "BLENDER_SDF_EMPTY" or effective >= 64 or coarsened:
+                raise
+            effective = min(64, effective + 8)
+            continue
+        owners = _sdf_owners(surface["vertices"], primitives)
+        cap = max_vertices or FIELD_MESH_MAX_VERTICES
+        if len(surface["vertices"]) > cap and effective > 8:
+            effective = max(8, min(effective - 1, int(effective * math.sqrt(cap / len(surface["vertices"])))))
+            coarsened = True
+            continue
+        missed = [index for index, spec in enumerate(primitives)
+                  if spec.get("mode", "union") == "union" and owners[index] == 0 and _sdf_visible(field, spec)]
+        if missed and effective < 64 and len(surface["vertices"]) < budget and not coarsened:
+            effective = min(64, int(effective * 1.5))
+            continue
+        break
+    obj = _field_object(name, surface, requested, effective)
+    report = json.loads(obj["nyaninjaFieldMesh"])
+    report["primitives"] = [{"index": index, "kind": spec.get("kind"), "mode": spec.get("mode", "union"), "vertices": int(owners[index])}
+                            for index, spec in enumerate(primitives)]
+    report["missedPrimitives"] = missed
+    obj["nyaninjaFieldMesh"] = json.dumps(report, sort_keys=True)
+    obj["nyaninjaSdfSource"] = json.dumps({"primitives": primitives, "smoothK": smooth_k, "resolution": requested,
+                                           "tolerance": tolerance, "maxVertices": max_vertices}, sort_keys=True,
+                                          default=lambda value: np.asarray(value).tolist())
+    return obj
 
 
-def _sample_signed_field(field_fn, mins, maxs, resolution):
+def _sdf_owners(vertices, primitives):
+    distances = np.stack([np.abs(_sdf_primitive_batch(vertices, spec)) for spec in primitives], 1)
+    return np.bincount(distances.argmin(1), minlength=len(primitives))
+
+
+def _sdf_visible(field, spec):
+    kind = spec.get("kind")
+    if kind in ("capsule", "cylinder"):
+        probe = (np.asarray(spec["start"], float) + np.asarray(spec["end"], float)) * 0.5
+    elif kind == "torus":
+        probe = np.asarray(spec["center"], float) + np.array([float(spec["majorRadius"]), 0.0, 0.0])
+    elif kind == "polyline":
+        probe = np.asarray(spec["points"][len(spec["points"]) // 2], float)
+    else:
+        probe = np.asarray(spec["center"], float)
+    radius = _sdf_feature_radius(spec)
+    shell = probe + np.concatenate([np.eye(3), -np.eye(3)]) * radius * 0.9
+    return bool(field(probe[None])[0] < 0) and bool((field(shell) > -radius * 0.5).any())
+
+
+def _cell_tables():
+    corners = np.array([(i & 1, (i >> 1) & 1, (i >> 2) & 1) for i in range(8)])
+    edges = [(a, a | bit) for bit in (1, 2, 4) for a in range(8) if not a & bit]
+    index = {edge: i for i, edge in enumerate(edges)}
+    faces = []
+    for bit in (1, 2, 4):
+        u, w = [b for b in (1, 2, 4) if b != bit]
+        for base in (0, bit):
+            cycle = [base, base | u, base | u | w, base | w]
+            faces.append((cycle, [index[tuple(sorted((cycle[i], cycle[(i + 1) % 4])))] for i in range(4)]))
+    simple = np.ones(256, dtype=bool)
+    for mask in range(1, 255):
+        groups = _cell_groups(mask, [-1.0 if mask >> i & 1 else 1.0 for i in range(8)], edges, faces)
+        simple[mask] = len(groups) == 1
+        for cycle, _ in faces:
+            bits = [(mask >> c) & 1 for c in cycle]
+            if bits[0] == bits[2] and bits[1] == bits[3] and bits[0] != bits[1]:
+                simple[mask] = False
+    return corners, edges, index, faces, simple
+
+
+def _cell_groups(mask, values, edges, faces):
+    """Group crossing edges of a cell into separate surface sheets."""
+    inside = [(mask >> i) & 1 for i in range(8)]
+    crossing = [inside[a] != inside[b] for a, b in edges]
+    parent = list(range(12))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for cycle, face_edges in faces:
+        hits = [i for i in range(4) if crossing[face_edges[i]]]
+        if len(hits) == 2:
+            parent[find(face_edges[hits[0]])] = find(face_edges[hits[1]])
+        elif len(hits) == 4:
+            # Both cells sharing this face read the same corners, so they agree.
+            center_inside = sum(values[c] for c in cycle) < 0
+            for i in range(4):
+                if bool(inside[cycle[i]]) != center_inside:
+                    parent[find(face_edges[i])] = find(face_edges[(i - 1) % 4])
+    groups = {}
+    for edge in range(12):
+        if crossing[edge]:
+            groups.setdefault(find(edge), []).append(edge)
+    return list(groups.values())
+
+
+def _tangled_face(groups, faces):
+    for group in groups:
+        for cycle, face_edges in faces:
+            if sum(edge in group for edge in face_edges) > 2:
+                return cycle
+    return None
+
+
+def _untangle_grid(grid, corners, edges, faces, simple_table):
+    """Flip the weakest sample of a checkerboard face whose sheet would cross it twice."""
+    nx, ny, nz = grid.shape
+    flipped = set()
+    for _ in range(32):
+        inside = grid < 0
+        mask = np.zeros((nx - 1, ny - 1, nz - 1), np.uint8)
+        for i, (x, y, z) in enumerate(corners):
+            mask |= inside[x:nx - 1 + x, y:ny - 1 + y, z:nz - 1 + z].astype(np.uint8) << i
+        tangled = np.argwhere(~simple_table[mask])
+        changed = False
+        for cell in tangled:
+            idx = cell + corners
+            values = grid[idx[:, 0], idx[:, 1], idx[:, 2]].tolist()
+            current = sum(1 << i for i, v in enumerate(values) if v < 0)
+            if current in (0, 255) or simple_table[current]:
+                continue
+            cycle = _tangled_face(_cell_groups(current, values, edges, faces), faces)
+            if cycle is None:
+                continue
+            fresh = [c for c in cycle if tuple(idx[c]) not in flipped]
+            interior = [c for c in fresh if ((idx[c] > 0) & (idx[c] < np.array(grid.shape) - 1)).all()]
+            if not fresh:
+                continue
+            weakest = min(interior or fresh, key=lambda c: abs(values[c]))
+            value = values[weakest]
+            key = tuple(idx[weakest])
+            grid[key] = -value if value != 0 else -1e-9
+            flipped.add(key)
+            changed = True
+        if not changed:
+            break
+    return len(flipped)
+
+
+_CELL_TABLES = None
+
+
+def _sample_grid(field, origin, shape, step):
+    axes = [origin[i] + np.arange(shape[i]) * step for i in range(3)]
+    points = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    return np.array(field(points), dtype=float).reshape(tuple(shape)), len(points)
+
+
+def _field_gradient(field, points, eps):
+    offsets = np.eye(3) * eps
+    stacked = np.concatenate([points + o for o in offsets] + [points - o for o in offsets])
+    values = field(stacked).reshape(6, len(points))
+    return ((values[:3] - values[3:]) / (2 * eps)).T
+
+
+def _project_to_field(field, points, limit, eps, steps=3):
+    start = points.copy()
+    moved = points.copy()
+    for _ in range(steps):
+        value = field(moved)
+        grad = _field_gradient(field, moved, eps)
+        norm2 = (grad * grad).sum(1)
+        valid = norm2 > 1e-12
+        moved[valid] -= (value[valid] / norm2[valid])[:, None] * grad[valid]
+        delta = moved - start
+        length = _norm(delta)
+        over = length > limit
+        moved[over] = start[over] + delta[over] * (limit / length[over])[:, None]
+    return moved
+
+
+def _field_distance(field, points, eps):
+    value = field(points)
+    grad = _norm(_field_gradient(field, points, eps))
+    valid = grad > 1e-6
+    return np.where(valid, np.abs(value) / np.where(valid, grad, 1.0), 0.0)
+
+
+def _face_normals(vertices, faces):
+    a, b, c = vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
+    if faces.shape[1] == 4:
+        return np.cross(c - a, vertices[faces[:, 3]] - b)
+    return np.cross(b - a, c - a)
+
+
+def _keep_orientation(before, after, quads):
+    """Revert vertices of any face that the placement would flip or collapse."""
+    n0, n1 = _face_normals(before, quads), _face_normals(after, quads)
+    bad = ((n0 * n1).sum(1) <= 0) | (_norm(n1) < 0.05 * _norm(n0))
+    if bad.any():
+        after = after.copy()
+        idx = np.unique(quads[bad])
+        after[idx] = before[idx]
+    return after
+
+
+def _adaptive_field_surface(field, origin, shape, step, tolerance, budget, refine, exact):
+    global _CELL_TABLES
+    if _CELL_TABLES is None:
+        _CELL_TABLES = _cell_tables()
+    corners, edges, edge_index, faces, simple_table = _CELL_TABLES
+    shape = np.asarray(shape, dtype=int)
+    grid, evaluated = _sample_grid(field, origin, shape, step)
+    if not np.isfinite(grid).all():
+        raise ValueError("BLENDER_SDF_INVALID")
+    flips = _untangle_grid(grid, corners, edges, faces, simple_table)
+    inside = grid < 0
+    nx, ny, nz = shape
+    mask = np.zeros((nx - 1, ny - 1, nz - 1), np.uint8)
+    for i, (x, y, z) in enumerate(corners):
+        mask |= inside[x:nx - 1 + x, y:ny - 1 + y, z:nz - 1 + z].astype(np.uint8) << i
+    cells = np.argwhere((mask != 0) & (mask != 255))
+    if len(cells) < 4:
+        raise ValueError("BLENDER_SDF_EMPTY")
+    cell_mask = mask[cells[:, 0], cells[:, 1], cells[:, 2]]
+    corner_idx = cells[:, None, :] + corners[None]
+    values = grid[corner_idx[..., 0], corner_idx[..., 1], corner_idx[..., 2]]
+    ea = np.array([a for a, _ in edges])
+    eb = np.array([b for _, b in edges])
+    va, vb = values[:, ea], values[:, eb]
+    crossing = (va < 0) != (vb < 0)
+    denom = np.where(crossing, va - vb, 1.0)
+    t = np.clip(np.where(np.abs(denom) < 1e-12, 0.5, va / np.where(np.abs(denom) < 1e-12, 1.0, denom)), 0.0, 1.0)
+    local = corners[ea][None] + (corners[eb] - corners[ea])[None] * t[..., None]
+    hits = origin + (cells[:, None, :] + local) * step
+
+    edge_vertex = np.repeat(np.arange(len(cells))[:, None], 12, 1)
+    owners = [np.arange(len(cells))]
+    sheets = [crossing.copy()]
+    extra = 0
+    for c in np.flatnonzero(~simple_table[cell_mask]):
+        groups = _cell_groups(int(cell_mask[c]), values[c].tolist(), edges, faces)
+        sheets[0][c] = False
+        for gi, group in enumerate(groups):
+            if gi == 0:
+                sheets[0][c, group] = True
+                continue
+            row = np.zeros((1, 12), dtype=bool)
+            row[0, group] = True
+            sheets.append(row)
+            owners.append(np.array([c]))
+            edge_vertex[c, group] = len(cells) + extra
+            extra += 1
+    owner = np.concatenate(owners)
+    sheet = np.concatenate(sheets)
+    sheet_hits = hits[owner]
+    count = sheet.sum(1)
+    centroid = (sheet_hits * sheet[..., None]).sum(1) / count[:, None]
+
+    cell_id = -np.ones(mask.shape, np.int64)
+    cell_id[cells[:, 0], cells[:, 1], cells[:, 2]] = np.arange(len(cells))
+    quads = []
+    for axis in range(3):
+        u, w = (axis + 1) % 3, (axis + 2) % 3
+        first, second = [slice(None)] * 3, [slice(None)] * 3
+        first[axis], second[axis] = slice(0, -1), slice(1, None)
+        a, b = inside[tuple(first)], inside[tuple(second)]
+        e = np.argwhere(a != b)
+        e = e[(e[:, u] > 0) & (e[:, w] > 0) & (e[:, u] < shape[u] - 1) & (e[:, w] < shape[w] - 1)]
+        flip = ~inside[e[:, 0], e[:, 1], e[:, 2]]
+        quad = np.empty((len(e), 4), np.int64)
+        for j, (du, dw) in enumerate(((1, 1), (0, 1), (0, 0), (1, 0))):
+            c = e.copy()
+            c[:, u] -= du
+            c[:, w] -= dw
+            start = (du << u) | (dw << w)
+            quad[:, j] = edge_vertex[cell_id[c[:, 0], c[:, 1], c[:, 2]], edge_index[(start, start | (1 << axis))]]
+        quad[flip] = quad[flip][:, ::-1]
+        quads.append(quad)
+    quads = np.concatenate(quads)
+    if len(quads) < 4:
+        raise ValueError("BLENDER_SDF_EMPTY")
+
+    eps = step * 0.02
+    normals = np.zeros_like(hits)
+    if exact:
+        normals[crossing] = _field_gradient(field, hits[crossing], eps)
+    else:
+        grid_grad = np.stack(np.gradient(grid, step), -1)
+        cg = grid_grad[corner_idx[..., 0], corner_idx[..., 1], corner_idx[..., 2]]
+        normals = cg[:, ea] * (1 - t[..., None]) + cg[:, eb] * t[..., None]
+    normals = normals / np.maximum(_norm(normals), 1e-12)[..., None]
+    sheet_normals = normals[owner] * sheet[..., None]
+    rel = sheet_hits - centroid[:, None]
+    ata = np.einsum("vei,vej->vij", sheet_normals, sheet_normals) + np.eye(3) * 0.05
+    atb = np.einsum("vei,ve->vi", sheet_normals, (sheet_normals * rel).sum(-1))
+    placed = centroid + np.linalg.solve(ata, atb[..., None])[..., 0]
+    cell_low = origin + cells[owner] * step
+    placed = np.clip(placed, cell_low - 0.1 * step, cell_low + 1.1 * step)
+    if exact:
+        placed = _project_to_field(field, placed, step * 0.5, eps, steps=2)
+    vertices = _keep_orientation(centroid, placed, quads)
+
+    used = np.zeros(len(vertices), dtype=bool)
+    used[quads.ravel()] = True
+    if not used.all():
+        remap = np.cumsum(used) - 1
+        vertices, quads = vertices[used], remap[quads]
+
+    base_vertices = len(vertices)
+    tris = np.zeros((0, 3), np.int64)
+    levels = 0
+    if refine and tolerance != 0:
+        target = tolerance if tolerance is not None else step * 0.1
+        limit = min(budget, FIELD_MESH_MAX_VERTICES)
+        if tolerance is None:
+            limit = min(limit, max(base_vertices * 2, 1500))
+        for _ in range(3):
+            refined = _refine_surface(field, vertices, quads, tris, target, step, limit, eps)
+            if refined is None:
+                break
+            vertices, quads, tris = refined
+            levels += 1
+    else:
+        target = 0.0
+    deviation = None
+    if exact or refine:
+        centers = np.concatenate([vertices[quads].mean(1), vertices[tris].mean(1)])
+        sample = centers[::max(1, len(centers) // 4000)]
+        dist = _field_distance(field, sample, eps) if exact else np.abs(field(sample))
+        deviation = {"mean": round(float(dist.mean()), 6), "p95": round(float(np.percentile(dist, 95)), 6), "max": round(float(dist.max()), 6)}
+    return {"vertices": vertices, "quads": quads, "tris": tris, "step": step, "baseVertices": base_vertices,
+            "refinementLevels": levels, "tolerance": target, "deviation": deviation, "samples": evaluated, "untangled": flips}
+
+
+def _refine_surface(field, vertices, quads, tris, target, step, limit, eps):
+    budget = limit - len(vertices)
+    if budget <= 0:
+        return None
+    q_edges = np.stack([quads, np.roll(quads, -1, 1)], -1).reshape(-1, 2)
+    t_edges = np.stack([tris, np.roll(tris, -1, 1)], -1).reshape(-1, 2)
+    unique, inverse = np.unique(np.sort(np.concatenate([q_edges, t_edges]), 1), axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    q_inv = inverse[:len(q_edges)].reshape(-1, 4)
+    t_inv = inverse[len(q_edges):].reshape(-1, 3)
+    mid = (vertices[unique[:, 0]] + vertices[unique[:, 1]]) * 0.5
+    length = _norm(vertices[unique[:, 0]] - vertices[unique[:, 1]])
+    error = np.abs(field(mid))
+    candidate = np.flatnonzero((error > target * 0.5) & (length > target * 2))
+    if not len(candidate):
+        return None
+    error = np.zeros_like(error)
+    error[candidate] = _field_distance(field, mid[candidate], eps)
+    split = error > target
+    if not split.any():
+        return None
+    if split.sum() > budget:
+        chosen = np.flatnonzero(split)
+        keep = chosen[np.argsort(-error[chosen], kind="stable")[:budget]]
+        split = np.zeros_like(split)
+        split[keep] = True
+    new = _project_to_field(field, mid[split], step * 0.5, eps)
+    ids = -np.ones(len(unique), np.int64)
+    ids[split] = len(vertices) + np.arange(int(split.sum()))
+    vertices = np.concatenate([vertices, new])
+
+    q_ids = ids[q_inv]
+    touched = (q_ids >= 0).any(1)
+    tq, ti = quads[touched], q_ids[touched]
+    # Choose the shorter diagonal when triangulating a touched quad.
+    alt = _norm(vertices[tq[:, 1]] - vertices[tq[:, 3]]) < _norm(vertices[tq[:, 0]] - vertices[tq[:, 2]])
+    tq = np.where(alt[:, None], np.roll(tq, -1, 1), tq)
+    ti = np.where(alt[:, None], np.roll(ti, -1, 1), ti)
+    none = -np.ones(len(tq), np.int64)
+    work = np.concatenate([tris, tq[:, [0, 1, 2]], tq[:, [0, 2, 3]]])
+    mids = np.concatenate([ids[t_inv], np.stack([ti[:, 0], ti[:, 1], none], 1), np.stack([none, ti[:, 2], ti[:, 3]], 1)])
+    k = (mids >= 0).sum(1)
+    out = [work[k == 0]]
+    for r in range(3):
+        a, b, c = work[:, r], work[:, (r + 1) % 3], work[:, (r + 2) % 3]
+        mab, mbc = mids[:, r], mids[:, (r + 1) % 3]
+        s = (k == 1) & (mab >= 0)
+        out += [np.stack([a[s], mab[s], c[s]], 1), np.stack([mab[s], b[s], c[s]], 1)]
+        s = (k == 2) & (mab >= 0) & (mbc >= 0)
+        out += [np.stack([mab[s], b[s], mbc[s]], 1), np.stack([a[s], mab[s], mbc[s]], 1), np.stack([a[s], mbc[s], c[s]], 1)]
+    s = k == 3
+    a, b, c = work[s].T
+    mab, mbc, mca = mids[s].T
+    out += [np.stack([a, mab, mca], 1), np.stack([mab, b, mbc], 1), np.stack([mca, mbc, c], 1), np.stack([mab, mbc, mca], 1)]
+    result = np.concatenate(out)
+    kept = quads[~touched]
+    if len(result) + len(kept) > FIELD_MESH_MAX_FACES:
+        return None
+    return vertices, kept, result
+
+
+def _field_object(name, surface, requested, effective):
+    vertices, quads, tris = surface["vertices"], surface["quads"], surface["tris"]
+    if not np.isfinite(vertices).all():
+        raise ValueError("BLENDER_SDF_INVALID")
+    all_tris = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]], tris])
+    a, b, c = vertices[all_tris[:, 0]], vertices[all_tris[:, 1]], vertices[all_tris[:, 2]]
+    if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0:
+        quads, tris = quads[:, ::-1], tris[:, ::-1]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices.tolist(), [], quads.tolist() + tris.tolist())
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj["nyaninjaRequestedResolution"] = requested
+    obj["nyaninjaMeshingResolution"] = effective
+    obj["nyaninjaFieldMesh"] = json.dumps({
+        "method": "manifold_surface_nets",
+        "cellSize": round(float(surface["step"]), 6),
+        "samples": int(surface["samples"]),
+        "baseVertices": int(surface["baseVertices"]),
+        "refinementLevels": int(surface["refinementLevels"]),
+        "tolerance": round(float(surface["tolerance"]), 6),
+        "deviation": surface["deviation"],
+        "untangledSamples": int(surface["untangled"]),
+    }, sort_keys=True)
+    return obj
+
+
+def field_mesh_report(obj):
+    raw = obj.get("nyaninjaFieldMesh")
+    return json.loads(raw) if isinstance(raw, str) else None
+
+
+def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
+    """Polygonize any signed field function; negative values are inside."""
     mins, maxs = [float(v) for v in mins], [float(v) for v in maxs]
     n = int(resolution)
     if len(mins) != 3 or len(maxs) != 3 or not 8 <= n <= 48 or any(not (maxs[i] > mins[i]) for i in range(3)):
@@ -1231,10 +1802,64 @@ def _sample_signed_field(field_fn, mins, maxs, resolution):
                 if not math.isfinite(value):
                     raise ValueError("BLENDER_SDF_INVALID")
                 field[ix][iy][iz] = value
-    return mins, maxs, n, step, field
+    verts = []
+    faces = []
+    cell_vertex = {}
 
+    def edge_point(a, b, va, vb):
+        t = 0.5 if abs(vb - va) < 1e-9 else va / (va - vb)
+        t = max(0.0, min(1.0, t))
+        return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
-def _mesh_from_surface(name, verts, faces):
+    def cell_point(ix, iy, iz):
+        if not (0 <= ix < n - 1 and 0 <= iy < n - 1 and 0 <= iz < n - 1):
+            return None
+        key = (ix, iy, iz)
+        if key in cell_vertex:
+            return cell_vertex[key]
+        corners = []
+        values = []
+        for dx, dy, dz in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)):
+            corners.append((mins[0] + (ix + dx) * step[0], mins[1] + (iy + dy) * step[1], mins[2] + (iz + dz) * step[2]))
+            values.append(field[ix + dx][iy + dy][iz + dz])
+        crossings = []
+        edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
+        for a, b in edges:
+            if (values[a] < 0) != (values[b] < 0):
+                crossings.append(edge_point(corners[a], corners[b], values[a], values[b]))
+        if not crossings:
+            cell_vertex[key] = None
+            return None
+        point = tuple(sum(item[i] for item in crossings) / len(crossings) for i in range(3))
+        cell_vertex[key] = len(verts)
+        verts.append(point)
+        return cell_vertex[key]
+
+    def emit_quad(cells, flip):
+        quad = [cell_point(*cell) for cell in cells]
+        if any(item is None for item in quad) or len(set(quad)) < 3:
+            return
+        faces.append(list(reversed(quad)) if flip else quad)
+
+    for ix in range(n - 1):
+        for iy in range(n - 1):
+            for iz in range(n - 1):
+                cell_point(ix, iy, iz)
+    for ix in range(n - 1):
+        for iy in range(n):
+            for iz in range(n):
+                if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
+                    emit_quad(((ix, iy - 1, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix, iy - 1, iz)), field[ix][iy][iz] >= 0)
+    for ix in range(n):
+        for iy in range(n - 1):
+            for iz in range(n):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
+                    emit_quad(((ix - 1, iy, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] < 0)
+    for ix in range(n):
+        for iy in range(n):
+            for iz in range(n - 1):
+                if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
+                    emit_quad(((ix - 1, iy - 1, iz), (ix, iy - 1, iz), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] >= 0)
     if len(verts) < 4 or len(faces) < 4:
         raise ValueError("BLENDER_SDF_EMPTY")
     mesh = bpy.data.meshes.new(name)
@@ -1251,299 +1876,68 @@ def _mesh_from_surface(name, verts, faces):
     return obj
 
 
-def _edge_point(a, b, va, vb):
-    t = 0.5 if abs(vb - va) < 1e-9 else va / (va - vb)
-    t = max(0.0, min(1.0, t))
-    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+def build_field_mesh(name, field_fn, mins, maxs, resolution=24, tolerance=None, max_vertices=None, vectorized=False):
+    """Polygonize a signed field; negative values are inside.
 
-
-def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
-    """Manifold Surface Nets: one vertex per surface component inside a cell."""
-    mins, maxs, n, step, field = _sample_signed_field(field_fn, mins, maxs, resolution)
-    corners_off = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
-    cell_edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
-    cell_faces = ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (3, 2, 6, 7), (0, 3, 7, 4), (1, 2, 6, 5))
-    edge_index = {tuple(sorted(pair)): index for index, pair in enumerate(cell_edges)}
-    verts = []
-    crossing_owner = {}
-
-    def corner_pos(ix, iy, iz, dx, dy, dz):
-        return (mins[0] + (ix + dx) * step[0], mins[1] + (iy + dy) * step[1], mins[2] + (iz + dz) * step[2])
-
-    for ix in range(n - 1):
-        for iy in range(n - 1):
-            for iz in range(n - 1):
-                values = [field[ix + dx][iy + dy][iz + dz] for dx, dy, dz in corners_off]
-                positions = [corner_pos(ix, iy, iz, dx, dy, dz) for dx, dy, dz in corners_off]
-                crossings = {}
-                for edge_i, (a, b) in enumerate(cell_edges):
-                    if (values[a] < 0) != (values[b] < 0):
-                        crossings[edge_i] = _edge_point(positions[a], positions[b], values[a], values[b])
-                if not crossings:
-                    continue
-                parent = {edge_i: edge_i for edge_i in crossings}
-
-                def find(item):
-                    while parent[item] != item:
-                        parent[item] = parent[parent[item]]
-                        item = parent[item]
-                    return item
-
-                def union(left, right):
-                    root_left, root_right = find(left), find(right)
-                    if root_left != root_right:
-                        parent[root_right] = root_left
-
-                for face in cell_faces:
-                    face_edges = []
-                    for index in range(4):
-                        edge_i = edge_index[tuple(sorted((face[index], face[(index + 1) % 4])))]
-                        if edge_i in crossings:
-                            face_edges.append(edge_i)
-                    if len(face_edges) == 2:
-                        union(face_edges[0], face_edges[1])
-                    elif len(face_edges) == 4:
-                        union(face_edges[0], face_edges[1])
-                        union(face_edges[2], face_edges[3])
-                clusters = {}
-                for edge_i in crossings:
-                    clusters.setdefault(find(edge_i), []).append(edge_i)
-                for members in clusters.values():
-                    points = [crossings[edge_i] for edge_i in members]
-                    point = tuple(sum(item[axis] for item in points) / len(points) for axis in range(3))
-                    vertex_id = len(verts)
-                    verts.append(point)
-                    for edge_i in members:
-                        crossing_owner[(ix, iy, iz, edge_i)] = vertex_id
-
-    faces = []
-
-    def owner(cell, local_edge):
-        if not (0 <= cell[0] < n - 1 and 0 <= cell[1] < n - 1 and 0 <= cell[2] < n - 1):
-            return None
-        return crossing_owner.get((cell[0], cell[1], cell[2], local_edge))
-
-    def emit(quad, flip):
-        if any(item is None for item in quad) or len(set(quad)) < 3:
-            return
-        faces.append(list(reversed(quad)) if flip else list(quad))
-
-    for ix in range(n - 1):
-        for iy in range(n):
-            for iz in range(n):
-                if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
-                    emit((
-                        owner((ix, iy - 1, iz - 1), 6),
-                        owner((ix, iy, iz - 1), 4),
-                        owner((ix, iy, iz), 0),
-                        owner((ix, iy - 1, iz), 2),
-                    ), field[ix][iy][iz] >= 0)
-    for ix in range(n):
-        for iy in range(n - 1):
-            for iz in range(n):
-                if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
-                    emit((
-                        owner((ix - 1, iy, iz - 1), 5),
-                        owner((ix, iy, iz - 1), 7),
-                        owner((ix, iy, iz), 3),
-                        owner((ix - 1, iy, iz), 1),
-                    ), field[ix][iy][iz] < 0)
-    for ix in range(n):
-        for iy in range(n):
-            for iz in range(n - 1):
-                if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
-                    emit((
-                        owner((ix - 1, iy - 1, iz), 10),
-                        owner((ix, iy - 1, iz), 11),
-                        owner((ix, iy, iz), 8),
-                        owner((ix - 1, iy, iz), 9),
-                    ), field[ix][iy][iz] >= 0)
-    return _mesh_from_surface(name, verts, faces)
-
-
-def _polygonize_marching_tetrahedra(name, field_fn, mins, maxs, resolution=24):
-    """Fallback polygonizer. Each cube is split into six tetrahedra."""
-    mins, maxs, n, step, field = _sample_signed_field(field_fn, mins, maxs, resolution)
-    corners_off = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
-    tets = ((0, 1, 2, 6), (0, 2, 3, 6), (0, 3, 7, 6), (0, 7, 4, 6), (0, 4, 5, 6), (0, 5, 1, 6))
-    verts = []
-    faces = []
-    edge_vert = {}
-
-    def grid_id(ix, iy, iz):
-        return (ix * n + iy) * n + iz
-
-    def grid_point(index):
-        iz = index % n
-        rest = index // n
-        iy = rest % n
-        ix = rest // n
-        return (mins[0] + ix * step[0], mins[1] + iy * step[1], mins[2] + iz * step[2])
-
-    def vert_on(left, right, value_left, value_right):
-        key = (left, right) if left < right else (right, left)
-        if key in edge_vert:
-            return edge_vert[key]
-        if left < right:
-            point = _edge_point(grid_point(left), grid_point(right), value_left, value_right)
-        else:
-            point = _edge_point(grid_point(right), grid_point(left), value_right, value_left)
-        edge_vert[key] = len(verts)
-        verts.append(point)
-        return edge_vert[key]
-
-    for ix in range(n - 1):
-        for iy in range(n - 1):
-            for iz in range(n - 1):
-                ids = [grid_id(ix + dx, iy + dy, iz + dz) for dx, dy, dz in corners_off]
-                values = [field[ix + dx][iy + dy][iz + dz] for dx, dy, dz in corners_off]
-                for tet in tets:
-                    inside = [index for index in tet if values[index] < 0]
-                    outside = [index for index in tet if values[index] >= 0]
-                    if not inside or not outside:
-                        continue
-                    if len(inside) == 1 or len(outside) == 1:
-                        lone = inside[0] if len(inside) == 1 else outside[0]
-                        triangle = [vert_on(ids[lone], ids[other], values[lone], values[other]) for other in tet if other != lone]
-                        faces.append(triangle if values[lone] < 0 else list(reversed(triangle)))
-                    else:
-                        a, b = inside
-                        c, d = outside
-                        faces.append([
-                            vert_on(ids[a], ids[c], values[a], values[c]),
-                            vert_on(ids[b], ids[c], values[b], values[c]),
-                            vert_on(ids[b], ids[d], values[b], values[d]),
-                            vert_on(ids[a], ids[d], values[a], values[d]),
-                        ])
-    return _mesh_from_surface(name, verts, faces)
-
-
-def _project_to_isosurface(field_fn, point, steps=6):
-    current = [float(point[0]), float(point[1]), float(point[2])]
-    epsilon = 1e-4
-    for _ in range(steps):
-        value = float(field_fn(current))
-        if not math.isfinite(value) or abs(value) <= 1e-5:
-            break
-        gradient = []
-        for axis in range(3):
-            shifted = current[:]
-            shifted[axis] += epsilon
-            sample = float(field_fn(shifted))
-            gradient.append((sample - value) / epsilon if math.isfinite(sample) else 0.0)
-        length2 = sum(component * component for component in gradient)
-        if length2 <= 1e-12:
-            break
-        current = [current[axis] - value * gradient[axis] / length2 for axis in range(3)]
-    return tuple(current)
-
-
-def refine_field_mesh_locally(obj, field_fn, max_residual):
-    """Subdivide only faces whose centroid is off the isosurface; keep the rest."""
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    bm.faces.ensure_lookup_table()
-    marked = []
-    for face in bm.faces:
-        center = face.calc_center_median()
-        residual = abs(float(field_fn((center.x, center.y, center.z))))
-        if math.isfinite(residual) and residual > max_residual:
-            marked.append(face)
-    refined = 0
-    if marked:
-        edges = list({edge for face in marked for edge in face.edges})
-        before = {vert.index for vert in bm.verts}
-        bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True)
-        bm.verts.ensure_lookup_table()
-        for vert in bm.verts:
-            if vert.index in before:
-                continue
-            projected = _project_to_isosurface(field_fn, (vert.co.x, vert.co.y, vert.co.z))
-            vert.co = Vector(projected)
-            refined += 1
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(obj.data)
-    bm.free()
-    obj.data.update()
-    return {"refinedFaces": len(marked), "projectedVertices": refined}
-
-
-def _mesh_candidate_score(report, components_ceiling, elapsed_ms, method):
-    closed = 1 if report.get("closed") is True else 0
-    non_manifold = int(report.get("nonManifoldEdges") or 0)
-    components = int(report.get("components") or 0)
-    fragmented = 1 if components_ceiling and components > components_ceiling else 0
-    faces = int(report.get("faces") or 0)
-    method_penalty = 0 if method == "manifold_surface_nets" else 1
-    return (closed, -non_manifold, -fragmented, -faces, -method_penalty, -elapsed_ms)
-
-
-def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
-    """Polygonize a signed field and keep the measured candidate with the best topology."""
+    With vectorized=True, field_fn receives an (n, 3) numpy array. tolerance is the
+    world-space deviation that triggers local refinement; 0 disables refinement.
+    """
     requested = int(resolution)
     if not 8 <= requested <= 48:
         raise ValueError("BLENDER_SDF_INVALID")
-    started = time.time()
-    measured = []
-    requested_components = None
-
-    def run_trial(method, candidate, polygonize, label):
-        t0 = time.time()
-        obj = polygonize(label, field_fn, mins, maxs, candidate)
-        report = analyze_topology(obj)
-        elapsed_ms = int((time.time() - t0) * 1000)
-        measured.append({
-            "method": method,
-            "resolution": candidate,
-            "closed": report.get("closed") is True,
-            "nonManifoldEdges": report.get("nonManifoldEdges"),
-            "components": report.get("components"),
-            "faces": report.get("faces"),
-            "vertices": report.get("vertices"),
-            "elapsedMs": elapsed_ms,
-        })
-        return obj, report, elapsed_ms
-
-    obj, report, elapsed_ms = run_trial("manifold_surface_nets", requested, _polygonize_field_mesh, name)
-    requested_components = int(report.get("components") or 0)
-    best = (obj, report, elapsed_ms, "manifold_surface_nets", requested)
-    if report.get("closed") is not True:
-        alternatives = []
-        for delta in (4, 8, 12, 16, -4, -8):
-            alt = requested + delta
-            if 8 <= alt <= 48:
-                alternatives.append(("manifold_surface_nets", alt, _polygonize_field_mesh))
-        alternatives.append(("marching_tetrahedra", requested, _polygonize_marching_tetrahedra))
-        for method, candidate, polygonize in alternatives:
-            trial, trial_report, trial_elapsed = run_trial(method, candidate, polygonize, name + "Trial")
-            ceiling = requested_components or int(trial_report.get("components") or 0)
-            if _mesh_candidate_score(trial_report, ceiling, trial_elapsed, method) > _mesh_candidate_score(best[1], ceiling, best[2], best[3]):
-                bpy.data.objects.remove(best[0], do_unlink=True)
-                best = (trial, trial_report, trial_elapsed, method, candidate)
-            else:
-                bpy.data.objects.remove(trial, do_unlink=True)
-    winner, winner_report, _, method, used = best
-    if winner.name != name:
-        winner.name = name
-        if winner.data:
-            winner.data.name = name
-    span = max(float(maxs[i]) - float(mins[i]) for i in range(3))
-    residual = max(0.012, 0.35 * span / max(1, used - 1))
-    backup = winner.data.copy()
-    refinement = refine_field_mesh_locally(winner, field_fn, residual)
-    refined_report = analyze_topology(winner)
-    if winner_report.get("closed") is True and refined_report.get("closed") is not True:
-        winner.data = backup
-        refinement = {"refinedFaces": 0, "projectedVertices": 0}
+    if np is None:
+        return _legacy_field_mesh(name, field_fn, mins, maxs, requested)
+    tolerance, max_vertices = _field_options(tolerance, max_vertices)
+    low, high = np.asarray([float(v) for v in mins]), np.asarray([float(v) for v in maxs])
+    if low.shape != (3,) or high.shape != (3,) or not (np.isfinite(low).all() and np.isfinite(high).all()) or not (high > low).all():
+        raise ValueError("BLENDER_SDF_INVALID")
+    if vectorized:
+        def field(points):
+            values = np.asarray(field_fn(points), dtype=float).reshape(-1)
+            if len(values) != len(points) or not np.isfinite(values).all():
+                raise ValueError("BLENDER_SDF_INVALID")
+            return values
     else:
-        bpy.data.meshes.remove(backup)
-    winner["nyaninjaRequestedResolution"] = requested
-    winner["nyaninjaMeshingResolution"] = used
-    winner["nyaninjaMesher"] = method
-    winner["nyaninjaRefinedFaces"] = int(refinement["refinedFaces"])
-    winner["nyaninjaMeshCandidates"] = json.dumps(measured, separators=(",", ":"))
-    winner["nyaninjaMeshElapsedMs"] = int((time.time() - started) * 1000)
-    return winner
+        def field(points):
+            values = np.fromiter((float(field_fn(tuple(p))) for p in points.tolist()), dtype=float, count=len(points))
+            if not np.isfinite(values).all():
+                raise ValueError("BLENDER_SDF_INVALID")
+            return values
+    step = float((high - low).max()) / (requested - 1)
+    shape = np.maximum(np.ceil((high - low) / step - 1e-9).astype(int) + 1, 3)
+    budget = max_vertices or FIELD_MESH_DEFAULT_BUDGET
+    refine = bool(vectorized) if tolerance is None else tolerance > 0
+    surface = _adaptive_field_surface(field, low, shape, step, tolerance, budget, refine=refine, exact=bool(vectorized))
+    return _field_object(name, surface, requested, requested)
+
+
+def _legacy_field_mesh(name, field_fn, mins, maxs, requested):
+    candidates = [requested]
+    for delta in (4, 8, 12, 16, -4, -8):
+        alt = requested + delta
+        if 8 <= alt <= 48 and alt not in candidates:
+            candidates.append(alt)
+    fallback = None
+    for candidate in candidates:
+        obj = _polygonize_field_mesh(name if fallback is None else name + "Retry", field_fn, mins, maxs, candidate)
+        closed = analyze_topology(obj).get("closed") is True
+        if closed:
+            if fallback is not None:
+                bpy.data.objects.remove(fallback, do_unlink=True)
+                obj.name = name
+                if obj.data:
+                    obj.data.name = name
+            obj["nyaninjaRequestedResolution"] = requested
+            obj["nyaninjaMeshingResolution"] = candidate
+            return obj
+        if fallback is None:
+            fallback = obj
+        else:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    if fallback is not None:
+        fallback["nyaninjaRequestedResolution"] = requested
+        fallback["nyaninjaMeshingResolution"] = requested
+    return fallback
 
 
 def build_mesh(name, vertices, faces):

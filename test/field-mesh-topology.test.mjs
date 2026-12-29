@@ -12,7 +12,7 @@ const blenderAvailable = await createLocalBlenderRunner({
   scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
 }).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
 
-test('SDF meshing retries nearby resolutions until a thin or organic surface is closed', { skip: !blenderAvailable }, async () => {
+test('SDF meshing closes thin and organic surfaces', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-field-mesh-'));
   try {
     const runner = createLocalBlenderRunner({
@@ -53,36 +53,63 @@ test('SDF meshing retries nearby resolutions until a thin or organic surface is 
   }
 });
 
-test('thin two-torus lattice stays a closed two-component manifold at resolution 24', { skip: !blenderAvailable }, async () => {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-lattice-mesh-'));
+test('adaptive SDF meshing refines locally within budget and rejects degenerate fields', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-adaptive-mesh-'));
   try {
     const runner = createLocalBlenderRunner({
       workspace,
       scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
     });
+    const lattice = [
+      { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.42, minorRadius: 0.035 },
+      { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.22, minorRadius: 0.03 }
+    ];
+    const source = [
+      'import math',
+      'def field(p):',
+      '    d = numpy.linalg.norm(p, axis=1) - 0.5',
+      '    w = numpy.clip((p[:, 2] - 0.3) / 0.1, 0, 1)',
+      '    return d + w * 0.02 * numpy.sin(p[:, 0] * 60) * numpy.sin(p[:, 1] * 60)',
+      'base = geom.build_field_mesh("Base", field, (-0.6, -0.6, -0.6), (0.6, 0.6, 0.6), 24, tolerance=0, vectorized=True)',
+      'fine = geom.build_field_mesh("Fine", field, (-0.6, -0.6, -0.6), (0.6, 0.6, 0.6), 24, tolerance=0.002, max_vertices=5000, vectorized=True)',
+      'added = [v.co.z for v in fine.data.vertices[len(base.data.vertices):]]',
+      'errors = []',
+      'for value in (float("nan"), 1.0):',
+      '    try:',
+      '        geom.build_field_mesh("Bad", lambda p: value, (0, 0, 0), (1, 1, 1), 8)',
+      '    except Exception as error:',
+      '        errors.append(str(error))',
+      'result = {"base": geom.field_mesh_report(base)["deviation"]["p95"], "fine": geom.field_mesh_report(fine)["deviation"]["p95"],',
+      '  "fineVertices": len(fine.data.vertices), "local": sum(1 for z in added if z > 0.2) / max(1, len(added)),',
+      '  "closed": geom.analyze_topology(fine)["closed"], "errors": errors}'
+    ].join('\n');
     const ran = await runner.run({
       schema: 'nyaninja/blender-bridge-request/v1',
       resetScene: true,
       operations: [
-        { op: 'add_sdf_mesh', args: { name: 'Lattice', resolution: 24, smoothK: 0, primitives: [
-          { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.42, minorRadius: 0.035 },
-          { kind: 'torus', center: [0, 0, 0.35], majorRadius: 0.22, minorRadius: 0.03 }
-        ] } },
-        { op: 'analyze_topology', args: { name: 'Lattice' } }
+        { op: 'add_sdf_mesh', args: { name: 'Lattice', resolution: 24, smoothK: 0, primitives: lattice } },
+        { op: 'analyze_topology', args: { name: 'Lattice' } },
+        { op: 'add_sdf_mesh', args: { name: 'Budget', resolution: 48, smoothK: 0, maxVertices: 800, primitives: [{ kind: 'sphere', center: [3, 0, 0], radius: 0.5 }] } },
+        { op: 'run_isolated_script', args: { path: 'assets/application/scripts/adaptive.py', source } }
       ]
     });
-    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 500));
-    const mesh = ran.result.receipts.find(item => item.op === 'add_sdf_mesh')?.output;
-    const topo = ran.result.receipts.find(item => item.op === 'analyze_topology')?.output;
-    assert.equal(topo.nonManifoldEdges, 0, JSON.stringify({ mesh, topo }));
-    assert.equal(topo.closed, true, JSON.stringify(topo));
-    assert.equal(topo.boundaryEdges, 0);
-    assert.equal(topo.components, 2);
-    assert.equal(mesh.closed, true);
-    assert.equal(mesh.components, 2);
-    assert.equal(mesh.nonManifoldEdges, 0);
-    assert.equal(mesh.mesher, 'manifold_surface_nets');
-    assert.equal(Array.isArray(mesh.candidates) && mesh.candidates.length >= 1, true);
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 800));
+    const out = (op, name) => ran.result.receipts.find(item => item.op === op && (!name || item.output?.name === name))?.output;
+    const built = out('add_sdf_mesh', 'Lattice');
+    const topo = out('analyze_topology', 'Lattice');
+    assert.equal(built.closed, true);
+    assert.equal(built.components, 2);
+    assert.deepEqual(built.missedPrimitives, []);
+    assert.ok(built.deviation.p95 < 0.005, JSON.stringify(built));
+    assert.equal(topo.normalsOutward, true);
+    assert.equal(topo.inconsistentNormalEdges, 0);
+    assert.ok(out('add_sdf_mesh', 'Budget').vertices <= 800);
+    const script = out('run_isolated_script').result;
+    assert.equal(script.closed, true);
+    assert.ok(script.fine < script.base * 0.6, JSON.stringify(script));
+    assert.ok(script.fineVertices <= 5000);
+    assert.ok(script.local > 0.8, JSON.stringify(script));
+    assert.deepEqual(script.errors, ['BLENDER_SDF_INVALID', 'BLENDER_SDF_EMPTY']);
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
