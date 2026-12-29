@@ -288,6 +288,26 @@ def scene_domains():
     return {key: h.hexdigest() for key, h in hashes.items()}, sorted(incomplete)
 
 
+def measured_mesh_identity(obj):
+    """Stable mesh data fingerprint; placement remains separate world-space evidence."""
+    from array import array
+    mesh = obj.data
+    hashed = hashlib.sha256()
+    for collection, field, width, dtype in (
+        (mesh.vertices, "co", 3, "f"),
+        (mesh.edges, "vertices", 2, "i"),
+        (mesh.loops, "vertex_index", 1, "i"),
+    ):
+        data = array(dtype, [0]) * (len(collection) * width)
+        if data:
+            collection.foreach_get(field, data)
+            if sys.byteorder != "little":
+                data.byteswap()
+        hashed.update(f"{field}:{len(collection)}:".encode("ascii"))
+        hashed.update(data.tobytes())
+    return hashed.hexdigest()
+
+
 def scene_observation():
     objects = []
     for obj in list(bpy.context.scene.objects)[:MAX_OBJECTS]:
@@ -312,8 +332,13 @@ def scene_observation():
                 "max": [round(maximum.x, 6), round(maximum.y, 6), round(maximum.z, 6)],
                 "size": [round(size.x, 6), round(size.y, 6), round(size.z, 6)],
             }
+            item["worldBounds"] = {
+                **item["bounds"],
+                "center": [round((minimum[i] + maximum[i]) * 0.5, 6) for i in range(3)],
+            }
         if obj.type == "MESH" and obj.data:
             mesh = obj.data
+            item["meshIdentity"] = measured_mesh_identity(obj)
             item["vertices"] = len(mesh.vertices)
             item["polygons"] = len(mesh.polygons)
             item["materials"] = [slot.material.name for slot in obj.material_slots if slot.material]
