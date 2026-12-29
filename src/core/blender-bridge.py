@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import math
+import resource
 import shutil
 import sys
 from pathlib import Path
@@ -3061,6 +3062,36 @@ def op_simplify_mesh(args):
     return geom.simplify_mesh(obj, ratio, limit)
 
 
+def op_refine_local(args):
+    obj = _editable_mesh(args)
+    tolerance = args.get("tolerance")
+    max_vertices = args.get("maxVertices")
+    if not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool) or not math.isfinite(tolerance) or not 0.0 < float(tolerance) <= 10.0:
+        fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    if not isinstance(max_vertices, int) or isinstance(max_vertices, bool) or not 64 <= max_vertices <= geom.FIELD_MESH_MAX_VERTICES:
+        fail("BLENDER_GEOMETRY_ARGS_INVALID")
+    preserved = []
+    for other in bpy.context.scene.objects:
+        if other.type == "MESH" and other.name != obj.name:
+            preserved.append({
+                "name": other.name,
+                "meshIdentity": measured_mesh_identity(other)
+            })
+    report = geom.refine_local(obj, float(tolerance), max_vertices)
+    unchanged = []
+    for item in preserved:
+        other = bpy.data.objects.get(item["name"])
+        if other is None or other.type != "MESH":
+            fail("BLENDER_REFINEMENT_PRESERVATION_FAILED")
+        if measured_mesh_identity(other) != item["meshIdentity"]:
+            fail("BLENDER_REFINEMENT_PRESERVATION_FAILED")
+        unchanged.append(item["name"])
+    report["preservedObjects"] = unchanged
+    report["peakMemoryBytes"] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    report["visualQuality"] = "not_run"
+    return report
+
+
 def op_deform_region(args):
     obj = _editable_mesh(args)
     mode = args.get("mode", "offset")
@@ -3504,6 +3535,7 @@ OPS = {
     "analyze_topology": lambda args, workspace: op_analyze_topology(args),
     "simplify_mesh": lambda args, workspace: op_simplify_mesh(args),
     "deform_region": lambda args, workspace: op_deform_region(args),
+    "refine_local": lambda args, workspace: op_refine_local(args),
     "repair_mesh": lambda args, workspace: op_repair_mesh(args),
 }
 
