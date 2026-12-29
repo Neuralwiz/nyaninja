@@ -29,6 +29,7 @@
     "mission:hypothesis": "node scripts/run-causal-hypothesis-mission.mjs",
     "mission:cognitive-fabric": "node scripts/run-cognitive-fabric-acceptance.mjs",
     "mission:live-assignment": "node scripts/run-live-autonomous-assignment.mjs",
+    "mission:preflight": "node scripts/preflight-core-loop.mjs",
     "mission:coevolution": "node scripts/run-coevolution-iteration.mjs",
     "mission:channel-preflight": "node scripts/preflight-delegated-channel.mjs",
     "repair:self-proof": "node scripts/run-self-repair-proof.mjs",
