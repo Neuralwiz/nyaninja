@@ -127,6 +127,13 @@ test('chat keeps measured method reuse outcomes across separate missions', { ski
     assert.equal(evidence.successfulReuses, 1);
     assert.equal(evidence.failedReuses, 1);
     assert.equal(evidence.lastReuseStatus, 'failed');
+    const provenance = discovered.methods[0].provenance;
+    assert.equal(provenance.origin.missionId, 'usage-a');
+    assert.ok(provenance.origin.runId);
+    assert.equal(provenance.lifecycle, 'stored');
+    assert.equal(provenance.reverificationRequired, true);
+    assert.equal(outcomes[0].provenance.origin.missionId, 'usage-a');
+    assert.equal(outcomes[0].grantsPermission, false);
   } finally {
     execution.cleanup();
   }

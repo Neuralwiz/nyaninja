@@ -1351,6 +1351,8 @@ function turnVerdict(meta,{recovered=false,game=false}={}){
   else{state="warning";text="Klart men inte oberoende verifierat";}
  }
  else{state="error";text="Det gick inte hela vägen";}
+ const nextSteps={diagnose:"Nästa: åtgärda den misslyckade kontrollen",verify:"Nästa: kör kontrollen på den ändrade koden",independent_verify:"Nästa: oberoende verifiering",review_check_inputs:"Nästa: granska de ändrade testerna",reconcile:"Nästa: stäm av ett avbrutet steg",review_pull_request:"Pull request väntar på granskning"};
+ if(["completed","completed_with_caveat"].includes(status)&&Object.hasOwn(nextSteps,outcome?.nextStep??"")&&(state!=="success"||outcome.nextStep==="review_pull_request"))text+=" · "+nextSteps[outcome.nextStep];
  if(recovered&&["success","warning"].includes(state)&&status!=="cancelled")text+=" · hämtat efter avbrott";
  return {state,text};
 }
