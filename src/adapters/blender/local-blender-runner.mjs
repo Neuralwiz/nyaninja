@@ -24,46 +24,66 @@ export function createLocalBlenderRunner({
   if (typeof workspace !== 'string' || !workspace) throw new Error('BLENDER_WORKSPACE_REQUIRED');
   if (typeof scriptPath !== 'string' || !scriptPath) throw new Error('BLENDER_SCRIPT_REQUIRED');
   const root = path.resolve(workspace);
+  let cachedObservation = null;
 
-  const runProcess = (command, args, timeoutMs) => new Promise((resolve, reject) => {
+  const runProcess = (command, args, timeoutMs) => new Promise((resolve) => {
     const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      resolve({ timedOut: true, exitCode: 124, stdout, stderr });
+      finish({ timedOut: true, exitCode: 124, stdout, stderr });
     }, timeoutMs);
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('error', error => {
-      clearTimeout(timer);
-      reject(error);
+      finish({
+        timedOut: false,
+        exitCode: 127,
+        stdout,
+        stderr: String(error?.message || error),
+        spawnError: error?.code || 'SPAWN_ERROR'
+      });
     });
     child.on('close', exitCode => {
-      clearTimeout(timer);
-      resolve({ timedOut: false, exitCode, stdout, stderr });
+      finish({ timedOut: false, exitCode, stdout, stderr });
     });
   });
 
   return {
     workspace: root,
     async observe() {
+      if (cachedObservation) return { ...cachedObservation, toolchainReused: true };
       const version = await runProcess(blenderBin, ['--background', '--factory-startup', '--version'], 15000);
       const available = version.exitCode === 0;
-      return {
+      const numpy = await runProcess('python3', ['-I', '-c', 'import numpy; print(numpy.__version__)'], 8000);
+      cachedObservation = {
         schema: 'nyaninja/computer-observation/v1',
         blenderAvailable: available,
+        toolchainReused: false,
         toolchain: [
           { name: 'blender', available, version: available ? String(version.stdout).split('\n')[0].trim() : null },
-          { name: 'python3', available: true, version: process.version }
+          { name: 'python3', available: true, version: process.version },
+          { name: 'numpy', available: numpy.exitCode === 0, version: numpy.exitCode === 0 ? String(numpy.stdout).trim() : null }
         ]
       };
+      return { ...cachedObservation };
     },
     async run(request) {
       await mkdir(path.join(root, 'assets/application'), { recursive: true });
       const geomLib = path.join(path.dirname(scriptPath), 'blender_geom_lib.py');
       if (await exists(geomLib)) {
-        await writeFile(path.join(root, 'assets/application/blender_geom_lib.py'), await readFile(geomLib));
+        const destination = path.join(root, 'assets/application/blender_geom_lib.py');
+        const source = await readFile(geomLib);
+        const current = await exists(destination) ? await readFile(destination) : null;
+        if (!current || !current.equals(source)) await writeFile(destination, source);
       }
       const requestPath = path.join(root, 'assets/application/request.json');
       const resultPath = path.join(root, 'assets/application/result.json');
