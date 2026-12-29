@@ -205,7 +205,7 @@ report.experiments.push({
 const unseen = await session('unseen');
 const rejected = await unseen.invoke([
   { op: 'reset_scene', args: {} },
-  { op: 'add_sdf_mesh', args: { name: 'Bad', primitives: [{ kind: 'cylinder', center: [0, 0, 0], radius: 0.1 }] } }
+  { op: 'add_sdf_mesh', args: { name: 'Bad', primitives: [{ kind: 'unknown_shape', center: [0, 0, 0], radius: 0.1 }] } }
 ], { resetScene: true });
 const unseenBuilt = await unseen.invoke([
   { op: 'reset_scene', args: {} },
