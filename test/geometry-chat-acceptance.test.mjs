@@ -331,3 +331,42 @@ test('chat commits a scoped local edit and discards a rejected isolated script',
     context.execution.cleanup();
   }
 });
+
+test('chat builds isolated construction candidates and commits the measured winner', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  const source = [
+    'r = inputs["radius"]',
+    'geom.build_sdf_mesh("Body", [{"kind": "sphere", "center": [0, 0, 0.6], "radius": r}], resolution=16, smooth_k=0)',
+    'result = {"radius": r}'
+  ].join('\n');
+  try {
+    const { run, results } = await scripted({ ...context, connectingIp: '198.51.100.92' }, 'geometry-candidates-1', 'Build a 3D model in Blender of a body.', [
+      () => invoke([{ op: 'add_primitive', args: { kind: 'cube', name: 'Base', location: [0, 0, -0.1], scale: [0.8, 0.8, 0.1] } }], { resetScene: true }),
+      () => invoke([{ op: 'run_isolated_script', args: { path: 'assets/application/scripts/body.py', source } }], {
+        changeScope: { objects: [], allowAdded: true },
+        experiment: {
+          candidates: [{ id: 'small', parameters: { radius: 0.3 } }, { id: 'mid', parameters: { radius: 0.45 } }, { id: 'large', parameters: { radius: 0.7 } }],
+          objective: { metric: 'topology:Body:signedVolume', direction: 'maximize' },
+          invariants: [{ metric: 'size:Body:x', op: 'lte', value: 1.0 }, { metric: 'topology:Body:closed', op: 'eq', value: 1 }],
+          views: ['front']
+        }
+      }),
+      () => ({ name: 'application_observe', args: {} })
+    ]);
+    const [built, chosen, observed] = results;
+    assert.equal(chosen.status, 'ok', JSON.stringify(chosen).slice(0, 800));
+    assert.equal(chosen.experiment.baseSceneDigest, built.constructionSummary.sceneDigest);
+    assert.equal(chosen.experiment.selected, 'mid', JSON.stringify(chosen.experiment));
+    const large = chosen.experiment.candidates.find(item => item.id === 'large');
+    assert.equal(large.feasible, false);
+    assert.match(large.reason, /INVARIANT_VIOLATED:size:Body:x/);
+    const mid = chosen.experiment.candidates.find(item => item.id === 'mid');
+    assert.equal(chosen.sceneDigest, mid.sceneDigest);
+    assert.equal(observed.sceneDigest, mid.sceneDigest);
+    assert.deepEqual(op(chosen, 'run_isolated_script').result, { radius: 0.45 });
+    assert.equal(chosen.candidateImagesSupplied, 3);
+    assert.ok(run.inputs.some(input => JSON.stringify(input).includes('View candidate/mid/front SHA-256 ' + mid.renders[0].sha256)));
+  } finally {
+    context.execution.cleanup();
+  }
+});

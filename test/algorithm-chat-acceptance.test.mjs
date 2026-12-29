@@ -189,6 +189,8 @@ test('chat runs a bounded parameter search and rejects stale sandbox evidence', 
     assert.ok(result.search.selected.metrics.stress < result.search.baseline.metrics.stress);
     assert.ok(result.search.selected.metrics.mass <= 2.5);
     assert.equal(result.search.visualQuality, 'not_run');
+    assert.equal(result.search.shortlist.length, 4);
+    assert.deepEqual(result.search.shortlist[0].parameters, result.search.selected.parameters);
 
     const stale = { evaluateLaboratoryCandidate: async input => ({ ...(await sandbox.evaluateLaboratoryCandidate(input)), stale: true }) };
     let refused = null;

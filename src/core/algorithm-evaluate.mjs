@@ -407,7 +407,8 @@ function searchHarnessSource(search, language) {
     '    const again = await measure(best.parameters);',
     '    replayed = again.feasible && JSON.stringify(again.metrics) === JSON.stringify(best.metrics);',
     '  }',
-    '  report({ baseline, evaluated: tried.length, rejected: tried.filter(row => !row.feasible).slice(0, 8).map(row => ({ parameters: row.parameters, reason: row.reason })), best: replayed ? best : null, replayed });',
+    '  const shortlist = tried.filter(row => row.feasible).sort((left, right) => better(left.metrics[search.objective.metric], right.metrics[search.objective.metric]) ? -1 : better(right.metrics[search.objective.metric], left.metrics[search.objective.metric]) ? 1 : 0).slice(0, 4);',
+    '  report({ baseline, shortlist, evaluated: tried.length, rejected: tried.filter(row => !row.feasible).slice(0, 8).map(row => ({ parameters: row.parameters, reason: row.reason })), best: replayed ? best : null, replayed });',
     '});',
     ''
   ].join('\n');
@@ -670,6 +671,7 @@ export async function searchAlgorithmParameters({ algorithmId, language = 'javas
     outcome: !report ? 'not_measured' : improved ? 'improved' : report.best ? 'baseline_retained' : 'no_feasible_candidate',
     evaluated: report?.evaluated ?? 0,
     rejected: report?.rejected ?? [],
+    shortlist: Array.isArray(report?.shortlist) ? report.shortlist.slice(0, 4) : [],
     replayed: report?.replayed === true,
     logsDigest: ran.logsDigest,
     visualQuality: 'not_run',
