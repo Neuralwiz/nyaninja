@@ -1215,7 +1215,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08):
     return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
 
 
-def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
+def _polygonize_field_mesh(name, field_fn, mins, maxs, resolution=24):
     """Polygonize any signed field function; negative values are inside."""
     mins, maxs = [float(v) for v in mins], [float(v) for v in maxs]
     n = int(resolution)
@@ -1241,6 +1241,8 @@ def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
         return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
 
     def cell_point(ix, iy, iz):
+        if not (0 <= ix < n - 1 and 0 <= iy < n - 1 and 0 <= iz < n - 1):
+            return None
         key = (ix, iy, iz)
         if key in cell_vertex:
             return cell_vertex[key]
@@ -1255,46 +1257,85 @@ def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
             if (values[a] < 0) != (values[b] < 0):
                 crossings.append(edge_point(corners[a], corners[b], values[a], values[b]))
         if not crossings:
+            cell_vertex[key] = None
             return None
         point = tuple(sum(item[i] for item in crossings) / len(crossings) for i in range(3))
         cell_vertex[key] = len(verts)
         verts.append(point)
         return cell_vertex[key]
 
+    def emit_quad(cells, flip):
+        quad = [cell_point(*cell) for cell in cells]
+        if any(item is None for item in quad) or len(set(quad)) < 3:
+            return
+        faces.append(list(reversed(quad)) if flip else quad)
+
     for ix in range(n - 1):
         for iy in range(n - 1):
             for iz in range(n - 1):
-                if field[ix][iy][iz] < 0:
-                    cell_point(ix, iy, iz)
+                cell_point(ix, iy, iz)
     for ix in range(n - 1):
-        for iy in range(1, n - 1):
-            for iz in range(1, n - 1):
+        for iy in range(n):
+            for iz in range(n):
                 if (field[ix][iy][iz] < 0) != (field[ix + 1][iy][iz] < 0):
-                    quad = [cell_point(ix, iy - 1, iz - 1), cell_point(ix, iy, iz - 1), cell_point(ix, iy, iz), cell_point(ix, iy - 1, iz)]
-                    if all(item is not None for item in quad):
-                        faces.append(quad if field[ix][iy][iz] < 0 else list(reversed(quad)))
-    for ix in range(1, n - 1):
+                    emit_quad(((ix, iy - 1, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix, iy - 1, iz)), field[ix][iy][iz] >= 0)
+    for ix in range(n):
         for iy in range(n - 1):
-            for iz in range(1, n - 1):
+            for iz in range(n):
                 if (field[ix][iy][iz] < 0) != (field[ix][iy + 1][iz] < 0):
-                    quad = [cell_point(ix - 1, iy, iz - 1), cell_point(ix, iy, iz - 1), cell_point(ix, iy, iz), cell_point(ix - 1, iy, iz)]
-                    if all(item is not None for item in quad):
-                        faces.append(quad if field[ix][iy][iz] >= 0 else list(reversed(quad)))
-    for ix in range(1, n - 1):
-        for iy in range(1, n - 1):
+                    emit_quad(((ix - 1, iy, iz - 1), (ix, iy, iz - 1), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] < 0)
+    for ix in range(n):
+        for iy in range(n):
             for iz in range(n - 1):
                 if (field[ix][iy][iz] < 0) != (field[ix][iy][iz + 1] < 0):
-                    quad = [cell_point(ix - 1, iy - 1, iz), cell_point(ix, iy - 1, iz), cell_point(ix, iy, iz), cell_point(ix - 1, iy, iz)]
-                    if all(item is not None for item in quad):
-                        faces.append(quad if field[ix][iy][iz] < 0 else list(reversed(quad)))
+                    emit_quad(((ix - 1, iy - 1, iz), (ix, iy - 1, iz), (ix, iy, iz), (ix - 1, iy, iz)), field[ix][iy][iz] >= 0)
     if len(verts) < 4 or len(faces) < 4:
         raise ValueError("BLENDER_SDF_EMPTY")
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
     mesh.update()
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj
+
+
+def build_field_mesh(name, field_fn, mins, maxs, resolution=24):
+    """Polygonize a signed field, retrying nearby resolutions when the surface is not closed."""
+    requested = int(resolution)
+    if not 8 <= requested <= 48:
+        raise ValueError("BLENDER_SDF_INVALID")
+    candidates = [requested]
+    for delta in (4, 8, 12, 16, -4, -8):
+        alt = requested + delta
+        if 8 <= alt <= 48 and alt not in candidates:
+            candidates.append(alt)
+    fallback = None
+    for candidate in candidates:
+        obj = _polygonize_field_mesh(name if fallback is None else name + "Retry", field_fn, mins, maxs, candidate)
+        closed = analyze_topology(obj).get("closed") is True
+        if closed:
+            if fallback is not None:
+                bpy.data.objects.remove(fallback, do_unlink=True)
+                obj.name = name
+                if obj.data:
+                    obj.data.name = name
+            obj["nyaninjaRequestedResolution"] = requested
+            obj["nyaninjaMeshingResolution"] = candidate
+            return obj
+        if fallback is None:
+            fallback = obj
+        else:
+            bpy.data.objects.remove(obj, do_unlink=True)
+    if fallback is not None:
+        fallback["nyaninjaRequestedResolution"] = requested
+        fallback["nyaninjaMeshingResolution"] = requested
+    return fallback
 
 
 def build_mesh(name, vertices, faces):
