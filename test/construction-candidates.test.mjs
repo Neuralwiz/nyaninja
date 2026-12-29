@@ -33,3 +33,46 @@ test('unmeasured or violating candidates are never selected', () => {
   assert.equal(selectCandidate(plan, rows.slice(0, 1)), null);
   assert.throws(() => normalizeConstructionExperiment({ ...plan, objective: { metric: 'beauty', direction: 'maximize' } }), /CANDIDATE_METRIC_INVALID/);
 });
+
+test('candidates can be scored by measured deviation and resource cost', () => {
+  const scored = normalizeConstructionExperiment({
+    candidates: [{ id: 'coarse', parameters: { resolution: 12 } }, { id: 'fine', parameters: { resolution: 24 } }],
+    objective: { metric: 'deviation:Body:p95', direction: 'minimize' },
+    invariants: [
+      { metric: 'topology:Body:closed', op: 'eq', value: 1 },
+      { metric: 'topology:Body:nonManifoldEdges', op: 'eq', value: 0 },
+      { metric: 'structure:unsatisfied', op: 'eq', value: 0 }
+    ],
+    tieBreakers: [
+      { metric: 'cost:Body:vertices', direction: 'minimize' },
+      { metric: 'cost:Body:peakMemoryBytes', direction: 'minimize' },
+      { metric: 'cost:Body:estimatedExportBytes', direction: 'minimize' }
+    ]
+  });
+  const receipts = [
+    { op: 'add_sdf_mesh', output: { name: 'Body', vertices: 800, deviation: { p95: 0.02 }, peakMemoryBytes: 1000, tradeoff: { vertices: 800, deviationP95: 0.02, peakMemoryBytes: 1000, estimatedExportBytes: 20000, meshingElapsedMs: 40 } } },
+    { op: 'analyze_topology', output: { name: 'Body', closed: true, nonManifoldEdges: 0 } }
+  ];
+  const measured = measureCandidate(scored.metrics, {
+    receipts,
+    observation: { objects: [{ name: 'Body' }] },
+    verification: { status: 'passed', unsatisfied: [], missing: [] }
+  });
+  assert.equal(measured['deviation:Body:p95'], 0.02);
+  assert.equal(measured['cost:Body:vertices'], 800);
+  assert.equal(measured['cost:Body:peakMemoryBytes'], 1000);
+  assert.equal(measured['cost:Body:estimatedExportBytes'], 20000);
+  assert.equal(judgeCandidate(scored, measured).feasible, true);
+  const missing = measureCandidate(scored.metrics, { receipts: [], observation: { objects: [] } });
+  assert.equal(judgeCandidate(scored, missing).feasible, false);
+  const rows = [
+    { id: 'coarse', feasible: true, metrics: { ...measured, 'deviation:Body:p95': 0.02, 'cost:Body:vertices': 400, 'cost:Body:peakMemoryBytes': 800 } },
+    { id: 'fine', feasible: true, metrics: { ...measured, 'deviation:Body:p95': 0.008, 'cost:Body:vertices': 1600, 'cost:Body:peakMemoryBytes': 1400 } }
+  ];
+  assert.equal(selectCandidate(scored, rows).id, 'fine');
+  const tied = [
+    { id: 'heavy', feasible: true, metrics: { ...measured, 'deviation:Body:p95': 0.008, 'cost:Body:vertices': 1600, 'cost:Body:peakMemoryBytes': 1800 } },
+    { id: 'light', feasible: true, metrics: { ...measured, 'deviation:Body:p95': 0.008, 'cost:Body:vertices': 900, 'cost:Body:peakMemoryBytes': 1100 } }
+  ];
+  assert.equal(selectCandidate(scored, tied).id, 'light');
+});
