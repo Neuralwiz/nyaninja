@@ -1213,17 +1213,18 @@ export function createApplicationBridgeTools({
       toModelOutput: ({ output }) => {
         const images = Array.isArray(output?.modelImages) ? output.modelImages : [];
         const { modelImages, ...summary } = output ?? {};
+        const attached = images.filter(item => typeof item?.dataUrl === 'string' && typeof item?.view === 'string' && typeof item?.sha256 === 'string').slice(0, 4);
         return [
           {
             type: 'input_text',
-            text: 'Inspect the attached bound renders. Pixel measurements are not visual quality. Independent assessment is ' +
+            text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
               JSON.stringify({ plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
           },
-          ...images.filter(item => typeof item?.dataUrl === 'string').slice(0, 4).map(item => ({
-            type: 'input_image',
-            image_url: item.dataUrl
-          }))
+          ...attached.flatMap(item => ([
+            { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 },
+            { type: 'input_image', image_url: item.dataUrl }
+          ]))
         ];
       },
       toReceiptOutput: ({ output }) => {

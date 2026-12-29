@@ -217,10 +217,11 @@ function compactToolMessage(message,limit) {
   return {...message,content:content.slice(0,limit)+'…[compacted]'};
  }
  if(Array.isArray(content)){
-  const raw=content.filter(part=>part?.type==='input_text').map(part=>String(part.text??'')).join('\n');
+  const isViewLabel=part=>part?.type==='input_text'&&/^(View |Playtest frame )/.test(String(part.text??''));
+  const raw=content.filter(part=>part?.type==='input_text'&&!isViewLabel(part)).map(part=>String(part.text??'')).join('\n');
   const text=raw.length>limit?raw.slice(0,limit)+'…[compacted]':raw;
-  const images=content.filter(isImagePart);
-  return {...message,content:images.length?[{type:'input_text',text},...images]:text};
+  const media=content.filter(part=>isImagePart(part)||isViewLabel(part));
+  return {...message,content:media.length?[{type:'input_text',text},...media]:text};
  }
  return message;
 }
