@@ -60,6 +60,9 @@ test("owner-authenticated production probe exercises the real isolated Durable O
   assert.match(workerApi, /authorizeProjectPreview\(request, projectId, env\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
   assert.match(workerApi, /sandbox\.probeCandidateExecution\(\)/);
+  assert.match(workerApi, /sandbox\.probePythonEvaluation\(\)/);
+  assert.match(agent, /async probePythonEvaluation\(/);
+  assert.match(agent, /ALGORITHM_PYTHON_RUNNER/);
   assert.match(workerApi, /getByName\(projectId\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
   assert.match(chatRuntime, /attachRepairSandboxEvidence\(rawRepairContext, env, requestedProjectId\)/);

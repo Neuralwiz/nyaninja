@@ -34,7 +34,7 @@ const JS_RUNNER = [
   ''
 ].join('\n');
 
-const PYTHON_RUNNER = [
+export const ALGORITHM_PYTHON_RUNNER = [
   'import ctypes, json, os, resource, sys',
   'source = open("/workspace/candidate.py", "r", encoding="utf-8").read()',
   'raw = sys.stdin.read()',
@@ -102,7 +102,7 @@ const PYTHON_BLOCKED = /(?:^|\n)\s*(?:import|from)\s+(?:os|sys|subprocess|socket
 
 const RUNNERS = Object.freeze({
   javascript: { candidate: 'candidate.mjs', runner: 'algorithm-js-runner.mjs', source: JS_RUNNER },
-  python: { candidate: 'candidate.py', runner: 'algorithm-python-runner.py', source: PYTHON_RUNNER }
+  python: { candidate: 'candidate.py', runner: 'algorithm-python-runner.py', source: ALGORITHM_PYTHON_RUNNER }
 });
 
 /** Bind stored methods to the evaluator harness that produced their evidence. */

@@ -21,6 +21,8 @@ The owner-authenticated endpoint is:
 
 `POST /v1/projects/:projectId/repair-sandbox/probe`
 
+`POST /v1/projects/:projectId/repair-sandbox/python-probe` runs the real Python algorithm runner and harness inside the same Bubblewrap namespace and checks that this kernel enforces the runner's Landlock restrictions. It reports the Landlock ABI, whether an undeclared read and a write are blocked, the NumPy version and the evaluation result.
+
 The Worker first verifies the existing project owner key, then addresses the dedicated sandbox Durable Object by that project ID.
 
 The fixed infrastructure probe checks three independent properties inside Bubblewrap:

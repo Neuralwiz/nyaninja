@@ -771,6 +771,22 @@ export async function handleRepairControlRequest(request, env) {
         sandbox: result
       });
     }
+    if (parts.length === 5 && parts[3] === 'repair-sandbox' && parts[4] === 'python-probe' && request.method === 'POST') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      if (typeof env.NYANINJA_REPAIR_SANDBOX?.getByName !== 'function') {
+        return response(503, { ok: false, error: 'REPAIR_SANDBOX_NOT_CONFIGURED' });
+      }
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX.getByName(projectId);
+      if (typeof sandbox.probePythonEvaluation !== 'function') {
+        return response(503, { ok: false, error: 'REPAIR_SANDBOX_PYTHON_PROBE_UNAVAILABLE' });
+      }
+      const result = await sandbox.probePythonEvaluation();
+      return response(result?.status === 'verified' ? 200 : 503, {
+        ok: result?.status === 'verified',
+        sandbox: result
+      });
+    }
     if (parts.length === 5 && parts[3] === 'repair-sandbox' && parts[4] === 'candidate-probe' && request.method === 'POST') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
