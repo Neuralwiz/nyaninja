@@ -26,7 +26,9 @@ Live delegated measurement on `b2d6ce49` after this path shipped: Hello used `gr
 
 ## Mission spend ceiling
 
-New Mission cost records default to **USD 1.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records keep their persisted ceilings; the new default applies to newly created Mission records. A deployment override continues to control the default for new records.
+New Mission cost records default to **USD 2.00**. `MISSION_MODEL_COST_BUDGET_USD` remains the deployment override. Existing Durable Object records keep their persisted ceilings; the new default applies to newly created Mission records. A deployment override continues to control the default for new records.
+
+`maxMissionCostUsd` on `/api/chat` lowers that Mission's durable ceiling before the run starts. The cap persists, and later owner continuation cannot raise it.
 
 An explicit owner chat message may raise that Mission ceiling by one configured slice when the next reservation cannot fit, up to ten slices. The raise happens only after a smaller output allowance still cannot fit, and only once for that owner run. A later model call in the same run cannot open another slice. Supervisor continuation keeps the existing ceiling and its own per-wakeup limit. Spent and reserved amounts are never reset.
 

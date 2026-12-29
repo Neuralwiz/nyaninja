@@ -191,6 +191,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   }
   if (body.missionId != null && (typeof body.missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.missionId))) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
   if (body.clientMessageId != null && (typeof body.clientMessageId !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId))) return response(400, { ok: false, error: 'CHAT_CLIENT_MESSAGE_ID_INVALID' });
+  if (body.maxMissionCostUsd != null && (!Number.isFinite(body.maxMissionCostUsd) || body.maxMissionCostUsd < 0.01 || body.maxMissionCostUsd > 1000)) {
+    return response(400, { ok: false, error: 'CHAT_MISSION_COST_CAP_INVALID' });
+  }
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
@@ -211,6 +214,15 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   // continuation capability. Loading, viewing, reconnecting or arbitrary client data cannot qualify.
   if (body.projectId == null || body.missionId == null || (body.clientMessageId == null && !missionContinuation)) {
     return response(400, { ok: false, error: 'MODEL_CALL_REQUIRES_USER_MISSION', message: 'Modellanrop kräver ett meddelande du själv skickat i ett uppdrag.' });
+  }
+  if (body.maxMissionCostUsd != null) {
+    const capMicroUsd = Math.floor(body.maxMissionCostUsd * 1_000_000);
+    try {
+      const capped = await coordinator(env, body.projectId).capMissionModelCostBudget({ missionId: body.missionId, capMicroUsd });
+      if (!Number.isSafeInteger(capped?.budgetMicroUsd) || capped.budgetMicroUsd > capMicroUsd) throw new Error('CHAT_MISSION_COST_CAP_UNENFORCED');
+    } catch {
+      return response(503, { ok: false, error: 'CHAT_MISSION_COST_CAP_UNAVAILABLE' });
+    }
   }
   chatRate.set(ip, prior && now - prior.startedAt < 60_000
     ? { startedAt: prior.startedAt, count: prior.count + 1 } : { startedAt: now, count: 1 });

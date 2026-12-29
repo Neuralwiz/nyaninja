@@ -845,17 +845,49 @@ const PROPERTIES_SCHEMA = {
   required: ['generator', 'checks'],
   additionalProperties: false
 };
+const SEARCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    context: { type: 'object' },
+    baseline: { type: 'object' },
+    parameters: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'object', properties: { name: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' }, integer: { type: 'boolean' } }, required: ['name', 'min', 'max'], additionalProperties: false } },
+    objective: { type: 'object', properties: { metric: { type: 'string' }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false },
+    invariants: { type: 'array', maxItems: 8, items: { type: 'object', properties: { metric: { type: 'string' }, op: { type: 'string', enum: ['lte', 'gte', 'eq'] }, value: { type: 'number' } }, required: ['metric', 'op', 'value'], additionalProperties: false } },
+    tradeoffs: { type: 'array', maxItems: 3, items: { type: 'object', properties: { metric: { type: 'string' }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false } },
+    adaptive: { type: 'boolean', description: 'Spend the second half of the budget refining around the best feasible candidate and stop when refinement stalls.' },
+    budget: { type: 'integer', minimum: 2, maximum: 24 }
+  },
+  required: ['baseline', 'parameters', 'objective'],
+  additionalProperties: false
+};
 const unboundEvaluator = async () => ({ status: 'not_run', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' });
 
+async function searchVerifiedMethod({ candidate, search, contract, evaluateCandidate, onSearched }) {
+  if (search == null) return null;
+  const normalized = normalizeSearch(search);
+  if (contract && !matchesAlgorithmShape(contract, { ...normalized.context, ...normalized.baseline })) {
+    return { status: 'refused', reason: 'ALGORITHM_CONTRACT_MISMATCH', contract };
+  }
+  const searched = await searchAlgorithmParameters({ ...candidate, search, evaluateCandidate });
+  if (onSearched && searched.status === 'passed' && searched.selectedDigest && searched.replayed === true) {
+    onSearched(Object.freeze({
+      selectedDigest: searched.selectedDigest, sourceDigest: searched.sourceDigest,
+      inputs: { ...normalized.context, ...searched.selected.parameters },
+      metrics: searched.selected.metrics
+    }));
+  }
+  return searched;
+}
+
 export function createAlgorithmEvaluateTool({
-  emit, evaluateCandidate = null, methodLibrary = null, environmentDigest = null
+  emit, evaluateCandidate = null, methodLibrary = null, environmentDigest = null, onVerified = null, onSearched = null
 } = {}) {
   const evaluator = evaluateCandidate ?? unboundEvaluator;
   return {
     name: 'algorithm_evaluate',
-    description: 'Run a JavaScript module or Python file exporting solve(input) against declared fixtures in the isolated Laboratory evaluator. Requires at least two distinct acceptance fixtures, one distinct holdout and one negative control that solve must reject. properties makes the evaluator generate unseen inputs and check declared invariants such as determinism, permutation invariance, scale equivariance and translation invariance; storing a method requires those generated checks to pass. Optional alternatives are evaluated on the same fixtures and the first passing candidate is selected. Optional search samples a parameter space in one isolated run, keeps only candidates that satisfy every invariant, and replays the winner; adaptive refines around the best candidate and tradeoffs reports a Pareto front; a better measurement is not visual quality. Fixtures are caller-declared, so a pass is not a verified general skill. Does not grant permission, admit or promote.',
+    description: 'Run a JavaScript module or Python file exporting solve(input) against declared fixtures in the isolated Laboratory evaluator. Requires at least two distinct acceptance fixtures, one distinct holdout and one negative control that solve must reject. properties makes the evaluator generate unseen inputs and check declared invariants such as determinism, permutation invariance, scale equivariance and translation invariance; storing a method requires those generated checks to pass. Optional alternatives are evaluated on the same fixtures and the first passing candidate is selected. Optional search samples a parameter space in one isolated run, keeps only candidates that satisfy every invariant, and replays the winner; adaptive refines around the best candidate and tradeoffs reports a Pareto front; search.selectedDigest can bind the winning inputs into a method-backed Blender script in the same run; a better measurement is not visual quality. Fixtures are caller-declared, so a pass is not a verified general skill. Does not grant permission, admit or promote.',
     risk: 'read',
-    version: '1.1.0',
+    version: '1.2.0',
     capabilities: ['mission.research'],
     effects: [],
     timeoutMs: 120_000,
@@ -870,21 +902,7 @@ export function createAlgorithmEvaluateTool({
         baseline: CANDIDATE_SCHEMA,
         reference: { ...CANDIDATE_SCHEMA, description: 'Reference implementation compared with the candidate on evaluator-generated inputs. Requires properties.' },
         alternatives: { type: 'array', maxItems: 3, items: CANDIDATE_SCHEMA },
-        search: {
-          type: 'object',
-          properties: {
-            context: { type: 'object' },
-            baseline: { type: 'object' },
-            parameters: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'object', properties: { name: { type: 'string' }, min: { type: 'number' }, max: { type: 'number' }, integer: { type: 'boolean' } }, required: ['name', 'min', 'max'], additionalProperties: false } },
-            objective: { type: 'object', properties: { metric: { type: 'string' }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false },
-            invariants: { type: 'array', maxItems: 8, items: { type: 'object', properties: { metric: { type: 'string' }, op: { type: 'string', enum: ['lte', 'gte', 'eq'] }, value: { type: 'number' } }, required: ['metric', 'op', 'value'], additionalProperties: false } },
-            tradeoffs: { type: 'array', maxItems: 3, items: { type: 'object', properties: { metric: { type: 'string' }, direction: { type: 'string', enum: ['minimize', 'maximize'] } }, required: ['metric', 'direction'], additionalProperties: false } },
-            adaptive: { type: 'boolean', description: 'Spend the second half of the budget refining around the best feasible candidate and stop when refinement stalls.' },
-            budget: { type: 'integer', minimum: 2, maximum: 24 }
-          },
-          required: ['baseline', 'parameters', 'objective'],
-          additionalProperties: false
-        },
+        search: SEARCH_SCHEMA,
         properties: PROPERTIES_SCHEMA,
         persistMethod: { type: 'boolean' },
         applicability: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 80 } },
@@ -942,13 +960,14 @@ export function createAlgorithmEvaluateTool({
               applicability, limitations: ['caller_declared_fixtures', ...limitations], properties: normalizeAlgorithmProperties(properties)
             }));
             storedMethod = { status: 'stored', identity: record.identity, version: record.version, grantsPermission: false };
+            onVerified?.(record);
           } catch (error) {
             storedMethod = { status: 'not_run', reason: String(error?.message ?? error).slice(0, 80) };
           }
         }
       }
       const searched = search == null ? null : result.status === 'passed'
-        ? await searchAlgorithmParameters({ ...candidate, search, evaluateCandidate: evaluator })
+        ? await searchVerifiedMethod({ candidate, search, evaluateCandidate: evaluator, onSearched })
         : { status: 'not_run', reason: 'ALGORITHM_NOT_PASSED' };
       emit?.({
         type: 'algorithm.evaluate_observed',
@@ -994,14 +1013,14 @@ function priorAlgorithmEvidence(history, receipts, method) {
   };
 }
 
-export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null, onVerified = null, getReceipts = null } = {}) {
+export function createAlgorithmMethodTool({ library, environmentDigest, evaluateCandidate = null, emit = null, onVerified = null, onSearched = null, getReceipts = null } = {}) {
   const evaluator = evaluateCandidate ?? unboundEvaluator;
   return {
     name: 'algorithm_method_reuse',
     idempotency: 'per_call',
-    description: 'Discover, re-verify, apply, compose or revoke stored algorithm methods. compose chains 2-4 stored methods into one new candidate and verifies that whole candidate on its own fixtures and properties; parent approval is not inherited. discover lists methods, why each is or is not reusable, and its measured reuse history across missions. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
+    description: 'Discover, re-verify, apply, compose or revoke stored algorithm methods. compose chains 2-4 stored methods into one new candidate and verifies that whole candidate on its own fixtures and properties; parent approval is not inherited. discover lists methods, why each is or is not reusable, and its measured reuse history across missions. reuse re-evaluates one method on new fixtures for the current task and only then applies it to inputs or runs search on it. Revoked, superseded, stale, tampered, incompatible or environment-mismatched methods are refused. Grants no permission.',
     risk: 'read',
-    version: '1.2.0',
+    version: '1.3.0',
     capabilities: ['mission.research'],
     effects: [],
     timeoutMs: 120_000,
@@ -1013,9 +1032,11 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
           identity: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           bind: { type: 'object', description: 'Rename carried fields: { thisStepInput: earlierField }.' }
         }, required: ['identity'], additionalProperties: false } },
+        expose: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 64 }, description: 'Intermediate stage outputs returned beside the final stage output.' },
         algorithmId: { type: 'string', minLength: 2, maxLength: 64 },
         tolerance: { type: 'number', minimum: 0 },
         properties: PROPERTIES_SCHEMA,
+        search: SEARCH_SCHEMA,
         persistMethod: { type: 'boolean' },
         identity: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         applicability: { type: 'string', maxLength: 80 },
@@ -1029,7 +1050,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
     execute: async ({
       action = 'discover', identity = null, applicability = null, language = null,
       fixtures, holdout, negatives, inputs = null, reason = 'revoked',
-      steps = null, algorithmId = null, tolerance = 0, properties = null, persistMethod = false
+      steps = null, algorithmId = null, tolerance = 0, properties = null, persistMethod = false, search = null, expose = []
     } = {}) => {
       if (!library) return { status: 'not_run', reason: 'ALGORITHM_METHOD_STORE_UNAVAILABLE', methods: [] };
       await library.hydrate();
@@ -1079,7 +1100,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         let composed;
         try {
           const provided = Array.isArray(fixtures) && fixtures.length ? describeAlgorithmShape(fixtures.map(item => item?.input)).fields : {};
-          composed = composeAlgorithmMethods(parents, { provided });
+          composed = composeAlgorithmMethods(parents, { provided, expose });
         } catch (error) {
           return refused(String(error?.message ?? error).slice(0, 80));
         }
@@ -1119,8 +1140,9 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
             storedMethod = { status: 'not_run', reason: String(error?.message ?? error).slice(0, 80) };
           }
         }
+        const searched = await searchVerifiedMethod({ candidate, search, contract: verification.contract?.input, evaluateCandidate: evaluator, onSearched });
         emit?.({ type: 'algorithm.composition_verified', algorithmId, compositionDigest, status: 'passed' });
-        return { status: 'passed', ...head, applied, ...(storedMethod ? { storedMethod } : {}), verification };
+        return { status: 'passed', ...head, applied, ...(searched ? { search: searched } : {}), ...(storedMethod ? { storedMethod } : {}), verification };
       }
       const target = identity ?? methods.find(item => item.reuse.reusable)?.identity ?? null;
       const method = target ? library.get(target) : null;
@@ -1164,6 +1186,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
       }
       const usage = await recordUse('passed');
       onVerified?.(method);
+      const searched = await searchVerifiedMethod({ candidate, search, contract: method.contract?.input, evaluateCandidate: evaluator, onSearched });
       emit?.({ type: 'algorithm.method_reused', algorithmId: method.algorithmId, identity: method.identity, status: 'passed' });
       return {
         status: 'passed',
@@ -1173,6 +1196,7 @@ export function createAlgorithmMethodTool({ library, environmentDigest, evaluate
         language: method.language,
         usage,
         applied,
+        ...(searched ? { search: searched } : {}),
         source: method.source,
         verification,
         grantsPermission: false
