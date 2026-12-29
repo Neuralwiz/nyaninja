@@ -2653,10 +2653,19 @@ def refine_local(obj, tolerance, max_vertices, max_regions=4):
         _, current, _, _ = _world_mesh_arrays(obj)
         inside = region_weights(current, region["center"], region["radius"]) > 0
         edges = sum(1 for edge in obj.data.edges if inside[edge.vertices[0]] and inside[edge.vertices[1]])
-        if len(obj.data.vertices) + edges > max_vertices:
+        filled_faces = sum(1 for poly in obj.data.polygons if len(poly.vertices) >= 3 and all(inside[index] for index in poly.vertices))
+        if len(obj.data.vertices) + edges + filled_faces > max_vertices:
             budget_reached = True
             continue
+        backup = obj.data.copy()
         result = refine_region(obj, region["center"], region["radius"], 1)
+        if len(obj.data.vertices) > max_vertices:
+            refined_mesh = obj.data
+            obj.data = backup
+            bpy.data.meshes.remove(refined_mesh)
+            budget_reached = True
+            continue
+        bpy.data.meshes.remove(backup)
         refined.append({**region, "refinedEdges": result["refinedEdges"], "verticesAfter": result["verticesAfter"]})
     vertices_after = len(obj.data.vertices)
     faces_after = len(obj.data.polygons)
