@@ -11,7 +11,9 @@ import {
   compareFormRepresentations,
   detectPrimitiveFusionCeiling,
   measureAssemblyTransitions,
-  measureFormDefinition
+  measureBranchSeparability,
+  measureFormDefinition,
+  measureSweepSurfaceQuality
 } from '../src/core/creative-structural-verification.mjs';
 import {
   createConstructionMethodLibrary,
@@ -144,7 +146,17 @@ test('a fused primitive assembly can stay connected and still hit a representati
   });
 });
 
-test('verified swept skeleton is chosen over primitive fusion and derived from the brief', async () => {
+function optInSwept(requirements) {
+  const parts = deriveCreativeGeometryStructure(requirements).parts;
+  return parts.map(part => ({
+    part: part.role,
+    count: part.count,
+    operation: 'add_sdf_mesh',
+    reason: 'VERIFIED_SWEPT_SKELETON_METHOD'
+  }));
+}
+
+test('Method Memory does not make sdf_swept_skeleton the default construction path', async () => {
   const library = await sweptMemory();
   const selected = selectGeometryAlgorithms({
     requirements: BODY,
@@ -152,11 +164,15 @@ test('verified swept skeleton is chosen over primitive fusion and derived from t
     constructionMethods: library.list(),
     environmentDigest: ENV
   });
-  assert.equal(selected.parts.every(part => part.reason === 'VERIFIED_SWEPT_SKELETON_METHOD'), true, JSON.stringify(selected.parts));
+  assert.equal(selected.parts.every(part => part.reason !== 'VERIFIED_SWEPT_SKELETON_METHOD'), true, JSON.stringify(selected.parts));
+});
+
+test('opt-in swept skeleton is derived from the brief', async () => {
+  const selected = optInSwept(BODY);
   const compiled = compileConstructionOperations({
     requirements: BODY,
     structure: deriveCreativeGeometryStructure(BODY),
-    algorithms: selected.parts
+    algorithms: selected
   });
   assert.equal(compiled.recipeUsed, false);
   assert.equal(compiled.qualityPath, 'sdf_swept_skeleton');
@@ -174,12 +190,7 @@ test('verified swept skeleton is chosen over primitive fusion and derived from t
   const plant = compileConstructionOperations({
     requirements: PLANT,
     structure: deriveCreativeGeometryStructure(PLANT),
-    algorithms: selectGeometryAlgorithms({
-      requirements: PLANT,
-      blenderAvailable: true,
-      constructionMethods: library.list(),
-      environmentDigest: ENV
-    }).parts
+    algorithms: optInSwept(PLANT)
   });
   const plantSweeps = plant.operations.find(item => item.op === 'add_sdf_mesh')?.args?.primitives?.filter(item => item.kind === 'sweep') ?? [];
   assert.equal(plant.recipeUsed, false);
@@ -205,12 +216,7 @@ test('swept SDF beats fused primitives on the same brief without erasing form de
   const swept = compileConstructionOperations({
     requirements: BODY,
     structure: deriveCreativeGeometryStructure(BODY),
-    algorithms: selectGeometryAlgorithms({
-      requirements: BODY,
-      blenderAvailable: true,
-      constructionMethods: sweptLib.list(),
-      environmentDigest: ENV
-    }).parts
+    algorithms: optInSwept(BODY)
   });
 
   await withRunner(async (runner, workspace) => {
@@ -249,9 +255,19 @@ test('swept SDF beats fused primitives on the same brief without erasing form de
     });
     assert.equal(receipt(sweptBuilt, 'measure_geometry').connected.connected, true);
     assert.equal(receipt(sweptBuilt, 'analyze_topology').components, 1);
+    const sweptTransitions = measureAssemblyTransitions(sweptObs);
+    const quality = measureSweepSurfaceQuality(sweptObs);
+    assert.equal(sweptTransitions.status, 'measured', JSON.stringify(sweptTransitions));
+    assert.equal(sweptTransitions.hardTransitions.length, 0, JSON.stringify(sweptTransitions));
+    assert.equal(sweptTransitions.minNeckRatio >= 0.75, true, JSON.stringify(sweptTransitions));
+    assert.equal(quality.status, 'measured', JSON.stringify(quality));
+    assert.equal(quality.passed, true, JSON.stringify(quality));
+    assert.equal(quality.gradientNormMax <= 1.35, true, JSON.stringify(quality));
     assert.equal(comparison.status, 'swept_better', JSON.stringify({ comparison, fusedForm, sweptForm }));
     assert.equal(comparison.silhouetteInformationGain > 0, true, JSON.stringify(comparison));
     assert.equal(comparison.curvatureVarietyGain > 0, true, JSON.stringify(comparison));
+    assert.equal(comparison.silhouetteContrastGain >= 0, true, JSON.stringify(comparison));
+    assert.equal(comparison.formDefinitionPreserved, true, JSON.stringify(comparison));
     assert.equal(sweptForm.maxSectionEccentricity > fusedForm.maxSectionEccentricity, true, JSON.stringify({ fusedForm, sweptForm }));
     assert.equal(preservation.preserved, true, JSON.stringify(preservation));
     await writeFile(path.join(ARTIFACTS, 'same-brief-comparison.json'), JSON.stringify({
@@ -268,12 +284,7 @@ test('swept skeleton transfers to a branching plant brief', { skip: !blenderAvai
   const compiled = compileConstructionOperations({
     requirements: PLANT,
     structure: deriveCreativeGeometryStructure(PLANT),
-    algorithms: selectGeometryAlgorithms({
-      requirements: PLANT,
-      blenderAvailable: true,
-      constructionMethods: library.list(),
-      environmentDigest: ENV
-    }).parts
+    algorithms: optInSwept(PLANT)
   });
   assert.equal(compiled.qualityPath, 'sdf_swept_skeleton');
   await withRunner(async (runner, workspace) => {
@@ -298,9 +309,14 @@ test('swept skeleton transfers to a branching plant brief', { skip: !blenderAvai
     assert.equal(form.sectionEccentricityRange > 0.08, true, JSON.stringify(form));
     const assembly = inspect.objects.find(item => item.name === 'Assembly');
     assert.equal((assembly.fusedParts ?? []).filter(item => item.present === true).length >= 4, true, JSON.stringify(assembly.fusedParts));
+    const separability = measureBranchSeparability({ ...inspect, geometryMeasurements: measure });
+    assert.equal(separability.status, 'measured', JSON.stringify(separability));
+    assert.equal(separability.separated, true, JSON.stringify(separability));
+    assert.equal(separability.branchCount >= 3, true, JSON.stringify(separability));
     await writeFile(path.join(ARTIFACTS, 'swept-plant-measurements.json'), JSON.stringify({
       form,
-      transitions: measureAssemblyTransitions({ ...inspect, geometryMeasurements: measure })
+      transitions: measureAssemblyTransitions({ ...inspect, geometryMeasurements: measure }),
+      separability
     }, null, 2));
   });
 });
@@ -334,4 +350,35 @@ test('an over-smoothed swept candidate is still refused by the form-definition g
     afterTransitions: { minNeckRatio: 1.4 }
   });
   assert.equal(refused.preserved, false, JSON.stringify(refused));
+});
+
+test('a swept comparison that loses silhouette contrast is not accepted as better', () => {
+  const form = (silhouette, contrast, information) => ({
+    status: 'measured',
+    prominences: [
+      { name: 'body', radius: 0.36, extent: 0.52 },
+      { name: 'armA', radius: 0.22, extent: 0.32 },
+      { name: 'armB', radius: 0.22, extent: 0.32 }
+    ],
+    concavities: [
+      { a: 'body', b: 'armA', depth: 0.29 },
+      { a: 'body', b: 'armB', depth: 0.29 }
+    ],
+    meanConcavity: 0.29,
+    minConcavity: 0.29,
+    curvatureContrast: contrast,
+    silhouetteContrast: silhouette,
+    silhouetteInformation: information,
+    sectionEccentricityRange: 0.2,
+    maxSectionEccentricity: 1.3,
+    asymmetry: 0.03,
+    asymmetric: true,
+    vertices: 2400
+  });
+  const comparison = compareFormRepresentations({
+    fused: form(0.18, 0.15, 3.81),
+    swept: form(0.15, 0.77, 3.87)
+  });
+  assert.notEqual(comparison.status, 'swept_better', JSON.stringify(comparison));
+  assert.equal(comparison.formDefinitionPreserved, false, JSON.stringify(comparison));
 });
