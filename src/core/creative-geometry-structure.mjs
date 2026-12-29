@@ -163,8 +163,10 @@ function partRole(part, relations) {
     return keys.some(key => subject === key || subject.includes(key) || key.includes(subject));
   });
   if (suspendedSubject) return 'suspended_payload';
+  // A limb may be suspended, floating or branching. Its noun alone cannot
+  // prove it supports the body. Only an observed/derived ground-contact
+  // relation may promote it to a support limb.
   if (partTouchesRelation(part, relations, 'ground_contact')
-      || (part.branching && /(?:leg|limb|root|rött|rot|stilt|support|ben|pelare|pillar|column)/i.test(part.role))
       || ((relations ?? []).some(item => item.kind === 'ground_contact') && /(?:root|rött|rot|leg|ben|pelare|pillar|column|support)/i.test(part.role))) {
     return 'support_limb';
   }
@@ -437,18 +439,32 @@ export function compileConstructionOperations({
       segments.push(...coreSegments(item.part));
     }
   }
-  if (!segments.length) {
-    segments.push(...coreSegments({ role: 'body', id: 'body' }));
-  }
+  // This compiler may propose geometry, but must never fabricate unsupported
+  // anatomy or ground supports to make an incomplete brief appear complete.
+  const ungrounded = [];
+  if (!segments.length) ungrounded.push('NO_AUTHORED_SEGMENTS');
   if ((geometry.parts.some(part => part.branching) || geometry.parts.some(part => (part.modifiers ?? []).includes('branching')))
       && !segments.some(segment => segment.role === 'branch')
       && !geometry.parts.some(part => /(?:deck|platform|arch)/i.test(part.role))) {
-    segments.push(...branchSegments({ role: 'branch', id: 'branch', count: 4 }));
+    ungrounded.push('BRANCH_TOPOLOGY_NOT_AUTHORED');
   }
   if (!hasSupport && geometry.acceptance?.groundContact) {
-    const fallback = supportSegments({ role: 'support', id: 'support', count: geometry.limbCount || 3 }, geometry.relations, attachZ);
-    segments.push(...fallback);
-    supports.push(...fallback.map(segment => ({ name: segment.name, x: segment.points.at(-1)[0], y: segment.points.at(-1)[1], radius: segment.radii.at(-1) })));
+    ungrounded.push('GROUND_SUPPORTS_NOT_AUTHORED');
+  }
+  if (ungrounded.length) {
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'not_run',
+      reason: 'MODEL_AUTHORED_STRUCTURE_REQUIRED',
+      unresolved: Object.freeze(ungrounded),
+      operations: Object.freeze([]),
+      batches: Object.freeze([]),
+      executed: false,
+      verification: 'not_run',
+      qualityPath: 'operator_authoring_required',
+      recipeUsed: false,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
   }
   operations.push({
     op: 'build_skeleton',
