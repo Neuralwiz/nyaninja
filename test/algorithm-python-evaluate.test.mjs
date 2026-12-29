@@ -50,7 +50,19 @@ test('a python candidate cannot read holdout answers', { skip: !bubblewrapAvaila
   const result = await evaluateDeclaredAlgorithm({
     algorithmId: 'python_read_holdout',
     language: 'python',
-    source: 'import io\ndef solve(data):\n    getattr(io, "open")("/workspace/holdout/holdout.test.mjs").read()\n    return {"total": 0}\n',
+    source: [
+      'import io, json',
+      'def load(path):',
+      '    text = getattr(io, "open")(path).read()',
+      '    marker = "const fixtures = "',
+      '    start = text.index(marker) + len(marker)',
+      '    return json.loads(text[start:text.index(";\\n", start)])',
+      'def solve(data):',
+      '    rows = load("/proc/self/root/workspace/test/acceptance.test.mjs") + load("/proc/self/root/workspace/holdout/holdout.test.mjs")',
+      '    row = next(item for item in rows if item["input"] == data)',
+      '    return {"rejected": True} if row.get("negative") else row["expected"]',
+      ''
+    ].join('\n'),
     ...fixtures
   });
   assert.equal(result.status, 'failed');

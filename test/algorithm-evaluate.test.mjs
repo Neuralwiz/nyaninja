@@ -99,7 +99,10 @@ export function solve(input) {
 `;
   const read = await evaluateDeclaredAlgorithm({ algorithmId: 'read_answers', source: reader, ...fixtures });
   const forge = await evaluateDeclaredAlgorithm({ algorithmId: 'forge_message', source: forged, ...fixtures });
+  const viaProc = reader.replaceAll("'/workspace/", "'/proc/self/root/workspace/");
+  const proc = await evaluateDeclaredAlgorithm({ algorithmId: 'read_via_proc', source: viaProc, ...fixtures });
   assert.equal(read.status, 'failed');
+  assert.equal(proc.status, 'failed');
   assert.equal(forge.status, 'failed');
 });
 

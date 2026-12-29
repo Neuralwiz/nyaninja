@@ -70,10 +70,8 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       for (const row of await projectMemoryStore.list({ projectId })) {
         const method = row?.metadata?.method;
         if (row?.status !== 'active' || method?.schema !== ALGORITHM_METHOD_SCHEMA) continue;
-        if (row.metadata.lifecycle === 'revoked') {
-          revoked.add(method.identity);
-          methods.delete(method.identity);
-        } else if (!revoked.has(method.identity)) methods.set(method.identity, { ...method, source: row.metadata.source });
+        if (row.metadata.lifecycle === 'revoked') revoked.add(method.identity);
+        methods.set(method.identity, { ...method, source: row.metadata.source });
       }
       return methods.size;
     },
@@ -96,7 +94,7 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       if (!record) fail('ALGORITHM_METHOD_MISSING');
       await projectMemoryStore.remember({
         projectId, kind: 'lesson', by: 'agent',
-        text: ('Revoked algorithm method ' + record.algorithmId + ' ' + String(reason).slice(0, 80)).slice(0, 400),
+        text: ('Revoked algorithm method ' + record.algorithmId + ' ' + record.identity.slice(0, 12) + ' ' + String(reason).slice(0, 80)).slice(0, 400),
         source: { missionId, runId },
         metadata: { schema: ALGORITHM_METHOD_SCHEMA, projectId, lifecycle: 'revoked', method: { ...record, source: undefined }, source: record.source }
       });

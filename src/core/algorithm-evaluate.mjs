@@ -11,70 +11,30 @@ import { createAlgorithmMethodRecord } from './algorithm-method-library.mjs';
 export const ALGORITHM_EVALUATE_SCHEMA = 'nyaninja/algorithm-evaluate/v1';
 
 const JS_RUNNER = [
-  "import { readFileSync } from 'node:fs';",
-  'const send = process.send.bind(process);',
+  "import { readFileSync, writeSync } from 'node:fs';",
+  'const write = writeSync;',
   'const stringify = JSON.stringify;',
+  'const exit = process.exit.bind(process);',
   "const input = JSON.parse(readFileSync(0, 'utf8'));",
   'let message;',
-  'try {',
-  "  const mod = await import('/workspace/candidate.mjs');",
-  "  if (typeof mod.solve !== 'function') message = { kind: 'invalid' };",
-  '  else {',
+  'let mod = null;',
+  "try { mod = await import('/workspace/candidate.mjs'); } catch { mod = null; }",
+  "if (!mod || typeof mod.solve !== 'function') message = { kind: 'invalid' };",
+  'else {',
+  '  try {',
   '    const output = await mod.solve(input);',
   "    message = { kind: 'output', output: stringify(output === undefined ? null : output) };",
+  '  } catch (error) {',
+  "    message = { kind: 'thrown', error: String(error?.name || 'Error') };",
   '  }',
-  '} catch (error) {',
-  "  message = { kind: 'thrown', error: String(error?.name || 'Error') };",
   '}',
-  'send(message);',
-  'process.exit(0);',
+  "write(3, '\\n' + stringify(message) + '\\n');",
+  'exit(0);',
   ''
 ].join('\n');
 
-function harnessSource(fixtures) {
-  return [
-    "import test from 'node:test';",
-    "import assert from 'node:assert/strict';",
-    "import { spawn } from 'node:child_process';",
-    "import { existsSync } from 'node:fs';",
-    "import { dirname } from 'node:path';",
-    'function run(input) {',
-    '  return new Promise((resolve, reject) => {',
-    "    const reads = ['/usr', '/lib', '/etc', '/proc', '/workspace/candidate.mjs', '/workspace/algorithm-js-runner.mjs', dirname(process.execPath)];",
-    "    for (const extra of ['/lib64', '/usr/local', '/exec-daemon']) if (existsSync(extra)) reads.push(extra);",
-    "    const child = spawn(process.execPath, ['--permission', ...reads.map(path => '--allow-fs-read=' + path), '/workspace/algorithm-js-runner.mjs'], {",
-    "      stdio: ['pipe', 'ignore', 'pipe', 'ipc']",
-    '    });',
-    '    let last = null;',
-    "    child.on('message', message => { last = message; });",
-    '    child.stdin.end(JSON.stringify(input));',
-    "    child.once('error', reject);",
-    "    child.once('exit', code => {",
-    "      if (code !== 0 || !last || typeof last !== 'object') reject(new Error('CANDIDATE_EXITED'));",
-    '      else resolve(last);',
-    '    });',
-    '  });',
-    '}',
-    'const fixtures = ' + JSON.stringify(fixtures) + ';',
-    'for (const fixture of fixtures) {',
-    '  test(fixture.id, async () => {',
-    '    const result = await run(fixture.input);',
-    "    assert.notEqual(result.kind, 'invalid');",
-    '    if (fixture.negative) {',
-    "      const rejected = result.kind === 'thrown' || JSON.parse(result.output)?.rejected === true;",
-    '      assert.equal(rejected, true);',
-    '      return;',
-    '    }',
-    "    assert.equal(result.kind, 'output');",
-    '    assert.deepEqual(JSON.parse(result.output), fixture.expected);',
-    '  });',
-    '}',
-    ''
-  ].join('\n');
-}
-
 const PYTHON_RUNNER = [
-  'import ctypes, json, os, sys',
+  'import ctypes, json, os, resource, sys',
   'source = open("/workspace/candidate.py", "r", encoding="utf-8").read()',
   'raw = sys.stdin.read()',
   'libc = ctypes.CDLL(None, use_errno=True)',
@@ -86,7 +46,7 @@ const PYTHON_RUNNER = [
   '    _fields_ = [("handled_access_fs", ctypes.c_uint64)]',
   'class PathBeneath(ctypes.Structure):',
   '    _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]',
-  'handled = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12)',
+  'handled = (1 << 13) - 1',
   'if abi >= 2:',
   '    handled |= (1 << 13)',
   'if abi >= 3:',
@@ -96,7 +56,7 @@ const PYTHON_RUNNER = [
   'if ruleset < 0:',
   '    sys.exit(78)',
   'read_exec = (1 << 0) | (1 << 2) | (1 << 3)',
-  'for path in ("/usr", "/lib", "/lib64", "/etc", "/proc"):',
+  'for path in ("/usr", "/lib", "/lib64", "/etc/alternatives"):',
   '    if not os.path.exists(path):',
   '        continue',
   '    parent = os.open(path, os.O_PATH | os.O_CLOEXEC)',
@@ -109,47 +69,65 @@ const PYTHON_RUNNER = [
   '    sys.exit(78)',
   'if libc.syscall(446, ruleset, 0) != 0:',
   '    sys.exit(78)',
-  'namespace = {}',
+  'os.close(ruleset)',
+  'resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))',
+  'write, dumps, loads, leave = os.write, json.dumps, json.loads, os._exit',
+  'def encode(value):',
+  '    if hasattr(value, "tolist"):',
+  '        return value.tolist()',
+  '    raise TypeError("unserializable")',
+  'def emit(message):',
+  '    write(3, ("\\n" + dumps(message, sort_keys=True) + "\\n").encode())',
+  '    leave(0)',
+  'namespace = {"__name__": "candidate"}',
   'try:',
   '    exec(compile(source, "candidate.py", "exec"), namespace, namespace)',
   'except BaseException:',
-  '    os.write(3, b\'{"kind":"invalid"}\\n\')',
-  '    os._exit(0)',
+  '    emit({"kind": "invalid"})',
   'solve = namespace.get("solve")',
-  'case = json.loads(raw)',
+  'case = loads(raw)',
   'if not callable(solve):',
-  '    message = {"kind": "invalid"}',
-  'else:',
-  '    try:',
-  '        output = solve(case["input"])',
-  '        message = {"kind": "output", "output": json.dumps(output, sort_keys=True)}',
-  '    except BaseException as error:',
-  '        message = {"kind": "raised", "error": type(error).__name__}',
-  'os.write(3, (json.dumps(message, sort_keys=True) + "\\n").encode())',
-  'os._exit(0)',
+  '    emit({"kind": "invalid"})',
+  'try:',
+  '    output = solve(case)',
+  '    message = {"kind": "output", "output": dumps(output, sort_keys=True, default=encode, allow_nan=False)}',
+  'except BaseException as error:',
+  '    message = {"kind": "thrown", "error": type(error).__name__}',
+  'emit(message)',
   ''
 ].join('\n');
 
 const PYTHON_BLOCKED = /(?:^|\n)\s*(?:import|from)\s+(?:os|sys|subprocess|socket|urllib|pathlib|shutil|ctypes|multiprocessing|importlib|builtins)\b|__import__|\bopen\s*\(|\beval\s*\(|\bexec\s*\(|\bcompile\s*\(/;
 
-function pythonHarnessSource(fixtures) {
+const RUNNERS = Object.freeze({
+  javascript: { candidate: 'candidate.mjs', runner: 'algorithm-js-runner.mjs', source: JS_RUNNER },
+  python: { candidate: 'candidate.py', runner: 'algorithm-python-runner.py', source: PYTHON_RUNNER }
+});
+
+function harnessSource(fixtures, language) {
+  const launch = language === 'python'
+    ? "spawn('python3', ['-I', '/workspace/algorithm-python-runner.py'], options)"
+    : "spawn(process.execPath, ['--permission', '--frozen-intrinsics', '--max-old-space-size=256', '--allow-fs-read=/workspace/candidate.mjs', '--allow-fs-read=/workspace/algorithm-js-runner.mjs', '/workspace/algorithm-js-runner.mjs'], options)";
   return [
     "import test from 'node:test';",
     "import assert from 'node:assert/strict';",
     "import { spawn } from 'node:child_process';",
+    "const options = { stdio: ['pipe', 'ignore', 'ignore', 'pipe'] };",
     'function run(input) {',
     '  return new Promise((resolve, reject) => {',
-    "    const child = spawn('python3', ['-I', '/workspace/algorithm-python-runner.py'], {",
-    "      stdio: ['pipe', 'ignore', 'pipe', 'pipe']",
-    '    });',
+    '    const child = ' + launch + ';',
     "    let output = '';",
-    "    child.stdio[3].on('data', chunk => { output += chunk; });",
-    '    child.stdin.end(JSON.stringify({ input }));',
-    "    child.once('error', reject);",
-    "    child.once('exit', code => {",
+    "    const timer = setTimeout(() => child.kill('SIGKILL'), 5000);",
+    "    child.stdio[3].setEncoding('utf8');",
+    "    child.stdio[3].on('data', chunk => { output += chunk; if (output.length > 262144) child.kill('SIGKILL'); });",
+    "    child.stdin.on('error', () => {});",
+    '    child.stdin.end(JSON.stringify(input));',
+    "    child.once('error', error => { clearTimeout(timer); reject(error); });",
+    "    child.once('close', code => {",
+    '      clearTimeout(timer);',
     '      const lines = output.trim().split("\\n").filter(Boolean);',
-    '      if (code !== 0 || !lines.length) reject(new Error("CANDIDATE_EXITED"));',
-    '      else resolve(JSON.parse(lines.at(-1)));',
+    '      if (code !== 0 || !lines.length || output.length > 262144) return reject(new Error("CANDIDATE_EXITED"));',
+    '      try { resolve(JSON.parse(lines.at(-1))); } catch (error) { reject(error); }',
     '    });',
     '  });',
     '}',
@@ -157,13 +135,10 @@ function pythonHarnessSource(fixtures) {
     'for (const fixture of fixtures) {',
     '  test(fixture.id, async () => {',
     '    const result = await run(fixture.input);',
-    "    assert.notEqual(result.kind, 'invalid');",
+    "    assert.ok(result?.kind === 'output' || result?.kind === 'thrown');",
     '    if (fixture.negative) {',
-    "      if (fixture.expect === 'rejected') {",
-    "        assert.ok(result.kind === 'raised' || (result.kind === 'output' && JSON.parse(result.output)?.rejected === true));",
-    '      } else {',
-    "        assert.equal(result.kind, 'raised');",
-    '      }',
+    "      const rejected = result.kind === 'thrown' || JSON.parse(result.output)?.rejected === true;",
+    '      assert.equal(rejected, true);',
     '      return;',
     '    }',
     "    assert.equal(result.kind, 'output');",
@@ -182,14 +157,10 @@ function normalizeFixtures(fixtures, { min, field }) {
     }
     const negative = field === 'negative';
     if (!negative && !Object.hasOwn(fixture, 'expected')) fail('ALGORITHM_FIXTURE_EXPECTED_REQUIRED');
-    const negativeOutcome = negative && Object.hasOwn(fixture, 'expected')
-      ? (isRecord(fixture.expected) && fixture.expected.rejected === true ? 'rejected'
-        : fail('ALGORITHM_NEGATIVE_EXPECTATION_INVALID'))
-      : null;
     const row = {
       id: field + '_' + fixture.id,
       input: fixture.input ?? null,
-      ...(negative ? { negative: true, ...(negativeOutcome ? { expect: negativeOutcome } : {}) } : { expected: fixture.expected })
+      ...(negative ? { negative: true } : { expected: fixture.expected })
     };
     if (JSON.stringify(row).length > 4000) fail('ALGORITHM_FIXTURE_TOO_LARGE');
     return row;
@@ -211,8 +182,7 @@ export async function evaluateDeclaredAlgorithm({
   evaluatorId = 'isolated-algorithm-evaluator',
   evaluateCandidate = evaluateIsolatedCandidate,
   language = 'javascript',
-  baseline = null,
-  criteria = null
+  baseline = null
 } = {}) {
   if (typeof algorithmId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(algorithmId)) fail('ALGORITHM_ID_INVALID');
   if (!['javascript', 'python'].includes(language)) fail('ALGORITHM_LANGUAGE_UNSUPPORTED');
@@ -225,6 +195,7 @@ export async function evaluateDeclaredAlgorithm({
     if (PYTHON_BLOCKED.test(source)) fail('ALGORITHM_SOURCE_FORBIDDEN');
   }
   if (constructorId === evaluatorId) fail('CAPABILITY_VERIFICATION_NOT_INDEPENDENT');
+  if (baseline != null && (!isRecord(baseline) || typeof baseline.source !== 'string')) fail('ALGORITHM_BASELINE_INVALID');
   const acceptance = normalizeFixtures(fixtures, { min: 2, field: 'acceptance' });
   const holdouts = normalizeFixtures(holdout, { min: 1, field: 'holdout' });
   const negative = normalizeFixtures(negatives, { min: 1, field: 'negative' });
@@ -232,13 +203,10 @@ export async function evaluateDeclaredAlgorithm({
   if (new Set(all.map(item => item.id)).size !== all.length) fail('ALGORITHM_FIXTURE_DUPLICATE');
   if (new Set(all.map(item => digestValue(item.input))).size !== all.length) fail('ALGORITHM_FIXTURES_NOT_VARIED');
 
-  const python = language === 'python';
-  const candidateFiles = python
-    ? [{ path: 'candidate.py', content: source }, { path: 'algorithm-python-runner.py', content: PYTHON_RUNNER }]
-    : [{ path: 'candidate.mjs', content: source }, { path: 'algorithm-js-runner.mjs', content: JS_RUNNER }];
-  const harness = python ? pythonHarnessSource : harnessSource;
-  const acceptanceTests = [{ path: 'test/acceptance.test.mjs', content: harness([...acceptance, ...negative]) }];
-  const holdoutTests = [{ path: 'holdout/holdout.test.mjs', content: harness(holdouts) }];
+  const runner = RUNNERS[language];
+  const candidateFiles = [{ path: runner.candidate, content: source }, { path: runner.runner, content: runner.source }];
+  const acceptanceTests = [{ path: 'test/acceptance.test.mjs', content: harnessSource([...acceptance, ...negative], language) }];
+  const holdoutTests = [{ path: 'holdout/holdout.test.mjs', content: harnessSource(holdouts, language) }];
 
   const started = Date.now();
   const evaluation = await evaluateCandidate({
@@ -246,36 +214,27 @@ export async function evaluateDeclaredAlgorithm({
   });
   const unavailable = evaluation?.status === 'not_run' || ISOLATION_UNAVAILABLE.has(evaluation?.reason);
   const status = unavailable ? 'not_run' : (evaluation?.status === 'passed' ? 'passed' : 'failed');
+  const durationMs = Date.now() - started;
   let baselineComparison = null;
-  if (baseline != null) {
-    if (!isRecord(baseline) || typeof baseline.source !== 'string') fail('ALGORITHM_BASELINE_INVALID');
+  if (baseline != null && status !== 'not_run') {
     const baselineResult = await evaluateDeclaredAlgorithm({
-      algorithmId: baseline.algorithmId ?? (algorithmId + '_baseline').slice(0, 64),
+      algorithmId: baseline.algorithmId ?? (algorithmId.slice(0, 55) + '_baseline'),
       source: baseline.source,
       fixtures, holdout, negatives, constructorId, evaluatorId, evaluateCandidate,
       language: baseline.language ?? language
     });
-    const candidateMs = Date.now() - started;
-    const measurements = isRecord(criteria?.measurements) ? criteria.measurements : {};
-    const regressions = Object.entries(measurements)
-      .filter(([, pair]) => isRecord(pair) && Number.isFinite(pair.baseline) && Number.isFinite(pair.candidate))
-      .filter(([, pair]) => (criteria?.direction?.[Object.keys(measurements).find(key => measurements[key] === pair)] === 'maximize'
-        ? pair.candidate < pair.baseline
-        : pair.candidate > pair.baseline))
-      .map(([name]) => name);
-    const outcome = baselineResult.status !== 'passed'
-      ? (status === 'passed' ? 'candidate_passes_where_baseline_fails' : 'neither_passed')
-      : status !== 'passed' ? 'candidate_failed'
-        : regressions.length ? 'measured_regression' : 'no_measured_regression';
+    const outcome = baselineResult.status === 'not_run' ? 'not_run'
+      : status === 'passed'
+        ? (baselineResult.status === 'passed' ? 'both_passed' : 'candidate_passes_where_baseline_fails')
+        : (baselineResult.status === 'passed' ? 'candidate_failed' : 'neither_passed');
     baselineComparison = Object.freeze({
       baselineAlgorithmId: baselineResult.algorithmId,
       baselineSourceDigest: baselineResult.sourceDigest,
       baselineStatus: baselineResult.status,
-      candidateDurationMs: candidateMs,
+      baselineLogsDigest: baselineResult.logsDigest,
+      candidateDurationMs: durationMs,
       baselineDurationMs: baselineResult.durationMs,
       runtimeIsNotCorrectness: true,
-      measuredRegressions: Object.freeze(regressions),
-      criteriaDeclared: Object.keys(measurements).length > 0,
       outcome
     });
   }
@@ -291,7 +250,7 @@ export async function evaluateDeclaredAlgorithm({
     acceptanceCount: acceptance.length,
     holdoutCount: holdouts.length,
     negativeCount: negative.length,
-    durationMs: Date.now() - started,
+    durationMs,
     isolation: evaluation?.isolation?.isolation ?? (evaluation?.contractDigest ? { enforced: true, engine: 'repair_sandbox' } : null),
     contractDigest: evaluation?.contractDigest ?? null,
     logsDigest: evaluation?.logsDigest ?? null,
@@ -336,7 +295,6 @@ export function createAlgorithmEvaluateTool({
           required: ['source'],
           additionalProperties: false
         },
-        criteria: { type: 'object' },
         persistMethod: { type: 'boolean' },
         applicability: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 80 } }
       },
@@ -345,10 +303,10 @@ export function createAlgorithmEvaluateTool({
     },
     execute: async ({
       algorithmId, source, fixtures, holdout, negatives, language = 'javascript',
-      baseline = null, criteria = null, persistMethod = false, applicability = []
+      baseline = null, persistMethod = false, applicability = []
     }) => {
       const result = await evaluateDeclaredAlgorithm({
-        algorithmId, source, fixtures, holdout, negatives, language, baseline, criteria,
+        algorithmId, source, fixtures, holdout, negatives, language, baseline,
         evaluateCandidate: evaluateCandidate ?? (async () => ({ status: 'not_run', reason: 'REPAIR_SANDBOX_BINDING_UNAVAILABLE' }))
       });
       let storedMethod = null;
