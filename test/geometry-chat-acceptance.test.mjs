@@ -65,6 +65,7 @@ test('chat builds free, organic and mechanical geometry with real Blender', { sk
           { kind: 'cylinder', start: [0, 2, -0.1], end: [0, 2, 0.5], radius: 0.12, mode: 'subtract' },
           { kind: 'torus', center: [0, 2, 0.4], majorRadius: 0.3, minorRadius: 0.05 }
         ] } },
+        { op: 'edit_sdf_mesh', args: { name: 'Shell', primitives: [{ kind: 'sphere', center: [-0.35, 0, 0.55], radius: 0.12 }] } },
         { op: 'add_mesh', args: { name: 'Wedge', vertices: [[2, 0, 0], [2.5, 0, 0], [2, 0.5, 0], [2, 0, 0.5]], faces: [[0, 2, 1], [0, 1, 3], [0, 3, 2]] } },
         { op: 'repair_mesh', args: { name: 'Wedge' } },
         { op: 'analyze_topology', args: { name: 'Shell' } },
@@ -79,6 +80,8 @@ test('chat builds free, organic and mechanical geometry with real Blender', { sk
     const built = results[0];
     assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 600));
     assert.equal(op(built, 'add_sdf_mesh').components, 1);
+    assert.equal(op(built, 'edit_sdf_mesh').primitives, 3);
+    assert.equal(op(built, 'edit_sdf_mesh').closed, true);
     assert.ok(op(built, 'repair_mesh').before.boundaryEdges > 0);
     assert.equal(op(built, 'repair_mesh').after.closed, true);
     assert.equal(op(built, 'analyze_topology').components, 1);
