@@ -3629,7 +3629,23 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               currentAssetDigest, isAvailable: name => registry.get(name)?.availability === true, emit
             });
             if (quality) completedBuild.qualityFeedback = quality;
-          } catch { emit({type:'gameplay.quality_observation_unavailable'}); }
+            else completedBuild.qualityFeedback = {
+              status: 'unknown',
+              reason: 'GAMEPLAY_QUALITY_OBSERVATION_NOT_BOUND',
+              revision: completedBuild.workspaceRevision ?? null,
+              artifactDigest: completedBuild.artifactManifest?.artifactDigest ?? null,
+              promotionAuthorized: false
+            };
+          } catch {
+            emit({type:'gameplay.quality_observation_unavailable'});
+            completedBuild.qualityFeedback = {
+              status: 'unknown',
+              reason: 'GAMEPLAY_QUALITY_OBSERVATION_UNAVAILABLE',
+              revision: completedBuild.workspaceRevision ?? null,
+              artifactDigest: completedBuild.artifactManifest?.artifactDigest ?? null,
+              promotionAuthorized: false
+            };
+          }
         }
         projectBuildResults.set(buildKey, completedBuild);
         return completedBuild;
