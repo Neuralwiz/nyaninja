@@ -1163,6 +1163,12 @@ test('checkpoints leave out screenshots and shrink step by step until they fit; 
  const brief=compacted.find(message=>typeof message.content==='string'&&message.content.startsWith('MISSION BRIEF'));
  assert.match(brief.content,/src\/cause.mjs/);
  assert.match(brief.content,/OBSERVATION WORKING SET/);
+ const visual=checkpointMessages([{
+  role:'tool', name:'application_visual_observe',
+  content:[{type:'input_text',text:'View front SHA-256 '+'a'.repeat(64)},{type:'input_image',image_url:'data:image/png;base64,AAAA'}]
+ }],0);
+ assert.equal(visual[0].content.some(part=>part.type==='input_image'), false);
+ assert.match(visual[0].content.find(part=>part.type==='input_text'&&/checkpoint/.test(part.text)).text, /application_visual_observe/);
 });
 
 test('oversized checkpoint context disables recovery without falsely failing the live run', async () => {

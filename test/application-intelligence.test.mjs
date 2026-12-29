@@ -186,6 +186,7 @@ test('application tools register on the existing ToolRegistry', () => {
   assert.equal(registry.get('application_invoke').risk, 'write');
   assert.equal(registry.get('application_invoke').idempotency, 'per_call');
   assert.equal(registry.get('application_visual_observe').risk, 'write');
+  assert.equal(registry.get('application_visual_observe').idempotency, 'per_call');
 });
 
 test('typed observations keep application state distinct from terminal output', () => {

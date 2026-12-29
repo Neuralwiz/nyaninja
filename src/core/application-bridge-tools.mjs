@@ -995,6 +995,7 @@ export function createApplicationBridgeTools({
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.observe'],
       timeoutMs: 180000,
+      idempotency: 'per_call',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1187,6 +1188,16 @@ export function createApplicationBridgeTools({
             dataUrl: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
           });
         }
+        const previousModelImages = [];
+        for (const render of previousRenders.slice(0, 4)) {
+          const bytes = await readBytes(render.path);
+          if (!bytes || sha256(bytes) !== render.sha256) continue;
+          previousModelImages.push({
+            view: render.view,
+            sha256: render.sha256,
+            dataUrl: 'data:image/png;base64,' + Buffer.from(bytes).toString('base64')
+          });
+        }
         let assessed = { assessment: null, assessorId: null, generatorId: 'operator' };
         if (!completeRenderSet || !creativeRenderCoverage(renders, modelImages)) {
           assessed = { ...assessed, reason: 'RENDER_IMAGE_COVERAGE_INCOMPLETE' };
@@ -1275,6 +1286,7 @@ export function createApplicationBridgeTools({
           memory,
           critic,
           modelImages,
+          previousModelImages,
           visualQuality: critic.visualQuality ?? 'not_run',
           independentVisualAssessment: critic.independentVisualAssessment,
           acceptance: projectCreativeAcceptanceLevels({
@@ -1300,24 +1312,34 @@ export function createApplicationBridgeTools({
       },
       toModelOutput: ({ output }) => {
         const images = Array.isArray(output?.modelImages) ? output.modelImages : [];
-        const { modelImages, ...summary } = output ?? {};
+        const previousImages = Array.isArray(output?.previousModelImages) ? output.previousModelImages : [];
+        const { modelImages, previousModelImages, ...summary } = output ?? {};
         const attached = images.filter(item => typeof item?.dataUrl === 'string' && typeof item?.view === 'string' && typeof item?.sha256 === 'string').slice(0, 4);
+        const previousAttached = previousImages.filter(item => typeof item?.dataUrl === 'string' && typeof item?.view === 'string' && typeof item?.sha256 === 'string').slice(0, 4);
         return [
           {
             type: 'input_text',
-            text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Pixel measurements are not visual quality. Independent assessment is ' +
+            text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Previous comparison renders stay labeled separately from the current scene. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
               JSON.stringify({ plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
           },
           ...attached.flatMap(item => ([
             { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 },
             { type: 'input_image', image_url: item.dataUrl }
+          ])),
+          ...previousAttached.flatMap(item => ([
+            { type: 'input_text', text: 'View previous/' + item.view + ' SHA-256 ' + item.sha256 },
+            { type: 'input_image', image_url: item.dataUrl }
           ]))
         ];
       },
       toReceiptOutput: ({ output }) => {
-        const { modelImages, ...summary } = output ?? {};
-        return { ...summary, modelImagesSupplied: Array.isArray(modelImages) ? modelImages.length : 0 };
+        const { modelImages, previousModelImages, ...summary } = output ?? {};
+        return {
+          ...summary,
+          modelImagesSupplied: Array.isArray(modelImages) ? modelImages.length : 0,
+          previousModelImagesSupplied: Array.isArray(previousModelImages) ? previousModelImages.length : 0
+        };
       }
     },
     {

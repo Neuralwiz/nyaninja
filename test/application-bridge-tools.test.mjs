@@ -145,6 +145,11 @@ test('stale visual observation is refused and a faceted mesh can be repaired', {
     assert.equal(after.visualComparison.previousSceneDigest, stillFaceted.sceneDigest);
     assert.equal(after.visualComparison.visualQuality, 'not_run');
     assert.equal(after.visualComparison.previousRenders.some(item => item.view === 'front' && item.sha256 === stillFaceted.renderArtifactHashes[0]), true);
+    assert.equal(after.previousModelImages.some(item => item.view === 'front' && item.sha256 === stillFaceted.renderArtifactHashes[0] && item.dataUrl.startsWith('data:image/png;base64,')), true);
+    const compared = tools.application_visual_observe.toModelOutput({ output: after });
+    assert.equal(compared.some(part => part?.type === 'input_text' && part.text === 'View front SHA-256 ' + after.renderArtifactHashes[0]), true);
+    assert.equal(compared.some(part => part?.type === 'input_text' && part.text === 'View previous/front SHA-256 ' + stillFaceted.renderArtifactHashes[0]), true);
+    assert.equal(compared.filter(part => part?.type === 'input_image').length, after.modelImages.length + after.previousModelImages.length);
 
     const stale = await tools.application_visual_observe.execute({
       views: ['front'],
