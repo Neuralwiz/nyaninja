@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { findVerifiedLaboratoryPatch } from '../src/runner/mission-laboratory-bindings.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs';
@@ -460,6 +461,21 @@ test('Studio chat repairs a failed product-source candidate and delivers only th
   assert.equal(lab?.output?.verification?.patchSha256, saved.output.sha256);
   assert.equal(lab?.output?.verification?.commitSha, result.computer.commitSha);
   assert.equal(independentLaboratoryVerification(result.rows, saved.output.sha256).status, 'passed');
+  const writebackEvidence = await findVerifiedLaboratoryPatch({
+    coordinator: result.coordinator, projectId: lab.projectId, missionId: lab.missionId,
+    repository: 'Neuralwiz/nyaninja', commitSha: result.computer.commitSha, patchSha256: saved.output.sha256
+  });
+  assert.equal(writebackEvidence.status, 'passed');
+  const journalOnly = await findVerifiedLaboratoryPatch({
+    coordinator: {
+      getMission: async () => ({}),
+      listMissionEvents: input => result.coordinator.listMissionEvents(input),
+      listJournalEntries: input => result.coordinator.listJournalEntries(input)
+    },
+    projectId: lab.projectId, missionId: lab.missionId,
+    repository: 'Neuralwiz/nyaninja', commitSha: result.computer.commitSha, patchSha256: saved.output.sha256
+  });
+  assert.equal(journalOnly.receiptHash, lab.hash);
   assert.equal(brief.status, 'verified');
   assert.equal(feedback.next, 'review_diff');
   assert.equal(feedback.independentVerification, 'passed');

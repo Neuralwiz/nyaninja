@@ -168,7 +168,8 @@ export async function executeCommittedMissionWithoutChat({
       })) registry.register(tool);
       for (const tool of createLaboratoryMissionVerifierTools({
         executionAgent,
-        projectCoordinator: coordinator
+        projectCoordinator: coordinator,
+        getMissionFence: fence
       })) registry.register(tool);
     }
   }

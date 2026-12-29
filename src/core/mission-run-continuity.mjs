@@ -131,6 +131,51 @@ export async function loadPriorMissionReceipts({
   return projectPriorMissionReceipts(runs, { currentRunId });
 }
 
+/**
+ * Load every receipt of one named tool across all runs of one Mission.
+ * Authorization decisions use this instead of the bounded continuity window:
+ * any unreadable or foreign journal makes the whole history unavailable.
+ */
+export async function loadMissionToolReceipts({
+  coordinator, projectId, missionId, toolName, currentJournal = null
+} = {}) {
+  const unavailable = Object.freeze({ status: 'unavailable', receipts: Object.freeze([]) });
+  if (!coordinator || typeof coordinator.listMissionEvents !== 'function' ||
+      typeof coordinator.listJournalEntries !== 'function' ||
+      typeof projectId !== 'string' || typeof missionId !== 'string' || typeof toolName !== 'string') {
+    return unavailable;
+  }
+  let events;
+  try { events = await coordinator.listMissionEvents({ projectId, missionId }); } catch { return unavailable; }
+  if (!Array.isArray(events)) return unavailable;
+  const currentRunId = currentJournal?.runId ?? null;
+  const runIds = [...new Set(events
+    .filter(event => event?.type === 'mission.agent_run_started')
+    .map(event => event?.payload?.runId)
+    .filter(runId => typeof runId === 'string' && RUN_ID.test(runId) && runId !== currentRunId))];
+  const store = { list: prefix => coordinator.listJournalEntries({ prefix }) };
+  const receipts = [];
+  const collect = async (journal, runId) => {
+    if (!await journal.verify()) return false;
+    if (journal.entries.some(row => row.runId !== runId || row.projectId !== projectId || row.missionId !== missionId)) return false;
+    for (const row of journal.entries) {
+      if (row.kind === 'tool' && row.name === toolName) receipts.push(row);
+    }
+    return true;
+  };
+  try {
+    for (const runId of runIds) {
+      const journal = new RunJournal({ runId, store, projectId, missionId });
+      await journal.hydrate();
+      if (!await collect(journal, runId)) return unavailable;
+    }
+    if (currentJournal && !await collect(currentJournal, currentRunId)) return unavailable;
+  } catch {
+    return unavailable;
+  }
+  return Object.freeze({ status: 'loaded', receipts: Object.freeze(receipts) });
+}
+
 const RESULT_DIGEST = /^[a-f0-9]{64}$/;
 const RECEIPT_HASH = /^[a-f0-9]{64}$/;
 

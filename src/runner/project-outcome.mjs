@@ -1,5 +1,5 @@
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
-import { workspaceCheck } from '../core/engineering-check.mjs';
+import { isProductSourceCheckCwd, workspaceCheck } from '../core/engineering-check.mjs';
 import { compactLedger } from '../core/game-claim-ledger.mjs';
 import { isExplorationOnlyEvidence } from '../adapters/game/artifact-exploration.mjs';
 
@@ -70,7 +70,8 @@ export function projectMutation(receipt) {
     if (sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0))) return true;
     if (workspaceCheck(receipt.input)) return false;
     const cwd = receipt.output?.session?.cwd ?? receipt.input?.cwd ?? receipt.output?.cwd;
-    return typeof cwd === 'string' && (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/')) &&
+    return typeof cwd === 'string' && (cwd === '/opt/nyaninja-source' || cwd.startsWith('/opt/nyaninja-source/') ||
+      isProductSourceCheckCwd(cwd)) &&
       !isReadOnlyCheckoutInspection(receipt.input);
   }
   return false;

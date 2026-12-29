@@ -240,10 +240,76 @@ function makeComputer() {
   return execution;
 }
 
-function githubAndModelFetch({ commitSha, treeSha, decide }) {
+function writebackGitHub({ commitSha, treeSha }) {
+  const state = { blobs: new Map(), trees: [], commits: [], refs: new Map(), pulls: [], writes: [] };
+  const repo = {
+    id: 1481313207, full_name: 'Neuralwiz/nyaninja', name: 'nyaninja', owner: { login: 'Neuralwiz' },
+    private: false, visibility: 'public', default_branch: 'main',
+    permissions: { admin: true, maintain: true, push: true, triage: true, pull: true }
+  };
+  const gitSha = value => createHash('sha1').update(JSON.stringify(value)).digest('hex');
+  const base = '/repos/Neuralwiz/nyaninja';
+  const handle = (href, init) => {
+    const url = new URL(href);
+    const path = decodeURIComponent(url.pathname);
+    const method = init.method ?? 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (method !== 'GET') state.writes.push(method + ' ' + path);
+    if (path === '/user') return Response.json({ id: 42, login: 'Neuralwiz' });
+    if (path === '/user/installations') {
+      return Response.json({ installations: [{ id: 7, account: { login: 'Neuralwiz' },
+        permissions: { contents: 'write', metadata: 'read', pull_requests: 'write' } }] });
+    }
+    if (path === '/user/installations/7/repositories') return Response.json({ repositories: [repo] });
+    if (path === base) return Response.json(repo);
+    if (path.endsWith('/check-runs')) return Response.json({ check_runs: [] });
+    if (path.startsWith(base + '/contents/')) {
+      const file = path.slice((base + '/contents/').length);
+      const content = { 'src/core/computer-working-set.mjs': SOURCE_BUG, 'test/unified-execution-identity.test.mjs': TEST_BUG }[file];
+      return content == null ? Response.json({}, { status: 404 })
+        : Response.json({ type: 'file', encoding: 'base64', content: Buffer.from(content).toString('base64') });
+    }
+    if (path === base + '/git/blobs') {
+      const sha = gitSha(body.content);
+      state.blobs.set(sha, body.content);
+      return Response.json({ sha });
+    }
+    if (path === base + '/git/trees') {
+      state.trees.push(body);
+      return Response.json({ sha: gitSha(body) });
+    }
+    if (path === base + '/git/commits') {
+      const sha = gitSha(body);
+      state.commits.push({ sha, ...body });
+      return Response.json({ sha });
+    }
+    if (path.startsWith(base + '/git/ref/')) {
+      const sha = state.refs.get('refs/' + path.slice((base + '/git/ref/').length));
+      return sha ? Response.json({ object: { sha } }) : Response.json({}, { status: 404 });
+    }
+    if (path === base + '/git/refs') {
+      state.refs.set(body.ref, body.sha);
+      return Response.json({ object: { sha: body.sha } });
+    }
+    if (path === base + '/pulls' && method === 'POST') {
+      const pull = { number: 901, html_url: 'https://github.com/Neuralwiz/nyaninja/pull/901', title: body.title,
+        head: { ref: body.head, sha: state.refs.get('refs/heads/' + body.head) }, base: { ref: body.base, sha: commitSha } };
+      state.pulls.push(pull);
+      return Response.json(pull);
+    }
+    if (path === base + '/pulls') return Response.json(state.pulls);
+    if (path.startsWith(base + '/commits/')) return Response.json({ sha: commitSha, commit: { tree: { sha: treeSha } } });
+    return null;
+  };
+  return { state, handle };
+}
+
+function githubAndModelFetch({ commitSha, treeSha, decide, github = null }) {
   return async (url, init = {}) => {
     const href = String(url);
     if (href.startsWith('https://api.github.com/')) {
+      const routed = github && !href.includes('/tarball/') ? github.handle(href, init) : null;
+      if (routed) return routed;
       if (href.includes('/tarball/')) {
         return new Response(Buffer.alloc(64, 7), { status: 200, headers: { 'content-type': 'application/gzip' } });
       }
@@ -279,18 +345,37 @@ async function fileSha(computer, path) {
   return file.sha256;
 }
 
+function publishArgs(computer, patchSha256) {
+  return {
+    accountId: '42', repository: 'Neuralwiz/nyaninja', baseSha: computer.commitSha,
+    patchPath: 'self-repair/nyaninja-' + computer.commitSha.slice(0, 12) + '.patch', patchSha256,
+    title: 'Count product_source_checkout as a Linux mutation',
+    body: 'Updates src/core/computer-working-set.mjs and test/unified-execution-identity.test.mjs.'
+  };
+}
+
 async function runAcceptance(t, options = {}) {
   const storage = projectStorage();
   storage.setAlarm = async () => {};
   storage.getAlarm = async () => null;
   storage.deleteAlarm = async () => {};
   const coordinator = new RepairCoordinator({ storage }, {
-    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64')
+    RUNNER_RECEIPT_SIGNING_KEY: Buffer.alloc(32, 7).toString('base64'),
+    ...(options.writeback ? { CONNECTION_VAULT_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64') } : {})
   });
   const computer = makeComputer();
+  const github = options.writeback ? writebackGitHub(computer) : null;
+  if (github) {
+    await coordinator.putProjectConnectionCredential({
+      projectId: PROJECT_ID, provider: 'github', accountId: '42',
+      credentials: { accessToken: 'ghu_fixture_token_123456' }, scopes: [], subject: 'Neuralwiz'
+    });
+  }
+  let followUp = null;
   let modelCalls = 0;
   const decide = async input => {
     modelCalls += 1;
+    if (followUp) return followUp(input);
     if (typeof options.decide === 'function') {
       return options.decide({ input, computer, modelCalls });
     }
@@ -403,6 +488,9 @@ async function runAcceptance(t, options = {}) {
       const identity = await computer.inspectProductSourceIdentity();
       const verified = input.some(item => item?.type === 'function_call' && item.name === 'mission_laboratory_verify' &&
         String(item.arguments ?? '').includes('candidateId'));
+      if (!verified && options.writeback && !called('github_writeback_publish')) {
+        return call('github_writeback_publish', publishArgs(computer, identity.patchSha256), 'premature-publish');
+      }
       if (!verified) {
         return call('mission_laboratory_verify', {
           commitSha: computer.commitSha,
@@ -414,6 +502,16 @@ async function runAcceptance(t, options = {}) {
       }
       if (!input.some(item => item?.type === 'function_call' && item.name === 'mission_laboratory_export')) {
         return call('mission_laboratory_export', { commitSha: computer.commitSha }, 'export');
+      }
+      if (options.writeback && !called('mission_laboratory_writeback_prepare')) {
+        return call('mission_laboratory_writeback_prepare', {
+          accountId: '42', commitSha: computer.commitSha,
+          patchPath: 'self-repair/nyaninja-' + computer.commitSha.slice(0, 12) + '.patch',
+          patchSha256: identity.patchSha256
+        }, 'prepare');
+      }
+      if (options.writeback && !input.some(item => item?.call_id === 'request-publish')) {
+        return call('github_writeback_publish', publishArgs(computer, identity.patchSha256), 'request-publish');
       }
       if (options.leavePlanOpen) {
         return call('update_plan', {
@@ -430,24 +528,10 @@ async function runAcceptance(t, options = {}) {
   };
 
   t.mock.method(globalThis, 'fetch', githubAndModelFetch({
-    commitSha: computer.commitSha, treeSha: computer.treeSha, decide
+    commitSha: computer.commitSha, treeSha: computer.treeSha, decide, github
   }));
   const sandboxCalls = [];
-  const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-nyaninja-project-key': PROJECT_KEY,
-      'cf-connecting-ip': '198.51.100.42'
-    },
-    body: JSON.stringify({
-      projectId: PROJECT_ID,
-      missionId: MISSION_ID,
-      clientMessageId: options.clientMessageId ?? 'saved-patch-e2e-0001',
-      message: 'In Neuralwiz/nyaninja, product_source_checkout is missing from LINUX_MUTATION_TOOLS in src/core/computer-working-set.mjs, and test/unified-execution-identity.test.mjs locks in the wrong behaviour. Fix both files and independently verify the saved patch.',
-      webSearch: false
-    })
-  }), {
+  const env = {
     XAI_API_KEY: 'xai-test-secret',
     RECEIPT_SIGNING_KEY_CONFIGURED: true,
     GAME_ASSETS: { get: async () => null },
@@ -486,12 +570,27 @@ async function runAcceptance(t, options = {}) {
         }
       })
     }
-  });
-  const stream = await response.text();
-  const done = stream.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
-    .findLast(item => item.runId && item.projectOutcome);
-  const rows = done?.runId ? await coordinator.listJournalEntries({ prefix: 'run:' + done.runId + ':' }) : [];
-  return { response, stream, done, rows, computer, modelCalls, sandboxCalls, coordinator };
+  };
+  const chat = async (clientMessageId, message) => {
+    const response = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-nyaninja-project-key': PROJECT_KEY,
+        'cf-connecting-ip': '198.51.100.42'
+      },
+      body: JSON.stringify({ projectId: PROJECT_ID, missionId: MISSION_ID, clientMessageId, message, webSearch: false })
+    }), env);
+    const stream = await response.text();
+    const done = stream.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)))
+      .findLast(item => item.runId && item.projectOutcome);
+    const rows = done?.runId ? await coordinator.listJournalEntries({ prefix: 'run:' + done.runId + ':' }) : [];
+    return { response, stream, done, rows };
+  };
+  const { response, stream, done, rows } = await chat(options.clientMessageId ?? 'saved-patch-e2e-0001',
+    'In Neuralwiz/nyaninja, product_source_checkout is missing from LINUX_MUTATION_TOOLS in src/core/computer-working-set.mjs, and test/unified-execution-identity.test.mjs locks in the wrong behaviour. Fix both files and independently verify the saved patch.');
+  const resume = (clientMessageId, message, next) => { followUp = next; return chat(clientMessageId, message); };
+  return { response, stream, done, rows, computer, modelCalls, sandboxCalls, coordinator, github, env, resume };
 }
 
 test('saved-patch Laboratory chain delivers one independently verified repair of source and test', async t => {
@@ -540,7 +639,9 @@ test('saved-patch Laboratory chain delivers one independently verified repair of
   });
   assert.equal(runtimeOutcome.outcomeVerification, 'passed');
   assert.equal(runtimeOutcome.compositeDelivery, true);
+  assert.equal(result.done.status, 'completed');
   assert.equal(result.done.deliveryStatus, 'verified');
+  assert.equal(result.rows.some(row => row.name === 'finish_guard'), false);
   assert.equal(result.done.outcomeVerification, 'passed');
   assert.equal(result.done.planDigest, mission.planDigest);
   assert.equal(result.done.missionId, MISSION_ID);
@@ -597,4 +698,76 @@ test('an open mandatory plan step prevents a false completed delivery', async t 
   t.after(() => rmSync(result.computer.root, { recursive: true, force: true }));
   assert.equal(result.response.status, 200, result.stream.slice(-2000));
   assert.notEqual(result.done?.status, 'completed');
+});
+
+test('chat self-engineering publishes only the independently verified patch after owner approval', async t => {
+  if (process.platform !== 'linux' || spawnSync('python3', ['--version']).status !== 0) {
+    return t.skip('Requires Linux and Python');
+  }
+  const result = await runAcceptance(t, { writeback: true, clientMessageId: 'saved-patch-writeback-1' });
+  t.after(() => rmSync(result.computer.root, { recursive: true, force: true }));
+  assert.equal(result.response.status, 200, result.stream.slice(-2000));
+  const publishes = result.rows.filter(row => row.name === 'github_writeback_publish');
+  const premature = publishes[0];
+  assert.ok(premature, 'premature publish attempt is journaled');
+  assert.match(JSON.stringify(premature.output), /GITHUB_WRITEBACK_VERIFICATION_REQUIRED/);
+  const prepared = result.rows.find(row => row.name === 'mission_laboratory_writeback_prepare');
+  assert.equal(prepared?.output?.verification, 'passed', JSON.stringify(prepared?.output));
+  assert.equal(prepared.output.status, 'prepared');
+  const patchSha256 = prepared.output.patchSha256;
+  const approval = result.done.ownerApprovals.find(item => item.toolName === 'github_writeback_publish');
+  assert.ok(approval, JSON.stringify(publishes.map(row => [row.status, row.output])));
+  assert.deepEqual(result.github.state.writes, []);
+
+  const approved = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + PROJECT_ID + '/missions/' + MISSION_ID + '/permits/' + approval.permitId + '/approve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': PROJECT_KEY },
+      body: JSON.stringify({ actionDigest: approval.actionDigest })
+    }), result.env);
+  assert.equal(approved.status, 200, await approved.text());
+
+  const args = publishArgs(result.computer, patchSha256);
+  const second = await result.resume('saved-patch-writeback-2', 'I approved the writeback. Publish the verified patch.', input => {
+    const called = name => input.some(item => item?.type === 'function_call' && item.name === name);
+    if (!called('github_writeback_publish')) return call('github_writeback_publish', args, 'publish');
+    if (!called('github_writeback_verify')) {
+      return call('github_writeback_verify', { accountId: '42', writebackId: prepared.output.writebackId }, 'verify-writeback');
+    }
+    return answer('Opened pull request 901 for the verified patch.');
+  });
+  assert.equal(second.response.status, 200, second.stream.slice(-2000));
+  const published = second.rows.find(row => row.name === 'github_writeback_publish');
+  assert.equal(published?.output?.status, 'published', JSON.stringify(published?.output));
+  assert.equal(published.missionId, MISSION_ID);
+  assert.equal(published.output.patchSha256, patchSha256);
+  assert.equal(published.output.defaultBranchUpdated, false);
+  const { state } = result.github;
+  assert.equal(state.commits.length, 1);
+  assert.deepEqual(state.commits[0].parents, [result.computer.commitSha]);
+  assert.deepEqual([...state.refs.keys()], ['refs/heads/' + prepared.output.headBranch]);
+  const tree = Object.fromEntries(state.trees[0].tree.map(entry => [entry.path, state.blobs.get(entry.sha)]));
+  assert.deepEqual(tree, {
+    'src/core/computer-working-set.mjs': SOURCE_FIX,
+    'test/unified-execution-identity.test.mjs': TEST_FIX
+  });
+  const readback = second.rows.find(row => row.name === 'github_writeback_verify');
+  assert.equal(readback?.output?.branchMatches, true, JSON.stringify(readback?.output));
+  assert.equal(readback.output.verified, false);
+  assert.equal(readback.output.checks.status, 'not_run');
+  const permit = await result.coordinator.getOwnerPermit({ permitId: approval.permitId, projectId: PROJECT_ID, ownerId: PROJECT_ID });
+  assert.equal(permit.status, 'consumed');
+  assert.equal(published.output.laboratoryVerification?.status, 'passed');
+  assert.equal(published.output.laboratoryVerification.taskId, 'laboratory-verify-1');
+  assert.equal(second.rows.some(row => row.name === 'mission.task_reverified'), false);
+  assert.notEqual(second.done.deliveryStatus, 'verification_failed');
+  assert.equal(second.done.answer, 'Opened pull request 901 for the verified patch.');
+  assert.equal(second.done.chainIntegrity, 'verified');
+  assert.ok(second.done.remainingLimitations.includes('pull_request_awaiting_review'));
+  assert.ok(second.done.remainingLimitations.includes('github_checks_not_run'));
+  t.diagnostic(JSON.stringify({
+    firstTurn: { status: result.done.status, deliveryStatus: result.done.deliveryStatus, modelCalls: result.done.progress?.modelCalls, durationMs: result.done.durationMs, costUsd: result.done.runCostUsd },
+    secondTurn: { status: second.done.status, deliveryStatus: second.done.deliveryStatus, modelCalls: second.done.progress?.modelCalls, durationMs: second.done.durationMs, costUsd: second.done.runCostUsd, chainIntegrity: second.done.chainIntegrity, limitations: second.done.remainingLimitations },
+    pullRequest: published.output.pullRequestUrl
+  }));
 });
