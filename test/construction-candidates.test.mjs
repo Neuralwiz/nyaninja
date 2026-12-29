@@ -76,3 +76,34 @@ test('candidates can be scored by measured deviation and resource cost', () => {
   ];
   assert.equal(selectCandidate(scored, tied).id, 'light');
 });
+
+test('candidates can be scored by measured coverage and lost features', () => {
+  const scored = normalizeConstructionExperiment({
+    candidates: [{ id: 'coarse', parameters: { resolution: 12 } }, { id: 'fine', parameters: { resolution: 24 } }],
+    objective: { metric: 'coverage:Body:percent', direction: 'maximize' },
+    invariants: [
+      { metric: 'feature:Body:lost', op: 'eq', value: 0 },
+      { metric: 'coverage:Body:missP95', op: 'lte', value: 0.02 }
+    ],
+    tieBreakers: [{ metric: 'cost:Body:vertices', direction: 'minimize' }]
+  });
+  const receipts = [
+    { op: 'add_sdf_mesh', output: {
+      name: 'Body', vertices: 800,
+      coverage: { percent: 97.5, missP95: 0.004 },
+      featureReport: { lostFeatures: [], preserved: true },
+      tradeoff: { vertices: 800, coveragePercent: 97.5 }
+    } }
+  ];
+  const measured = measureCandidate(scored.metrics, { receipts, observation: { objects: [{ name: 'Body' }] } });
+  assert.equal(measured['coverage:Body:percent'], 97.5);
+  assert.equal(measured['coverage:Body:missP95'], 0.004);
+  assert.equal(measured['feature:Body:lost'], 0);
+  assert.equal(judgeCandidate(scored, measured).feasible, true);
+  const lost = measureCandidate(scored.metrics, {
+    receipts: [{ op: 'add_sdf_mesh', output: { name: 'Body', coverage: { percent: 80, missP95: 0.05 }, featureReport: { lostFeatures: ['lost_cavity'] } } }],
+    observation: { objects: [{ name: 'Body' }] }
+  });
+  assert.equal(lost['feature:Body:lost'], 1);
+  assert.equal(judgeCandidate(scored, lost).feasible, false);
+});

@@ -119,6 +119,32 @@ test('persistent measured defects across sampling ask for a different geometric 
   assert.equal(cleared.methodEscalation,null);
 });
 
+test('missed coverage or lost features drive refine, parameter change or method escalation',()=>{
+  const invoke=(resolution, coveragePercent, lostFeatures)=>({
+    kind:'tool',name:'application_invoke',status:'ok',
+    input:{operations:[{op:'add_sdf_mesh',args:{name:'Body',resolution,primitives:[]}}]},
+    output:{status:'ok',operationResults:[
+      {op:'add_sdf_mesh',output:{
+        name:'Body',resolution,meshingResolution:resolution,vertices:26,nonManifoldEdges:0,closed:true,
+        coverage:{percent:coveragePercent,missP95:coveragePercent<95?0.08:0.001,missMax:coveragePercent<95?0.2:0.002},
+        featureReport:{lostFeatures,preserved:lostFeatures.length===0,smallDetails:{belowScale:lostFeatures.includes('small_details_below_sampling')}}
+      }}
+    ]}
+  });
+  const tools=['application_discover','application_invoke','algorithm_evaluate'];
+  const lost=constructionFeedback([invoke(24,100,['small_details_below_sampling','lost_sharp_edges'])],options.goal,tools);
+  assert.equal(lost.methodEscalation.reason,'FEATURE_LOSS_MEASURED');
+  assert.equal(lost.methodEscalation.nextAction,'local_refine_or_change_params');
+  assert.equal(lost.next,'local_refine_or_change_params');
+  assert.equal(JSON.stringify(lost).includes('Surface Nets'),false);
+  const missed=constructionFeedback([invoke(24,62,[]),invoke(36,58,[])],options.goal,tools);
+  assert.equal(missed.methodEscalation.reason,'COVERAGE_MISS_PERSISTS_ACROSS_SAMPLING');
+  assert.equal(missed.methodEscalation.nextAction,'change_method_or_resolve_missing_prerequisite');
+  assert.equal(JSON.stringify(missed).includes('dual contouring'),false);
+  const recovered=constructionFeedback([invoke(24,62,['lost_cavity']),invoke(36,99,[])],options.goal,tools);
+  assert.equal(recovered.methodEscalation,null);
+});
+
 test('prior mission receipts keep the stored candidate in continuation feedback',()=>{
  const prior=[{kind:'tool',name:'chat_asset_compile_graph',status:'ok',historical:true,priorRunId:'old',output:{status:'candidate_stored',chatAsset:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}},{kind:'tool',name:'chat_asset_inspect',status:'ok',historical:true,priorRunId:'old',output:{assetId:'candidate-fc7d7a1f044aa20f683d8fd01b625208',sha256:'b'.repeat(64)}}];
  const feedback=constructionFeedback(prior,'Skapa en 3D-modell och en rendered preview',['chat_asset_render_preview','chat_asset_render_evidence','chat_asset_inspect']);

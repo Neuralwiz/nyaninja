@@ -390,6 +390,91 @@ function defectPersists(sample) {
   return (Number.isFinite(sample?.nonManifoldEdges) && sample.nonManifoldEdges > 0) || sample?.closed === false;
 }
 
+function measuredFeatureSamples(rows) {
+  const samples = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
+    if (row.output?.status && row.output.status !== 'ok') continue;
+    const operations = Array.isArray(row.input?.operations) ? row.input.operations : [];
+    const results = Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+    for (const item of results) {
+      if (!['add_sdf_mesh', 'edit_sdf_mesh', 'measure_coverage', 'measure_features'].includes(item?.op)) continue;
+      const output = item.output ?? {};
+      if (typeof output.name !== 'string' || !output.name) continue;
+      const requested = operations.find(operation => operation?.args?.name === output.name);
+      const sampling = Number.isFinite(output.meshingResolution) ? output.meshingResolution
+        : Number.isFinite(output.resolution) ? output.resolution
+          : Number.isFinite(requested?.args?.resolution) ? requested.args.resolution
+            : Number.isFinite(output.vertices) ? output.vertices : null;
+      const coveragePercent = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
+      const lostFeatures = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures : [];
+      if (coveragePercent == null && !lostFeatures.length && output.featureReport?.preserved !== false) continue;
+      samples.push({
+        object: output.name,
+        sampling,
+        vertices: Number.isFinite(output.vertices) ? output.vertices : null,
+        coveragePercent,
+        lostFeatures,
+        preserved: output.featureReport?.preserved !== false && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95)
+      });
+    }
+  }
+  return samples;
+}
+
+function featureLossPersists(sample) {
+  return sample?.preserved === false || (Number.isFinite(sample?.coveragePercent) && sample.coveragePercent < 95) ||
+    (Array.isArray(sample?.lostFeatures) && sample.lostFeatures.length > 0);
+}
+
+function nextFeatureAction(sample, persisted) {
+  if (persisted) return 'change_method_or_resolve_missing_prerequisite';
+  const lost = sample?.lostFeatures ?? [];
+  if (lost.includes('lost_cavity') || lost.includes('lost_thin_wall') || lost.includes('volume_mismatch')) {
+    return 'change_params_or_resolve_missing_prerequisite';
+  }
+  return 'local_refine_or_change_params';
+}
+
+/** Detect missed coverage or lost source features. Does not name a replacement method. */
+export function measuredFeatureLoss(rows = []) {
+  const byObject = new Map();
+  for (const sample of measuredFeatureSamples(rows)) {
+    const list = byObject.get(sample.object) ?? [];
+    list.push(sample);
+    byObject.set(sample.object, list);
+  }
+  for (const [object, samples] of byObject) {
+    const latest = samples.at(-1);
+    if (!featureLossPersists(latest)) continue;
+    const distinct = [];
+    for (const sample of samples) {
+      if (sample.sampling == null) continue;
+      if (!distinct.some(item => item.sampling === sample.sampling)) distinct.push(sample);
+      else distinct[distinct.findIndex(item => item.sampling === sample.sampling)] = sample;
+    }
+    const persisted = distinct.length >= 2 && featureLossPersists(distinct.at(-2)) && featureLossPersists(distinct.at(-1));
+    const coverageMiss = Number.isFinite(latest.coveragePercent) && latest.coveragePercent < 95;
+    return Object.freeze({
+      reason: persisted
+        ? (coverageMiss ? 'COVERAGE_MISS_PERSISTS_ACROSS_SAMPLING' : 'FEATURE_LOSS_PERSISTS_ACROSS_SAMPLING')
+        : (coverageMiss && !(latest.lostFeatures ?? []).length ? 'COVERAGE_MISS_MEASURED' : 'FEATURE_LOSS_MEASURED'),
+      object,
+      nextAction: nextFeatureAction(latest, persisted),
+      measurements: Object.freeze({
+        sampling: latest.sampling,
+        vertices: latest.vertices,
+        coveragePercent: latest.coveragePercent,
+        lostFeatures: Object.freeze([...(latest.lostFeatures ?? [])])
+      }),
+      guidance: persisted
+        ? 'The measured coverage miss or lost feature remained after a sampling change. A different geometric method is required. This is not visual quality.'
+        : 'The mesh is missing source coverage or intended features. Local refinement or a parameter change is required before treating the surface as complete. This is not visual quality.'
+    });
+  }
+  return null;
+}
+
 /** Detect a measured geometric defect that survived a sampling change. Does not name a replacement method. */
 export function persistentGeometricDefect(rows = []) {
   const byObject = new Map();
@@ -485,7 +570,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       ? prerequisiteHints
     : constrained ? ['chat_asset_inspect']
     : [...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
-  const methodEscalation = persistentGeometricDefect(rows);
+  const methodEscalation = persistentGeometricDefect(rows) ?? measuredFeatureLoss(rows);
   const laboratory = !candidate && !constrained && (repeatedFailure || methodEscalation || structureRequiresObservation(goal))
     ? ['algorithm_method_reuse', 'algorithm_evaluate'] : [];
   const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
@@ -504,7 +589,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
     publishedRaster:state.publishedRaster || state.render?.inputEvidence === 'verified' ? 'published' : 'not_published',
     visualQuality:state.visualQuality,physicalValidity:state.physicalValidity,
     lastFailure:failure,
-    next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : methodEscalation ? 'change_method_or_resolve_missing_prerequisite' : !candidate ? 'construct_candidate' :
+    next:failure ? (repeatedFailure ? 'change_method_or_resolve_missing_prerequisite' : 'resolve_diagnostic_or_change_method') : methodEscalation ? (methodEscalation.nextAction ?? 'change_method_or_resolve_missing_prerequisite') : !candidate ? 'construct_candidate' :
       !state.inspection ? 'inspect_current_revision' : !hasSuppliedViews && !(state.publishedRaster || state.render?.inputEvidence === 'verified') ? 'produce_current_revision_raster' :
       requiresVisualReview(goal) && !hasSuppliedViews ? 'obtain_current_revision_visual_inputs' : 'evaluate_remaining_owner_requirements'};
 }
