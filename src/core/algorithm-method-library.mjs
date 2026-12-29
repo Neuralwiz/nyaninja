@@ -56,7 +56,7 @@ function methodBody(record) {
 
 export function createAlgorithmMethodRecord({
   algorithmId, version = '1.0.0', language, source, evaluation, environmentDigest,
-  applicability = [], limitations = [], dependencies = null, contract = null, storedAt = Date.now(), properties = null
+  applicability = [], limitations = [], dependencies = null, contract = null, storedAt = Date.now(), properties = null, composition = null
 } = {}) {
   if (typeof algorithmId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(algorithmId)) fail('ALGORITHM_ID_INVALID');
   if (!/^\d+\.\d+\.\d+$/.test(version)) fail('ALGORITHM_VERSION_INVALID');
@@ -89,6 +89,8 @@ export function createAlgorithmMethodRecord({
     limitations: strings(limitations),
     dependencies: strings(dependencies ?? algorithmDependencies(language, source)),
     resourceLimits: { fixtureTimeoutMs: 5_000, maxOutputBytes: 262_144, maxSourceBytes: 20_000 },
+    ...(Number.isFinite(evaluation.durationMs) ? { measured: { evaluationMs: Math.max(0, Math.round(evaluation.durationMs)) } } : {}),
+    ...(composition ? { composition } : {}),
     storedAt: new Date(storedAt).toISOString(),
     grantsPermission: false,
     generalSkillVerified: false
@@ -127,6 +129,20 @@ const newer = (left, right) => {
   for (let index = 0; index < 3; index += 1) if (a[index] !== b[index]) return a[index] > b[index];
   return String(left.storedAt) > String(right.storedAt);
 };
+
+/** A composition stays reusable only while every bound parent version is itself reusable. */
+function parentsCurrent(record, methods, revoked, { environmentDigest, now = Date.now() } = {}, depth = 0) {
+  const parents = record.composition?.parents;
+  if (!Array.isArray(parents) || parents.length < 2 || depth > 3) return false;
+  return parents.every(parent => {
+    const item = methods.get(parent?.identity);
+    if (!item || item.sourceDigest !== parent.sourceDigest) return false;
+    const replaced = [...methods.values()].some(other => other.identity !== item.identity && other.algorithmId === item.algorithmId &&
+      !revoked.has(other.identity) && newer(other, item));
+    if (!assessAlgorithmMethodReuse(item, { source: item.source, environmentDigest, revoked: revoked.has(item.identity), superseded: replaced, now }).reusable) return false;
+    return !item.composition || parentsCurrent(item, methods, revoked, { environmentDigest, now }, depth + 1);
+  });
+}
 
 const emptyUsage = () => ({ passed: 0, failed: 0, recent: [] });
 
@@ -221,7 +237,10 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       return next;
     },
     assess(identity, context) {
-      return assessAlgorithmMethodReuse(methods.get(identity), { ...context, revoked: revoked.has(identity), superseded: superseded(identity) });
+      const record = methods.get(identity);
+      const own = assessAlgorithmMethodReuse(record, { ...context, revoked: revoked.has(identity), superseded: superseded(identity) });
+      if (!own.reusable || !record.composition) return own;
+      return parentsCurrent(record, methods, revoked, context) ? own : refuse('ALGORITHM_COMPOSITION_PARENT_INVALID');
     }
   };
 }
@@ -240,8 +259,10 @@ export function renderAlgorithmMethodSummary(records, { environmentDigest, now =
   const history = new Map(rows.filter(row => isRecord(row.metadata.usage)).map(row => [row.metadata.method?.identity, row.metadata.usage]));
   const methods = rows.map(row => ({ ...row.metadata.method, source: row.metadata.source }))
     .filter(item => !revoked.has(item.identity));
+  const byIdentity = new Map(methods.map(item => [item.identity, item]));
   const usable = methods.filter(item => !methods.some(other => other.identity !== item.identity && other.algorithmId === item.algorithmId && newer(other, item)))
     .filter(item => assessAlgorithmMethodReuse(item, { source: item.source, environmentDigest, now }).reusable)
+    .filter(item => !item.composition || parentsCurrent(item, byIdentity, revoked, { environmentDigest, now }))
     .sort((left, right) => algorithmUsageRank(history.get(right.identity)) - algorithmUsageRank(history.get(left.identity)))
     .slice(0, 6);
   if (!usable.length) return null;

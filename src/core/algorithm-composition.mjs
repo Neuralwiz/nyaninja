@@ -2,8 +2,8 @@
  * Minimal typed composition of verified algorithms.
  * Parent verification never implies that the composition is verified.
  */
-import { digestValue, fail, isRecord } from './capability-identity.mjs';
-import { verifyAlgorithmContract } from './algorithm-contract.mjs';
+import { digestValue, fail, isRecord, sha256Text } from './capability-identity.mjs';
+import { createAlgorithmContract, verifyAlgorithmContract } from './algorithm-contract.mjs';
 
 export const ALGORITHM_COMPOSITION_SCHEMA = 'nyaninja/algorithm-composition/v1';
 
@@ -269,5 +269,120 @@ export function verifyAlgorithmComposition({ plan, verification } = {}) {
     compositionDigest: plan.compositionDigest,
     parentVerificationInherited: false,
     independent: true
+  });
+}
+
+const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,47}$/;
+const kinds = value => String(value ?? '').split('|');
+const kindsCompatible = (available, required) => kinds(available).some(kind => kinds(required).includes(kind));
+
+function methodContract(method, inputFields, outputFields) {
+  const schema = fields => ({
+    type: 'object',
+    properties: Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { type: value }])),
+    required: Object.keys(fields)
+  });
+  return createAlgorithmContract({
+    algorithmId: method.algorithmId, version: method.version, sourceDigest: method.sourceDigest,
+    inputSchema: schema(inputFields), outputSchema: schema(outputFields),
+    resourceLimits: { timeoutMs: method.resourceLimits?.fixtureTimeoutMs ?? 5_000 },
+    verificationStatus: method.independentVerification ? 'passed' : 'not_run',
+    acceptanceDigest: method.identity
+  });
+}
+
+function pythonComposition(stages) {
+  const lines = [];
+  stages.forEach(({ method }, index) => {
+    if (/'''|"""/.test(method.source) || /^\s*(?:global|from\s+__future__)\b/m.test(method.source)) fail('ALGORITHM_COMPOSITION_SOURCE_UNSUPPORTED');
+    lines.push('def _nyaninja_stage_' + index + '():');
+    for (const line of method.source.replace(/\r\n/g, '\n').split('\n')) lines.push(line.trim() ? '    ' + line : '');
+    lines.push('    return solve', '_nyaninja_solve_' + index + ' = _nyaninja_stage_' + index + '()');
+  });
+  lines.push('def solve(data):', '    if not isinstance(data, dict):', '        raise ValueError("composition input")', '    carried = dict(data)');
+  stages.forEach(({ bind }, index) => {
+    const mapped = Object.entries(bind).map(([target, from]) => JSON.stringify(target) + ': carried[' + JSON.stringify(from) + ']').join(', ');
+    lines.push('    stage = dict(carried)');
+    if (mapped) lines.push('    stage.update({' + mapped + '})');
+    lines.push('    output = _nyaninja_solve_' + index + '(stage)',
+      '    if not isinstance(output, dict):', '        raise ValueError("composition stage ' + index + '")',
+      '    if output.get("rejected") is True:', '        return output',
+      '    carried.update(output)');
+  });
+  lines.push('    return output', '');
+  return lines.join('\n');
+}
+
+function javascriptComposition(stages) {
+  const lines = [];
+  stages.forEach(({ method }, index) => {
+    const body = method.source.replace(/\bexport\s+\{\s*solve\s*\}\s*;?/, '').replace(/\bexport\s+((?:async\s+)?function\s+solve\b)/, '$1');
+    if (/\b(?:import|export)\b/.test(body)) fail('ALGORITHM_COMPOSITION_SOURCE_UNSUPPORTED');
+    lines.push('const stage' + index + ' = (() => {', body, ';return solve;', '})();');
+  });
+  lines.push('export async function solve(data) {',
+    "  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError('composition input');",
+    '  const carried = { ...data };', '  let output;');
+  stages.forEach(({ bind }, index) => {
+    const mapped = Object.entries(bind).map(([target, from]) => JSON.stringify(target) + ': carried[' + JSON.stringify(from) + ']').join(', ');
+    lines.push('  output = await stage' + index + '({ ...carried' + (mapped ? ', ' + mapped : '') + ' });',
+      "  if (!output || typeof output !== 'object' || Array.isArray(output)) throw new TypeError('composition stage " + index + "');",
+      '  if (output.rejected === true) return output;', '  Object.assign(carried, output);');
+  });
+  lines.push('  return output;', '}', '');
+  return lines.join('\n');
+}
+
+/**
+ * Build one executable candidate from stored methods. Each stage sees the
+ * original input plus earlier outputs, optionally renamed by `bind`. The
+ * result is an unverified candidate that must pass its own evaluation.
+ */
+export function composeAlgorithmMethods(steps = [], { provided = {} } = {}) {
+  if (!Array.isArray(steps) || steps.length < 2 || steps.length > 4) fail('ALGORITHM_COMPOSITION_STEPS_INVALID');
+  const language = steps[0]?.method?.language;
+  const stages = steps.map(({ method, bind = {} }) => {
+    if (!isRecord(method) || method.language !== language) fail('ALGORITHM_COMPOSITION_LANGUAGE_MISMATCH');
+    if (method.contract?.input?.type !== 'object' || method.contract?.output?.type !== 'object') fail('ALGORITHM_COMPOSITION_IO_INCOMPATIBLE');
+    if (!isRecord(bind) || Object.entries(bind).some(([target, from]) => !FIELD.test(target) || !FIELD.test(from ?? '') ||
+        !Object.hasOwn(method.contract.input.fields, target))) fail('ALGORITHM_COMPOSITION_BINDING_INVALID');
+    return { method, bind: Object.fromEntries(Object.entries(bind).sort(([a], [b]) => a.localeCompare(b))) };
+  });
+  if (Object.keys(stages[0].bind).length) fail('ALGORITHM_COMPOSITION_BINDING_INVALID');
+  let carried = { ...provided, ...stages[0].method.contract.input.fields };
+  const planned = stages.map(({ method, bind }, index) => {
+    const required = method.contract.input.fields;
+    const supplied = index === 0 ? { ...required } : Object.fromEntries(Object.entries(required).map(([field, type]) => {
+      const from = bind[field] ?? field;
+      if (!Object.hasOwn(carried, from) || !kindsCompatible(carried[from], type)) fail('ALGORITHM_COMPOSITION_IO_INCOMPATIBLE');
+      return [field, type];
+    }));
+    const next = { ...carried, ...method.contract.output.fields };
+    const following = stages[index + 1];
+    // Describe what this stage hands on in the names the next stage expects.
+    const handed = following ? Object.fromEntries(Object.entries(following.method.contract.input.fields).map(([field, type]) => {
+      const from = following.bind[field] ?? field;
+      if (!Object.hasOwn(next, from) || !kindsCompatible(next[from], type)) fail('ALGORITHM_COMPOSITION_IO_INCOMPATIBLE');
+      return [field, type];
+    })) : method.contract.output.fields;
+    carried = next;
+    return { contract: methodContract(method, supplied, handed), independentlyVerified: Boolean(method.independentVerification) };
+  });
+  const plannedBody = { ...planAlgorithmComposition({ steps: planned }) };
+  delete plannedBody.compositionDigest;
+  const source = language === 'python' ? pythonComposition(stages) : javascriptComposition(stages);
+  const body = {
+    ...plannedBody,
+    bindings: stages.map(({ bind }) => bind),
+    sourceDigest: sha256Text(source)
+  };
+  const plan = Object.freeze({ ...body, compositionDigest: digestValue(body) });
+  return Object.freeze({
+    plan, language, source,
+    parents: Object.freeze(stages.map(({ method, bind }) => Object.freeze({
+      identity: method.identity, algorithmId: method.algorithmId, version: method.version, sourceDigest: method.sourceDigest,
+      ...(Object.keys(bind).length ? { bind } : {})
+    }))),
+    dependencies: Object.freeze([...new Set(stages.flatMap(({ method }) => method.dependencies ?? []))].sort())
   });
 }
