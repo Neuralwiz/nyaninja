@@ -2705,12 +2705,23 @@ def _stop_external_open_watch(watcher, log_path):
     return seen
 
 
-def _new_temp_writes(before):
+def _process_wchar():
+    try:
+        for line in Path("/proc/self/io").read_text(encoding="utf-8").splitlines():
+            if line.startswith("wchar:"):
+                return int(line.split(":", 1)[1].strip())
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _new_temp_writes(before, wrote=False):
     """Flag a new temp artifact only when this process wrote or opened it.
 
     Laboratory tests run concurrent Blender processes that share /tmp and
     /var/tmp. A blend created by another process is not a side effect of this
-    script.
+    script. Short raw writes can finish before an fd sample, so a rise in this
+    process write count also attributes a new temp artifact to this script.
     """
     created = []
     after = _temp_write_snapshot()
@@ -2728,7 +2739,7 @@ def _new_temp_writes(before):
             resolved = str(Path(path).resolve())
         except OSError:
             resolved = path
-        if resolved in open_paths or resolved == current or path == current:
+        if wrote or resolved in open_paths or resolved == current or path == current:
             created.append(path)
     return created
 
@@ -3152,14 +3163,21 @@ def op_run_isolated_script(args, workspace):
             fail("BLENDER_SCRIPT_SIDE_EFFECT")
         in_process = _InProcessFdWatch(workspace)
         in_process.start()
+        wchar_before = _process_wchar()
         try:
             script_result = _execute_isolated_source(path, source, args.get("inputs"))
         finally:
             opened_external = _stop_external_open_watch(watcher, watch_log)
             opened_external.update(in_process.stop())
             opened_external.update(_external_artifact_opens(workspace))
+        wchar_after = _process_wchar()
+        wrote = (
+            isinstance(wchar_before, int)
+            and isinstance(wchar_after, int)
+            and wchar_after > wchar_before
+        )
         leaked = _inventory_delta(files_before, _workspace_inventory(workspace))
-        leaked.extend(_new_temp_writes(temp_before))
+        leaked.extend(_new_temp_writes(temp_before, wrote))
         leaked.extend(sorted(opened_external))
         if baseline_blend.is_file() and digest_path(baseline_blend) != baseline_digest:
             leaked.append(str(baseline_blend))

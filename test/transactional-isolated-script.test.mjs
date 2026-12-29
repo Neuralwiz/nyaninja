@@ -194,6 +194,30 @@ test('isolated script cannot save over the blend it is running', { skip: !blende
   });
 });
 
+test('isolated script cannot raw-write an image outside the save proxy', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const target = path.join('/var/tmp', 'nyaninja-script-raw-' + Date.now() + '.png');
+    const { seeded, ran } = await runIsolated(
+      runner,
+      'img = bpy.data.images.new("RawWrite", 4, 4)\nimg.filepath_raw = ' + JSON.stringify(target) + '\nimg.file_format = "PNG"\nimg.save()\nresult = {"saved": True}\n',
+      'raw-image'
+    );
+    try {
+      assert.notEqual(ran.status, 'ok', ran.diagnostic || JSON.stringify(ran).slice(0, 500));
+      assert.match(JSON.stringify(ran), /BLENDER_SCRIPT_SIDE_EFFECT/);
+      assert.equal(existsSync(target), false);
+      const inspected = await runner.run({
+        schema: 'nyaninja/blender-bridge-request/v1',
+        resumeBlend: 'assets/application/scene.blend',
+        operations: [{ op: 'inspect', args: {} }]
+      });
+      assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
+    } finally {
+      await unlink(target).catch(() => {});
+    }
+  });
+});
+
 test('isolated script cannot copy-write a blend outside /tmp', { skip: !blenderAvailable }, async () => {
   await withRunner(async (runner) => {
     const target = path.join('/var/tmp', 'nyaninja-script-outside-' + Date.now() + '.blend');
