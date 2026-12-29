@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -2882,9 +2883,98 @@ def _verify_candidate(after, effects):
     }
 
 
+_ISOLATED_BLOCKED_WM_OPS = {"save_as_mainfile", "save_mainfile", "save_homefile"}
+
+
+class _IsolatedWriteGuard:
+    def __init__(self):
+        self.attempted = []
+
+
+class _IsolatedBpyProxy:
+    """Expose Blender to isolated scripts while blocking file-writing operators.
+
+    Direct assignment on bpy.ops.wm.save_as_mainfile does not intercept the
+    operator. Isolated scripts receive this proxy instead of the real module.
+    """
+
+    def __init__(self, target, guard, kind="bpy"):
+        object.__setattr__(self, "_target", target)
+        object.__setattr__(self, "_guard", guard)
+        object.__setattr__(self, "_kind", kind)
+
+    def __getattr__(self, name):
+        target = object.__getattribute__(self, "_target")
+        guard = object.__getattribute__(self, "_guard")
+        kind = object.__getattribute__(self, "_kind")
+        if kind == "wm" and name in _ISOLATED_BLOCKED_WM_OPS:
+            def blocked(*_args, **_kwargs):
+                guard.attempted.append(name)
+                fail("BLENDER_SCRIPT_SIDE_EFFECT")
+            return blocked
+        if kind == "export":
+            def blocked_export(*_args, **_kwargs):
+                guard.attempted.append(name)
+                fail("BLENDER_SCRIPT_SIDE_EFFECT")
+            return blocked_export
+        value = getattr(target, name)
+        if kind == "bpy" and name == "ops":
+            return _IsolatedBpyProxy(value, guard, "ops")
+        if kind == "ops" and name == "wm":
+            return _IsolatedBpyProxy(value, guard, "wm")
+        if kind == "ops" and (name.startswith("export_") or name == "export_scene"):
+            return _IsolatedBpyProxy(value, guard, "export")
+        return value
+
+
+class _InProcessFdWatch:
+    def __init__(self, workspace):
+        self.workspace = str(Path(workspace).resolve())
+        self.seen = set()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=1)
+        self.seen.update(_external_artifact_opens(Path(self.workspace)))
+        return set(self.seen)
+
+    def _run(self):
+        prefix = self.workspace.rstrip("/") + "/"
+        fd_dir = "/proc/self/fd"
+        suffixes = tuple(BLEND_WRITE_SUFFIXES)
+        while not self._stop.is_set():
+            try:
+                names = os.listdir(fd_dir)
+            except OSError:
+                break
+            for name in names:
+                fd_path = os.path.join(fd_dir, name)
+                try:
+                    target = os.readlink(fd_path)
+                except OSError:
+                    continue
+                lower = target.lower()
+                matched = None
+                for suffix in suffixes:
+                    if lower.endswith(suffix) or lower.endswith(suffix + "@"):
+                        matched = target[:-1] if lower.endswith("@") else target
+                        break
+                if matched is None or target.startswith(prefix) or matched.startswith(prefix):
+                    continue
+                self.seen.add(target)
+                self.seen.add(matched)
+            time.sleep(0.0002)
+
+
 def _execute_isolated_source(path, source, inputs):
+    guard = _IsolatedWriteGuard()
     allowed = {
-        "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
+        "bpy": _IsolatedBpyProxy(bpy, guard), "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
         "geom": geom, "blender_geom_lib": geom, "numpy": numpy_module,
     }
     namespace = {"__builtins__": {
@@ -2917,7 +3007,11 @@ def _execute_isolated_source(path, source, inputs):
     })
     namespace["__name__"] = "isolated_script"
     namespace["inputs"] = inputs if isinstance(inputs, dict) else {}
-    exec(compile(source, str(path), "exec"), namespace)
+    try:
+        exec(compile(source, str(path), "exec"), namespace)
+    finally:
+        if guard.attempted:
+            fail("BLENDER_SCRIPT_SIDE_EFFECT")
     ensure_object_budget()
     output = namespace.get("result")
     if output is None:
@@ -3056,10 +3150,13 @@ def op_run_isolated_script(args, workspace):
             if watcher.poll() is None:
                 watcher.kill()
             fail("BLENDER_SCRIPT_SIDE_EFFECT")
+        in_process = _InProcessFdWatch(workspace)
+        in_process.start()
         try:
             script_result = _execute_isolated_source(path, source, args.get("inputs"))
         finally:
             opened_external = _stop_external_open_watch(watcher, watch_log)
+            opened_external.update(in_process.stop())
             opened_external.update(_external_artifact_opens(workspace))
         leaked = _inventory_delta(files_before, _workspace_inventory(workspace))
         leaked.extend(_new_temp_writes(temp_before))
