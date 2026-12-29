@@ -6,6 +6,26 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import { redactSensitiveText } from '../../core/secret-redaction.mjs';
+
+const DIAGNOSTIC_LIMIT = 6000;
+
+function tailText(value, limit) {
+  const text = String(value || '');
+  return text.length <= limit ? text : text.slice(-limit);
+}
+
+export function formatBlenderFailureDiagnostic({ stdout = '', stderr = '' } = {}) {
+  const err = redactSensitiveText(stderr).trim();
+  const out = redactSensitiveText(stdout);
+  const traceAt = out.lastIndexOf('Traceback (most recent call last)');
+  const relevant = traceAt >= 0 ? out.slice(Math.max(0, traceAt - 240)) : tailText(out, 3000);
+  const parts = [];
+  if (err) parts.push(tailText(err, 2000));
+  if (relevant.trim()) parts.push(tailText(relevant, 4000));
+  const diagnostic = parts.join('\n');
+  return diagnostic.length <= DIAGNOSTIC_LIMIT ? diagnostic : diagnostic.slice(-DIAGNOSTIC_LIMIT);
+}
 
 async function exists(file) {
   try {
@@ -98,7 +118,7 @@ export function createLocalBlenderRunner({
         return {
           status: 'failed',
           reason: 'BLENDER_EXECUTION_FAILED',
-          diagnostic: String(ran.stderr || ran.stdout || '').slice(0, 800),
+          diagnostic: formatBlenderFailureDiagnostic(ran),
           terminal: ran
         };
       }

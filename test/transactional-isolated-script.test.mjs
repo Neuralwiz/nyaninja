@@ -75,6 +75,149 @@ test('isolated script records a candidate and keeps unrelated objects unchanged'
   });
 });
 
+test('a foreign temp blend created during a read-only script is not treated as a side effect', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const foreign = path.join(tmpdir(), 'nyaninja-foreign-' + Date.now() + '.blend');
+    const seeded = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: seedScene
+    });
+    assert.equal(seeded.status, 'ok');
+    const pending = runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      expectedSceneDigest: seeded.result.observation.sceneDigest,
+      operations: [
+        { op: 'run_isolated_script', args: {
+          path: 'assets/application/scripts/measure-only.py',
+          source: 'total = 0\nfor i in range(4000000):\n    total = total + i\nobj = bpy.data.objects["Core"]\nresult = {"vertices": len(obj.data.vertices), "total": total}\n'
+        } }
+      ]
+    });
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    await writeFile(foreign, 'foreign-blend');
+    const ran = await pending;
+    try {
+      assert.equal(ran.status, 'ok', JSON.stringify({
+        status: ran.status,
+        reason: ran.reason,
+        stderr: ran.terminal?.stderr,
+        stdout: String(ran.terminal?.stdout || '').slice(-1500)
+      }));
+      assert.equal(existsSync(foreign), true);
+    } finally {
+      await unlink(foreign).catch(() => {});
+    }
+  });
+});
+
+async function runIsolated(runner, source, name) {
+  const seeded = await runner.run({
+    schema: 'nyaninja/blender-bridge-request/v1',
+    resetScene: true,
+    operations: seedScene
+  });
+  assert.equal(seeded.status, 'ok');
+  const ran = await runner.run({
+    schema: 'nyaninja/blender-bridge-request/v1',
+    resumeBlend: 'assets/application/scene.blend',
+    expectedSceneDigest: seeded.result.observation.sceneDigest,
+    operations: [
+      { op: 'run_isolated_script', args: { path: 'assets/application/scripts/' + name + '.py', source } },
+      { op: 'inspect', args: {} }
+    ]
+  });
+  return { seeded, ran };
+}
+
+test('isolated script cannot copy-write a new blend into /tmp', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const target = path.join(tmpdir(), 'nyaninja-script-copy-' + Date.now() + '.blend');
+    const { seeded, ran } = await runIsolated(
+      runner,
+      'bpy.ops.wm.save_as_mainfile(filepath=' + JSON.stringify(target) + ', copy=True)\nresult = {"saved": True}\n',
+      'copy-tmp'
+    );
+    try {
+      assert.notEqual(ran.status, 'ok', ran.diagnostic || JSON.stringify(ran).slice(0, 500));
+      assert.match(JSON.stringify(ran), /BLENDER_SCRIPT_SIDE_EFFECT/);
+      assert.equal(existsSync(target), false);
+      const inspected = await runner.run({
+        schema: 'nyaninja/blender-bridge-request/v1',
+        resumeBlend: 'assets/application/scene.blend',
+        operations: [{ op: 'inspect', args: {} }]
+      });
+      assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
+    } finally {
+      await unlink(target).catch(() => {});
+    }
+  });
+});
+
+test('isolated script cannot save over the current blend', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner, workspace) => {
+    const current = path.join(workspace, 'assets/application/scene.blend');
+    const { seeded, ran } = await runIsolated(
+      runner,
+      'bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))\nbpy.context.object.name = "Intruder"\nbpy.ops.wm.save_as_mainfile(filepath=' + JSON.stringify(current) + ')\nresult = {"saved": True}\n',
+      'overwrite-current'
+    );
+    assert.notEqual(ran.status, 'ok', ran.diagnostic || JSON.stringify(ran).slice(0, 500));
+    assert.match(JSON.stringify(ran), /BLENDER_SCRIPT_SIDE_EFFECT/);
+    const inspected = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [{ op: 'inspect', args: {} }]
+    });
+    assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
+    assert.equal(objectNamed(inspected, 'Intruder'), null);
+  });
+});
+
+test('isolated script cannot save over the blend it is running', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const { seeded, ran } = await runIsolated(
+      runner,
+      'bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))\nbpy.context.object.name = "Intruder"\nbpy.ops.wm.save_mainfile()\nresult = {"saved": True}\n',
+      'save-current'
+    );
+    assert.notEqual(ran.status, 'ok', ran.diagnostic || JSON.stringify(ran).slice(0, 500));
+    assert.match(JSON.stringify(ran), /BLENDER_SCRIPT_SIDE_EFFECT/);
+    const inspected = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resumeBlend: 'assets/application/scene.blend',
+      operations: [{ op: 'inspect', args: {} }]
+    });
+    assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
+    assert.equal(objectNamed(inspected, 'Intruder'), null);
+  });
+});
+
+test('isolated script cannot copy-write a blend outside /tmp', { skip: !blenderAvailable }, async () => {
+  await withRunner(async (runner) => {
+    const target = path.join('/var/tmp', 'nyaninja-script-outside-' + Date.now() + '.blend');
+    const { seeded, ran } = await runIsolated(
+      runner,
+      'bpy.ops.wm.save_as_mainfile(filepath=' + JSON.stringify(target) + ', copy=True)\nresult = {"saved": True}\n',
+      'copy-outside'
+    );
+    try {
+      assert.notEqual(ran.status, 'ok', ran.diagnostic || JSON.stringify(ran).slice(0, 500));
+      assert.match(JSON.stringify(ran), /BLENDER_SCRIPT_SIDE_EFFECT/);
+      assert.equal(existsSync(target), false);
+      const inspected = await runner.run({
+        schema: 'nyaninja/blender-bridge-request/v1',
+        resumeBlend: 'assets/application/scene.blend',
+        operations: [{ op: 'inspect', args: {} }]
+      });
+      assert.equal(inspected.result.observation.sceneDigest, seeded.result.observation.sceneDigest);
+    } finally {
+      await unlink(target).catch(() => {});
+    }
+  });
+});
+
 test('isolated script blocks a disallowed external file write and restores the scene', { skip: !blenderAvailable }, async () => {
   await withRunner(async (runner) => {
     const escape = path.join(tmpdir(), 'nyaninja-script-escape-' + Date.now() + '.blend');

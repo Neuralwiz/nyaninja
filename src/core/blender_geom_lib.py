@@ -2524,7 +2524,13 @@ COVERAGE_GRID_SAMPLES = 48
 SDF_OBSERVE_VERSION = "sdf-observe-v1"
 _SOURCE_OBSERVATIONS = {}
 _MESH_OBSERVATIONS = {}
-_REUSE_STATS = {"hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None}
+_MESH_SNAPSHOT = {"identity": None, "vertices": None, "faces": None, "centers": None, "normals": None}
+_REUSE_STATS = {
+    "hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None,
+    "identityState": "unknown", "requiredIdentities": ["sourceDigest", "meshIdentity", "capabilityVersion"],
+    "impact": None
+}
+REQUIRED_OBSERVATION_IDENTITIES = ("sourceDigest", "meshIdentity", "capabilityVersion")
 
 
 def sdf_source_field(obj):
@@ -2542,7 +2548,43 @@ def sdf_source_field(obj):
 def reset_computation_reuse():
     _SOURCE_OBSERVATIONS.clear()
     _MESH_OBSERVATIONS.clear()
-    _REUSE_STATS.update({"hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None})
+    _MESH_SNAPSHOT.update({"identity": None, "vertices": None, "faces": None, "centers": None, "normals": None})
+    _REUSE_STATS.update({
+        "hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None,
+        "identityState": "unknown", "requiredIdentities": list(REQUIRED_OBSERVATION_IDENTITIES),
+        "impact": None
+    })
+
+
+def observation_identity(obj):
+    scene = obj.get("nyaninjaSceneDigest")
+    return {
+        "sourceDigest": _source_digest(obj),
+        "meshIdentity": _mesh_digest(obj) if getattr(obj, "data", None) is not None else None,
+        "capabilityVersion": SDF_OBSERVE_VERSION,
+        "sceneDigest": scene if isinstance(scene, str) and len(scene) == 64 else None
+    }
+
+
+def compare_observation_identity(recorded, current, require=None):
+    """Match #841 evidence identity: missing required fields stay unknown, never same."""
+    required = [key for key in (require or REQUIRED_OBSERVATION_IDENTITIES) if isinstance(key, str)]
+    recorded = recorded if isinstance(recorded, dict) else {}
+    current = current if isinstance(current, dict) else {}
+    missing = []
+    mismatched = []
+    for key in required:
+        left = recorded.get(key)
+        right = current.get(key)
+        if not isinstance(left, str) or not left or not isinstance(right, str) or not right:
+            missing.append(key)
+        elif left != right:
+            mismatched.append(key)
+    if mismatched:
+        return {"state": "changed", "applicable": False, "missing": missing, "mismatched": mismatched}
+    if missing:
+        return {"state": "unknown", "applicable": False, "missing": missing, "mismatched": []}
+    return {"state": "same", "applicable": True, "missing": [], "mismatched": []}
 
 
 def computation_reuse_stats():
@@ -2551,8 +2593,49 @@ def computation_reuse_stats():
         "misses": int(_REUSE_STATS["misses"]),
         "sourceDigest": _REUSE_STATS["sourceDigest"],
         "meshIdentity": _REUSE_STATS["meshIdentity"],
-        "algorithmVersion": SDF_OBSERVE_VERSION
+        "algorithmVersion": SDF_OBSERVE_VERSION,
+        "capabilityVersion": SDF_OBSERVE_VERSION,
+        "identityState": _REUSE_STATS["identityState"],
+        "requiredIdentities": list(_REUSE_STATS["requiredIdentities"]),
+        "impact": _REUSE_STATS["impact"]
     }
+
+
+def _mesh_arrays_for_impact(obj):
+    vertices = [(round(v.co.x, 7), round(v.co.y, 7), round(v.co.z, 7)) for v in obj.data.vertices]
+    faces = [tuple(poly.vertices) for poly in obj.data.polygons]
+    return vertices, faces
+
+
+def observation_impact(obj):
+    """Return local changed faces, or unknown when the impact region cannot be proven."""
+    vertices, faces = _mesh_arrays_for_impact(obj)
+    previous_vertices = _MESH_SNAPSHOT.get("vertices")
+    previous_faces = _MESH_SNAPSHOT.get("faces")
+    if previous_vertices is None or previous_faces is None:
+        impact = {"state": "unknown", "reason": "IMPACT_REGION_UNKNOWN", "fallback": "full", "changedFaces": None}
+    elif previous_faces != faces or len(previous_vertices) != len(vertices):
+        impact = {"state": "unknown", "reason": "CONNECTIVITY_CHANGED", "fallback": "full", "changedFaces": None}
+    else:
+        moved = {index for index, (before, after) in enumerate(zip(previous_vertices, vertices)) if before != after}
+        if not moved:
+            impact = {"state": "same", "reason": None, "fallback": None, "changedFaces": 0}
+        else:
+            changed = sum(1 for face in faces if any(index in moved for index in face))
+            impact = {"state": "local", "reason": None, "fallback": None, "changedFaces": changed, "movedVertices": len(moved)}
+    _REUSE_STATS["impact"] = impact
+    return impact
+
+
+def _remember_mesh_snapshot(obj, centers=None, normals=None):
+    vertices, faces = _mesh_arrays_for_impact(obj)
+    _MESH_SNAPSHOT.update({
+        "identity": _mesh_digest(obj),
+        "vertices": vertices,
+        "faces": faces,
+        "centers": centers,
+        "normals": normals
+    })
 
 
 def _source_digest(obj):
@@ -2575,41 +2658,66 @@ def _mesh_digest(obj):
 
 
 def _reuse_allowed(obj, reuse):
-    source = _source_digest(obj)
-    mesh = _mesh_digest(obj) if source else None
-    _REUSE_STATS["sourceDigest"] = source
-    _REUSE_STATS["meshIdentity"] = mesh
-    return bool(reuse) and source is not None and mesh is not None
+    current = observation_identity(obj)
+    _REUSE_STATS["sourceDigest"] = current["sourceDigest"]
+    _REUSE_STATS["meshIdentity"] = current["meshIdentity"]
+    recorded = {
+        "sourceDigest": _REUSE_STATS.get("recordedSourceDigest") or current["sourceDigest"],
+        "meshIdentity": current["meshIdentity"],
+        "capabilityVersion": SDF_OBSERVE_VERSION
+    }
+    compared = compare_observation_identity(recorded, current, require=REQUIRED_OBSERVATION_IDENTITIES)
+    _REUSE_STATS["identityState"] = compared["state"]
+    return bool(reuse) and compared["applicable"] is True
 
 
 def _source_observation(obj, key, factory, reuse):
-    source = _source_digest(obj)
-    if not _reuse_allowed(obj, reuse) or source is None:
+    current = observation_identity(obj)
+    if not reuse or current["sourceDigest"] is None or current["capabilityVersion"] is None:
         _REUSE_STATS["misses"] += 1
+        compared = compare_observation_identity({}, current, require=["sourceDigest", "capabilityVersion"])
+        _REUSE_STATS["identityState"] = compared["state"]
         return factory()
-    bucket = _SOURCE_OBSERVATIONS.setdefault(source, {})
-    if key in bucket:
+    bucket = _SOURCE_OBSERVATIONS.get(current["sourceDigest"])
+    recorded = None if bucket is None else bucket.get("_identity")
+    compared = compare_observation_identity(recorded or {}, current, require=["sourceDigest", "capabilityVersion"])
+    _REUSE_STATS["identityState"] = compared["state"]
+    if compared["state"] == "same" and key in bucket:
         _REUSE_STATS["hits"] += 1
         return bucket[key]
     _REUSE_STATS["misses"] += 1
     value = factory()
-    bucket[key] = value
+    stored = _SOURCE_OBSERVATIONS.setdefault(current["sourceDigest"], {"_identity": {
+        "sourceDigest": current["sourceDigest"],
+        "capabilityVersion": current["capabilityVersion"]
+    }})
+    stored[key] = value
     return value
 
 
 def _mesh_observation(obj, key, factory, reuse):
-    source = _source_digest(obj)
-    mesh = _mesh_digest(obj) if source else None
-    if not _reuse_allowed(obj, reuse) or source is None or mesh is None:
+    current = observation_identity(obj)
+    compared = compare_observation_identity({}, current, require=REQUIRED_OBSERVATION_IDENTITIES)
+    if not reuse or compared["state"] == "unknown":
+        _REUSE_STATS["identityState"] = "unknown" if compared["state"] == "unknown" else _REUSE_STATS["identityState"]
         _REUSE_STATS["misses"] += 1
         return factory()
-    bucket = _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})
-    if key in bucket:
+    bucket_key = current["sourceDigest"] + ":" + current["meshIdentity"]
+    bucket = _MESH_OBSERVATIONS.get(bucket_key)
+    recorded = None if bucket is None else bucket.get("_identity")
+    compared = compare_observation_identity(recorded or {}, current, require=REQUIRED_OBSERVATION_IDENTITIES)
+    _REUSE_STATS["identityState"] = compared["state"]
+    if compared["state"] == "same" and key in bucket:
         _REUSE_STATS["hits"] += 1
         return bucket[key]
     _REUSE_STATS["misses"] += 1
     value = factory()
-    bucket[key] = value
+    stored = _MESH_OBSERVATIONS.setdefault(bucket_key, {"_identity": {
+        "sourceDigest": current["sourceDigest"],
+        "meshIdentity": current["meshIdentity"],
+        "capabilityVersion": current["capabilityVersion"]
+    }})
+    stored[key] = value
     return value
 
 
@@ -2688,11 +2796,15 @@ def measure_surface_coverage(obj, tolerance=None, samples=None, reuse=False):
         raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
     grid_samples = int(samples or max(32, min(COVERAGE_GRID_SAMPLES, int(obj.get("nyaninjaMeshingResolution", 24)))))
     cache_key = "coverage:%s:%s" % (round(tolerance, 6), grid_samples)
-    if reuse and _reuse_allowed(obj, True):
-        cached = _MESH_OBSERVATIONS.get((_source_digest(obj) or "") + ":" + (_mesh_digest(obj) or ""), {}).get(cache_key)
-        if isinstance(cached, dict):
-            _REUSE_STATS["hits"] += 1
-            return cached
+    current = observation_identity(obj)
+    bucket = _MESH_OBSERVATIONS.get((current["sourceDigest"] or "") + ":" + (current["meshIdentity"] or ""))
+    compared = compare_observation_identity((bucket or {}).get("_identity") or {}, current, require=REQUIRED_OBSERVATION_IDENTITIES)
+    if reuse and compared["state"] == "same" and isinstance((bucket or {}).get(cache_key), dict):
+        _REUSE_STATS["hits"] += 1
+        _REUSE_STATS["identityState"] = "same"
+        return bucket[cache_key]
+    if reuse:
+        _REUSE_STATS["identityState"] = compared["state"]
     points, step = _source_observation(
         obj,
         "zero-set:coverage:%s" % grid_samples,
@@ -2720,10 +2832,14 @@ def measure_surface_coverage(obj, tolerance=None, samples=None, reuse=False):
         "independentOfMeshVertices": True,
         "missedRegions": _cluster_missed_regions(missed_points, missed_distances, max(tolerance * 4.0, step * 2.0))
     }
-    if reuse and _reuse_allowed(obj, True):
-        source = _source_digest(obj)
-        mesh = _mesh_digest(obj)
-        _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})[cache_key] = coverage
+    if reuse and current["sourceDigest"] and current["meshIdentity"]:
+        stored = _MESH_OBSERVATIONS.setdefault(current["sourceDigest"] + ":" + current["meshIdentity"], {"_identity": {
+            "sourceDigest": current["sourceDigest"],
+            "meshIdentity": current["meshIdentity"],
+            "capabilityVersion": current["capabilityVersion"]
+        }})
+        stored[cache_key] = coverage
+    _remember_mesh_snapshot(obj)
     return coverage
 
 
@@ -3019,8 +3135,33 @@ def measure_surface_agreement(obj, coverage=None, deviation=None, reuse=False):
     report = field_mesh_report(obj) or {}
     coverage = coverage or measure_surface_coverage(obj, reuse=reuse)
     deviation = deviation or measure_mesh_to_field_deviation(obj) or {"p95": None, "max": None}
+    impact = observation_impact(obj)
     topology = analyze_topology(obj)
-    centers, face_normals = _face_center_normals(obj)
+    if reuse and impact.get("state") == "same" and _MESH_SNAPSHOT.get("centers") is not None and _MESH_SNAPSHOT.get("normals") is not None:
+        centers, face_normals = _MESH_SNAPSHOT["centers"], _MESH_SNAPSHOT["normals"]
+        _REUSE_STATS["hits"] += 1
+    else:
+        centers, face_normals = _face_center_normals(obj)
+        if reuse and impact.get("state") == "local" and _MESH_SNAPSHOT.get("normals") is not None and len(_MESH_SNAPSHOT["normals"]) == len(face_normals):
+            previous = np.asarray(_MESH_SNAPSHOT["normals"], dtype=float)
+            faces = _MESH_SNAPSHOT.get("faces") or []
+            moved = set()
+            vertices, current_faces = _mesh_arrays_for_impact(obj)
+            previous_vertices = _MESH_SNAPSHOT.get("vertices") or []
+            if previous_vertices and len(previous_vertices) == len(vertices) and current_faces == faces:
+                moved = {index for index, (before, after) in enumerate(zip(previous_vertices, vertices)) if before != after}
+                step = max(1, len(current_faces) // max(len(face_normals), 1))
+                sampled_faces = current_faces[::step][:len(face_normals)]
+                for index, face in enumerate(sampled_faces):
+                    if not any(vertex in moved for vertex in face):
+                        face_normals[index] = previous[index]
+                        centers[index] = _MESH_SNAPSHOT["centers"][index]
+                _REUSE_STATS["hits"] += 1
+            else:
+                impact = {"state": "unknown", "reason": "IMPACT_REGION_UNKNOWN", "fallback": "full", "changedFaces": None}
+                _REUSE_STATS["impact"] = impact
+        elif reuse and impact.get("state") == "unknown":
+            impact["fallback"] = "full"
     feature = None
     primitives = spec["primitives"]
     if primitives:
@@ -3120,17 +3261,24 @@ def measure_surface_agreement(obj, coverage=None, deviation=None, reuse=False):
         "fieldToMeshMax": coverage.get("missMax"),
         "distanceLimit": round(distance_limit, 6),
         "topologyOk": topology_ok,
+        "impact": impact,
         "visualQuality": "not_run"
     }
+    _remember_mesh_snapshot(obj, centers=centers, normals=face_normals)
 
 
 def measure_feature_report(obj, reuse=False):
     """Compare stored source-field features with the current mesh."""
-    if reuse and _reuse_allowed(obj, True):
-        cached = _MESH_OBSERVATIONS.get((_source_digest(obj) or "") + ":" + (_mesh_digest(obj) or ""), {}).get("feature-report")
-        if isinstance(cached, dict):
-            _REUSE_STATS["hits"] += 1
-            return cached
+    current = observation_identity(obj)
+    bucket = _MESH_OBSERVATIONS.get((current["sourceDigest"] or "") + ":" + (current["meshIdentity"] or ""))
+    compared = compare_observation_identity((bucket or {}).get("_identity") or {}, current, require=REQUIRED_OBSERVATION_IDENTITIES)
+    if reuse and compared["state"] == "same" and isinstance((bucket or {}).get("feature-report"), dict):
+        _REUSE_STATS["hits"] += 1
+        _REUSE_STATS["identityState"] = "same"
+        return bucket["feature-report"]
+    if reuse:
+        _REUSE_STATS["identityState"] = compared["state"]
+        observation_impact(obj)
     spec, field = sdf_source_field(obj)
     report = field_mesh_report(obj) or {}
     primitives = spec["primitives"]
@@ -3205,10 +3353,14 @@ def measure_feature_report(obj, reuse=False):
     surface_agreement = measure_surface_agreement(obj, reuse=reuse)
     if surface_agreement.get("passed") is not True:
         lost.append("surface_agreement_failed")
-    if reuse and _reuse_allowed(obj, True):
-        source = _source_digest(obj)
-        mesh = _mesh_digest(obj)
-        _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})["feature-report"] = {
+    _remember_mesh_snapshot(obj)
+    if reuse and current["sourceDigest"] and current["meshIdentity"]:
+        stored = _MESH_OBSERVATIONS.setdefault(current["sourceDigest"] + ":" + current["meshIdentity"], {"_identity": {
+            "sourceDigest": current["sourceDigest"],
+            "meshIdentity": current["meshIdentity"],
+            "capabilityVersion": current["capabilityVersion"]
+        }})
+        stored["feature-report"] = {
             "surfaceAgreement": surface_agreement,
             "cavities": {
                 "fieldVolume": round(field_volume, 6),
@@ -3248,7 +3400,7 @@ def measure_feature_report(obj, reuse=False):
             "preserved": len(lost) == 0,
             "visualQuality": "not_run"
         }
-        return _MESH_OBSERVATIONS[source + ":" + mesh]["feature-report"]
+        return stored["feature-report"]
     return {
         "surfaceAgreement": surface_agreement,
         "cavities": {
