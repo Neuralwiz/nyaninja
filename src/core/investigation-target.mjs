@@ -203,15 +203,36 @@ function checkoutContentPaths(command) {
   return paths.length ? paths : null;
 }
 
+// A leading read in a successful && chain has run. Later segments may do other
+// work, but nothing may redirect, background or override the chain's exit status.
+function leadingCheckoutContentPaths(command) {
+  const direct = checkoutContentPaths(command);
+  if (direct || typeof command !== 'string' || !command.includes('&&')) return direct;
+  const segments = command.split('&&');
+  if (segments.some(segment => !segment.trim() || /[\n\r;&|<>`$\\]/.test(segment))) return null;
+  return checkoutContentPaths(segments[0]);
+}
+
+function laboratoryReceiptVerified(entry) {
+  return entry?.kind === 'tool' && entry.status === 'ok' && entry.output?.verification === 'passed' &&
+    /^[a-f0-9]{64}$/.test(entry.output?.resultDigest ?? '') && CHECKOUT_COMMIT.test(entry.output?.commitSha ?? '');
+}
+
 function verifiedCheckoutCommit(rows, beforeIndex) {
   const prior = rows.slice(0, beforeIndex < 0 ? rows.length : beforeIndex);
   const checkout = [...prior].reverse().find(entry =>
-    entry?.kind === 'tool' && entry.name === 'product_source_checkout' && entry.status === 'ok' &&
-    CHECKOUT_COMMIT.test(entry.output?.commitSha ?? ''));
+    (entry?.kind === 'tool' && entry.name === 'product_source_checkout' && entry.status === 'ok' &&
+      CHECKOUT_COMMIT.test(entry.output?.commitSha ?? '')) ||
+    (entry?.name === 'mission_laboratory_checkout' && laboratoryReceiptVerified(entry)));
   return checkout?.output?.commitSha ?? null;
 }
 
 function checkoutSourceWasRead(entry, rows) {
+  if (entry?.name === 'mission_laboratory_inspect') {
+    return laboratoryReceiptVerified(entry) && entry.output.commitSha === entry.input?.commitSha &&
+      entry.output.path === entry.input?.path && /^[a-f0-9]{64}$/.test(entry.output.sha256 ?? '') &&
+      typeof entry.output.content === 'string' && entry.output.content.length > 0;
+  }
   if (entry?.kind !== 'tool' || entry.name !== 'terminal_exec' || entry.status !== 'ok') return false;
   const output = isRecord(entry.output) ? entry.output : {};
   if (output.success === false || output.timedOut === true) return false;
@@ -219,7 +240,7 @@ function checkoutSourceWasRead(entry, rows) {
   if (typeof output.stdout !== 'string' || !output.stdout.trim()) return false;
   const cwd = entry.input?.cwd ?? output.session?.cwd;
   if (!isProductSourceCheckCwd(cwd)) return false;
-  if (!checkoutContentPaths(entry.input?.command)) return false;
+  if (!leadingCheckoutContentPaths(entry.input?.command)) return false;
   return Boolean(verifiedCheckoutCommit(rows, rows.indexOf(entry)));
 }
 
@@ -238,6 +259,8 @@ export function composeSourceKnowledgeState(receipts = []) {
   const hashes = new Map();
   let contradicted = false;
   for (const entry of reads) {
+    // A Laboratory checkout is edited in place, so a later read may legitimately differ.
+    if (entry.name === 'mission_laboratory_inspect') continue;
     const key = String(entry.output?.path ?? entry.input?.path ?? entry.output?.query ?? entry.input?.query ?? entry.name);
     const fingerprint = contentFingerprint(entry.output);
     if (fingerprint) {
