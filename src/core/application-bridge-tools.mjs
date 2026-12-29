@@ -5,7 +5,7 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverApplications } from './application-discovery.mjs';
@@ -311,6 +311,35 @@ function failedBlenderOperation(text) {
 }
 
 const CANDIDATE_RENDER_ROOT = 'assets/application/experiment-renders/';
+
+async function pruneExperimentCandidateFiles(projectCoordinator, localBlender, keepBlend, fence) {
+  const keep = typeof keepBlend === 'string' ? keepBlend : null;
+  const keepName = keep ? path.posix.basename(keep) : null;
+  const drop = relative => relative.startsWith('assets/application/candidates/experiment-') &&
+    (!keep || (relative !== keep && !relative.startsWith(keep + '.')));
+  if (typeof localBlender?.workspace === 'string') {
+    const root = path.join(localBlender.workspace, 'assets/application/candidates');
+    try {
+      for (const entry of await readdir(root)) {
+        if (!entry.startsWith('experiment-')) continue;
+        if (keepName && (entry === keepName || entry === keepName + '.manifest.json' || entry === keepName + '.b64')) continue;
+        await rm(path.join(root, entry), { recursive: true, force: true });
+      }
+    } catch { /* candidate directory may not exist yet */ }
+  }
+  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function' || typeof projectCoordinator?.deleteWorkspaceFile !== 'function') return;
+  const files = await projectCoordinator.listWorkspaceFiles();
+  for (const file of Array.isArray(files) ? files : []) {
+    const relative = typeof file?.path === 'string'
+      ? (file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path) : null;
+    if (!relative || !drop(relative) || typeof file.sha256 !== 'string') continue;
+    try {
+      await projectCoordinator.deleteWorkspaceFile({
+        path: relative, expectedSha256: file.sha256, ...(fence ? { missionRunFence: fence } : {})
+      });
+    } catch { /* already absent */ }
+  }
+}
 const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
 
 async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true) {
@@ -509,8 +538,11 @@ export function createApplicationBridgeTools({
     if (persistence === 'trial') {
       const render = request.operations.find(item => item.op === 'render_views');
       const candidateDir = render?.args?.output?.startsWith(CANDIDATE_RENDER_ROOT) ? render.args.output + '/' : null;
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file => Boolean(render) &&
-        (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file)));
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file =>
+        file.startsWith('assets/application/candidates/rollback-trial.blend') ||
+        file.startsWith('assets/application/candidates/experiment-') ||
+        (Boolean(render) &&
+          (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
     } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
       await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
     }
@@ -738,7 +770,7 @@ export function createApplicationBridgeTools({
     },
     {
       name: 'application_invoke',
-      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
+      description: 'Invoke an allowlisted Blender operation batch through headless scripting on the existing execution computer. Each operations[] item must be {op, args} where op is one of the application_discover blenderOperationCatalog.operationNames. Author the geometry yourself with the catalog operations that fit the brief, including add_sdf_mesh, edit_sdf_mesh, add_loft, add_tube, add_mesh, deform_region, boolean, add_material graphs and geom.* helpers. Isolated scripts under assets/application/scripts/ may use bpy, bmesh and geom primitives. useDiscoveredComposition:true returns optional editable planning metadata only and never replaces Operator-authored operations or isolated scripts. Saves native .blend state unless isolateVerification is true. Asset-graph compilation cannot prove joined parts, ground contact or hanging clearance. rollbackOnRegression:true trials the batch on the saved scene and commits only that measured candidate when it does not regress the owner structural requirements. rollbackOnVisualRegression:true also renders the previously observed views and rejects a candidate whose bound pixel defects increase. Pixel comparison is not visual quality. changeScope trials the batch and commits only when objects outside changeScope.objects, vertices outside changeScope.region and the listed preserved properties stay intact. Isolated scripts may run under these guards; trial file writes are discarded except the verified candidate blend, which commit opens without re-executing the script. experiment builds 2-4 parameter candidates in isolated trials, binding parameters into run_isolated_script inputs and "$name" argument values, measures them, and commits only the best feasible measured candidate. Metrics: topology:<object>:<field>, size|position:<object>:x|y|z, distance:<a>:<b>, result:<field>, structure:unsatisfied, visual:defects. Unknown operations return recoverable diagnostics listing valid names. Does not use a creature recipe.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute', 'workspace.read', 'workspace.write'],
       effects: ['process', 'workspace.write', 'application.mutate'],
@@ -941,8 +973,11 @@ export function createApplicationBridgeTools({
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         let expectedCommitSceneDigest = null;
+        let expectedCommitContentDigest = null;
         let acceptedVisualRevision = null;
         let acceptedScope = null;
+        let trialScriptReceipts = [];
+        let authoredScripts = [];
         const guarded = rollbackOnRegression === true || rollbackOnVisualRegression === true || changeScope != null;
         let experimentReport = null;
         let candidateImages = [];
@@ -985,6 +1020,8 @@ export function createApplicationBridgeTools({
               continue;
             }
             const bound = bindCandidateOperations(template, candidate.parameters);
+            const candidateHasScript = bound.some(item => item.op === 'run_isolated_script');
+            const trialCandidatePath = 'assets/application/candidates/experiment-' + index + '.blend';
             for (const item of validated) {
               if (item.op !== 'run_isolated_script' || item.args.methodIdentity == null) continue;
               const method = await resolveVerifiedMethod(item.args.methodIdentity);
@@ -1005,6 +1042,7 @@ export function createApplicationBridgeTools({
               ...(resumed ? { resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest } : { resetScene: true }),
               operations: operationsForTrial,
               ...(changeScope != null ? { changeScope } : {}),
+              ...(candidateHasScript ? { saveCandidateBlend: trialCandidatePath } : {}),
               trial: true
             }, 'trial');
             if (trial.status !== 'ok') {
@@ -1012,6 +1050,7 @@ export function createApplicationBridgeTools({
               continue;
             }
             const receipts = trial.result.receipts;
+            const scriptReceipt = receipts.find(item => item.op === 'run_isolated_script') ?? null;
             const observation = receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation;
             const extras = measurementExtras(trial, observation);
             const verification = structuralFeedback(observation, missionRequirements, extras).structuralVerification;
@@ -1038,10 +1077,16 @@ export function createApplicationBridgeTools({
             rows.push({
               ...candidate, ...verdict, metrics, sceneDigest: observation.sceneDigest, durationMs: Date.now() - started,
               structure: verification?.status ?? 'not_run',
+              ...(candidateHasScript ? { candidateBlend: trialCandidatePath, contentDigest: observation.contentDigest ?? null } : {}),
+              ...(scriptReceipt ? { scriptReceipt } : {}),
               ...(scope ? { changeScope: scope } : {}),
               ...(renders.length ? { renders: renders.map(item => ({ view: item.view, path: item.path, sha256: item.sha256 })) } : {}),
               ...(comparison ? { visualComparison: { status: comparison.status, regressed: comparison.regressed ?? null, baselineDefects: comparison.baselineDefects ?? null, candidateDefects: comparison.candidateDefects ?? null } } : {})
             });
+            if (candidateHasScript) {
+              const leading = selectCandidate(plan, rows);
+              await pruneExperimentCandidateFiles(projectCoordinator, localBlender, leading?.candidateBlend ?? null, fence());
+            }
           }
           const selected = selectCandidate(plan, rows);
           experimentReport = {
@@ -1057,12 +1102,28 @@ export function createApplicationBridgeTools({
               experiment: experimentReport, sceneDigest: baseObservation?.sceneDigest ?? null, candidateImages, visualQuality: 'not_run' };
           }
           const bound = bindCandidateOperations(template, selected.parameters);
-          requestOps.splice(0, requestOps.length, ...bound, { op: 'save_blend', args: { path: BLEND_PATH } },
-            { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
+          if (bound.some(item => item.op === 'run_isolated_script')) {
+            if (typeof selected.candidateBlend !== 'string' || !/^[a-f0-9]{64}$/.test(selected.contentDigest ?? '')) {
+              return { status: 'failed', reason: 'CANDIDATE_IDENTITY_UNBOUND', experiment: experimentReport, visualQuality: 'not_run' };
+            }
+            authoredScripts = bound.filter(item => item.op === 'run_isolated_script');
+            if (selected.scriptReceipt) trialScriptReceipts = [selected.scriptReceipt];
+            requestOps.splice(0, requestOps.length,
+              { op: 'open_blend', args: { path: selected.candidateBlend } },
+              { op: 'save_blend', args: { path: BLEND_PATH } },
+              { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
+            expectedCommitContentDigest = selected.contentDigest;
+          } else {
+            requestOps.splice(0, requestOps.length, ...bound, { op: 'save_blend', args: { path: BLEND_PATH } },
+              { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
+            expectedCommitSceneDigest = selected.sceneDigest;
+          }
           expectedSceneDigest = baseObservation?.sceneDigest ?? undefined;
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
-          expectedCommitSceneDigest = selected.sceneDigest;
           if (changeScope != null) acceptedScope = selected.changeScope;
+          if (bound.some(item => item.op === 'run_isolated_script')) {
+            await pruneExperimentCandidateFiles(projectCoordinator, localBlender, selected.candidateBlend ?? null, fence());
+          }
         }
         if (guarded && !experimentReport) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
@@ -1097,6 +1158,8 @@ export function createApplicationBridgeTools({
           const previousSettings = previousVisual?.renderConfig ?? {};
           const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
           const trialOperations = requestOps.filter(item => item.op !== 'save_blend');
+          const hasIsolatedScript = requestOps.some(item => item.op === 'run_isolated_script');
+          const trialCandidatePath = 'assets/application/candidates/rollback-trial.blend';
           if (previousVisual) {
             if (!previousViews.length || previousViews.length !== previousVisual.renders.length ||
                 !['width', 'height', 'samples'].every(key => Number.isInteger(previousSettings[key])) ||
@@ -1126,6 +1189,7 @@ export function createApplicationBridgeTools({
             schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
             operations: trialOperations,
             ...(changeScope != null ? { changeScope } : {}),
+            ...(hasIsolatedScript ? { saveCandidateBlend: trialCandidatePath } : {}),
             trial: true
           }, 'trial');
           if (trial.status !== 'ok') {
@@ -1173,6 +1237,11 @@ export function createApplicationBridgeTools({
               ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
               : null;
             if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+            if (typeof localBlender?.workspace === 'string') {
+              for (const item of requestOps.filter(op => op.op === 'run_isolated_script' && typeof op.args?.path === 'string')) {
+                try { await unlink(path.join(localBlender.workspace, item.args.path)); } catch { /* already absent */ }
+              }
+            }
             return {
               status: 'rolled_back',
               reason: scopeRejected ? 'CHANGE_SCOPE_VIOLATED'
@@ -1192,11 +1261,21 @@ export function createApplicationBridgeTools({
           }
           acceptedVisualRevision = visualRevision;
           acceptedScope = scopeReport;
+          trialScriptReceipts = trial.result.receipts.filter(item => item.op === 'run_isolated_script');
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
           const saves = requestOps.filter(item => item.op === 'save_blend');
-          if (saves.length) {
+          if (hasIsolatedScript) {
+            authoredScripts = requestOps.filter(item => item.op === 'run_isolated_script');
+            const commitOps = [
+              { op: 'open_blend', args: { path: trialCandidatePath } },
+              ...requestOps.filter(item => readOnlyMeasurement(item) || item.op === 'save_blend')
+            ];
+            if (!commitOps.some(item => item.op === 'inspect')) commitOps.push({ op: 'inspect', args: {} });
+            requestOps.splice(0, requestOps.length, ...commitOps);
+            expectedCommitContentDigest = trialObservation.contentDigest;
+          } else if (saves.length) {
             const kept = requestOps.filter(item => item.op !== 'save_blend');
             kept.splice(kept.findLastIndex(item => !readOnlyMeasurement(item)) + 1, 0, saves.at(-1));
             requestOps.splice(0, requestOps.length, ...kept);
@@ -1210,9 +1289,15 @@ export function createApplicationBridgeTools({
           operations: requestOps,
           ...(expectedSceneDigest ? { expectedSceneDigest } : {}),
           ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {}),
+          ...(expectedCommitContentDigest ? { expectedCommitContentDigest } : {}),
           ...(acceptedScope ? { changeScope } : {})
         }, guarded || experimentReport ? 'commit' : 'all');
         if (ran.status !== 'ok') return ran;
+        for (const item of authoredScripts) {
+          if (typeof item.args?.source === 'string' && item.args.source && typeof item.args?.path === 'string') {
+            await writeWorkspaceBytes(projectCoordinator, localBlender, item.args.path, Buffer.from(item.args.source, 'utf8'), fence());
+          }
+        }
         const observation = ran.result.observation;
         const importReceipts = ran.result.receipts.filter(item => item.op === 'import_mesh');
         const imported = importReceipts.find(item => item.status === 'ok')?.output ?? null;
@@ -1296,7 +1381,8 @@ export function createApplicationBridgeTools({
           }
           if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
         }
-        const operationResults = ran.result.receipts.filter(item => BLENDER_REPORTED_OPS.includes(item.op))
+        const operationResults = [...trialScriptReceipts, ...ran.result.receipts]
+          .filter(item => BLENDER_REPORTED_OPS.includes(item.op))
           .slice(0, 16).map(item => ({ index: item.index, op: item.op, output: item.output }));
         // Lead with the decision-relevant evidence so context compaction keeps it.
         return {

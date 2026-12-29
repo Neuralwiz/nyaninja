@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -567,11 +568,68 @@ def restore_glb_from_chunks(workspace, glb_rel):
     return target
 
 
+def persist_candidate_blend(path):
+    data = path.read_bytes()
+    chunk_dir = path.parent / (path.name + ".b64")
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    for stale in chunk_dir.glob("chunk-*.txt"):
+        stale.unlink()
+    chunks = []
+    for index, offset in enumerate(range(0, max(len(data), 1), BLEND_CHUNK_BYTES)):
+        encoded = base64.b64encode(data[offset:offset + BLEND_CHUNK_BYTES])
+        name = "chunk-%03d.txt" % index
+        (chunk_dir / name).write_bytes(encoded)
+        chunks.append({
+            "path": name,
+            "sha256": digest_bytes(encoded),
+        })
+    manifest = {
+        "schema": "nyaninja/application-candidate-blend-persist/v1",
+        "blendPath": path.name,
+        "blendSha256": digest_bytes(data),
+        "chunks": chunks,
+    }
+    manifest_path = path.parent / (path.name + ".manifest.json")
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    return manifest_path
+
+
+def restore_candidate_blend(path):
+    manifest_path = path.parent / (path.name + ".manifest.json")
+    if not manifest_path.is_file():
+        fail("BLENDER_FILE_MISSING")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("schema") != "nyaninja/application-candidate-blend-persist/v1":
+        fail("BLENDER_PERSIST_INVALID")
+    if manifest.get("blendPath") != path.name:
+        fail("BLENDER_PERSIST_INVALID")
+    parts = []
+    chunk_dir = path.parent / (path.name + ".b64")
+    for chunk in manifest.get("chunks") or []:
+        chunk_name = Path(str(chunk.get("path") or "")).name
+        chunk_path = chunk_dir / chunk_name
+        if not chunk_path.is_file():
+            fail("BLENDER_FILE_MISSING")
+        encoded = chunk_path.read_bytes()
+        if digest_bytes(encoded) != chunk.get("sha256"):
+            fail("BLENDER_PERSIST_HASH_MISMATCH")
+        parts.append(base64.b64decode(encoded, validate=True))
+    data = b"".join(parts)
+    if digest_bytes(data) != manifest.get("blendSha256"):
+        fail("BLENDER_PERSIST_HASH_MISMATCH")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
 def op_open_blend(args, workspace):
     rel = args.get("path") or "assets/application/scene.blend"
     path = workspace_path(workspace, rel, suffix=".blend")
     if not path.is_file():
-        path = restore_blend_from_chunks(workspace, rel)
+        if rel.startswith(CANDIDATE_DIR + "/"):
+            path = restore_candidate_blend(path)
+        else:
+            path = restore_blend_from_chunks(workspace, rel)
     else:
         manifest_path = workspace / BLEND_PERSIST_DIR / "blend-manifest.json"
         if manifest_path.is_file():
@@ -2414,32 +2472,236 @@ def sample_motion(args):
     }
 
 
-def op_run_isolated_script(args, workspace):
-    rel = args.get("path")
-    if not isinstance(rel, str) or not rel.startswith("assets/application/scripts/") or not rel.endswith(".py"):
-        fail("BLENDER_SCRIPT_PATH_INVALID")
-    source_arg = args.get("source")
-    if isinstance(source_arg, str) and source_arg:
-        if len(source_arg.encode("utf-8")) > MAX_SCRIPT_BYTES:
-            fail("BLENDER_SCRIPT_TOO_LARGE")
-        path = workspace_path(workspace, rel, must_exist=False, suffix=".py")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source_arg, encoding="utf-8")
-    else:
-        path = workspace_path(workspace, rel, must_exist=True, suffix=".py")
-    source = path.read_text(encoding="utf-8")
-    if len(source.encode("utf-8")) > MAX_SCRIPT_BYTES:
-        fail("BLENDER_SCRIPT_TOO_LARGE")
-    lowered = source.replace(" ", "")
-    for token in BLOCKED_SCRIPT:
-        if token.replace(" ", "") in lowered:
-            fail("BLENDER_SCRIPT_FORBIDDEN")
+CANDIDATE_DIR = "assets/application/candidates"
+BLEND_WRITE_SUFFIXES = {".blend", ".glb", ".gltf", ".png", ".jpg", ".jpeg", ".obj", ".fbx", ".stl"}
+WORKSPACE_INVENTORY_SKIP = {
+    "assets/application/request.json",
+    "assets/application/result.json",
+    "assets/application/blender_geom_lib.py",
+    "assets/application/blender-bridge.py",
+}
+
+
+def _hex_digest(value, length=64):
+    return isinstance(value, str) and len(value) == length and all(c in "0123456789abcdef" for c in value)
+
+
+def _candidate_root(workspace, candidate_id):
+    if not _hex_digest(candidate_id, 24):
+        fail("BLENDER_CANDIDATE_INVALID")
+    root = workspace / CANDIDATE_DIR / candidate_id
+    if not root.resolve().is_relative_to(workspace.resolve()):
+        fail("BLENDER_PATH_INVALID")
+    return root
+
+
+def _save_blend_copy(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True)
+    if path.name != "baseline.blend" and CANDIDATE_DIR in path.parts:
+        persist_candidate_blend(path)
+
+
+def _open_blend_file(path):
+    if not path.is_file():
+        if CANDIDATE_DIR in path.as_posix():
+            restore_candidate_blend(path)
+        else:
+            fail("BLENDER_FILE_MISSING")
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+
+
+def _workspace_inventory(workspace):
+    found = {}
+    for path in workspace.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(workspace).as_posix()
+        if relative in WORKSPACE_INVENTORY_SKIP or relative.startswith(CANDIDATE_DIR + "/"):
+            continue
+        found[relative] = digest_path(path)
+    return found
+
+
+def _temp_write_snapshot():
+    found = {}
+    root = Path("/tmp")
+    if not root.is_dir():
+        return found
+    for path in root.iterdir():
+        if path.is_file() and path.suffix.lower() in BLEND_WRITE_SUFFIXES:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            found[str(path)] = (stat.st_mtime_ns, stat.st_size)
+    return found
+
+
+def _new_temp_writes(before):
+    created = []
+    after = _temp_write_snapshot()
+    for path, stamp in after.items():
+        if before.get(path) != stamp:
+            created.append(path)
+    return created
+
+
+def _inventory_delta(before, after):
+    changed = []
+    for path, digest in after.items():
+        if before.get(path) != digest:
+            changed.append(path)
+    for path in before:
+        if path not in after:
+            changed.append(path)
+    return sorted(set(changed))
+
+
+def _object_index(observation):
+    return {item["name"]: item for item in observation.get("objects", [])}
+
+
+def _material_fingerprint(name):
+    mat = bpy.data.materials.get(name)
+    if mat is None:
+        return None
+    color = tuple(round(float(channel), 6) for channel in mat.diffuse_color)
+    nodes = []
+    if mat.use_nodes and mat.node_tree:
+        for node in mat.node_tree.nodes:
+            nodes.append((node.bl_idname, node.name))
+    return {
+        "name": mat.name,
+        "color": color,
+        "metallic": round(float(mat.metallic), 6),
+        "roughness": round(float(mat.roughness), 6),
+        "useNodes": bool(mat.use_nodes),
+        "nodes": nodes,
+    }
+
+
+def _scene_effects(before, after, before_fingerprints=None, after_fingerprints=None):
+    previous = _object_index(before)
+    current = _object_index(after)
+    added = sorted(name for name in current if name not in previous)
+    removed = sorted(name for name in previous if name not in current)
+    changed = []
+    unchanged = []
+    mesh_regions = []
+    materials = {"added": [], "removed": [], "changed": []}
+    before_materials = {name for item in previous.values() for name in item.get("materials") or []}
+    after_materials = {name for item in current.values() for name in item.get("materials") or []}
+    materials["added"] = sorted(after_materials - before_materials)
+    materials["removed"] = sorted(before_materials - after_materials)
+    if before_fingerprints is None:
+        before_fingerprints = {name: _material_fingerprint(name) for name in before_materials}
+    if after_fingerprints is None:
+        after_fingerprints = {name: _material_fingerprint(name) for name in after_materials}
+    content_changed = {
+        name for name in before_materials & after_materials
+        if before_fingerprints.get(name) != after_fingerprints.get(name)
+    }
+    for name in sorted(set(previous) & set(current)):
+        left, right = previous[name], current[name]
+        material_changed = (
+            left.get("materials") != right.get("materials")
+            or any(item in content_changed for item in (left.get("materials") or []) + (right.get("materials") or []))
+        )
+        identity_changed = (
+            left.get("meshIdentity") != right.get("meshIdentity")
+            or left.get("worldBounds") != right.get("worldBounds")
+            or material_changed
+            or left.get("location") != right.get("location")
+            or left.get("rotationEuler") != right.get("rotationEuler")
+            or left.get("scale") != right.get("scale")
+        )
+        if identity_changed:
+            changed.append(name)
+            if left.get("type") == "MESH" or right.get("type") == "MESH":
+                mesh_regions.append({
+                    "name": name,
+                    "verticesBefore": left.get("vertices"),
+                    "verticesAfter": right.get("vertices"),
+                    "polygonsBefore": left.get("polygons"),
+                    "polygonsAfter": right.get("polygons"),
+                    "meshIdentityBefore": left.get("meshIdentity"),
+                    "meshIdentityAfter": right.get("meshIdentity"),
+                })
+            if material_changed:
+                materials["changed"].append(name)
+        else:
+            unchanged.append(name)
+    materials["changed"] = sorted(set(materials["changed"]) | {
+        item["name"] for item in current.values()
+        if any(name in content_changed for name in item.get("materials") or [])
+    })
+    for name in added:
+        item = current[name]
+        if item.get("type") == "MESH":
+            mesh_regions.append({
+                "name": name,
+                "verticesBefore": 0,
+                "verticesAfter": item.get("vertices"),
+                "polygonsBefore": 0,
+                "polygonsAfter": item.get("polygons"),
+                "meshIdentityBefore": None,
+                "meshIdentityAfter": item.get("meshIdentity"),
+            })
+    return {
+        "objects": {"added": added, "removed": removed, "changed": changed},
+        "materials": materials,
+        "meshRegions": mesh_regions,
+        "unchangedObjects": unchanged,
+    }
+
+
+def _preserve_objects(effects, before, after, names):
+    previous = _object_index(before)
+    current = _object_index(after)
+    preserved = []
+    for name in names:
+        left, right = previous.get(name), current.get(name)
+        if left is None or right is None:
+            fail("BLENDER_SCRIPT_PRESERVATION_FAILED")
+        if (left.get("meshIdentity") != right.get("meshIdentity")
+                or left.get("worldBounds") != right.get("worldBounds")):
+            fail("BLENDER_SCRIPT_PRESERVATION_FAILED")
+        preserved.append(name)
+    return {
+        "unchangedObjects": effects["unchangedObjects"],
+        "preservedObjects": preserved,
+    }
+
+
+def _verify_candidate(after, effects):
+    reports = []
+    for name in effects["objects"]["added"] + effects["objects"]["changed"]:
+        obj = bpy.data.objects.get(name)
+        if obj is None or obj.type != "MESH":
+            continue
+        report = geom.analyze_topology(obj)
+        reports.append({
+            "name": name,
+            "closed": report.get("closed") is True,
+            "components": report.get("components"),
+            "nonManifoldEdges": report.get("nonManifoldEdges"),
+            "boundaryEdges": report.get("boundaryEdges"),
+            "vertices": report.get("vertices"),
+        })
+    return {
+        "sceneDigest": after["sceneDigest"],
+        "objectCount": after["objectCount"],
+        "topology": reports,
+        "visualQuality": "not_run",
+    }
+
+
+def _execute_isolated_source(path, source, inputs):
     allowed = {
         "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
         "geom": geom, "blender_geom_lib": geom, "numpy": numpy_module,
     }
-    # One namespace so script-defined helper functions can reach each other
-    # and the preloaded modules.
     namespace = {"__builtins__": {
         "range": range, "len": len, "min": min, "max": max, "float": float, "int": int,
         "str": str, "list": list, "dict": dict, "tuple": tuple, "zip": zip,
@@ -2448,6 +2710,7 @@ def op_run_isolated_script(args, workspace):
         "setattr": setattr, "sorted": sorted, "reversed": reversed, "sum": sum,
         "any": any, "all": all, "print": print, "round": round,
     }, **allowed}
+
     def preloaded_import(name, globals=None, locals=None, fromlist=(), level=0):
         # ndarray reductions such as mean and std import this NumPy helper lazily.
         if not level and name in ("numpy.core._methods", "numpy._core._methods") and name in sys.modules:
@@ -2459,7 +2722,6 @@ def op_run_isolated_script(args, workspace):
 
     importable = {name: allowed[name] for name in ("bpy", "bmesh", "math", "blender_geom_lib", "numpy")}
     importable.update({module.__name__: module for module in (bisect, collections, functools, heapq, itertools, operator, random, statistics)})
-
     namespace["__builtins__"].update({
         "__import__": preloaded_import, "ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
         "Exception": Exception, "set": set, "map": map, "filter": filter, "pow": pow,
@@ -2469,20 +2731,237 @@ def op_run_isolated_script(args, workspace):
         "callable": callable, "repr": repr, "complex": complex, "issubclass": issubclass, "object": object,
     })
     namespace["__name__"] = "isolated_script"
-    namespace["inputs"] = args.get("inputs") if isinstance(args.get("inputs"), dict) else {}
+    namespace["inputs"] = inputs if isinstance(inputs, dict) else {}
     exec(compile(source, str(path), "exec"), namespace)
     ensure_object_budget()
-    result = {"path": rel, "isolated": True, "sourceSha256": digest_bytes(source.encode("utf-8"))}
     output = namespace.get("result")
-    if output is not None:
-        try:
-            encoded = json.dumps(output, allow_nan=False, default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value))
-        except (TypeError, ValueError):
-            fail("BLENDER_SCRIPT_RESULT_INVALID")
-        if len(encoded) > 8000:
-            fail("BLENDER_SCRIPT_RESULT_TOO_LARGE")
-        result["result"] = json.loads(encoded)
-    return result
+    if output is None:
+        return None
+    try:
+        encoded = json.dumps(output, allow_nan=False, default=lambda value: value.tolist() if hasattr(value, "tolist") else str(value))
+    except (TypeError, ValueError):
+        fail("BLENDER_SCRIPT_RESULT_INVALID")
+    if len(encoded) > 8000:
+        fail("BLENDER_SCRIPT_RESULT_TOO_LARGE")
+    return json.loads(encoded)
+
+
+def _load_script_source(args, workspace, *, require_source):
+    rel = args.get("path")
+    if not isinstance(rel, str) or not rel.startswith("assets/application/scripts/") or not rel.endswith(".py"):
+        fail("BLENDER_SCRIPT_PATH_INVALID")
+    source_arg = args.get("source")
+    if isinstance(source_arg, str) and source_arg:
+        if len(source_arg.encode("utf-8")) > MAX_SCRIPT_BYTES:
+            fail("BLENDER_SCRIPT_TOO_LARGE")
+        path = workspace_path(workspace, rel, must_exist=False, suffix=".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source_arg, encoding="utf-8")
+    else:
+        path = workspace_path(workspace, rel, must_exist=require_source, suffix=".py")
+        if not path.is_file() and not require_source:
+            return rel, None, None
+    source = path.read_text(encoding="utf-8")
+    if len(source.encode("utf-8")) > MAX_SCRIPT_BYTES:
+        fail("BLENDER_SCRIPT_TOO_LARGE")
+    lowered = source.replace(" ", "")
+    for token in BLOCKED_SCRIPT:
+        if token.replace(" ", "") in lowered:
+            fail("BLENDER_SCRIPT_FORBIDDEN")
+    return rel, path, source
+
+
+def _commit_isolated_candidate(args, workspace):
+    rel, _, _ = _load_script_source(args, workspace, require_source=False)
+    candidate_id = args.get("candidateId")
+    expected_sha = args.get("expectedCandidateSha256")
+    expected_baseline = args.get("expectedBaselineSceneDigest")
+    if not _hex_digest(expected_sha) or not _hex_digest(expected_baseline):
+        fail("BLENDER_CANDIDATE_INVALID")
+    root = _candidate_root(workspace, candidate_id)
+    blend_path = root / "candidate.blend"
+    sidecar_path = root / "candidate.json"
+    if not blend_path.is_file():
+        restore_candidate_blend(blend_path)
+    if not blend_path.is_file() or not sidecar_path.is_file():
+        fail("BLENDER_FILE_MISSING")
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    live = scene_observation()
+    if live["sceneDigest"] != expected_baseline or sidecar.get("baselineSceneDigest") != expected_baseline:
+        fail("BLENDER_SCENE_DIGEST_MISMATCH")
+    actual_sha = digest_path(blend_path)
+    if actual_sha != expected_sha or sidecar.get("candidateSha256") != expected_sha:
+        fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+    _open_blend_file(blend_path)
+    committed = scene_observation()
+    if committed["contentDigest"] != sidecar.get("candidateContentDigest"):
+        fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+    return {
+        "path": rel,
+        "isolated": True,
+        "transaction": "commit",
+        "committed": True,
+        "reexecuted": False,
+        "candidateId": candidate_id,
+        "candidateSha256": actual_sha,
+        "candidateSceneDigest": committed["sceneDigest"],
+        "candidateContentDigest": committed["contentDigest"],
+        "baselineSceneDigest": expected_baseline,
+        "sourceSha256": sidecar.get("sourceSha256"),
+        "effects": sidecar.get("effects"),
+        "preservation": sidecar.get("preservation"),
+        "verification": sidecar.get("verification"),
+        "result": sidecar.get("result"),
+    }
+
+
+def op_run_isolated_script(args, workspace):
+    transaction = args.get("transaction") or "apply"
+    if transaction not in {"apply", "prepare", "commit"}:
+        fail("BLENDER_SCRIPT_TRANSACTION_INVALID")
+    if transaction == "commit":
+        return _commit_isolated_candidate(args, workspace)
+
+    rel, path, source = _load_script_source(args, workspace, require_source=True)
+    preserve = args.get("preserveObjects") if isinstance(args.get("preserveObjects"), list) else []
+    if any(not isinstance(name, str) or not name for name in preserve) or len(preserve) > 32:
+        fail("BLENDER_SCRIPT_PRESERVATION_FAILED")
+    bpy.context.view_layer.update()
+    baseline = scene_observation()
+    original_filepath = bpy.data.filepath or ""
+    expected_baseline = args.get("expectedBaselineSceneDigest")
+    if expected_baseline is not None:
+        if not _hex_digest(expected_baseline) or baseline["sceneDigest"] != expected_baseline:
+            fail("BLENDER_SCENE_DIGEST_MISMATCH")
+    source_sha = digest_bytes(source.encode("utf-8"))
+    inputs_sha = digest_bytes(json.dumps(args.get("inputs") if isinstance(args.get("inputs"), dict) else {}, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    staging_id = digest_bytes((source_sha + ":" + baseline["sceneDigest"] + ":" + inputs_sha + ":staging").encode("utf-8"))[:24]
+    root = _candidate_root(workspace, staging_id)
+    root.mkdir(parents=True, exist_ok=True)
+    baseline_blend = root / "baseline.blend"
+    candidate_blend = root / "candidate.blend"
+    _save_blend_copy(baseline_blend)
+    baseline_materials = {mat.name: _material_fingerprint(mat.name) for mat in bpy.data.materials}
+    files_before = _workspace_inventory(workspace)
+    temp_before = _temp_write_snapshot()
+    script_result = None
+    candidate_id = staging_id
+
+    def restore_baseline():
+        if not baseline_blend.is_file():
+            return
+        _open_blend_file(baseline_blend)
+        if original_filepath:
+            target = Path(original_filepath)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _save_blend_copy(target)
+            _open_blend_file(target)
+
+    try:
+        _open_blend_file(baseline_blend)
+        script_result = _execute_isolated_source(path, source, args.get("inputs"))
+        leaked = _inventory_delta(files_before, _workspace_inventory(workspace))
+        leaked.extend(_new_temp_writes(temp_before))
+        current_file = bpy.data.filepath or ""
+        if current_file:
+            resolved = Path(current_file).resolve()
+            if not resolved.is_relative_to(root.resolve()):
+                leaked.append(current_file)
+        if leaked:
+            for item in leaked:
+                leaked_path = Path(item)
+                created = str(leaked_path) not in temp_before and item not in files_before
+                if created and leaked_path.is_file() and not leaked_path.resolve().is_relative_to(workspace.resolve()):
+                    try:
+                        leaked_path.unlink()
+                    except OSError:
+                        pass
+            fail("BLENDER_SCRIPT_SIDE_EFFECT")
+        bpy.context.view_layer.update()
+        after = scene_observation()
+        after_materials = {mat.name: _material_fingerprint(mat.name) for mat in bpy.data.materials}
+        effects = _scene_effects(baseline, after, baseline_materials, after_materials)
+        preservation = _preserve_objects(effects, baseline, after, preserve)
+        verification = _verify_candidate(after, effects)
+        _save_blend_copy(candidate_blend)
+        candidate_sha = digest_path(candidate_blend)
+        _open_blend_file(candidate_blend)
+        bpy.context.view_layer.update()
+        rebound = scene_observation()
+        if rebound["contentDigest"] != after["contentDigest"]:
+            fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+        candidate_id = digest_bytes((
+            source_sha + ":" + baseline["sceneDigest"] + ":" + inputs_sha + ":" + rebound["contentDigest"] + ":" + candidate_sha
+        ).encode("utf-8"))[:24]
+        final_root = _candidate_root(workspace, candidate_id)
+        if final_root != root:
+            staging_root = root
+            final_root.mkdir(parents=True, exist_ok=True)
+            for name in ("baseline.blend", "candidate.blend"):
+                source_file = root / name
+                if source_file.is_file():
+                    (final_root / name).write_bytes(source_file.read_bytes())
+            root = final_root
+            baseline_blend = root / "baseline.blend"
+            candidate_blend = root / "candidate.blend"
+            persist_candidate_blend(candidate_blend)
+            shutil.rmtree(staging_root, ignore_errors=True)
+            _open_blend_file(candidate_blend)
+            bpy.context.view_layer.update()
+            rebound = scene_observation()
+        sidecar = {
+            "schema": "nyaninja/isolated-script-candidate/v1",
+            "candidateId": candidate_id,
+            "path": rel,
+            "sourceSha256": source_sha,
+            "baselineSceneDigest": baseline["sceneDigest"],
+            "candidateSceneDigest": rebound["sceneDigest"],
+            "candidateContentDigest": rebound["contentDigest"],
+            "candidateSha256": candidate_sha,
+            "effects": effects,
+            "preservation": preservation,
+            "verification": verification,
+            "result": script_result,
+        }
+        (root / "candidate.json").write_text(json.dumps(sidecar, sort_keys=True), encoding="utf-8")
+    except Exception:
+        restore_baseline()
+        raise
+    receipt = {
+        "path": rel,
+        "isolated": True,
+        "transaction": transaction,
+        "committed": transaction == "apply",
+        "reexecuted": False,
+        "candidateId": candidate_id,
+        "candidateSha256": candidate_sha,
+        "candidateSceneDigest": rebound["sceneDigest"],
+        "candidateContentDigest": rebound["contentDigest"],
+        "baselineSceneDigest": baseline["sceneDigest"],
+        "sourceSha256": source_sha,
+        "effects": effects,
+        "preservation": preservation,
+        "verification": verification,
+        "filesChanged": [],
+    }
+    if script_result is not None:
+        receipt["result"] = script_result
+    if transaction == "prepare":
+        restore_baseline()
+        restored = scene_observation()
+        if restored["contentDigest"] != baseline["contentDigest"]:
+            fail("BLENDER_SCENE_DIGEST_MISMATCH")
+        receipt["committed"] = False
+    elif original_filepath:
+        target = Path(original_filepath)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _save_blend_copy(target)
+        _open_blend_file(target)
+        bpy.context.view_layer.update()
+        restored = scene_observation()
+        if restored["contentDigest"] != rebound["contentDigest"]:
+            fail("BLENDER_CANDIDATE_DIGEST_MISMATCH")
+    return receipt
 
 
 def _points(value, minimum=2, maximum=16):
@@ -3241,25 +3720,29 @@ def main():
     expected_commit = request.get("expectedCommitSceneDigest")
     if expected_commit is not None and (not isinstance(expected_commit, str) or len(expected_commit) != 64):
         fail("BLENDER_EXPECTED_SCENE_INVALID")
+    expected_commit_content = request.get("expectedCommitContentDigest")
+    if expected_commit_content is not None and (not isinstance(expected_commit_content, str) or len(expected_commit_content) != 64):
+        fail("BLENDER_EXPECTED_SCENE_INVALID")
     trial_root = workspace / "assets/application"
     trial = request.get("trial") is True
-    trial_files = _application_files(trial_root) if trial or expected_commit is not None else None
+    trial_files = _application_files(trial_root) if trial or expected_commit is not None or expected_commit_content is not None else None
     finished = False
     try:
-        _run_operations(request, operations, workspace, result_path, baseline, expected_commit)
+        _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content)
         finished = True
     finally:
         if trial_files is not None and (trial or not finished):
             renders = trial_root / "renders"
+            candidates = trial_root / "candidates"
             render_op = next((op for op in operations if isinstance(op, dict) and op.get("op") == "render_views"), None)
             output = (render_op.get("args") or {}).get("output") if render_op else None
             if isinstance(output, str) and output.startswith("assets/application/experiment-renders/"):
                 renders = application_write_path(workspace, output)
-            _restore_application_files(trial_root, trial_files, lambda path: path == result_path or (
+            _restore_application_files(trial_root, trial_files, lambda path: path == result_path or path.is_relative_to(candidates) or (
                 render_op is not None and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
-def _run_operations(request, operations, workspace, result_path, baseline, expected_commit):
+def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None):
     scope = scope_before = scope_report = None
     if request.get("changeScope") is not None:
         if baseline is None:
@@ -3268,9 +3751,24 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         scope_before = _scope_snapshot(scope)
     receipts = []
     artifacts = {}
+    candidate_saved = False
+
+    def save_measured_candidate():
+        nonlocal candidate_saved
+        candidate_save = request.get("saveCandidateBlend")
+        if candidate_save is None or candidate_saved:
+            return
+        candidate_path = application_write_path(workspace, candidate_save, suffix=".blend")
+        if not candidate_path.relative_to(workspace).as_posix().startswith(CANDIDATE_DIR + "/"):
+            fail("BLENDER_PATH_INVALID")
+        _save_blend_copy(candidate_path)
+        candidate_saved = True
+
     for index, operation in enumerate(operations):
         if not isinstance(operation, dict) or operation.get("op") not in OPS:
             fail("BLENDER_OPERATION_UNKNOWN")
+        if operation.get("op") == "render_views":
+            save_measured_candidate()
         op_args = operation.get("args") if isinstance(operation.get("args"), dict) else {}
         if scope_report is not None and operation["op"] not in ("save_blend", "render_views", "export_glb", "inspect", "measure_geometry", "sample_motion"):
             fail("BLENDER_SCOPE_INVALID")
@@ -3278,9 +3776,12 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
             scope_report = evaluate_change_scope(scope, scope_before)
             if operation["op"] == "save_blend" and scope_report["status"] != "preserved":
                 fail("BLENDER_SCOPE_VIOLATED")
-        if operation["op"] == "save_blend" and expected_commit is not None:
+        if operation["op"] == "save_blend" and (expected_commit is not None or expected_commit_content is not None):
             bpy.context.view_layer.update()
-            if scene_observation()["sceneDigest"] != expected_commit:
+            current = scene_observation()
+            if expected_commit is not None and current["sceneDigest"] != expected_commit:
+                fail("BLENDER_COMMIT_SCENE_MISMATCH")
+            if expected_commit_content is not None and current["contentDigest"] != expected_commit_content:
                 fail("BLENDER_COMMIT_SCENE_MISMATCH")
         try:
             output = OPS[operation["op"]](op_args, workspace)
@@ -3290,6 +3791,7 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         receipts.append({"index": index, "op": operation["op"], "status": "ok", "output": output})
         if isinstance(output, dict):
             artifacts.update({key: output[key] for key in ("path", "sha256", "renders") if key in output})
+    save_measured_candidate()
     observation = receipts[-1]["output"] if receipts[-1]["op"] == "inspect" else scene_observation()
     if scope is not None and scope_report is None:
         scope_report = evaluate_change_scope(scope, scope_before)

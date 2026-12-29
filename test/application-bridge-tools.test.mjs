@@ -244,6 +244,65 @@ test('visual self-correction reattaches a detached part and preserves the rest',
   }
 });
 
+test('isolated script visual rollback commits the verified candidate without re-execution', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-script-rollback-'));
+  try {
+    const { tools } = toolsFor(workspace);
+    const constructed = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Shell', location: [0, 0, 0.6], scale: [0.7, 0.7, 0.7] } },
+        { op: 'shade_smooth', args: { name: 'Shell' } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3.2, -3.2, 1.8], lookAt: [0, 0, 0.6] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ]
+    });
+    assert.equal(constructed.status, 'ok', JSON.stringify(constructed).slice(0, 400));
+    const visual = await tools.application_visual_observe.execute({
+      views: ['front'],
+      expectedSceneDigest: constructed.applicationState.sceneDigest
+    });
+    const degraded = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: visual.sceneDigest,
+      rollbackOnVisualRegression: true,
+      operations: [{
+        op: 'run_isolated_script',
+        args: {
+          path: 'assets/application/scripts/flatten.py',
+          source: 'obj = bpy.data.objects["Shell"]\nfor poly in obj.data.polygons:\n    poly.use_smooth = False\n'
+        }
+      }]
+    });
+    assert.equal(degraded.status, 'rolled_back', JSON.stringify(degraded).slice(0, 500));
+    assert.equal(degraded.sceneDigest, visual.sceneDigest);
+    const preserved = await tools.application_observe.execute({});
+    assert.equal(preserved.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
+
+    const improved = await tools.application_invoke.execute({
+      applicationId: 'blender',
+      expectedSceneDigest: visual.sceneDigest,
+      rollbackOnVisualRegression: true,
+      operations: [{
+        op: 'run_isolated_script',
+        args: {
+          path: 'assets/application/scripts/keep-smooth.py',
+          preserveObjects: ['Shell'],
+          source: 'result = {"kept": True}\n'
+        }
+      }]
+    });
+    assert.equal(improved.status, 'ok', JSON.stringify(improved).slice(0, 500));
+    const script = improved.operationResults?.find(item => item.op === 'run_isolated_script')?.output;
+    assert.equal(script?.reexecuted, false);
+    assert.equal(improved.observation.objects.find(item => item.name === 'Shell').shadeSmooth, true);
+    assert.deepEqual(script?.result, { kept: true });
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
 test('invalid exported bytes fail the structural doctor', () => {
   const report = inspectChatAssetGlb(Buffer.from('not-a-glb'), { profile: 'generic' });
   assert.equal(report.status, 'failed');
