@@ -19,6 +19,7 @@ import math
 import resource
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import bmesh
@@ -3216,6 +3217,7 @@ def _sdf_receipt(obj, resolution):
 
 
 def op_add_sdf_mesh(args):
+    started = time.perf_counter()
     name = args.get("name")
     if not isinstance(name, str) or not name:
         fail("BLENDER_NAME_INVALID")
@@ -3236,7 +3238,10 @@ def op_add_sdf_mesh(args):
         obj["semanticId"] = args.get("semanticId")[:63]
     obj["nyaninjaSdfIdentity"] = measured_mesh_identity(obj)
     ensure_object_budget()
-    return _sdf_receipt(obj, resolution)
+    receipt = _sdf_receipt(obj, resolution)
+    receipt["meshingElapsedMs"] = int((time.perf_counter() - started) * 1000)
+    receipt["peakMemoryBytes"] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    return receipt
 
 
 def op_edit_sdf_mesh(args):
