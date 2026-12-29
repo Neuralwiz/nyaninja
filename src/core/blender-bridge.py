@@ -3101,6 +3101,7 @@ def op_refine_local(args):
     report["preservedObjects"] = unchanged
     report["peakMemoryBytes"] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
     report["visualQuality"] = "not_run"
+    report["tradeoff"]["peakMemoryBytes"] = report["peakMemoryBytes"]
     return report
 
 
@@ -3224,7 +3225,8 @@ def _sdf_receipt(obj, resolution):
             "nonManifoldEdges": topology.get("nonManifoldEdges"),
             "deviation": report.get("deviation"),
             "refinementLevels": report.get("refinementLevels", 0),
-            "missedPrimitives": report.get("missedPrimitives", [])}
+            "missedPrimitives": report.get("missedPrimitives", []),
+            "estimatedExportBytes": len(obj.data.vertices) * 32 + len(obj.data.polygons) * 16}
 
 
 def op_add_sdf_mesh(args):
@@ -3252,6 +3254,17 @@ def op_add_sdf_mesh(args):
     receipt = _sdf_receipt(obj, resolution)
     receipt["meshingElapsedMs"] = int((time.perf_counter() - started) * 1000)
     receipt["peakMemoryBytes"] = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) * 1024
+    receipt["tradeoff"] = {
+        "resolution": resolution,
+        "tolerance": tolerance,
+        "maxVertices": max_vertices,
+        "vertices": receipt["vertices"],
+        "deviationP95": None if not isinstance(receipt.get("deviation"), dict) else receipt["deviation"].get("p95"),
+        "peakMemoryBytes": receipt["peakMemoryBytes"],
+        "meshingElapsedMs": receipt["meshingElapsedMs"],
+        "estimatedExportBytes": receipt["estimatedExportBytes"],
+        "visualQuality": "not_run"
+    }
     return receipt
 
 
