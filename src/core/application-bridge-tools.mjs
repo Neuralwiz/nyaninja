@@ -303,7 +303,7 @@ async function currentWorkspaceRevision(projectCoordinator) {
   return null;
 }
 
-const CANDIDATE_RENDER_ROOT = 'assets/application/candidates/';
+const CANDIDATE_RENDER_ROOT = 'assets/application/experiment-renders/';
 const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
 
 async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true) {
