@@ -1,5 +1,5 @@
 import { composeConstructionRequirements } from '../core/creative-identity.mjs';
-import { compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
+import { chatNextStep, compactProjectOutcomeForChat, latestProjectBuild, mutationsNeedProjectBuild, projectMutation, summarizeProjectOutcome } from './project-outcome.mjs';
 import { loadPriorMissionReceipts, loadVerifiedExperienceReceipts, mergeHistoricalReceipts, loadMissionCapabilityChargeReceipts } from '../core/mission-run-continuity.mjs';
 import { acceptGlbPreviewDelivery } from './glb-preview-delivery.mjs';
 import { loadGitHubConnection } from './github-connection-credentials.mjs';
@@ -7312,6 +7312,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     constructionIncomplete: Boolean(constructionGuard)
   });
   result = { ...result, deliveryStatus, outcomeVerification: outcomeSnapshot.outcomeVerification };
+  const writeback = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.status === 'ok' &&
+    ['github_writeback_publish', 'github_writeback_verify'].includes(row.name) && row.output?.status === 'published')?.output;
+  const nextStep = chatNextStep(writeback ? 'review_pull_request' : projectOutcome.engineering?.next);
+  if (nextStep) projectOutcome.nextStep = nextStep;
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
     try {
@@ -7344,6 +7348,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     answer: result.answer,
     receipts: result.receipts,
     events: [
+      ...(missionContext?.resumed ? [{ type: 'mission.agent_run_resumed' }] : []),
       ...(Array.isArray(missionContext?.events) ? missionContext.events : []),
       ...(Array.isArray(result.events) ? result.events : [])
     ],
@@ -7434,8 +7439,6 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   if (projectCoordinator && missionId && typeof projectCoordinator.getMissionModelCostBudget === 'function') {
     try { missionBudget = await projectCoordinator.getMissionModelCostBudget({ missionId }); } catch { missionBudget = null; }
   }
-  const writeback = runtime.journal.entries.findLast(row => row.kind === 'tool' && row.status === 'ok' &&
-    ['github_writeback_publish', 'github_writeback_verify'].includes(row.name) && row.output?.status === 'published')?.output;
   return {
     ...result,
     missionBudget,

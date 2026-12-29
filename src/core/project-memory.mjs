@@ -284,6 +284,18 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
   };
   // The agent works on its own notes; what the owner said stays the owner's.
   const assertMayChange = (record, by) => { if (record.by === 'owner' && by !== 'owner') fail('PROJECT_MEMORY_OWNER_RECORD'); };
+  const methodOf = record => record?.metadata?.schema === 'nyaninja/algorithm-method/v1' ? record.metadata.method?.identity ?? null : null;
+  // Revocation must outlive its own row, so the stored method row carries it too.
+  const revokeStoredMethod = (projectId, identity) => {
+    for (const record of all(projectId)) {
+      if (methodOf(record) !== identity || record.metadata.lifecycle !== 'stored') continue;
+      storage.kv.put(recordKey(record.id), { ...record, metadata: { ...record.metadata, lifecycle: 'revoked' } });
+    }
+  };
+  const keepRevocation = record => {
+    const identity = methodOf(record);
+    if (identity && record.metadata.lifecycle === 'revoked') revokeStoredMethod(record.projectId, identity);
+  };
   const pruneArchive = projectId => {
     const archived = all(projectId).filter(record => record.status !== 'active')
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -308,12 +320,19 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
       let result;
       storage.transactionSync(() => {
         const at = new Date(now).toISOString();
+        const methodIdentity = methodOf({ metadata: machineMetadata });
+        if (methodIdentity && machineMetadata.lifecycle === 'revoked') revokeStoredMethod(projectId, methodIdentity);
         const records = all(projectId);
+        if (methodIdentity && machineMetadata.lifecycle === 'stored' &&
+            records.some(record => methodOf(record) === methodIdentity && record.metadata.lifecycle === 'revoked')) {
+          fail('PROJECT_MEMORY_ALGORITHM_METHOD_REVOKED');
+        }
         let replaced = null;
         if (supersedes !== null) {
           replaced = load(projectId, supersedes);
           if (replaced.status !== 'active') fail('PROJECT_MEMORY_NOT_ACTIVE');
           assertMayChange(replaced, by);
+          keepRevocation(replaced);
         }
         const duplicate = records.find(record => record.status === 'active' && record.kind === kind && sameText(record.text, clean));
         if (duplicate) {
@@ -355,6 +374,7 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
         const record = load(projectId, id);
         if (record.status !== 'active') fail('PROJECT_MEMORY_NOT_ACTIVE');
         assertMayChange(record, by);
+        keepRevocation(record);
         result = { ...record, status: 'resolved', updatedAt: new Date(now).toISOString(), ...(resolution ? { resolution } : {}) };
         storage.kv.put(recordKey(id), result);
         pruneArchive(projectId);
@@ -379,6 +399,7 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
       storage.transactionSync(() => {
         const record = load(projectId, id);
         assertMayChange(record, by);
+        keepRevocation(record);
         storage.kv.delete(recordKey(id));
       });
       return { forgotten: true, id };
@@ -390,6 +411,7 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
       storage.transactionSync(() => {
         for (const record of all(projectId)) {
           if (record.source?.missionId !== missionId) continue;
+          keepRevocation(record);
           storage.kv.delete(recordKey(record.id)); erased += 1;
         }
       });

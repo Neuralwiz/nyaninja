@@ -158,6 +158,7 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
   const methods = new Map();
   const usage = new Map();
   const revoked = new Set();
+  const origins = new Map();
   const superseded = identity => {
     const record = methods.get(identity);
     return Boolean(record) && [...methods.values()].some(other =>
@@ -177,12 +178,16 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       methods.clear();
       usage.clear();
       revoked.clear();
+      origins.clear();
       for (const row of await projectMemoryStore.list({ projectId })) {
         const method = row?.metadata?.method;
         if (row?.status !== 'active' || row.metadata?.schema !== ALGORITHM_METHOD_SCHEMA || method?.schema !== ALGORITHM_METHOD_SCHEMA) continue;
         if (row.metadata.lifecycle === 'revoked') revoked.add(method.identity);
         methods.set(method.identity, { ...method, source: row.metadata.source });
         if (row.metadata.lifecycle === 'stored' && isRecord(row.metadata.usage)) usage.set(method.identity, row.metadata.usage);
+        if (row.metadata.lifecycle === 'stored' && isRecord(row.source)) {
+          origins.set(method.identity, { missionId: row.source.missionId ?? null, runId: row.source.runId ?? null });
+        }
       }
       return this.list().length;
     },
@@ -203,6 +208,7 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       if (record?.schema !== ALGORITHM_METHOD_SCHEMA) fail('ALGORITHM_METHOD_INVALID');
       await persist(record, 'stored', storedText(record));
       methods.set(record.identity, record);
+      if (!origins.has(record.identity)) origins.set(record.identity, { missionId, runId });
       return record;
     },
     async revoke(identity, reason = 'revoked') {
@@ -211,6 +217,24 @@ export function createAlgorithmMethodLibrary({ projectMemoryStore, projectId, mi
       await persist(record, 'revoked', 'Revoked algorithm method ' + record.algorithmId + ' ' + record.identity.slice(0, 12) + ' ' + String(reason).slice(0, 80));
       revoked.add(identity);
       return { status: 'revoked', identity };
+    },
+    provenance(identity) {
+      const record = methods.get(identity);
+      if (!record) return null;
+      return {
+        origin: origins.get(identity) ?? { missionId: null, runId: null },
+        evidence: {
+          evaluatorId: record.evaluatorId ?? null,
+          fixtureDigest: record.fixtureDigest,
+          logsDigest: record.logsDigest,
+          contractDigest: record.contractDigest ?? null,
+          environmentDigest: record.environmentDigest,
+          independent: Boolean(record.independentVerification)
+        },
+        lifecycle: revoked.has(identity) ? 'revoked' : superseded(identity) ? 'superseded' : 'stored',
+        requiredCapabilities: ['mission.research'],
+        reverificationRequired: true
+      };
     },
     usage(identity) {
       return usage.get(identity) ?? emptyUsage();

@@ -1,4 +1,5 @@
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { chatNextStep } from './project-outcome.mjs';
 
 export function missionHistoryFromEvents(events) {
   return (Array.isArray(events) ? events : []).flatMap(event => {
@@ -70,7 +71,8 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
             status: payload.projectOutcome.status.slice(0, 32),
             reason: typeof payload.projectOutcome.reason === 'string' && payload.projectOutcome.reason
               ? payload.projectOutcome.reason.slice(0, 80) : null,
-            gameRequired: payload.projectOutcome.gameRequired === true
+            gameRequired: payload.projectOutcome.gameRequired === true,
+            ...(chatNextStep(payload.projectOutcome.nextStep) ? { nextStep: payload.projectOutcome.nextStep } : {})
           } } : {}),
         ...(payload.chatAsset && typeof payload.chatAsset === 'object' && typeof payload.chatAsset.path === 'string' ? { chatAsset: payload.chatAsset } : {}),
         ownerDecisions: Array.isArray(payload.ownerDecisions) ? payload.ownerDecisions

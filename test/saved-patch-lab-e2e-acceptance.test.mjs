@@ -764,6 +764,11 @@ test('chat self-engineering publishes only the independently verified patch afte
   assert.equal(second.done.answer, 'Opened pull request 901 for the verified patch.');
   assert.equal(second.done.chainIntegrity, 'verified');
   assert.ok(second.done.remainingLimitations.includes('pull_request_awaiting_review'));
+  assert.equal(second.done.projectOutcome.nextStep, 'review_pull_request');
+  const history = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + PROJECT_ID + '/missions/' + MISSION_ID + '/chat',
+    { headers: { 'x-nyaninja-project-key': PROJECT_KEY } }), result.env);
+  assert.equal((await history.json()).messages.at(-1).projectOutcome.nextStep, 'review_pull_request');
   assert.ok(second.done.remainingLimitations.includes('github_checks_not_run'));
   t.diagnostic(JSON.stringify({
     firstTurn: { status: result.done.status, deliveryStatus: result.done.deliveryStatus, modelCalls: result.done.progress?.modelCalls, durationMs: result.done.durationMs, costUsd: result.done.runCostUsd },
