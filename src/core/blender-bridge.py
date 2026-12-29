@@ -1045,6 +1045,8 @@ def restore_inspection_presentation(state):
 def op_render_views(args, workspace):
     output = application_write_path(workspace, args.get("output") or "assets/application/renders")
     output.mkdir(parents=True, exist_ok=True)
+    previous_dir = output / "previous"
+    previous_dir.mkdir(parents=True, exist_ok=True)
     views = args.get("views") or ["front", "side", "three-quarter"]
     if not isinstance(views, list) or not views or len(views) > MAX_RENDER_VIEWS:
         fail("BLENDER_VIEWS_INVALID")
@@ -1101,6 +1103,8 @@ def op_render_views(args, workspace):
         for view in views:
             if view == "contact_sheet":
                 path = output / "contact_sheet.png"
+                if path.is_file():
+                    (previous_dir / path.name).write_bytes(path.read_bytes())
                 sheet = render_contact_sheet(path, camera, center, offsets, width, height)
             else:
                 sheet = None
@@ -1122,6 +1126,8 @@ def op_render_views(args, workspace):
                 camera.location = center + offsets[key]
                 look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
                 path = output / (view + ".png")
+                if path.is_file():
+                    (previous_dir / path.name).write_bytes(path.read_bytes())
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
                 if view in {"silhouette", "wireframe", "skeleton", "neutral", "inspection"}:

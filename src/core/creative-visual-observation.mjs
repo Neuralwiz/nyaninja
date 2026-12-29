@@ -202,6 +202,11 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
   const candDefects = (Array.isArray(candidate.defects) ? candidate.defects : []).filter(defect => !defect.view || shared.has(defect.view)).length;
   const comparableFraming = Math.abs(candOcc - baseOcc) <= 0.2;
   const measuredDefectsReduced = candDefects < baseDefects;
+  const measuredDefectsIncreased = candDefects > baseDefects;
+  const baselineHashes = Object.freeze(baseViews.map(view => view.sha256).filter(hash => SHA256.test(hash ?? '')));
+  const candidateHashes = Object.freeze(candViews.map(view => view.sha256).filter(hash => SHA256.test(hash ?? '')));
+  const unchangedPixels = baselineHashes.length > 0 && baselineHashes.length === candidateHashes.length &&
+    baselineHashes.every((hash, index) => hash === candidateHashes[index]);
   return Object.freeze({
     status: 'measured',
     baselineDefects: baseDefects,
@@ -211,7 +216,12 @@ export function compareVisualCandidates({ baseline = null, candidate = null } = 
     facetScoreDelta: Number((candFacet - baseFacet).toFixed(4)),
     comparableFraming,
     measuredDefectsReduced,
+    measuredDefectsIncreased,
     improved: measuredDefectsReduced,
+    regressed: measuredDefectsIncreased,
+    unchangedPixels,
+    baselineRenderSha256: baselineHashes,
+    candidateRenderSha256: candidateHashes,
     telemetryOnly: true,
     improvedIsNotVisualQuality: true,
     visualQuality: 'not_run',
