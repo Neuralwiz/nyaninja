@@ -238,7 +238,18 @@ async function runAssignment() {
   }
   const live = Boolean(done && ['completed', 'completed_with_caveat', 'awaiting_approval'].includes(done.status));
   const spent = done?.missionBudget?.spentMicroUsd;
-  const verified = live && done.missionId === missionId && done.projectId === projectId &&
+  // Construction acceptance is stricter than generic Mission delivery: a signed
+  // summary without an actual measured construction chain and asset is not proof.
+  const constructionReceipts = Array.isArray(done?.receipts) ? done.receipts : [];
+  const constructionEvidence = !construction || (
+    CONSTRUCTION_CHECKS.every(name => constructionReceipts.some(row =>
+      row?.kind === 'tool' && row.name === name && row.status === 'ok')) &&
+    typeof done?.chatAsset?.assetId === 'string' && done.chatAsset.assetId.length > 0 &&
+    /^[a-f0-9]{64}$/.test(done.chatAsset.sha256 ?? '') &&
+    Number.isSafeInteger(done?.missionBudget?.budgetMicroUsd) &&
+    done.missionBudget.budgetMicroUsd <= MAX_BUDGET_MICRO_USD
+  );
+  const verified = constructionEvidence && live && done.missionId === missionId && done.projectId === projectId &&
     done.deliveryStatus === 'verified' && done.outcomeVerification === 'passed' &&
     done.chainIntegrity === 'verified' && /^[a-f0-9]{64}$/.test(done.resultDigest ?? '') &&
     /^[a-f0-9]{64}$/.test(done.planDigest ?? '') && Boolean(done.independentReceiptId) &&
