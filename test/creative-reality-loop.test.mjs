@@ -5,7 +5,7 @@ import { projectApplicationState, applyApplicationCognitiveDelta } from '../src/
 import { assessCreativeVisualsIndependently } from '../src/core/creative-visual-critic.mjs';
 import { formulateCreativeRepairHypothesis, judgeCreativeRevision, projectRejectedCreativeRepair } from '../src/core/creative-revision-loop.mjs';
 import { creativeRealityFeedback } from '../src/core/creative-reality-feedback.mjs';
-import { groundVisualDefects } from '../src/core/creative-visual-repair.mjs';
+import { groundVisualDefects, proposeTargetedRepairs } from '../src/core/creative-visual-repair.mjs';
 import { measureAnimationObservation } from '../src/core/creative-animation-observation.mjs';
 import { projectCreativeMemory, reuseVerifiedCreativeTechnique } from '../src/core/creative-memory.mjs';
 import { constructionFinishGuard, constructionFeedback, isCreativeRevisionRequest, isModelDeliveryRequest } from '../src/core/construction-finish-guard.mjs';
@@ -88,6 +88,57 @@ test('visual grounding does not invent a default mesh or bone', () => {
   assert.equal(grounded.defects[0].object, null);
   assert.equal(grounded.defects[0].bone, null);
   assert.equal(grounded.workspaceRevision, 3);
+});
+
+test('measured disconnections propose independent corrections without replacing unrelated parts', () => {
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  const sceneDigest = 'd'.repeat(64);
+  const center = { name: 'Carapace', type: 'MESH', location: [0, 0, 0.3],
+    meshIdentity: shaA,
+    worldBounds: { min: [-0.5, -0.5, 0], max: [0.5, 0.5, 0.6] } };
+  const claw = { name: 'Claw', type: 'MESH', location: [2.5, 0, 0.3],
+    meshIdentity: shaB, worldBounds: { min: [2.4, -0.1, 0.2], max: [2.6, 0.1, 0.4] } };
+  const feeler = { name: 'Feeler', type: 'MESH', location: [-2.5, 0, 0.3],
+    meshIdentity: shaB, worldBounds: { min: [-2.6, -0.1, 0.2], max: [-2.4, 0.1, 0.4] } };
+  const observation = { sceneDigest, workspaceRevision: 7, objects: [center, claw, feeler] };
+  const grounded = groundVisualDefects({
+    defects: [
+      { kind: 'unnatural_connection', object: 'Claw', parent: 'Carapace' },
+      { kind: 'unnatural_connection', object: 'Feeler', parent: 'Carapace' }
+    ],
+    observation, sceneDigest, workspaceRevision: 7
+  });
+  assert.equal(grounded.defects[0].meshIdentity, shaB);
+  assert.equal(grounded.defects[0].parentMeshIdentity, shaA);
+  const repair = proposeTargetedRepairs({ grounded, observation });
+  assert.deepEqual(repair.operations.map(row => row.args.name), ['Claw', 'Feeler']);
+  assert.deepEqual(repair.operations[0].args.location, [0.6, 0, 0.3]);
+  assert.deepEqual(repair.operations[1].args.location, [-0.6, 0, 0.3]);
+  assert.equal(repair.regenerateEntireAsset, false);
+  assert.equal(repair.preserveUnaffected, true);
+  assert.equal(repair.independentVerification, 'not_run');
+});
+
+test('connection repair refuses stale scene, stale revision, changed mesh and missing bounds', () => {
+  const sceneDigest = 'c'.repeat(64);
+  const mesh = { name: 'Appendage', type: 'MESH', location: [3, 0, 0],
+    meshIdentity: 'a'.repeat(64), worldBounds: { min: [2.9, -0.1, -0.1], max: [3.1, 0.1, 0.1] } };
+  const core = { name: 'Core', type: 'MESH', location: [0, 0, 0],
+    meshIdentity: 'b'.repeat(64), worldBounds: { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] } };
+  const observation = { sceneDigest, workspaceRevision: 10, objects: [mesh, core] };
+  const grounded = groundVisualDefects({
+    defects: [{ kind: 'unnatural_connection', object: 'Appendage', parent: 'Core' }],
+    observation, sceneDigest, workspaceRevision: 10
+  });
+  const proposals = candidate => proposeTargetedRepairs({ grounded, observation: candidate }).operations;
+  assert.equal(proposals(observation).length, 1);
+  assert.deepEqual(proposals({ ...observation, sceneDigest: 'd'.repeat(64) }), []);
+  assert.deepEqual(proposals({ ...observation, workspaceRevision: 11 }), []);
+  assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, meshIdentity: 'e'.repeat(64) }, core] }), []);
+  assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, worldBounds: null }, core] }), []);
+  assert.deepEqual(proposals({ ...observation, objects: [{ ...mesh, parent: 'Rig' }, core] }), []);
+  assert.deepEqual(proposals({ ...observation, objects: [mesh] }), []);
 });
 
 test('revision judgment does not treat measured defects as visual quality', () => {
