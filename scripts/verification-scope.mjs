@@ -148,6 +148,10 @@ const MISSION = [
   /^src\/core\/mission-/,
   /^src\/runner\/runner-/,
   /^scripts\/run-adaptive-mission-acceptance\.mjs$/,
+  /^scripts\/preflight-core-loop\.mjs$/,
+  /^scripts\/run-live-autonomous-assignment\.mjs$/,
+  /^test\/core-loop-.*\.test\.mjs$/,
+  /^test\/live-autonomous-assignment\.test\.mjs$/,
   /^test\/.*mission.*\.test\.mjs$/
 ];
 
