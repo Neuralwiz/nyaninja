@@ -1,4 +1,5 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
+import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
 import { creativeStructureDigest, structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
 import { PREVIEW_IMPLEMENTATION_ID } from './execution-identity.mjs';
@@ -435,6 +436,8 @@ function measuredFeatureSamples(rows) {
           : Number.isFinite(output.tradeoff?.peakMemoryBytes) ? output.tradeoff.peakMemoryBytes : null,
         coveragePercent,
         lostFeatures,
+        thinWall: output.featureReport?.thinWalls?.lost === true || Number.isFinite(output.featureReport?.thinWalls?.fieldMinThickness),
+        cavity: output.featureReport?.cavities?.lostCavity === true || (output.featureReport?.cavities?.enclosedCavitySamples ?? 0) > 0,
         preserved: output.featureReport?.preserved !== false && lostFeatures.length === 0 && !(coveragePercent != null && coveragePercent < 95)
       });
     }
@@ -496,7 +499,16 @@ function nextFeatureAction(sample, persisted) {
 }
 
 /** Detect missed coverage or lost source features. Does not name a replacement method. */
-export function measuredFeatureLoss(rows = []) {
+function reusedConstructionMethod(sample, methods, environmentDigest) {
+  const situation = situationFromMeasurement(sample);
+  for (const record of Array.isArray(methods) ? methods : []) {
+    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
+    if (decision.reusable) return decision;
+  }
+  return null;
+}
+
+export function measuredFeatureLoss(rows = [], { constructionMethods = [], environmentDigest = null } = {}) {
   const byObject = new Map();
   for (const sample of measuredFeatureSamples(rows)) {
     const list = byObject.get(sample.object) ?? [];
@@ -514,12 +526,19 @@ export function measuredFeatureLoss(rows = []) {
     }
     const persisted = distinct.length >= 2 && featureLossPersists(distinct.at(-2)) && featureLossPersists(distinct.at(-1));
     const coverageMiss = Number.isFinite(latest.coveragePercent) && latest.coveragePercent < 95;
+    const reused = reusedConstructionMethod(latest, constructionMethods, environmentDigest);
     return Object.freeze({
       reason: persisted
         ? (coverageMiss ? 'COVERAGE_MISS_PERSISTS_ACROSS_SAMPLING' : 'FEATURE_LOSS_PERSISTS_ACROSS_SAMPLING')
         : (coverageMiss && !(latest.lostFeatures ?? []).length ? 'COVERAGE_MISS_MEASURED' : 'FEATURE_LOSS_MEASURED'),
       object,
-      nextAction: nextFeatureAction(latest, persisted),
+      nextAction: reused?.nextAction ?? nextFeatureAction(latest, persisted),
+      reusedMethod: reused ? Object.freeze({
+        identity: reused.identity,
+        technique: reused.technique,
+        verifiedCases: reused.verifiedCases,
+        grantsPermission: false
+      }) : null,
       candidates: scoreFeatureActions(latest, persisted),
       measurements: Object.freeze({
         sampling: latest.sampling,
@@ -572,7 +591,7 @@ export function persistentGeometricDefect(rows = []) {
 }
 
 /** Bounded feedback for the existing Operator loop, not a second planner. */
-export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null } = {}) {
+export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null, constructionMethods = [], environmentDigest = null } = {}) {
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal)) return null;
   const state = constructionState(rows);
   const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
@@ -632,7 +651,7 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
       ? prerequisiteHints
     : constrained ? ['chat_asset_inspect']
     : [...((candidate.parentId || revisions.size > 1) ? (measured ? ['chat_asset_design_frontier','chat_asset_experiment_delta','chat_asset_evolution_schedule'] : ['chat_asset_measure_revisions']) : []), 'chat_asset_revision_brief'];
-  const methodEscalation = persistentGeometricDefect(rows) ?? measuredFeatureLoss(rows);
+  const methodEscalation = persistentGeometricDefect(rows) ?? measuredFeatureLoss(rows, { constructionMethods, environmentDigest });
   const laboratory = !candidate && !constrained && (repeatedFailure || methodEscalation || structureRequiresObservation(goal))
     ? ['algorithm_method_reuse', 'algorithm_evaluate'] : [];
   const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
