@@ -14,7 +14,7 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
   'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
-  'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
+  'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'simplify_mesh', 'deform_region', 'repair_mesh'
 ]);
 
 /** Modules an isolated Blender script may import. */
@@ -24,7 +24,7 @@ export const BLENDER_SCRIPT_IMPORTS = Object.freeze([
 
 /** Operations whose own output the Operator needs to read. */
 export const BLENDER_REPORTED_OPS = Object.freeze([
-  'add_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
+  'add_material', 'apply_surface_material', 'add_sdf_mesh', 'edit_sdf_mesh', 'add_mesh', 'analyze_topology', 'analyze_curvature', 'simplify_mesh', 'deform_region', 'repair_mesh', 'run_isolated_script'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -71,7 +71,11 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   export_glb: Object.freeze({ required: [], args: { path: 'assets/application/export.glb' } }),
   add_camera: Object.freeze({ required: ['name'], args: { name: 'string', location: '[x,y,z]', lookAt: '[x,y,z]' } }),
   add_light: Object.freeze({ required: ['name'], args: { name: 'string', kind: ['AREA', 'SUN', 'POINT', 'SPOT'], location: '[x,y,z]', energy: 'number' } }),
-  add_material: Object.freeze({ required: ['name'], args: { name: 'string', object: 'mesh name', color: '[r,g,b]', metallic: 'number', roughness: 'number', emission: '[r,g,b]', emissionStrength: 'number', transmission: 'number', alpha: 'number' } }),
+  add_material: Object.freeze({ required: ['name'], args: { name: 'string', object: 'mesh name', color: '[r,g,b]', metallic: 'number', roughness: 'number', emission: '[r,g,b]', emissionStrength: 'number', transmission: 'number', alpha: 'number',
+    graph: 'optional procedural shader graph {nodes: [{id, type, inputs: {Socket: value | "@id.Output"}, props, stops}], surface: {baseColor, roughness, metallic, normal, emission, emissionStrength, alpha, ...}}; node types coordinates, geometry, attribute, mapping, noise, voronoi, wave, gradient, checker, brick, math, vector_math, mix, ramp, map_range, clamp, bump, separate_xyz, combine_xyz, separate_color, combine_color, hue_saturation, invert, occlusion; duplicate sockets use "Value#1"',
+    region: 'optional {center, radius} to assign this material only to faces in that world region',
+    bake: 'boolean; bake linked color, roughness, metallic, normal and emission for GLB export', bakeSize: '64-1024' } }),
+  uv_unwrap: Object.freeze({ required: ['name'], args: { name: 'mesh name', method: ['smart', 'cube', 'sphere', 'cylinder', 'unwrap'], angle: 'degrees 1-89', margin: '0-0.5' } }),
   build_skeleton: Object.freeze({
     required: ['name', 'segments'],
     args: { name: 'string', segments: 'array of {name, points, radii, role, semanticId}', voxelSize: 'number', groundZ: 'number' }
@@ -95,6 +99,15 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
       maxVertices: 'optional integer 64-20000 vertex budget for refinement',
       smoothK: 'number',
       semanticId: 'optional string'
+    }
+  }),
+  edit_sdf_mesh: Object.freeze({
+    required: ['name', 'primitives'],
+    args: {
+      name: 'object created by add_sdf_mesh whose mesh has not been edited since',
+      primitives: 'array of 1-16 add_sdf_mesh primitives in the object local coordinates, appended to the stored construction (32 total)',
+      resolution: 'optional integer 8-48',
+      smoothK: 'optional number for the appended primitives'
     }
   }),
   add_mesh: Object.freeze({ required: ['name', 'vertices', 'faces'], args: { name: 'string', vertices: '[[x,y,z],...] within the 8000-character args limit; compute larger meshes with geom.build_mesh in run_isolated_script', faces: '[[i,j,k,...],...]', semanticId: 'optional string' } }),
@@ -134,7 +147,10 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'build_skeleton_object', via: 'build_skeleton', use: 'fused manifold from named segments; not an object recipe' }),
   Object.freeze({ name: 'build_chain_object', via: 'add_chain', use: 'interlocking chain or cable links from an anchor' }),
   Object.freeze({ name: 'build_suspended_payload', via: 'add_suspended_payload', use: 'hanging payload attached to a chain' }),
-  Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'procedural PBR and emissive materials' }),
+  Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'fixed procedural PBR and emissive styles' }),
+  Object.freeze({ name: 'build_shader_graph', via: 'add_material', use: 'author a procedural shader graph from general nodes' }),
+  Object.freeze({ name: 'write_attribute', via: 'run_isolated_script', use: 'write_attribute(obj, name, values) stores per-vertex values that an attribute shader node can read' }),
+  Object.freeze({ name: 'bake_pbr_for_export', via: 'add_material', use: 'bake linked PBR channels into textures that survive GLB export' }),
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
   Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
   Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds; vectorized=True passes an (n,3) numpy array and enables local refinement, tolerance sets its world-space deviation' }),

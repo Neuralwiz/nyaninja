@@ -647,7 +647,7 @@ def op_open_blend(args, workspace):
 def op_save_blend(args, workspace):
     path = application_write_path(workspace, args.get("path") or "assets/application/scene.blend", suffix=".blend")
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), compress=True)
     persist = persist_blend_chunks(workspace, path)
     return {"path": path.relative_to(workspace).as_posix(), "sha256": digest_path(path), "persist": persist}
 
@@ -769,10 +769,14 @@ def op_add_material(args):
     name = args.get("name")
     if not isinstance(name, str) or not name:
         fail("BLENDER_NAME_INVALID")
-    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    graph = args.get("graph")
+    if graph is not None:
+        material = geom.build_shader_graph(name, graph)
+    else:
+        material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     material.use_nodes = True
     principled = material.node_tree.nodes.get("Principled BSDF")
-    if principled:
+    if principled and graph is None:
         color = rgb(args.get("color"))
         if "Base Color" in principled.inputs:
             principled.inputs["Base Color"].default_value = color
@@ -812,23 +816,38 @@ def op_add_material(args):
         obj = object_by_name(target)
         if obj.type != "MESH":
             fail("BLENDER_MESH_REQUIRED")
+        region = args.get("region")
+        if region is not None:
+            if not isinstance(region, dict) or region.get("center") is None:
+                fail("BLENDER_GEOMETRY_ARGS_INVALID")
+            radius = region.get("radius")
+            radius = [_bounded({"r": v}, "r", 0.001, 100.0) for v in vec3(radius)] if isinstance(radius, list) \
+                else _bounded(region, "radius", 0.001, 100.0)
+            faces = geom.assign_material_region(obj, material, vec3(region["center"]), radius)
+            return {"name": material.name, "regionFaces": faces}
         if obj.data.materials:
             obj.data.materials[0] = material
         else:
             obj.data.materials.append(material)
-    return {"name": material.name}
+    result = {"name": material.name}
+    if graph is not None:
+        result["nodes"] = len(graph.get("nodes", []))
+    if args.get("bake") is True:
+        if not target:
+            fail("BLENDER_MESH_REQUIRED")
+        result["bake"] = geom.bake_pbr_for_export(obj, int(_bounded(args, "bakeSize", 64, 1024, 256)))
+    return result
 
 
 def op_uv_unwrap(args):
     obj = object_by_name(args.get("name"))
     if obj.type != "MESH":
         fail("BLENDER_MESH_REQUIRED")
-    select_only(obj)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=66.0)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    return {"name": obj.name, "uvLayers": [layer.name for layer in obj.data.uv_layers]}
+    method = args.get("method", "smart")
+    if method not in {"smart", "cube", "sphere", "cylinder", "unwrap"}:
+        fail("BLENDER_UV_METHOD_INVALID")
+    layers = geom.unwrap_uv(obj, method, _bounded(args, "angle", 1.0, 89.0, 66.0), _bounded(args, "margin", 0.0, 0.5, 0.02))
+    return {"name": obj.name, "uvLayers": layers, "method": method}
 
 
 def op_geometry_nodes(args):
@@ -2693,6 +2712,9 @@ def _execute_isolated_source(path, source, inputs):
     }, **allowed}
 
     def preloaded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        # ndarray reductions such as mean and std import this NumPy helper lazily.
+        if not level and name in ("numpy.core._methods", "numpy._core._methods") and name in sys.modules:
+            return sys.modules[name] if fromlist else numpy_module
         module = importable.get(name)
         if level or module is None:
             raise ImportError("BLENDER_SCRIPT_IMPORT_FORBIDDEN")
@@ -3095,15 +3117,9 @@ def op_add_mesh(args):
     return {"name": obj.name, "vertices": len(obj.data.vertices), "faces": len(obj.data.polygons)}
 
 
-def op_add_sdf_mesh(args):
-    name = args.get("name")
+def _sdf_primitives(args, default_k=0.08):
     primitives = args.get("primitives")
-    if not isinstance(name, str) or not name:
-        fail("BLENDER_NAME_INVALID")
     if not isinstance(primitives, list) or not primitives or len(primitives) > 16:
-        fail("BLENDER_SDF_INVALID")
-    resolution = args.get("resolution", 24)
-    if not isinstance(resolution, int) or resolution < 8 or resolution > 48:
         fail("BLENDER_SDF_INVALID")
 
     def number(value, low, high):
@@ -3116,7 +3132,7 @@ def op_add_sdf_mesh(args):
             fail("BLENDER_SDF_INVALID")
         return [number(v, -100.0, 100.0) for v in vec3(value)]
 
-    smooth_k = number(args.get("smoothK", 0.08), 0.0, 2.0)
+    smooth_k = number(args.get("smoothK", default_k), 0.0, 2.0)
     cleaned = []
     for spec in primitives:
         if not isinstance(spec, dict) or spec.get("mode", "union") not in {"union", "subtract", "intersect"}:
@@ -3145,18 +3161,17 @@ def op_add_sdf_mesh(args):
         else:
             fail("BLENDER_SDF_INVALID")
         cleaned.append(item)
-    if cleaned[0]["mode"] != "union":
+    return cleaned, smooth_k
+
+
+def _sdf_resolution(args, default=24):
+    resolution = args.get("resolution", default)
+    if isinstance(resolution, bool) or not isinstance(resolution, int) or resolution < 8 or resolution > 48:
         fail("BLENDER_SDF_INVALID")
-    tolerance = args.get("tolerance")
-    if tolerance is not None:
-        tolerance = number(tolerance, 0.0, 10.0)
-    max_vertices = args.get("maxVertices")
-    if max_vertices is not None and (not isinstance(max_vertices, int) or not 64 <= max_vertices <= geom.FIELD_MESH_MAX_VERTICES):
-        fail("BLENDER_SDF_INVALID")
-    obj = geom.build_sdf_mesh(name, cleaned, resolution=resolution, smooth_k=smooth_k, tolerance=tolerance, max_vertices=max_vertices)
-    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
-        obj["semanticId"] = args.get("semanticId")[:63]
-    ensure_object_budget()
+    return resolution
+
+
+def _sdf_receipt(obj, resolution):
     topology = geom.analyze_topology(obj)
     report = geom.field_mesh_report(obj) or {}
     return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution,
@@ -3167,6 +3182,51 @@ def op_add_sdf_mesh(args):
             "deviation": report.get("deviation"),
             "refinementLevels": report.get("refinementLevels", 0),
             "missedPrimitives": report.get("missedPrimitives", [])}
+
+
+def op_add_sdf_mesh(args):
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    resolution = _sdf_resolution(args)
+    cleaned, smooth_k = _sdf_primitives(args)
+    if cleaned[0]["mode"] != "union":
+        fail("BLENDER_SDF_INVALID")
+    tolerance = args.get("tolerance")
+    if tolerance is not None:
+        if not isinstance(tolerance, (int, float)) or not math.isfinite(tolerance) or not 0.0 <= tolerance <= 10.0:
+            fail("BLENDER_SDF_INVALID")
+        tolerance = float(tolerance)
+    max_vertices = args.get("maxVertices")
+    if max_vertices is not None and (not isinstance(max_vertices, int) or not 64 <= max_vertices <= geom.FIELD_MESH_MAX_VERTICES):
+        fail("BLENDER_SDF_INVALID")
+    obj = geom.build_sdf_mesh(name, cleaned, resolution=resolution, smooth_k=smooth_k, tolerance=tolerance, max_vertices=max_vertices)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    obj["nyaninjaSdfIdentity"] = measured_mesh_identity(obj)
+    ensure_object_budget()
+    return _sdf_receipt(obj, resolution)
+
+
+def op_edit_sdf_mesh(args):
+    obj = mesh_required(args.get("name"))
+    stored = obj.get("nyaninjaSdfSource")
+    if not isinstance(stored, str):
+        fail("BLENDER_SDF_SOURCE_MISSING")
+    if obj.get("nyaninjaSdfIdentity") != measured_mesh_identity(obj):
+        fail("BLENDER_SDF_SOURCE_MODIFIED")
+    spec = json.loads(stored)
+    resolution = _sdf_resolution(args, spec["resolution"])
+    cleaned, _ = _sdf_primitives(args, spec["smoothK"])
+    if len(spec["primitives"]) + len(cleaned) > 32:
+        fail("BLENDER_SDF_INVALID")
+    had_uv = bool(obj.data.uv_layers)
+    geom.edit_sdf_mesh(obj, cleaned, resolution=resolution)
+    obj["nyaninjaSdfIdentity"] = measured_mesh_identity(obj)
+    receipt = _sdf_receipt(obj, resolution)
+    receipt["primitives"] = len(spec["primitives"]) + len(cleaned)
+    receipt["uvDiscarded"] = had_uv
+    return receipt
 
 
 def op_build_skeleton(args):
@@ -3272,7 +3332,7 @@ def op_add_chain(args):
     select_only(obj)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=66.0)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
     bpy.ops.object.mode_set(mode="OBJECT")
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
@@ -3338,7 +3398,7 @@ def op_add_suspended_payload(args):
             select_only(mesh)
             bpy.ops.object.mode_set(mode="EDIT")
             bpy.ops.mesh.select_all(action="SELECT")
-            bpy.ops.uv.smart_project(angle_limit=66.0)
+            bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
             bpy.ops.object.mode_set(mode="OBJECT")
     ensure_object_budget()
     return {
@@ -3362,7 +3422,7 @@ def op_apply_surface_material(args):
     geom.assign_material(obj, material)
     baked = None
     if args.get("bake") is True:
-        baked = geom.bake_pbr_for_export(obj)
+        baked = geom.bake_pbr_for_export(obj, int(_bounded(args, "bakeSize", 64, 1024, 256)))
     return {"name": obj.name, "material": material.name, "style": style, "bake": baked}
 
 
@@ -3439,6 +3499,7 @@ OPS = {
     "apply_surface_material": lambda args, workspace: op_apply_surface_material(args),
     "verify_structure": lambda args, workspace: op_verify_structure(args),
     "add_sdf_mesh": lambda args, workspace: op_add_sdf_mesh(args),
+    "edit_sdf_mesh": lambda args, workspace: op_edit_sdf_mesh(args),
     "add_mesh": lambda args, workspace: op_add_mesh(args),
     "analyze_topology": lambda args, workspace: op_analyze_topology(args),
     "simplify_mesh": lambda args, workspace: op_simplify_mesh(args),
