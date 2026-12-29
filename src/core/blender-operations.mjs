@@ -87,7 +87,9 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     args: {
       name: 'string',
       primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
-      resolution: 'integer 8-48; nearby resolutions are retried when the extracted surface is not closed',
+      resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features',
+      tolerance: 'optional world-space surface deviation that triggers local refinement; 0 disables refinement',
+      maxVertices: 'optional integer 64-20000 vertex budget for refinement',
       smoothK: 'number',
       semanticId: 'optional string'
     }
@@ -121,7 +123,7 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'procedural PBR and emissive materials' }),
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
   Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
-  Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds' }),
+  Object.freeze({ name: 'build_field_mesh', via: 'run_isolated_script', use: 'polygonize any signed field function(point) inside given bounds; vectorized=True passes an (n,3) numpy array and enables local refinement, tolerance sets its world-space deviation' }),
   Object.freeze({ name: 'build_mesh', via: 'add_mesh', use: 'explicit vertices and faces from a computed surface' }),
   Object.freeze({ name: 'analyze_topology', via: 'analyze_topology', use: 'manifoldness, boundary edges, normal consistency, area and volume' }),
   Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives combined by smooth union, subtraction or intersection' })
