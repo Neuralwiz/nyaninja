@@ -18,6 +18,7 @@ import {
   normalizeBlenderInvokeArguments,
   attachBlenderRecovery,
   BLENDER_BRIDGE_OPS,
+  BLENDER_RENDER_VIEWS,
   BLENDER_REPORTED_OPS,
   BLENDER_SCRIPT_IMPORTS
 } from './blender-operations.mjs';
@@ -169,11 +170,6 @@ async function writeWorkspaceBytes(projectCoordinator, localBlender, relativePat
     await writeFile(target, buffer);
   }
   if (!projectCoordinator) return;
-  const text = buffer.toString('utf8');
-  if (Buffer.from(text, 'utf8').equals(buffer)) {
-    await writeText(projectCoordinator, relativePath, text, fence);
-    return;
-  }
   const encoded = buffer.toString('base64');
   const chunkSize = 180000;
   const chunks = [];
@@ -191,13 +187,36 @@ async function writeWorkspaceBytes(projectCoordinator, localBlender, relativePat
   }), fence);
 }
 
+function boundRenderItems(record) {
+  return (Array.isArray(record?.renders) ? record.renders : []).filter(item =>
+    BLENDER_RENDER_VIEWS.includes(item?.view) && item.path === 'assets/application/renders/' + item.view + '.png' &&
+    /^[a-f0-9]{64}$/.test(item.sha256 ?? ''));
+}
+
+const archivedRenderPath = view => 'assets/application/renders/previous/' + view + '.png';
+
+/** Copy the bound baseline renders aside before Blender overwrites them. */
+async function archiveBoundRenders({ record, projectCoordinator, localBlender, fence }) {
+  const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
+  const archived = [];
+  for (const item of boundRenderItems(record)) {
+    const target = archivedRenderPath(item.view);
+    const existing = await readBytes(target);
+    if (!existing || sha256(existing) !== item.sha256) {
+      const bytes = await readBytes(item.path);
+      if (!bytes || sha256(bytes) !== item.sha256) continue;
+      await writeWorkspaceBytes(projectCoordinator, localBlender, target, bytes, fence);
+    }
+    archived.push({ view: item.view, sha256: item.sha256, path: target });
+  }
+  return archived;
+}
+
 async function restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence }) {
-  const renders = Array.isArray(previousVisual?.renders) ? previousVisual.renders : [];
-  if (!renders.length) return false;
+  const renders = boundRenderItems(previousVisual);
+  if (!renders.length || renders.length !== previousVisual.renders.length) return false;
   for (const item of renders) {
-    if (typeof item?.view !== 'string' || typeof item?.path !== 'string' || !/^[a-f0-9]{64}$/.test(item.sha256 ?? '')) return false;
-    const archived = 'assets/application/renders/previous/' + item.view + '.png';
-    const bytes = await readBytes(archived);
+    const bytes = await readBytes(archivedRenderPath(item.view));
     if (!bytes || sha256(bytes) !== item.sha256) return false;
     await writeWorkspaceBytes(projectCoordinator, localBlender, item.path, bytes, fence);
     const restored = await readBytes(item.path);
@@ -823,6 +842,7 @@ export function createApplicationBridgeTools({
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
         let expectedCommitSceneDigest = null;
+        let acceptedVisualRevision = null;
         if (rollbackOnRegression === true || rollbackOnVisualRegression === true) {
           const resumed = resumeBlend || (autoResume ? BLEND_PATH : null);
           if (!resumed || isolateVerification === true ||
@@ -852,33 +872,45 @@ export function createApplicationBridgeTools({
           const baseVerification = rollbackOnRegression === true
             ? structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
             : null;
-          const previousViews = previousVisual
-            ? [...new Set((previousVisual.renders ?? []).map(item => item.view).filter(view => typeof view === 'string'))]
-            : [];
+          const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
           const previousSettings = previousVisual?.renderConfig ?? {};
+          const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
           const trialOperations = requestOps.filter(item => item.op !== 'save_blend');
           if (previousVisual) {
-            if (!previousViews.length) return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
+            if (!previousViews.length || previousViews.length !== previousVisual.renders.length ||
+                !['width', 'height', 'samples'].every(key => Number.isInteger(previousSettings[key])) ||
+                !['preview', 'final'].includes(previousSettings.quality)) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_REQUIRES_BOUND_OBSERVATION' };
+            }
+            const archived = await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() });
+            if (archived.length !== previousViews.length) {
+              return { status: 'blocked', reason: 'VISUAL_ROLLBACK_BASELINE_RENDERS_MISSING', sceneDigest: baseObservation.sceneDigest };
+            }
             // Render after inspection so preview cameras cannot change the digest that will be committed.
-            if (!trialOperations.some(item => item.op === 'inspect')) trialOperations.push({ op: 'inspect', args: {} });
+            if (trialOperations.at(-1)?.op !== 'inspect') trialOperations.push({ op: 'inspect', args: {} });
             trialOperations.push({
               op: 'render_views',
               args: {
                 views: previousViews,
-                ...(Number.isInteger(previousSettings.width) ? { width: previousSettings.width } : {}),
-                ...(Number.isInteger(previousSettings.height) ? { height: previousSettings.height } : {}),
-                ...(Number.isInteger(previousSettings.samples) ? { samples: previousSettings.samples } : {}),
-                ...(previousSettings.quality === 'preview' || previousSettings.quality === 'final' ? { quality: previousSettings.quality } : {})
+                width: previousSettings.width,
+                height: previousSettings.height,
+                samples: previousSettings.samples,
+                quality: previousSettings.quality,
+                ...(Number.isInteger(previousSettings.frame) ? { frame: previousSettings.frame } : {})
               }
             });
+            if (trialOperations.length > 64) return { status: 'blocked', reason: 'BLENDER_OPERATIONS_INVALID' };
           }
           const trial = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1', resumeBlend: resumed, expectedSceneDigest: baseObservation.sceneDigest,
             operations: trialOperations
           });
-          if (trial.status !== 'ok') return trial;
+          if (trial.status !== 'ok') {
+            if (previousVisual) await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() });
+            return trial;
+          }
           const trialObservation = previousVisual
-            ? (trial.result.receipts.find(item => item.op === 'inspect')?.output ?? trial.result.observation)
+            ? (trial.result.receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation)
             : trial.result.observation;
           const trialExtras = measurementExtras(trial, trialObservation);
           const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
@@ -889,7 +921,6 @@ export function createApplicationBridgeTools({
             afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
             targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
           }) : null;
-          const readBytes = relativePath => readPersistedRender(projectCoordinator, relativePath, localBlender);
           let visualRevision = null;
           if (previousVisual) {
             const trialRenders = trial.result.receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
@@ -899,10 +930,8 @@ export function createApplicationBridgeTools({
               objects: trialObservation.objects,
               readBytes
             });
-            const comparableSettings = previousVisual.renderConfig?.width === (previousSettings.width ?? 512) &&
-              previousVisual.renderConfig?.height === (previousSettings.height ?? 512) &&
-              previousVisual.renderConfig?.samples === (previousSettings.samples ?? 16);
-            visualRevision = !comparableSettings || candidateVisual.status !== 'measured'
+            const complete = previousViews.every(view => candidateVisual.views?.some(item => item.view === view && item.status === 'measured'));
+            visualRevision = !complete || candidateVisual.status !== 'measured'
               ? Object.freeze({ status: 'not_run', reason: 'VISUAL_MEASUREMENT_INCOMPLETE', visualQuality: 'not_run' })
               : Object.freeze({
                 ...compareVisualCandidates({ baseline: previousVisual.visual, candidate: candidateVisual }),
@@ -913,26 +942,17 @@ export function createApplicationBridgeTools({
           const visualRejected = visualRevision && (visualRevision.status !== 'measured' ||
             visualRevision.regressed === true || visualRevision.comparableFraming === false);
           if (revision?.status === 'regressed' || revision?.status === 'not_run' || visualRejected) {
-            if (previousVisual) {
-              const restored = await restoreBoundRenders({
-                previousVisual, projectCoordinator, localBlender, readBytes, fence: fence()
-              });
-              if (!restored) {
-                return {
-                  status: 'rolled_back',
-                  reason: 'VISUAL_BASELINE_RESTORE_FAILED',
-                  sceneDigest: baseObservation.sceneDigest,
-                  visualQuality: 'not_run',
-                  restoreVerified: false
-                };
-              }
-            }
+            const restoreVerified = previousVisual
+              ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
+              : null;
             if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
             return {
               status: 'rolled_back',
-              reason: visualRejected
-                ? (visualRevision.regressed === true ? 'VISUAL_MEASUREMENT_REGRESSED' : visualRevision.reason ?? 'VISUAL_COMPARISON_NOT_RUN')
-                : revision.reason,
+              reason: revision?.status === 'regressed' || revision?.status === 'not_run' ? revision.reason
+                : visualRevision.regressed === true ? 'VISUAL_MEASUREMENT_REGRESSED'
+                  : visualRevision.comparableFraming === false ? 'VISUAL_FRAMING_NOT_COMPARABLE'
+                    : visualRevision.reason ?? 'VISUAL_COMPARISON_NOT_RUN',
+              ...(restoreVerified === null ? {} : { restoreVerified }),
               ...(revision ? { structuralRevision: revision } : {}),
               ...(visualRevision ? { visualRevision } : {}),
               sceneDigest: baseObservation.sceneDigest,
@@ -941,6 +961,7 @@ export function createApplicationBridgeTools({
               visualQuality: 'not_run'
             };
           }
+          acceptedVisualRevision = visualRevision;
           if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
@@ -1050,6 +1071,7 @@ export function createApplicationBridgeTools({
         return {
           status: 'ok',
           structuralRevision,
+          ...(acceptedVisualRevision ? { visualRevision: acceptedVisualRevision } : {}),
           ...(operationResults.length ? { operationResults } : {}),
           ...(usedMethods.length ? { usedMethods } : {}),
           constructionSummary: constructionSummary(observation, structural),
@@ -1160,6 +1182,9 @@ export function createApplicationBridgeTools({
         ];
         const renderSettings = Object.freeze({ quality: 'preview', width: 512, height: 512, samples: 16 });
         const previousVisual = boundVisualObservation(await readVisualObservationRecord(projectCoordinator, localBlender));
+        const archivedRenders = previousVisual
+          ? await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() })
+          : [];
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
@@ -1188,22 +1213,13 @@ export function createApplicationBridgeTools({
           readBytes
         });
         const workspaceRevision = await currentWorkspaceRevision(projectCoordinator);
-        const previousRenders = [];
-        if (previousVisual) {
-          for (const view of requested) {
-            const archived = 'assets/application/renders/previous/' + view + '.png';
-            const bytes = await readBytes(archived);
-            const expected = previousVisual.renders?.find(item => item.view === view)?.sha256 ?? null;
-            if (bytes && expected && sha256(bytes) === expected) {
-              previousRenders.push({ view, sha256: expected, path: archived });
-            }
-          }
-        }
+        const previousRenders = archivedRenders.filter(item => requested.includes(item.view));
         const comparableSettings = previousVisual &&
           previousVisual.renderConfig?.width === renderSettings.width &&
           previousVisual.renderConfig?.height === renderSettings.height &&
           previousVisual.renderConfig?.samples === renderSettings.samples &&
-          previousVisual.renderConfig?.quality === renderSettings.quality;
+          previousVisual.renderConfig?.quality === renderSettings.quality &&
+          (previousVisual.renderConfig?.frame ?? null) === (Number.isInteger(frame) ? frame : null);
         const visualComparison = !previousVisual
           ? Object.freeze({ status: 'not_run', reason: 'NO_BASELINE_VISUAL_OBSERVATION', visualQuality: 'not_run' })
           : previousVisual.sceneDigest === observation.sceneDigest
@@ -1429,7 +1445,12 @@ export function createApplicationBridgeTools({
             type: 'input_text',
             text: 'Inspect the attached bound renders. Each image is labeled with its camera view and SHA-256. Pixel measurements are not visual quality. Independent assessment is ' +
               String(output?.independentVisualAssessment ?? 'not_run') + '.\n' +
-              JSON.stringify({ plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, hypotheses: summary.hypotheses, ...summary }).slice(0, 12_000)
+              JSON.stringify({
+                status: summary.status, reason: summary.reason, sceneDigest: summary.sceneDigest,
+                visualQuality: summary.visualQuality, visualComparison: summary.visualComparison, repair: summary.repair,
+                hypotheses: summary.hypotheses, renderConfig: summary.renderConfig, renderArtifactHashes: summary.renderArtifactHashes,
+                plantTrial: summary.plantTrial, supportDiscovery: summary.supportDiscovery, animation: summary.animation, ...summary
+              }).slice(0, 12_000)
           },
           ...attached.flatMap(item => ([
             { type: 'input_text', text: 'View ' + item.view + ' SHA-256 ' + item.sha256 },

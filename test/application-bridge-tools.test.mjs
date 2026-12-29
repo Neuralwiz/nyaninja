@@ -74,7 +74,7 @@ test('render then save keeps the authored camera and restores a missing GLB from
         { op: 'import_mesh', args: { path: 'assets/application/export.glb' } }
       ]
     });
-    assert.equal(reimported.status, 'ok');
+    assert.equal(reimported.status, 'ok', JSON.stringify(reimported).slice(0, 500));
     assert.equal(reimported.observation.objects.some(item => item.type === 'MESH'), true);
 
     const stale = await tools.application_invoke.execute({

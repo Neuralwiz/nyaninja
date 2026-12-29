@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { composeConstructionRequirements, deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
@@ -220,6 +220,16 @@ test('chat visual observe supplies labeled render pixels to the next model turn'
 
 test('chat rejects a visually worse candidate and keeps the previous construction', { skip: !blenderAvailable }, async () => {
   const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  // Production hydrates only the persisted text chunks; binary renders do not survive between calls.
+  const executeTerminal = context.execution.executeTerminal;
+  context.execution.executeTerminal = async (...args) => {
+    const renders = path.join(context.execution.workspace, 'assets/application/renders');
+    for (const dir of [renders, path.join(renders, 'previous')]) {
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) if (name.endsWith('.png')) rmSync(path.join(dir, name));
+    }
+    return executeTerminal(...args);
+  };
   try {
     const built = await scripted({ ...context, connectingIp: '198.51.100.89' }, 'geometry-visual-rollback-1', 'Build a 3D model in Blender of a shell and inspect the rendered views.', [
       () => invoke([
@@ -250,10 +260,14 @@ test('chat rejects a visually worse candidate and keeps the previous constructio
     assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 400));
     assert.notEqual(repaired.sceneDigest, baseline.sceneDigest);
     assert.equal(improved.visualComparison.status, 'measured', JSON.stringify(improved.visualComparison));
+    assert.deepEqual(improved.visualComparison.previousRenders.map(item => item.sha256), baseline.renderArtifactHashes);
+    assert.equal(repaired.visualRevision.regressed, false);
+    assert.ok(built.run.outputs.some(item => JSON.stringify(item.value).includes('previousRenders')), 'the model sees the before/after comparison');
     assert.equal(improved.visualQuality, 'not_run');
     assert.equal(improved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
     assert.equal(rejected.status, 'rolled_back', JSON.stringify(rejected).slice(0, 400));
     assert.equal(rejected.reason, 'VISUAL_MEASUREMENT_REGRESSED');
+    assert.equal(rejected.restoreVerified, true);
     assert.equal(rejected.sceneDigest, improved.sceneDigest);
     const resumed = await scripted({ ...context, connectingIp: '198.51.100.90' }, 'geometry-visual-rollback-1', 'Continue the existing shell construction.', [
       () => ({ name: 'application_observe', args: {} })
