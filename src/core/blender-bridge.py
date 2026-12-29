@@ -1104,7 +1104,9 @@ def op_render_views(args, workspace):
             if view == "contact_sheet":
                 path = output / "contact_sheet.png"
                 if path.is_file():
-                    (previous_dir / path.name).write_bytes(path.read_bytes())
+                    archived = previous_dir / path.name
+                    archived.write_bytes(path.read_bytes())
+                    persist_render_b64(workspace, archived)
                 sheet = render_contact_sheet(path, camera, center, offsets, width, height)
             else:
                 sheet = None
@@ -1127,7 +1129,9 @@ def op_render_views(args, workspace):
                 look_at(camera, Vector((center.x, center.y, 0.18 if view in {"ground", "support"} else center.z)))
                 path = output / (view + ".png")
                 if path.is_file():
-                    (previous_dir / path.name).write_bytes(path.read_bytes())
+                    archived = previous_dir / path.name
+                    archived.write_bytes(path.read_bytes())
+                    persist_render_b64(workspace, archived)
                 scene.render.filepath = str(path)
                 bpy.ops.render.render(write_still=True)
                 if view in {"silhouette", "wireframe", "skeleton", "neutral", "inspection"}:
@@ -1163,7 +1167,7 @@ RENDER_CHUNK_BYTES = 180000
 
 def persist_render_b64(workspace, path):
     encoded = base64.b64encode(path.read_bytes())
-    persist = workspace / "assets/application/renders"
+    persist = path.parent
     persist.mkdir(parents=True, exist_ok=True)
     chunk_dir = persist / (path.name + ".b64")
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -1472,6 +1476,13 @@ def op_shade_smooth(args):
     select_only(obj)
     bpy.ops.object.shade_smooth()
     return {"name": obj.name, "shadeSmooth": True}
+
+
+def op_shade_flat(args):
+    obj = mesh_required(args.get("name"))
+    select_only(obj)
+    bpy.ops.object.shade_flat()
+    return {"name": obj.name, "shadeSmooth": False}
 
 
 def op_subdivision_surface(args):
@@ -2873,6 +2884,7 @@ OPS = {
     "export_glb": op_export_glb,
     "inspect": lambda args, workspace: scene_observation(),
     "shade_smooth": lambda args, workspace: op_shade_smooth(args),
+    "shade_flat": lambda args, workspace: op_shade_flat(args),
     "subdivision_surface": lambda args, workspace: op_subdivision_surface(args),
     "remesh": lambda args, workspace: op_remesh(args),
     "boolean": lambda args, workspace: op_boolean(args),

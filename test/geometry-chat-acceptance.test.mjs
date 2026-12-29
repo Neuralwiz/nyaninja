@@ -218,6 +218,52 @@ test('chat visual observe supplies labeled render pixels to the next model turn'
   }
 });
 
+test('chat rejects a visually worse candidate and keeps the previous construction', { skip: !blenderAvailable }, async () => {
+  const context = { coordinator: localCoordinator(), execution: await localExecution({ blender: true }), sandbox: localRepairSandbox() };
+  try {
+    const built = await scripted({ ...context, connectingIp: '198.51.100.89' }, 'geometry-visual-rollback-1', 'Build a 3D model in Blender of a shell and inspect the rendered views.', [
+      () => invoke([
+        { op: 'add_primitive', args: { kind: 'ico_sphere', name: 'Shell', location: [0, 0, 0.7] } },
+        { op: 'add_material', args: { name: 'Clay', object: 'Shell', color: [0.5, 0.3, 0.2], roughness: 0.6 } },
+        { op: 'add_camera', args: { name: 'Camera', location: [3, -3, 1.8], lookAt: [0, 0, 0.6] } },
+        { op: 'add_light', args: { name: 'Sun', kind: 'SUN', location: [4, -2, 5] } }
+      ], { resetScene: true }),
+      () => ({ name: 'application_visual_observe', args: { views: ['front', 'side'] } }),
+      observed => invoke(observed.repair.operations, {
+        expectedSceneDigest: observed.sceneDigest,
+        rollbackOnVisualRegression: true
+      }),
+      () => ({ name: 'application_visual_observe', args: { views: ['front', 'side'] } }),
+      repaired => invoke([{ op: 'shade_flat', args: { name: 'Shell' } }], {
+        expectedSceneDigest: repaired.sceneDigest,
+        rollbackOnVisualRegression: true
+      }),
+      () => ({ name: 'application_observe', args: {} })
+    ]);
+    const observes = built.run.receipts.filter(row => row.kind === 'tool' && row.name === 'application_visual_observe' && row.output?.sceneDigest);
+    const invokes = built.run.receipts.filter(row => row.kind === 'tool' && row.name === 'application_invoke' && row.output?.status);
+    const baseline = observes[0]?.output;
+    const repaired = invokes[1]?.output;
+    const improved = observes[1]?.output;
+    const rejected = invokes[2]?.output;
+    assert.equal(baseline.visualQuality, 'not_run');
+    assert.equal(repaired.status, 'ok', JSON.stringify(repaired).slice(0, 400));
+    assert.notEqual(repaired.sceneDigest, baseline.sceneDigest);
+    assert.equal(improved.visualComparison.status, 'measured', JSON.stringify(improved.visualComparison));
+    assert.equal(improved.visualQuality, 'not_run');
+    assert.equal(improved.visual.defects.some(item => item.kind === 'faceted_surface'), false);
+    assert.equal(rejected.status, 'rolled_back', JSON.stringify(rejected).slice(0, 400));
+    assert.equal(rejected.reason, 'VISUAL_MEASUREMENT_REGRESSED');
+    assert.equal(rejected.sceneDigest, improved.sceneDigest);
+    const resumed = await scripted({ ...context, connectingIp: '198.51.100.90' }, 'geometry-visual-rollback-1', 'Continue the existing shell construction.', [
+      () => ({ name: 'application_observe', args: {} })
+    ]);
+    assert.equal(resumed.results[0].sceneDigest, improved.sceneDigest);
+  } finally {
+    context.execution.cleanup();
+  }
+});
+
 test('Blender refuses to save a scene other than the measured candidate', { skip: !blenderAvailable }, async () => {
   const workspace = mkdtempSync(path.join(tmpdir(), 'nyaninja-commit-'));
   try {

@@ -290,6 +290,13 @@ test('pixel measurement records occupancy without claiming visual quality', asyn
     candidate: { status: 'measured', views: [{ ...measured, occupancy: measured.occupancy + 0.05 }], defects: [] }
   });
   assert.equal(occupancyOnly.improved, false);
+  const faceted = compareVisualCandidates({
+    baseline: { status: 'measured', views: [{ ...measured, facetScore: 0.04 }], defects: [] },
+    candidate: { status: 'measured', views: [{ ...measured, facetScore: 0.18 }], defects: [] }
+  });
+  assert.equal(faceted.regressed, true);
+  assert.equal(faceted.surfaceBecameMoreFaceted, true);
+  assert.equal(faceted.visualQuality, 'not_run');
 });
 
 test('faceted meshes are grounded as surface defects without claiming visual quality', async () => {

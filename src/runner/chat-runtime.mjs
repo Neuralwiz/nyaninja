@@ -220,7 +220,8 @@ import {
 } from './project-binary-assets.mjs';
 const REVISION_BOUND_TOOLS = new Set([
   'project_build', 'workspace_reconcile', 'finance_review', 'workspace_list_files', 'mission_workspace_list', 'workspace_read_file', 'workspace_search',
-  'workspace_analyze_project', 'workspace_analyze_product_experience', 'game_inspect_project', 'game_validate_assets'
+  'workspace_analyze_project', 'workspace_analyze_product_experience', 'game_inspect_project', 'game_validate_assets',
+  'application_observe', 'application_visual_observe', 'application_invoke'
 ]);
 
 export function repairWouldRun(context) {
