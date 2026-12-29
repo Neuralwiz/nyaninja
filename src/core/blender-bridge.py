@@ -711,10 +711,14 @@ def op_add_material(args):
     name = args.get("name")
     if not isinstance(name, str) or not name:
         fail("BLENDER_NAME_INVALID")
-    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    graph = args.get("graph")
+    if graph is not None:
+        material = geom.build_shader_graph(name, graph)
+    else:
+        material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     material.use_nodes = True
     principled = material.node_tree.nodes.get("Principled BSDF")
-    if principled:
+    if principled and graph is None:
         color = rgb(args.get("color"))
         if "Base Color" in principled.inputs:
             principled.inputs["Base Color"].default_value = color
@@ -754,23 +758,38 @@ def op_add_material(args):
         obj = object_by_name(target)
         if obj.type != "MESH":
             fail("BLENDER_MESH_REQUIRED")
+        region = args.get("region")
+        if region is not None:
+            if not isinstance(region, dict) or region.get("center") is None:
+                fail("BLENDER_GEOMETRY_ARGS_INVALID")
+            radius = region.get("radius")
+            radius = [_bounded({"r": v}, "r", 0.001, 100.0) for v in vec3(radius)] if isinstance(radius, list) \
+                else _bounded(region, "radius", 0.001, 100.0)
+            faces = geom.assign_material_region(obj, material, vec3(region["center"]), radius)
+            return {"name": material.name, "regionFaces": faces}
         if obj.data.materials:
             obj.data.materials[0] = material
         else:
             obj.data.materials.append(material)
-    return {"name": material.name}
+    result = {"name": material.name}
+    if graph is not None:
+        result["nodes"] = len(graph.get("nodes", []))
+    if args.get("bake") is True:
+        if not target:
+            fail("BLENDER_MESH_REQUIRED")
+        result["bake"] = geom.bake_pbr_for_export(obj, int(_bounded(args, "bakeSize", 64, 1024, 256)))
+    return result
 
 
 def op_uv_unwrap(args):
     obj = object_by_name(args.get("name"))
     if obj.type != "MESH":
         fail("BLENDER_MESH_REQUIRED")
-    select_only(obj)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=66.0)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    return {"name": obj.name, "uvLayers": [layer.name for layer in obj.data.uv_layers]}
+    method = args.get("method", "smart")
+    if method not in {"smart", "cube", "sphere", "cylinder", "unwrap"}:
+        fail("BLENDER_UV_METHOD_INVALID")
+    layers = geom.unwrap_uv(obj, method, _bounded(args, "angle", 1.0, 89.0, 66.0), _bounded(args, "margin", 0.0, 0.5, 0.02))
+    return {"name": obj.name, "uvLayers": layers, "method": method}
 
 
 def op_geometry_nodes(args):
@@ -2430,6 +2449,9 @@ def op_run_isolated_script(args, workspace):
         "any": any, "all": all, "print": print, "round": round,
     }, **allowed}
     def preloaded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        # ndarray reductions such as mean and std import this NumPy helper lazily.
+        if not level and name in ("numpy.core._methods", "numpy._core._methods") and name in sys.modules:
+            return sys.modules[name] if fromlist else numpy_module
         module = importable.get(name)
         if level or module is None:
             raise ImportError("BLENDER_SCRIPT_IMPORT_FORBIDDEN")
@@ -2831,7 +2853,7 @@ def op_add_chain(args):
     select_only(obj)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=66.0)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
     bpy.ops.object.mode_set(mode="OBJECT")
     if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
         obj["semanticId"] = args.get("semanticId")[:63]
@@ -2897,7 +2919,7 @@ def op_add_suspended_payload(args):
             select_only(mesh)
             bpy.ops.object.mode_set(mode="EDIT")
             bpy.ops.mesh.select_all(action="SELECT")
-            bpy.ops.uv.smart_project(angle_limit=66.0)
+            bpy.ops.uv.smart_project(angle_limit=math.radians(66.0))
             bpy.ops.object.mode_set(mode="OBJECT")
     ensure_object_budget()
     return {
@@ -2921,7 +2943,7 @@ def op_apply_surface_material(args):
     geom.assign_material(obj, material)
     baked = None
     if args.get("bake") is True:
-        baked = geom.bake_pbr_for_export(obj)
+        baked = geom.bake_pbr_for_export(obj, int(_bounded(args, "bakeSize", 64, 1024, 256)))
     return {"name": obj.name, "material": material.name, "style": style, "bake": baked}
 
 
