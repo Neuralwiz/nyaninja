@@ -19,8 +19,17 @@ function compactSchema(schema) {
     }
     properties[key] = {
       ...(rule.type ? { type: rule.type } : {}),
-      ...(Array.isArray(rule.enum) ? { enum: rule.enum.slice(0, 12) } : {}),
-      ...(typeof rule.description === 'string' ? { description: rule.description.slice(0, 80) } : {})
+      ...(Array.isArray(rule.enum) ? { enum: [...rule.enum] } : {}),
+      ...(typeof rule.description === 'string' ? { description: rule.description.slice(0, 80) } : {}),
+      ...(typeof rule.minimum === 'number' ? { minimum: rule.minimum } : {}),
+      ...(typeof rule.maximum === 'number' ? { maximum: rule.maximum } : {}),
+      ...(typeof rule.minLength === 'number' ? { minLength: rule.minLength } : {}),
+      ...(typeof rule.maxLength === 'number' ? { maxLength: rule.maxLength } : {}),
+      ...(typeof rule.pattern === 'string' ? { pattern: rule.pattern } : {}),
+      ...(rule.properties && typeof rule.properties === 'object' ? { properties: compactSchema(rule).properties } : {}),
+      ...(Array.isArray(rule.required) ? { required: rule.required } : {}),
+      ...(rule.items && typeof rule.items === 'object' ? { items: compactSchema(rule.items) } : {}),
+      ...(rule.additionalProperties === false ? { additionalProperties: false } : {})
     };
   }
   return {
@@ -34,10 +43,12 @@ function compactSchema(schema) {
 export function exposeToolSchemas(tools = [], {
   uncertainty = 'medium',
   discoveredToolNames = [],
-  contextPressure = false
+  contextPressure = false,
+  relevantCapabilities = []
 } = {}) {
   const catalog = Array.isArray(tools) ? tools : [];
   const discovered = new Set(Array.isArray(discoveredToolNames) ? discoveredToolNames : []);
+  const relevant = new Set(Array.isArray(relevantCapabilities) ? relevantCapabilities.filter(value => typeof value === 'string') : []);
   // Full schemas stay on every authorized tool unless the outbound request is
   // genuinely under context pressure. Alphabetical first-N previously truncated
   // construction contracts such as chat_asset_compile_graph while budget allowed
@@ -45,8 +56,10 @@ export function exposeToolSchemas(tools = [], {
   if (contextPressure !== true) return catalog;
   return catalog.map(tool => {
     const name = tool?.name;
+    const capabilityMatch = (tool?.capabilities ?? []).some(capability => relevant.has(capability));
     const full = FULL_SCHEMA_KEEP.test(String(name ?? '')) ||
-      discovered.has(name);
+      discovered.has(name) ||
+      capabilityMatch;
     const description = String(tool.description ?? '');
     if (full) {
       return description.length > 240 ? { ...tool, description: description.slice(0, 240) } : tool;
