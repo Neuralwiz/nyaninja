@@ -215,3 +215,37 @@ test('historical observations are revision-bound and do not replace current veri
   assert.equal(current.verify.status, 'not_run');
   assert.deepEqual(current.verify, composeMissionIntelligence({ workspaceRevision: 2 }).verify);
 });
+
+test('current verification cannot be inherited from an earlier workspace revision', () => {
+  const receipt = { id: 'revision-check', kind: 'verification', status: 'passed', workspaceRevision: 2 };
+  assert.equal(composeMissionIntelligence({ receipts: [receipt], workspaceRevision: 2 }).verify.status, 'passed');
+  assert.equal(composeMissionIntelligence({ receipts: [receipt], workspaceRevision: 3 }).verify.status, 'not_run');
+  assert.equal(composeMissionIntelligence({ receipts: [{ ...receipt, workspaceRevision: null }], workspaceRevision: 3 }).verify.status, 'not_run');
+  assert.equal(composeMissionIntelligence({ receipts: [receipt, { ...receipt, id: 'fresh-check', workspaceRevision: 3 }], workspaceRevision: 3 }).verify.status, 'passed');
+});
+
+test('same-revision verification cannot certify another repository or explicitly different commit', () => {
+  const receipt = { id: 'commit-check', kind: 'verification', status: 'passed', workspaceRevision: 3,
+    repository: 'owner/source', commitSha: 'a'.repeat(40) };
+  const ctx = { receipts: [receipt], workspaceRevision: 3, repository: 'owner/source', sourceCommitSha: 'a'.repeat(40) };
+  assert.equal(composeMissionIntelligence(ctx).verify.status, 'passed');
+  assert.equal(composeMissionIntelligence({ ...ctx, sourceCommitSha: 'b'.repeat(40) }).verify.status, 'not_run');
+  assert.equal(composeMissionIntelligence({ ...ctx, repository: 'owner/other' }).verify.status, 'not_run');
+});
+
+test('a later current task reverification replaces its stale result and cache tracks changed verdicts', () => {
+  const stale = { id: 'task-old', kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'repair' }, output: { verification: 'passed', resultDigest: 'a'.repeat(64), workspaceRevision: 1 } };
+  const current = { ...stale, id: 'task-new', name: 'mission.task_reverified',
+    output: { ...stale.output, workspaceRevision: 2, resultDigest: 'b'.repeat(64) } };
+  const ctx = { workspaceRevision: 2, receipts: [stale, current] };
+  assert.equal(composeMissionIntelligence(ctx).verify.status, 'passed');
+  assert.equal(composeMissionIntelligence({ ...ctx, receipts: [stale, { ...current, output: { ...current.output, verification: 'failed' } }] }).verify.status, 'failed');
+});
+
+test('contradictory independent verification never turns failure into a pass', () => {
+  const snapshot = composeMissionIntelligence({ workspaceRevision: 4, receipts: [
+    { id: 'contradictory-verdict', kind: 'verification', status: 'failed', output: { status: 'passed', workspaceRevision: 4 } }
+  ] });
+  assert.equal(snapshot.verify.status, 'failed');
+});
