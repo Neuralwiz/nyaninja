@@ -28,8 +28,36 @@ function matchesPart(object, part) {
   return aliases.some(alias => stem === alias || (stem.startsWith(alias) && stem.length <= alias.length + 2));
 }
 
+function measuredBox(object) {
+  const box = object?.worldBounds ?? object?.bounds ?? null;
+  if (!box || !Array.isArray(box.min) || !Array.isArray(box.max) || box.min.length !== 3 || box.max.length !== 3) {
+    return null;
+  }
+  if (![...box.min, ...box.max].every(Number.isFinite) || !box.min.every((value, axis) => value <= box.max[axis])) return null;
+  const size = Array.isArray(box.size) && box.size.length === 3 ? box.size : [
+    box.max[0] - box.min[0],
+    box.max[1] - box.min[1],
+    box.max[2] - box.min[2]
+  ];
+  return { min: box.min, max: box.max, size };
+}
+
+function meshIdentityMeasured(object) {
+  return object?.type !== 'MESH' || (
+    /^[a-f0-9]{64}$/.test(object?.meshIdentity ?? '') &&
+    Number.isFinite(object?.vertices) && object.vertices > 0 &&
+    measuredBox(object) != null
+  );
+}
+
+function weightsAssigned(object) {
+  if (!Array.isArray(object?.weightSummary)) return null;
+  return object.weightSummary.some(row => Number(row?.sampledVertices) > 0);
+}
+
 function extentOf(object) {
-  const size = Array.isArray(object?.bounds?.size) ? object.bounds.size : null;
+  const box = measuredBox(object);
+  const size = Array.isArray(box?.size) ? box.size : (Array.isArray(object?.bounds?.size) ? object.bounds.size : null);
   if (size && size.every(value => Number.isFinite(value))) {
     return Math.max(Math.abs(size[0]), Math.abs(size[1]), Math.abs(size[2]));
   }
@@ -37,11 +65,12 @@ function extentOf(object) {
 }
 
 function worldPoint(object) {
-  if (Array.isArray(object?.bounds?.min) && Array.isArray(object?.bounds?.max)) {
+  const box = measuredBox(object);
+  if (Array.isArray(box?.min) && Array.isArray(box?.max)) {
     return [
-      (object.bounds.min[0] + object.bounds.max[0]) / 2,
-      (object.bounds.min[1] + object.bounds.max[1]) / 2,
-      (object.bounds.min[2] + object.bounds.max[2]) / 2
+      (box.min[0] + box.max[0]) / 2,
+      (box.min[1] + box.max[1]) / 2,
+      (box.min[2] + box.max[2]) / 2
     ];
   }
   if (Array.isArray(object?.worldLocation) && object.worldLocation.length >= 3) return object.worldLocation;
@@ -56,7 +85,9 @@ function axis(object, index) {
 
 function emptyGeometry(object) {
   if (Number.isFinite(object?.vertices) && object.vertices < 1) return true;
-  const size = Array.isArray(object?.bounds?.size) ? object.bounds.size : null;
+  const size = Array.isArray(measuredBox(object)?.size)
+    ? measuredBox(object).size
+    : (Array.isArray(object?.bounds?.size) ? object.bounds.size : null);
   return Boolean(size) && size.every(value => Number.isFinite(value) && Math.abs(value) < 0.001);
 }
 
@@ -246,17 +277,19 @@ export function verifyStructuralRequirements({
             continue;
           }
           const delta = subjectZ - objectZ;
+          const subjectBox = measuredBox(subject);
+          const objectBox = measuredBox(object);
           const separated = constraint.relation === 'above'
-            ? (Array.isArray(subject?.bounds?.min) && Array.isArray(object?.bounds?.max)
-              ? subject.bounds.min[2] > object.bounds.max[2] - 0.02
+            ? (subjectBox && objectBox
+              ? subjectBox.min[2] > objectBox.max[2] - 0.02
               : delta > 0.02)
-            : (Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.min)
-              ? subject.bounds.max[2] < object.bounds.min[2] + 0.04
+            : (subjectBox && objectBox
+              ? subjectBox.max[2] < objectBox.min[2] + 0.04
               : delta < -0.02);
           const hangingBelowTop = constraint.relation === 'below'
-            && Array.isArray(subject?.bounds?.max) && Array.isArray(object?.bounds?.max)
-            && subject.bounds.max[2] <= object.bounds.max[2] + 0.02
-            && subjectZ < object.bounds.max[2] - 0.04;
+            && subjectBox && objectBox
+            && subjectBox.max[2] <= objectBox.max[2] + 0.02
+            && subjectZ < objectBox.max[2] - 0.04;
           let hangingAttached = false;
           if (hangingBelowTop && !separated) {
             const measured = measurementFor(observation, 'non_penetration', subject.name, object.name);
@@ -297,7 +330,7 @@ export function verifyStructuralRequirements({
               object: constraint.object,
               observedSubjectZ: subjectZ,
               observedObjectZ: objectZ,
-              measurement: subject.bounds && object.bounds ? 'evaluated_bounds' : 'world_origin'
+              measurement: subjectBox && objectBox ? 'evaluated_bounds' : 'world_origin'
             }));
           }
         }
@@ -513,6 +546,25 @@ export function verifyStructuralRequirements({
             subject,
             reason: matches.length ? 'SUBJECT_NOT_BOUND_TO_ARMATURE' : 'STRUCTURE_UNBOUND'
           }));
+          continue;
+        }
+        for (const object of matches) {
+          const assigned = weightsAssigned(object);
+          if (assigned === null) {
+            unchecked.push(Object.freeze({
+              kind: 'articulation',
+              subject,
+              instance: object.name,
+              reason: 'WEIGHTS_UNMEASURED'
+            }));
+          } else if (assigned !== true) {
+            unsatisfied.push(Object.freeze({
+              kind: 'articulation',
+              subject,
+              instance: object.name,
+              reason: 'SUBJECT_WEIGHTS_UNBOUND'
+            }));
+          }
         }
       }
     }
@@ -549,6 +601,17 @@ export function verifyStructuralRequirements({
         }));
       }
     }
+  }
+  const boundMeshes = [...new Set(bindings.flatMap(item => item.objects))]
+    .map(name => objects.find(object => object.name === name))
+    .filter(object => object?.type === 'MESH');
+  const unmeasuredMeshes = boundMeshes.filter(object => !meshIdentityMeasured(object));
+  if (unmeasuredMeshes.length) {
+    unchecked.push(Object.freeze({
+      kind: 'geometry',
+      reason: 'GEOMETRY_UNMEASURED',
+      objects: Object.freeze(unmeasuredMeshes.map(object => object.name))
+    }));
   }
   const satisfiedBindings = bindings.filter(item => item.satisfied);
   const preservedObjects = satisfiedBindings.flatMap(item => item.objects);
@@ -594,14 +657,15 @@ function displayName(part, index, count) {
 }
 
 function nearestSurfacePoint(anchor, relation) {
-  if (!anchor?.bounds?.min || !anchor?.bounds?.max) return worldPoint(anchor);
+  const box = measuredBox(anchor);
+  if (!box?.min || !box?.max) return worldPoint(anchor);
   const center = [
-    (anchor.bounds.min[0] + anchor.bounds.max[0]) / 2,
-    (anchor.bounds.min[1] + anchor.bounds.max[1]) / 2,
-    (anchor.bounds.min[2] + anchor.bounds.max[2]) / 2
+    (box.min[0] + box.max[0]) / 2,
+    (box.min[1] + box.max[1]) / 2,
+    (box.min[2] + box.max[2]) / 2
   ];
-  if (relation === 'below') return [center[0], center[1], anchor.bounds.min[2]];
-  if (relation === 'above') return [center[0], center[1], anchor.bounds.max[2]];
+  if (relation === 'below') return [center[0], center[1], box.min[2]];
+  if (relation === 'above') return [center[0], center[1], box.max[2]];
   return center;
 }
 
@@ -686,10 +750,12 @@ export function proposeStructuralCorrections({
     if (defect.kind === 'elevation' && defect.subject && defect.object) {
       const subject = objects.find(item => item.name === defect.instance) ?? objects.find(item => matchesPart(item, { name: defect.subject }));
       const object = objects.find(item => matchesPart(item, { name: defect.object }));
-      if (subject && object && subject.bounds && object.bounds) {
+      const subjectBox = measuredBox(subject);
+      const objectBox = measuredBox(object);
+      if (subject && object && subjectBox && objectBox) {
         const targetZ = defect.relation === 'above'
-          ? object.bounds.max[2] + Math.max(0.04, (subject.bounds.size?.[2] ?? 0.1) / 2)
-          : object.bounds.min[2] - Math.max(0.04, (subject.bounds.size?.[2] ?? 0.1) / 2);
+          ? objectBox.max[2] + Math.max(0.04, (subjectBox.size?.[2] ?? 0.1) / 2)
+          : objectBox.min[2] - Math.max(0.04, (subjectBox.size?.[2] ?? 0.1) / 2);
         const current = worldPoint(subject);
         operations.push({
           op: 'transform',
@@ -705,7 +771,7 @@ export function proposeStructuralCorrections({
     }
     if (defect.kind === 'ground_contact' && defect.instance) {
       const subject = objects.find(item => item.name === defect.instance);
-      if (subject?.bounds?.min && Number.isFinite(defect.gap)) {
+      if (measuredBox(subject)?.min && Number.isFinite(defect.gap)) {
         const current = Array.isArray(subject.worldLocation) ? subject.worldLocation : subject.location;
         if (!Array.isArray(current)) continue;
         operations.push({

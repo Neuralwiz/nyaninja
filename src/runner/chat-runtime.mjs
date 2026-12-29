@@ -32,6 +32,7 @@ import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { createCuriosityTool } from '../core/engineering-curiosity.mjs';
 import { createGenesisExperimentTool } from '../core/genesis-experiment-runtime.mjs';
+import { createAlgorithmEvaluateTool } from '../core/algorithm-evaluate.mjs';
 import { createDiscoveryAtlasTool } from '../core/engineering-discovery-atlas.mjs';
 import { createBeamScreeningTool, createBeamSearchTool } from '../core/engineering-beam-tool.mjs';
 import { createEngineeringScreeningTool } from '../core/engineering-screening-tool.mjs';
@@ -2347,7 +2348,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     })) registry.register(tool);
     registry.register({
       name: 'engine_runtime_probe',
-      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=inventory to check Blender, Python and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
+      description: 'Probe installed engine executables or the bundled MuJoCo Python runtime in the existing Linux execution computer. Use executable=mujoco for a bounded import/version probe of the bundled environment. Use executable=numpy for the system NumPy import. Use executable=inventory to check Blender, Python, NumPy and MuJoCo in one bounded call before construction when relevant. Inventory is a partial observation, not an exhaustive capability list. Reports actual command output and exit status, not rendering or simulation conformance. A failed probe does not establish that all alternative runtime paths are unavailable.',
       risk: 'write', version: '1.0.0',
       capabilities: ['process.execute','workspace.read'], effects: ['process'],
       inputSchema: { type: 'object', properties: {
@@ -2364,7 +2365,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const command = executable === 'inventory'
-          ? "for engine in blender python3; do printf '\\n%s: ' \"$engine\"; if command -v \"$engine\" >/dev/null 2>&1; then timeout 5s \"$engine\" --version; printf 'exit=%s\\n' \"$?\"; else printf 'not_found\\n'; fi; done; printf '\\nmujoco: '; timeout 8s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'; printf 'exit=%s\\n' \"$?\""
+          ? "for engine in blender python3; do printf '\\n%s: ' \"$engine\"; if command -v \"$engine\" >/dev/null 2>&1; then timeout 5s \"$engine\" --version; printf 'exit=%s\\n' \"$?\"; else printf 'not_found\\n'; fi; done; printf '\\nnumpy: '; timeout 8s python3 -I -c 'import numpy; print(numpy.__version__)'; printf 'exit=%s\\n' \"$?\"; printf '\\nmujoco: '; timeout 8s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'; printf 'exit=%s\\n' \"$?\""
+          : executable === 'numpy'
+          ? "timeout 15s python3 -I -c 'import numpy; print(numpy.__version__)'"
           : executable === 'mujoco'
           ? "timeout 15s /opt/mujoco/bin/python -I -c 'import mujoco; print(mujoco.__version__)'"
           : "command -v '" + executable + "' && timeout 15s '" + executable + "' --version";
@@ -4342,6 +4345,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     registry.register(createDiscoveryAtlasTool({ emit }));
     registry.register(createCuriosityTool({ emit }));
     registry.register(createGenesisExperimentTool({ emit, projectId: requestedProjectId }));
+    registry.register(createAlgorithmEvaluateTool({ emit }));
     registry.register(createAdaptiveDiscoveryCycleTool({ emit }));
     registry.register(createPerceptionExperimentTool({ emit }));
     registry.register(createActiveResearchSelectionTool({ emit }));
@@ -4482,7 +4486,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       'mission_active_experiment_select', 'mission_habitat_experiment', 'mission_failure_cascade_experiment',
       'mission_model_adequacy_review', 'mission_autonomous_research_plan', 'mission_research_independent_verify',
       'mission_research_memory_update', 'mission_research_role_protocol', 'mission_research_role_run',
-      'mission_intelligence_cycle'
+      'mission_intelligence_cycle',
+      'engineering_beam_screening', 'engineering_beam_search', 'engineering_aero_screening',
+      'engineering_discovery_atlas', 'engineering_curiosity_plan', 'genesis_beam_evolution',
+      'algorithm_evaluate'
     ]) {
       if (!registry.get(name)) continue;
       const gameLab = name === 'game_world_experiment' || name === 'game_ecosystem_experiment' || name === 'mission_discovery_cycle';
@@ -5610,7 +5617,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       'mission_model_adequacy_review', 'mission_autonomous_research_plan',
       'mission_research_independent_verify', 'mission_research_memory_update',
       'mission_research_role_protocol', 'mission_research_role_run',
-      'mission_intelligence_cycle'
+      'mission_intelligence_cycle',
+      'engineering_beam_screening', 'engineering_beam_search', 'engineering_aero_screening',
+      'engineering_discovery_atlas', 'engineering_curiosity_plan', 'genesis_beam_evolution',
+      'algorithm_evaluate'
     ]);
     if (missionResearchReadTools.has(tool.name)) {
       if (!projectCoordinator || !missionId || !missionRunStarted) {

@@ -396,6 +396,7 @@ if not toolchain_reused:
         probe('node', ['node', '--version']),
         probe('npm', ['npm', '--version']),
         probe('python3', ['python3', '--version']),
+        probe('numpy', ['python3', '-I', '-c', 'import numpy; print(numpy.__version__)']),
         probe('git', ['git', '--version']),
         probe('ffmpeg', ['ffmpeg', '-version']),
         probe('blender', ['blender', '--version']),

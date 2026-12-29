@@ -516,7 +516,7 @@ export function createApplicationBridgeTools({
           applicationState: state,
           observation: {
             ...observation,
-            geometryMeasurements: structural.structuralVerification ? measurementExtras(ran, observation).geometryMeasurements : null,
+            geometryMeasurements: measurementExtras(ran, observation).geometryMeasurements,
             motionMeasurement: measurementExtras(ran, observation).motionMeasurement
           },
           ...structural,

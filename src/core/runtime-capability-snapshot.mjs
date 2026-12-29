@@ -16,6 +16,7 @@ const EXECUTABLE_ALIASES = Object.freeze({
   python3: 'python3',
   ffmpeg: 'ffmpeg',
   mujoco: 'mujoco',
+  numpy: 'numpy',
   node: 'node',
   npm: 'npm',
   git: 'git'
@@ -70,6 +71,7 @@ export function composeRuntimeCapabilitySnapshot(observation, {
   const ffmpeg = tools.ffmpeg ?? null;
   const python3 = tools.python3 ?? null;
   const mujoco = tools.mujoco ?? null;
+  const numpy = tools.numpy ?? null;
   const snapshot = {
     schema: RUNTIME_CAPABILITY_SNAPSHOT_SCHEMA,
     imageIdentity,
@@ -90,6 +92,10 @@ export function composeRuntimeCapabilitySnapshot(observation, {
       python3?.available === true ? { name: 'system', path: python3.path ?? 'python3', version: python3.version } : null,
       mujoco?.available === true ? { name: 'mujoco', path: '/opt/mujoco/bin/python', version: mujoco.version } : null
     ].filter(Boolean),
+    numeric: {
+      numpy: numpy?.available === true,
+      version: numpy?.version ?? null
+    },
     rendering: {
       blender: blender?.available === true,
       ffmpeg: ffmpeg?.available === true,
@@ -144,10 +150,10 @@ export function engineProbeFromCapabilitySnapshot(snapshot, executable) {
   }
   if (typeof executable !== 'string' || !executable) return null;
   if (executable === 'inventory') {
-    const lines = ['blender', 'python3', 'mujoco'].map(name => toolLine(snapshot.executables?.[name] ?? { name, available: false, version: null, path: null }));
-    const confirmed = ['blender', 'python3', 'mujoco'].every(name => snapshot.executables?.[name]);
+    const lines = ['blender', 'python3', 'numpy', 'mujoco'].map(name => toolLine(snapshot.executables?.[name] ?? { name, available: false, version: null, path: null }));
+    const confirmed = ['blender', 'python3', 'numpy', 'mujoco'].every(name => snapshot.executables?.[name]);
     if (!confirmed) return null;
-    const available = ['blender', 'python3', 'mujoco'].some(name => snapshot.executables[name].available === true);
+    const available = ['blender', 'python3', 'numpy', 'mujoco'].some(name => snapshot.executables[name].available === true);
     return {
       executable,
       exitCode: available ? 0 : 1,
@@ -184,13 +190,14 @@ export function formatRuntimeCapabilitySnapshot(snapshot) {
   const tools = Object.values(snapshot.executables ?? {})
     .filter(tool => tool?.available === true)
     .map(tool => tool.name + (tool.version ? '=' + tool.version : ''))
-    .slice(0, 8);
+    .slice(0, 10);
   return [
     'RUNTIME CAPABILITY SNAPSHOT (observation only, not permission and not conformance proof):',
     snapshot.imageIdentity ? 'image ' + snapshot.imageIdentity.slice(0, 12) : 'image unknown',
     snapshot.os && snapshot.arch ? snapshot.os + ' ' + snapshot.arch : null,
     tools.length ? 'available ' + tools.join(', ') : 'no verified executables',
     snapshot.rendering?.blender ? 'blender ready' : 'blender unobserved or unavailable',
+    snapshot.numeric?.numpy ? 'numpy ready' : 'numpy unobserved or unavailable',
     snapshot.physics?.mujoco ? 'mujoco ready' : 'mujoco unobserved or unavailable',
     snapshot.toolchainReused ? 'toolchain reused' : 'toolchain freshly observed',
     'Reuse this snapshot until the container image, environment identity or a later install changes the computer. Do not repeat blender --version, ffmpeg --version, which, ls or equivalent diagnostics while this snapshot remains valid.'

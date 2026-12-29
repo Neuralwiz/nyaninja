@@ -2377,9 +2377,13 @@ def op_run_isolated_script(args, workspace):
     for token in BLOCKED_SCRIPT:
         if token.replace(" ", "") in lowered:
             fail("BLENDER_SCRIPT_FORBIDDEN")
+    try:
+        import numpy as numpy_module
+    except ImportError:
+        numpy_module = None
     allowed = {
         "bpy": bpy, "bmesh": bmesh, "math": math, "Vector": Vector, "Euler": Euler,
-        "geom": geom, "blender_geom_lib": geom,
+        "geom": geom, "blender_geom_lib": geom, "numpy": numpy_module,
     }
     exec(compile(source, str(path), "exec"), {"__builtins__": {
         "range": range, "len": len, "min": min, "max": max, "float": float, "int": int,
@@ -2462,6 +2466,24 @@ def op_add_tube(args):
         obj["semanticId"] = args.get("semanticId")[:63]
     ensure_object_budget()
     return {"name": obj.name, "vertices": len(obj.data.vertices), "points": points}
+
+
+def op_add_sdf_mesh(args):
+    name = args.get("name")
+    primitives = args.get("primitives")
+    if not isinstance(name, str) or not name:
+        fail("BLENDER_NAME_INVALID")
+    if not isinstance(primitives, list) or not primitives or len(primitives) > 16:
+        fail("BLENDER_SDF_INVALID")
+    resolution = int(args.get("resolution", 24))
+    if resolution < 8 or resolution > 40:
+        fail("BLENDER_SDF_INVALID")
+    smooth_k = float(args.get("smoothK", 0.08))
+    obj = geom.build_sdf_mesh(name, primitives, resolution=resolution, smooth_k=smooth_k)
+    if isinstance(args.get("semanticId"), str) and args.get("semanticId"):
+        obj["semanticId"] = args.get("semanticId")[:63]
+    ensure_object_budget()
+    return {"name": obj.name, "vertices": len(obj.data.vertices), "resolution": resolution}
 
 
 def op_build_skeleton(args):
@@ -2732,6 +2754,7 @@ OPS = {
     "add_suspended_payload": lambda args, workspace: op_add_suspended_payload(args),
     "apply_surface_material": lambda args, workspace: op_apply_surface_material(args),
     "verify_structure": lambda args, workspace: op_verify_structure(args),
+    "add_sdf_mesh": lambda args, workspace: op_add_sdf_mesh(args),
 }
 
 

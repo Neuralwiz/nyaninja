@@ -7,12 +7,16 @@ on:
       - 'src/core/blender-bridge.py'
       - 'src/core/blender-bridge-source.mjs'
       - 'src/core/blender_geom_lib.py'
+      - 'src/core/blender-geom-lib-source.mjs'
+      - 'src/core/blender-operations.mjs'
       - 'src/core/creative-visual-repair.mjs'
       - 'src/core/application-bridge-tools.mjs'
       - 'src/core/creative-structural-verification.mjs'
       - 'test/operator-geometry-construction.test.mjs'
       - 'test/creative-reality-loop.test.mjs'
       - 'test/blender-domain-evidence.test.mjs'
+      - 'test/measured-geometry-identity.test.mjs'
+      - 'scripts/run-algorithmic-construction-experiments.mjs'
   workflow_dispatch:
 
 permissions:
@@ -46,5 +50,6 @@ jobs:
             --workdir /workspace nyaninja-blender-proof:ci \
             bash -euo pipefail -c '
               blender --background --factory-startup --version
-              node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs
+              node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/adaptive-geometry-intelligence.test.mjs
+              node scripts/run-algorithmic-construction-experiments.mjs
             '

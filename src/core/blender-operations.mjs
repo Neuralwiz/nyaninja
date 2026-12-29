@@ -13,7 +13,8 @@ export const BLENDER_BRIDGE_OPS = Object.freeze([
   'correct_weights', 'sample_motion', 'run_isolated_script',
   'separate_loose', 'analyze_curvature', 'measure_geometry',
   'add_tube', 'add_loft', 'build_skeleton', 'unify_manifold', 'solve_ground_contact',
-  'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure'
+  'add_chain', 'add_suspended_payload', 'apply_surface_material', 'verify_structure',
+  'add_sdf_mesh'
 ]);
 
 export const BLENDER_RENDER_VIEWS = Object.freeze([
@@ -71,13 +72,23 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
   add_suspended_payload: Object.freeze({ required: ['name'], args: { name: 'string', hook: '[x,y,z]', parent: 'body object', chain: 'chain object', dropLength: 'number' } }),
   apply_surface_material: Object.freeze({ required: ['object'], args: { object: 'mesh name', style: ['organic_fissured', 'weathered_metal', 'transmissive_enclosure', 'emissive_core', 'ground'], color: '[r,g,b]', bake: 'boolean' } }),
   verify_structure: Object.freeze({ required: ['name'], args: { name: 'body mesh', supports: 'array', suspended: 'array' } }),
+  add_sdf_mesh: Object.freeze({
+    required: ['name', 'primitives'],
+    args: {
+      name: 'string',
+      primitives: 'array of {kind: sphere|box|capsule, ...}',
+      resolution: 'integer 8-40',
+      smoothK: 'number',
+      semanticId: 'optional string'
+    }
+  }),
   solve_ground_contact: Object.freeze({ required: ['name'], args: { name: 'mesh name', groundZ: 'number' } }),
   unify_manifold: Object.freeze({ required: ['name'], args: { name: 'mesh name', voxelSize: 'number' } }),
   run_isolated_script: Object.freeze({
     required: ['path'],
     args: {
       path: 'assets/application/scripts/<name>.py',
-      source: 'optional script body; geom primitives are available as geom.* without importing host modules'
+      source: 'optional script body; geom primitives and preloaded numpy (when installed) are available without importing host modules'
     }
   })
 });
@@ -90,7 +101,8 @@ export const BLENDER_GEOM_LIB_PRIMITIVES = Object.freeze([
   Object.freeze({ name: 'build_suspended_payload', via: 'add_suspended_payload', use: 'hanging payload attached to a chain' }),
   Object.freeze({ name: 'make_surface_material', via: 'apply_surface_material', use: 'procedural PBR and emissive materials' }),
   Object.freeze({ name: 'solve_ground_contact_points', via: 'solve_ground_contact', use: 'ground contact for supports' }),
-  Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' })
+  Object.freeze({ name: 'verify_structure', via: 'verify_structure', use: 'BVH clearance, attachment and ground-contact measurement' }),
+  Object.freeze({ name: 'build_sdf_mesh', via: 'add_sdf_mesh', use: 'implicit surfaces from signed-distance primitives with smooth unions' })
 ]);
 
 export const BLENDER_CONSTRUCTION_LOOP = Object.freeze([

@@ -58,6 +58,20 @@ export function discoverApplications({ observation = null, mcpServers = [] } = {
       preferredMethod: 'cli'
     }));
   }
+  for (const name of ['numpy', 'mujoco']) {
+    if (!Array.isArray(observation?.toolchain)) continue;
+    const row = observation.toolchain.find(tool => tool?.name === name);
+    if (!row) continue;
+    applications.push(Object.freeze({
+      applicationId: name,
+      available: row.available === true,
+      version: typeof row.version === 'string' ? row.version : null,
+      methods: Object.freeze(row.available === true ? ['library'] : []),
+      capabilityDigest: null,
+      controlPortsPublic: false,
+      preferredMethod: row.available === true ? 'library' : null
+    }));
+  }
   const servers = Array.isArray(mcpServers) ? mcpServers.slice(0, 8) : [];
   for (const server of servers) {
     if (!isRecord(server) || typeof server.id !== 'string') continue;
