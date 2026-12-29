@@ -7,6 +7,8 @@ const TOPOLOGY_FIELDS = new Set(['vertices', 'faces', 'boundaryEdges', 'nonManif
   'inconsistentNormalEdges', 'closed', 'surfaceArea', 'signedVolume', 'normalsOutward', 'components']);
 const DEVIATION_FIELDS = new Set(['p95', 'max', 'mean']);
 const COST_FIELDS = new Set(['vertices', 'peakMemoryBytes', 'meshingElapsedMs', 'estimatedExportBytes']);
+const COVERAGE_FIELDS = new Set(['percent', 'missP95', 'missMax']);
+const FEATURE_FIELDS = new Set(['lost', 'preserved']);
 
 const fail = code => { throw new Error(code); };
 
@@ -20,7 +22,9 @@ export function parseCandidateMetric(metric) {
     (kind === 'structure' && a === 'unsatisfied' && b === undefined) ||
     (kind === 'visual' && a === 'defects' && b === undefined) ||
     (kind === 'deviation' && a && DEVIATION_FIELDS.has(b)) ||
-    (kind === 'cost' && a && COST_FIELDS.has(b));
+    (kind === 'cost' && a && COST_FIELDS.has(b)) ||
+    (kind === 'coverage' && a && COVERAGE_FIELDS.has(b)) ||
+    (kind === 'feature' && a && FEATURE_FIELDS.has(b));
   if (!valid) fail('CANDIDATE_METRIC_INVALID');
   return { metric, kind, a, b };
 }
@@ -87,7 +91,8 @@ const numeric = value => typeof value === 'boolean' ? Number(value) : Number.isF
 
 function constructionReceipt(receipts, name) {
   return receipts.findLast(item =>
-    (item.op === 'add_sdf_mesh' || item.op === 'edit_sdf_mesh' || item.op === 'refine_local') &&
+    (item.op === 'add_sdf_mesh' || item.op === 'edit_sdf_mesh' || item.op === 'refine_local' ||
+      item.op === 'measure_coverage' || item.op === 'measure_features') &&
     (!name || item.output?.name === name))?.output ?? null;
 }
 
@@ -113,6 +118,15 @@ export function measureCandidate(metrics, { receipts = [], observation, geometry
       const receipt = constructionReceipt(receipts, a);
       if (b === 'vertices') value = receipt?.tradeoff?.vertices ?? receipt?.vertices ?? receipt?.verticesAfter;
       else value = receipt?.tradeoff?.[b] ?? receipt?.[b];
+    } else if (kind === 'coverage') {
+      const receipt = constructionReceipt(receipts, a);
+      if (b === 'percent') value = receipt?.coverage?.percent ?? receipt?.tradeoff?.coveragePercent;
+      else value = receipt?.coverage?.[b];
+    } else if (kind === 'feature') {
+      const receipt = constructionReceipt(receipts, a);
+      const lost = receipt?.featureReport?.lostFeatures;
+      if (b === 'lost') value = Array.isArray(lost) ? lost.length : null;
+      else value = receipt?.featureReport?.preserved;
     }
     return [metric, numeric(value)];
   }));
