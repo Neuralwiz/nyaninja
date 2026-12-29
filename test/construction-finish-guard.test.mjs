@@ -143,6 +143,24 @@ test('missed coverage or lost features drive refine, parameter change or method 
   assert.equal(JSON.stringify(missed).includes('dual contouring'),false);
   const recovered=constructionFeedback([invoke(24,62,['lost_cavity']),invoke(36,99,[])],options.goal,tools);
   assert.equal(recovered.methodEscalation,null);
+  const budgeted=(vertices,maxVertices)=>({
+    kind:'tool',name:'application_invoke',status:'ok',
+    input:{operations:[{op:'add_sdf_mesh',args:{name:'Body',resolution:24,maxVertices,primitives:[]}}]},
+    output:{status:'ok',operationResults:[
+      {op:'add_sdf_mesh',output:{
+        name:'Body',resolution:24,meshingResolution:24,vertices,nonManifoldEdges:0,closed:true,
+        coverage:{percent:100,missP95:0.001,missMax:0.002},
+        featureReport:{lostFeatures:['lost_sharp_edges'],preserved:false},
+        tradeoff:{maxVertices,vertices,peakMemoryBytes:vertices*1000}
+      }}
+    ]}
+  });
+  const roomy=constructionFeedback([budgeted(400,6000)],options.goal,tools);
+  const tight=constructionFeedback([budgeted(5900,6000)],options.goal,tools);
+  assert.equal(roomy.methodEscalation.nextAction,'local_refine_or_change_params');
+  assert.notEqual(tight.methodEscalation.nextAction, roomy.methodEscalation.nextAction);
+  assert.ok(Array.isArray(roomy.methodEscalation.candidates) && roomy.methodEscalation.candidates.length >= 2);
+  assert.equal(JSON.stringify(roomy).includes('Surface Nets'),false);
 });
 
 test('prior mission receipts keep the stored candidate in continuation feedback',()=>{
