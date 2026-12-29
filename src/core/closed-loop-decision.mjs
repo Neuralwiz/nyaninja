@@ -369,7 +369,8 @@ export function composeMissionIntelligence({
     receipts: evidence.filter(entry => entry?.kind === 'tool' || entry?.kind === 'model')
   });
   const trajectory = analyzeMissionTrajectory({
-    receipts, verificationStatus: verification.status, claimedComplete: false
+    receipts, verificationStatus: verification.status, claimedComplete: false,
+    workspaceRevision, currentSubgoal: Array.isArray(openPlanSteps) ? openPlanSteps.find(step => step?.status === 'in_progress')?.title ?? null : null
   });
   const lastReadRepeated = trajectory.nextAction === 'reuse_observations';
   const priorLessons = (Array.isArray(priorVerifiedLessons) ? priorVerifiedLessons : [])

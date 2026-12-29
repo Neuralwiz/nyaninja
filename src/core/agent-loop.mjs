@@ -935,7 +935,8 @@ export async function runAgent({
      const requestToolsUnsorted=exposeToolSchemas(focusedTools,{
       uncertainty:ranked.uncertainty??catalogUncertainty({catalogSize:catalog.length,previousFailureClass}),
       discoveredToolNames:[...discoveredToolNames],
-      contextPressure:pressure===true||compactLevel>0
+      contextPressure:pressure===true||compactLevel>0,
+      relevantCapabilities:[...(Array.isArray(requiredCapabilities)?requiredCapabilities:[]),...(ranked.tools[0]?.capabilities??[])]
      });
      // Keep the first ranked order for this run. Later turns may add a newly
      // discovered tool at the end, but they do not reshuffle schemas that were
