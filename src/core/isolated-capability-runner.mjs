@@ -13,6 +13,7 @@ import {
   assertSafeRelativePath, fail, hashFileRecords, sanitizedProcessEnv, sha256Text
 } from './capability-identity.mjs';
 import { CAPABILITY_PACKAGE_RUNNER_SOURCE } from './capability-package-runner.mjs';
+import { extractLaboratoryReport } from './candidate-verification-contract.mjs';
 
 const SECRET_ENV_KEYS = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|PRIVATE)/i;
 
@@ -86,6 +87,7 @@ function runIsolated(workspaceRoot, command, timeoutMs) {
   return {
     status: ran.status === 0 ? 'passed' : 'failed',
     exitCode: ran.status,
+    report: ran.status === 0 ? extractLaboratoryReport(ran.stdout) : null,
     stdout: String(ran.stdout ?? '').slice(0, 4000),
     stderr: String(ran.stderr ?? '').slice(0, 4000),
     timedOut: ran.error?.code === 'ETIMEDOUT',
@@ -185,6 +187,7 @@ export async function evaluateIsolatedCandidate({
       stdout: ran.stdout,
       stderr: ran.stderr,
       logsDigest,
+      report: ran.report ?? null,
       isolation,
       holdoutCount: holdoutTests.length,
       treeDigest: hashFileRecords(candidateFiles).map(({ path, sha256 }) => ({ path, sha256 }))

@@ -12,6 +12,18 @@ const digest = value => createHash('sha256').update(canonicalJson(value)).digest
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
 
+export const LABORATORY_REPORT_MARKER = 'NYANINJA_LABORATORY_REPORT ';
+export const LABORATORY_REPORT_MAX_CHARS = 16_000;
+
+/** Read the single bounded report line a trusted harness writes to its TAP output. */
+export function extractLaboratoryReport(stdout) {
+  const lines = String(stdout ?? '').split(/\r?\n/).filter(line => line.startsWith('# ' + LABORATORY_REPORT_MARKER));
+  if (lines.length !== 1) return null;
+  const body = lines[0].slice(2 + LABORATORY_REPORT_MARKER.length);
+  if (body.length > LABORATORY_REPORT_MAX_CHARS) return null;
+  try { return JSON.parse(body); } catch { return null; }
+}
+
 export function hashLaboratoryFiles(files) {
   if (!Array.isArray(files) || files.length < 1) fail('LABORATORY_FILES_INVALID');
   const normalized = files.map(file => {
