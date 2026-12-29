@@ -5,6 +5,7 @@ These operators construct tubes, fused manifolds, ground contact, interlocking
 chains, suspended payloads, procedural surfaces and BVH measurements. They do
 not encode a tree, creature or other object recipe.
 """
+import hashlib
 import json
 import math
 
@@ -1712,6 +1713,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     obj["nyaninjaSdfSource"] = json.dumps({"primitives": primitives, "smoothK": smooth_k, "resolution": requested,
                                            "tolerance": tolerance, "maxVertices": max_vertices}, sort_keys=True,
                                           default=lambda value: np.asarray(value).tolist())
+    reset_computation_reuse()
     _refine_undersampled_features(obj, budget)
     _coarsen_while_preserved(obj, budget)
     return obj
@@ -1719,7 +1721,7 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
 
 def _refine_undersampled_features(obj, budget):
     """Concentrate local refinement where feature scale or sharp curvature exceeds the mesh."""
-    report = measure_feature_report(obj)
+    report = measure_feature_report(obj, reuse=True)
     if report.get("preserved") is True:
         return report
     lost = set(report.get("lostFeatures") or [])
@@ -2519,6 +2521,12 @@ COVERAGE_MAX_SAMPLES = 8000
 COVERAGE_GRID_SAMPLES = 48
 
 
+SDF_OBSERVE_VERSION = "sdf-observe-v1"
+_SOURCE_OBSERVATIONS = {}
+_MESH_OBSERVATIONS = {}
+_REUSE_STATS = {"hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None}
+
+
 def sdf_source_field(obj):
     stored = obj.get("nyaninjaSdfSource")
     if not isinstance(stored, str):
@@ -2529,6 +2537,80 @@ def sdf_source_field(obj):
         raise ValueError("BLENDER_SDF_SOURCE_MISSING")
     smooth_k = float(spec.get("smoothK", 0.08))
     return spec, lambda points: evaluate_sdf_batch(points, primitives, smooth_k)
+
+
+def reset_computation_reuse():
+    _SOURCE_OBSERVATIONS.clear()
+    _MESH_OBSERVATIONS.clear()
+    _REUSE_STATS.update({"hits": 0, "misses": 0, "sourceDigest": None, "meshIdentity": None})
+
+
+def computation_reuse_stats():
+    return {
+        "hits": int(_REUSE_STATS["hits"]),
+        "misses": int(_REUSE_STATS["misses"]),
+        "sourceDigest": _REUSE_STATS["sourceDigest"],
+        "meshIdentity": _REUSE_STATS["meshIdentity"],
+        "algorithmVersion": SDF_OBSERVE_VERSION
+    }
+
+
+def _source_digest(obj):
+    stored = obj.get("nyaninjaSdfSource")
+    if not isinstance(stored, str) or not stored:
+        return None
+    return hashlib.sha256((SDF_OBSERVE_VERSION + ":" + stored).encode("utf-8")).hexdigest()
+
+
+def _mesh_digest(obj):
+    hashed = hashlib.sha256()
+    mesh = obj.data
+    hashed.update(("v:%d:" % len(mesh.vertices)).encode("ascii"))
+    for vertex in mesh.vertices:
+        hashed.update(("%.7f,%.7f,%.7f;" % (vertex.co.x, vertex.co.y, vertex.co.z)).encode("ascii"))
+    hashed.update(("f:%d:" % len(mesh.polygons)).encode("ascii"))
+    for poly in mesh.polygons:
+        hashed.update((",".join(str(index) for index in poly.vertices) + ";").encode("ascii"))
+    return hashed.hexdigest()
+
+
+def _reuse_allowed(obj, reuse):
+    source = _source_digest(obj)
+    mesh = _mesh_digest(obj) if source else None
+    _REUSE_STATS["sourceDigest"] = source
+    _REUSE_STATS["meshIdentity"] = mesh
+    return bool(reuse) and source is not None and mesh is not None
+
+
+def _source_observation(obj, key, factory, reuse):
+    source = _source_digest(obj)
+    if not _reuse_allowed(obj, reuse) or source is None:
+        _REUSE_STATS["misses"] += 1
+        return factory()
+    bucket = _SOURCE_OBSERVATIONS.setdefault(source, {})
+    if key in bucket:
+        _REUSE_STATS["hits"] += 1
+        return bucket[key]
+    _REUSE_STATS["misses"] += 1
+    value = factory()
+    bucket[key] = value
+    return value
+
+
+def _mesh_observation(obj, key, factory, reuse):
+    source = _source_digest(obj)
+    mesh = _mesh_digest(obj) if source else None
+    if not _reuse_allowed(obj, reuse) or source is None or mesh is None:
+        _REUSE_STATS["misses"] += 1
+        return factory()
+    bucket = _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})
+    if key in bucket:
+        _REUSE_STATS["hits"] += 1
+        return bucket[key]
+    _REUSE_STATS["misses"] += 1
+    value = factory()
+    bucket[key] = value
+    return value
 
 
 def sample_sdf_zero_set(field, low, high, samples=COVERAGE_GRID_SAMPLES, max_points=COVERAGE_MAX_SAMPLES):
@@ -2592,7 +2674,7 @@ def _cluster_missed_regions(points, distances, bin_size, limit=8):
     return regions
 
 
-def measure_surface_coverage(obj, tolerance=None, samples=None):
+def measure_surface_coverage(obj, tolerance=None, samples=None, reuse=False):
     """Measure source-field to mesh coverage from independently sampled zero-set points."""
     spec, field = sdf_source_field(obj)
     report = field_mesh_report(obj) or {}
@@ -2605,7 +2687,18 @@ def measure_surface_coverage(obj, tolerance=None, samples=None):
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("BLENDER_GEOMETRY_ARGS_INVALID")
     grid_samples = int(samples or max(32, min(COVERAGE_GRID_SAMPLES, int(obj.get("nyaninjaMeshingResolution", 24)))))
-    points, step = sample_sdf_zero_set(field, low, high, samples=grid_samples)
+    cache_key = "coverage:%s:%s" % (round(tolerance, 6), grid_samples)
+    if reuse and _reuse_allowed(obj, True):
+        cached = _MESH_OBSERVATIONS.get((_source_digest(obj) or "") + ":" + (_mesh_digest(obj) or ""), {}).get(cache_key)
+        if isinstance(cached, dict):
+            _REUSE_STATS["hits"] += 1
+            return cached
+    points, step = _source_observation(
+        obj,
+        "zero-set:coverage:%s" % grid_samples,
+        lambda: sample_sdf_zero_set(field, low, high, samples=grid_samples),
+        reuse
+    )
     tree, _ = _world_bvh(obj)
     distances = np.empty(len(points), dtype=float)
     for index, point in enumerate(points):
@@ -2627,6 +2720,10 @@ def measure_surface_coverage(obj, tolerance=None, samples=None):
         "independentOfMeshVertices": True,
         "missedRegions": _cluster_missed_regions(missed_points, missed_distances, max(tolerance * 4.0, step * 2.0))
     }
+    if reuse and _reuse_allowed(obj, True):
+        source = _source_digest(obj)
+        mesh = _mesh_digest(obj)
+        _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})[cache_key] = coverage
     return coverage
 
 
@@ -2829,8 +2926,8 @@ def _write_collapsed_mesh(obj, vertices, tris):
 
 def _coarsen_while_preserved(obj, budget):
     """Drop surplus vertices only while coverage and feature checks still pass."""
-    report = measure_feature_report(obj)
-    coverage = measure_surface_coverage(obj)
+    report = measure_feature_report(obj, reuse=True)
+    coverage = measure_surface_coverage(obj, reuse=True)
     if report.get("preserved") is not True or (coverage.get("percent") or 0) < 95:
         return report
     floor = 256
@@ -2846,8 +2943,8 @@ def _coarsen_while_preserved(obj, budget):
             break
         backup = obj.data.copy()
         _write_collapsed_mesh(obj, collapsed, collapsed_tris)
-        next_report = measure_feature_report(obj)
-        next_coverage = measure_surface_coverage(obj)
+        next_report = measure_feature_report(obj, reuse=True)
+        next_coverage = measure_surface_coverage(obj, reuse=True)
         if (next_report.get("preserved") is True and (next_coverage.get("percent") or 0) >= 95
                 and len(obj.data.vertices) <= budget):
             bpy.data.meshes.remove(backup)
@@ -2916,11 +3013,11 @@ def _mesh_face_curvature(obj, centers):
     return np.asarray(values, dtype=float) if values else np.zeros(len(centers))
 
 
-def measure_surface_agreement(obj, coverage=None, deviation=None):
+def measure_surface_agreement(obj, coverage=None, deviation=None, reuse=False):
     """Independent local checks. Coverage or a small global p95 is not enough."""
     spec, field = sdf_source_field(obj)
     report = field_mesh_report(obj) or {}
-    coverage = coverage or measure_surface_coverage(obj)
+    coverage = coverage or measure_surface_coverage(obj, reuse=reuse)
     deviation = deviation or measure_mesh_to_field_deviation(obj) or {"p95": None, "max": None}
     topology = analyze_topology(obj)
     centers, face_normals = _face_center_normals(obj)
@@ -2962,8 +3059,16 @@ def measure_surface_agreement(obj, coverage=None, deviation=None):
         else:
             curvature_p95 = None
         low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
-        zero_points, zero_step = sample_sdf_zero_set(field, low, high, samples=32)
-        field_sharp = _field_sharp_samples(field, zero_points, zero_step)
+        zero_points, zero_step = _source_observation(
+            obj, "zero-set:sharp:32",
+            lambda: sample_sdf_zero_set(field, low, high, samples=32),
+            reuse
+        )
+        field_sharp = _source_observation(
+            obj, "field-sharp:32",
+            lambda: _field_sharp_samples(field, zero_points, zero_step),
+            reuse
+        )
     sharp_limit = 0.35 if field_sharp >= 12 else 0.04
     mesh_sharp = _mesh_sharp_midpoints(obj)
     if field_sharp < 12:
@@ -2972,7 +3077,11 @@ def measure_surface_agreement(obj, coverage=None, deviation=None):
         correspondence = 0.0
     else:
         low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
-        zero_points, zero_step = sample_sdf_zero_set(field, low, high, samples=32)
+        zero_points, zero_step = _source_observation(
+            obj, "zero-set:sharp:32",
+            lambda: sample_sdf_zero_set(field, low, high, samples=32),
+            reuse
+        )
         sample = zero_points[::max(1, len(zero_points) // 400)] if len(zero_points) else zero_points
         if not len(sample):
             correspondence = 0.0
@@ -3015,28 +3124,45 @@ def measure_surface_agreement(obj, coverage=None, deviation=None):
     }
 
 
-def measure_feature_report(obj):
+def measure_feature_report(obj, reuse=False):
     """Compare stored source-field features with the current mesh."""
+    if reuse and _reuse_allowed(obj, True):
+        cached = _MESH_OBSERVATIONS.get((_source_digest(obj) or "") + ":" + (_mesh_digest(obj) or ""), {}).get("feature-report")
+        if isinstance(cached, dict):
+            _REUSE_STATS["hits"] += 1
+            return cached
     spec, field = sdf_source_field(obj)
     report = field_mesh_report(obj) or {}
     primitives = spec["primitives"]
     additive = [item for item in primitives if item.get("mode", "union") == "union"] or list(primitives)
     low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(additive, pad=0.0))
     points, step = _sample_bounds_grid(low, high, 28)
-    values = field(points)
+    values = _source_observation(obj, "feature-grid:28", lambda: field(points), reuse)
     tree, _ = _world_bvh(obj)
     mesh_inside = _mesh_inside_mask(tree, points)
     field_inside = values < 0
     agreement = float((mesh_inside == field_inside).mean()) if len(points) else 0.0
     additive_field = lambda sample: evaluate_sdf_batch(sample, additive, 0.0)
-    cavity = (additive_field(points) < 0) & (values > 0)
+    cavity = _source_observation(
+        obj, "cavity-mask:28",
+        lambda: (additive_field(points) < 0) & (values > 0),
+        reuse
+    )
     enclosed = int(cavity.sum())
     lost_cavity_samples = int((cavity & mesh_inside).sum())
     topology = analyze_topology(obj)
     mesh_volume = topology.get("signedVolume")
-    field_min, field_med = _field_wall_thickness(field, points, values, step)
-    field_volume, volume_step, volume_samples = _field_solid_volume(
-        field, low, high, field_min if field_min is not None else min(_sdf_feature_radius(item) for item in primitives))
+    field_min, field_med = _source_observation(
+        obj, "field-thickness:28",
+        lambda: _field_wall_thickness(field, points, values, step),
+        reuse
+    )
+    field_volume, volume_step, volume_samples = _source_observation(
+        obj, "field-volume",
+        lambda: _field_solid_volume(
+            field, low, high, field_min if field_min is not None else min(_sdf_feature_radius(item) for item in primitives)),
+        reuse
+    )
     volume_ratio = None if not field_volume or mesh_volume is None else round(abs(mesh_volume) / field_volume, 4)
     volume_mismatch = bool(
         mesh_volume is None or volume_ratio is None or volume_ratio < 0.8 or volume_ratio > 1.25
@@ -3044,8 +3170,16 @@ def measure_feature_report(obj):
     mesh_min, mesh_med = _mesh_wall_thickness(obj)
     mean_edge, p95_edge, max_edge = _mesh_edge_stats(obj)
     mesh_sharp, mesh_edges = _mesh_sharp_edges(obj)
-    zero_points, zero_step = sample_sdf_zero_set(field, low - 0.05, high + 0.05, samples=32)
-    field_sharp = _field_sharp_samples(field, zero_points, zero_step)
+    zero_points, zero_step = _source_observation(
+        obj, "zero-set:feature-sharp:32",
+        lambda: sample_sdf_zero_set(field, low - 0.05, high + 0.05, samples=32),
+        reuse
+    )
+    field_sharp = _source_observation(
+        obj, "field-sharp:feature:32",
+        lambda: _field_sharp_samples(field, zero_points, zero_step),
+        reuse
+    )
     preserved_ratio = 1.0 if field_sharp == 0 else round(min(1.0, mesh_sharp / max(field_sharp, 1)), 4)
     cell = float(report.get("cellSize") or step)
     feature_size = field_min if field_min is not None else min(_sdf_feature_radius(item) for item in primitives)
@@ -3068,9 +3202,53 @@ def measure_feature_report(obj):
         lost.append("lost_sharp_edges")
     if below_scale:
         lost.append("small_details_below_sampling")
-    surface_agreement = measure_surface_agreement(obj)
+    surface_agreement = measure_surface_agreement(obj, reuse=reuse)
     if surface_agreement.get("passed") is not True:
         lost.append("surface_agreement_failed")
+    if reuse and _reuse_allowed(obj, True):
+        source = _source_digest(obj)
+        mesh = _mesh_digest(obj)
+        _MESH_OBSERVATIONS.setdefault(source + ":" + mesh, {})["feature-report"] = {
+            "surfaceAgreement": surface_agreement,
+            "cavities": {
+                "fieldVolume": round(field_volume, 6),
+                "meshVolume": mesh_volume,
+                "volumeRatio": volume_ratio,
+                "volumeStep": round(float(volume_step), 6),
+                "volumeSamples": int(volume_samples),
+                "volumeMismatch": volume_mismatch,
+                "interiorAgreement": round(agreement, 4),
+                "enclosedCavitySamples": enclosed,
+                "lostCavitySamples": lost_cavity_samples,
+                "lostCavity": lost_cavity
+            },
+            "thinWalls": {
+                "fieldMinThickness": field_min,
+                "fieldMedianThickness": field_med,
+                "meshMinThickness": mesh_min,
+                "meshMedianThickness": mesh_med,
+                "lost": lost_thin
+            },
+            "sharpEdges": {
+                "fieldSharpSamples": field_sharp,
+                "meshSharpEdges": mesh_sharp,
+                "meshEdges": mesh_edges,
+                "preservedRatio": preserved_ratio,
+                "lost": lost_sharp
+            },
+            "smallDetails": {
+                "samplingScale": round(cell, 6),
+                "fieldFeatureSize": None if feature_size is None else round(float(feature_size), 6),
+                "meshMeanEdge": mean_edge,
+                "meshP95Edge": p95_edge,
+                "meshMaxEdge": max_edge,
+                "belowScale": below_scale
+            },
+            "lostFeatures": lost,
+            "preserved": len(lost) == 0,
+            "visualQuality": "not_run"
+        }
+        return _MESH_OBSERVATIONS[source + ":" + mesh]["feature-report"]
     return {
         "surfaceAgreement": surface_agreement,
         "cavities": {
