@@ -31,6 +31,25 @@ test("resume URLs keep the verified page and drop credentials or secret query ke
   assert.equal(normalizeBrowserResumeUrl("about:blank"), null);
 });
 
+test("signed artifact and preview-file capabilities never enter durable browser resume URLs", async () => {
+  const digest = "d".repeat(64);
+  const token = "eyJwcm9qZWN0Ijoic2VjcmV0In0.signature";
+  const signedArtifact = "https://studio.example/v1/projects/" + projectId +
+    "/artifacts/" + digest + "/" + token + "/dist/index.html";
+  const previewFile = "https://studio.example/v1/projects/" + projectId +
+    "/preview-file/" + "a".repeat(43) + "/index.html";
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%61rtifacts/")), null);
+  assert.equal(browserResumeUrlFromPayload({ snapshot: { url: signedArtifact } }), null);
+
+  const { store, rows } = harness();
+  await assert.rejects(() => store.set({ url: signedArtifact, missionFence: fence() }),
+    /BROWSER_RESUME_URL_INVALID/);
+  assert.equal(rows.size, 0);
+  assert.equal(normalizeBrowserResumeUrl("https://example.com/my-project/docs"), "https://example.com/my-project/docs");
+});
+
 test("resume URL extraction keeps the post-action page from browser_act payloads", () => {
   assert.equal(browserResumeUrlFromPayload({ snapshot: { url: "https://apple.com/" } }), "https://apple.com/");
   assert.equal(browserResumeUrlFromPayload({ url: "https://apple.com/iphone/" }), "https://apple.com/iphone/");
