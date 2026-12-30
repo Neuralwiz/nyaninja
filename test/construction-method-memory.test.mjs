@@ -8,7 +8,8 @@ import {
   verifiedCasesFromReceipts,
   verifiedStructuralCasesFromReceipts,
   verifiedTransitionCasesFromReceipts,
-  situationFromMeasurement
+  situationFromMeasurement,
+  SWEPT_SKELETON_LESSONS
 } from '../src/core/construction-method-memory.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
 import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
@@ -274,7 +275,6 @@ test('method reuse refuses changed or legacy unbound evidence even when contract
   assert.equal(library.select(situation, { environmentDigest }).reusable, true);
 });
 
-
 test('construction learning cannot join failure and repair across different runs', () => {
   const failed = { ...invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 99, vertices: 400, maxVertices: 6000 }), runId: 'run-before', missionId: 'mission-a' };
   const repaired = { ...invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 800, maxVertices: 6000, op: 'refine_local' }), runId: 'run-after', missionId: 'mission-a' };
@@ -345,4 +345,36 @@ test('transition learning rejects unrelated scenes, targets, and unmeasured qual
   assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, { ...success, runId: 'b' }]), []);
   assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, transitionReceipt({ object: 'Other', hard: false, repaired: true })]), []);
   assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, transitionReceipt({ hard: false, repaired: true, measured: false })]), []);
+});
+
+test('Method Memory keeps the swept-root lessons bound to the stored method', async () => {
+  const record = createConstructionMethodRecord({
+    methodId: 'sdf_swept_skeleton',
+    technique: 'change_method',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'showcase', object: 'Assembly', situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 9800, elapsedMs: 129796 } },
+      { caseId: 'trunk', object: 'Trunk', situation: situationFromMeasurement({ object: 'Trunk', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 4200 } }
+    ],
+    lessons: SWEPT_SKELETON_LESSONS,
+    cost: { vertices: 9800, elapsedMs: 129796 }
+  });
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /Glance angle and sibling spacing/.test(item.claim)), true);
+  assert.equal(record.lessons.some(item => item.status === 'supported' && /local-normal exit/.test(item.claim)), true);
+  assert.equal(record.lessons.some(item => item.status === 'open' && /crease/.test(item.claim) && /0\.2498/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => /129796/.test(item.measurement) && /300000/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /regressed root metrics/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /1\.91 to 1\.58/.test(item.measurement) && /0\.161 to 0\.274/.test(item.measurement) && /864s/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /0\.274 to 0\.155/.test(item.measurement) && /1\.777 to 1\.675/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /shell rose 0\.173 to 0\.177/.test(item.measurement)), true);
+  assert.equal(record.cost.elapsedMs, 129796);
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'swept-lessons' });
+  await library.remember(record);
+  assert.equal(library.list()[0].lessons.length, SWEPT_SKELETON_LESSONS.length);
+  const tampered = structuredClone(record);
+  tampered.lessons[0].status = 'supported';
+  assert.equal(assessConstructionMethodReuse(tampered, {
+    situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }),
+    environmentDigest
+  }).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
 });

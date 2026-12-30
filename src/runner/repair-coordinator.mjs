@@ -597,11 +597,24 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async currentStewardMutationAuthority({ projectId, missionId } = {}) {
+    // This guard is also used for claiming and resuming read-only stewardship
+    // tasks. A scheduler/lease mutation is NOT permission for an external write.
+    const mission = await this.getMission({ projectId, missionId });
+    const tasks = mission?.compiledPlan?.tasks;
+    const readOnly = Array.isArray(tasks) && tasks.length > 0 && tasks.every(task =>
+      task?.risk === 'read' &&
+      Array.isArray(task.permissions) &&
+      task.permissions.length > 0 &&
+      task.permissions.every(permission => typeof permission === 'string' && permission.endsWith('.read'))
+    );
+    if (!readOnly) {
+      return { authorized: false, mutationAuthorized: false, reason: 'STEWARDSHIP_EXECUTION_SCOPE_UNVERIFIED' };
+    }
     const policy = currentStewardshipPolicyFromEnv(this.env);
     return evaluateObservationAdmissionAuthority({
       policy,
       budgetAvailable: await this.observationBudgetAvailable({ projectId, missionId }),
-      mutation: true
+      mutation: false
     });
   }
 
