@@ -3,6 +3,20 @@ import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
+export function redactArtifactObservationUrl(value) {
+  if (typeof value !== 'string' || !value || value.length > 4096) return null;
+  let url;
+  try { url = new URL(value, 'https://nyaninja.invalid'); }
+  catch { return null; }
+  const parts = url.pathname.split('/');
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' && parts.length >= 7 && parts[6]) {
+    return parts.slice(1, 6).concat(parts.slice(7)).join('/') || null;
+  }
+  const path = url.pathname.replace(/^\/+/, '');
+  if (!path) return null;
+  return url.origin === 'https://nyaninja.invalid' ? path : url.origin + url.pathname;
+}
+
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/preview';
@@ -266,12 +280,14 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     if (expected.origin !== observed.origin || expected.pathname !== observed.pathname) {
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_MISMATCH',
-        observedUrl: observed.origin + observed.pathname };
+        observedUrl: redactArtifactObservationUrl(observed.origin + observed.pathname) };
     }
   }
   const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
   const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
-  const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20) : [];
+  const resourceErrors = Array.isArray(inspection.resourceErrors)
+    ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20).map(value => redactArtifactObservationUrl(value)).filter(Boolean)
+    : [];
   const screenshot = result.result.screenshot;
   const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
     ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -285,7 +301,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     artifactDigest,
     inspectedAt,
     readyState: String(inspection.readyState ?? 'unknown'),
-    url: typeof inspection.url === 'string' ? inspection.url : null,
+    url: redactArtifactObservationUrl(inspection.url),
     reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
     errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),
@@ -293,10 +309,12 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     canvasCount: Number.isSafeInteger(inspection.canvasCount) ? inspection.canvasCount : 0,
     canvases: Array.isArray(inspection.canvases) ? inspection.canvases.slice(0, 8) : [],
     imageCount: Number.isSafeInteger(inspection.imageCount) ? inspection.imageCount : 0,
-    failedImages: Array.isArray(inspection.failedImages) ? inspection.failedImages.slice(0, 12) : [],
+    failedImages: Array.isArray(inspection.failedImages)
+      ? inspection.failedImages.slice(0, 12).map(value => redactArtifactObservationUrl(value)).filter(Boolean)
+      : [],
     resourceCount: Number.isSafeInteger(inspection.resourceCount) ? inspection.resourceCount : 0,
     assetResources: Array.isArray(inspection.assetResources)
-      ? inspection.assetResources.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 4096).slice(0, 100)
+      ? inspection.assetResources.map(value => redactArtifactObservationUrl(value)).filter(Boolean).slice(0, 100)
       : [],
     semantics: inspection.semantics && typeof inspection.semantics === 'object' ? {
       h1Count: Number.isSafeInteger(inspection.semantics.h1Count) ? inspection.semantics.h1Count : 0,

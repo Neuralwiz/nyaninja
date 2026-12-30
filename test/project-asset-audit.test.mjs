@@ -613,6 +613,49 @@ test('a bound chat GLB is referenced when the game loader names its exact path',
   assert.notEqual(result.items[0].status, 'verified');
 });
 
+test('asset audit matches a redacted artifact-relative GLB path and rejects a different digest', () => {
+  const digest = 'd'.repeat(64);
+  const otherDigest = 'e'.repeat(64);
+  const glb = {
+    assetId: 'hero-1', path: 'public/assets/models/hero-1.glb', kind: 'character',
+    sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' }
+  };
+  const workspaceFiles = [
+    { path: 'assets/bound-models.json', content: JSON.stringify({
+      schema: 'nyaninja/bound-models/v1',
+      models: [{ assetId: 'hero-1', path: 'public/assets/models/hero-1.glb', sha256: 'a'.repeat(64), gameObjectId: 'hero' }]
+    }) },
+    { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+    { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+  ];
+  const boundModels = [{
+    assetId: 'hero-1', sha256: 'a'.repeat(64), gameObjectId: 'hero',
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1
+  }];
+  const exactPath = 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/public/assets/models/hero-1.glb';
+  const otherPath = 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + otherDigest + '/dist/public/assets/models/hero-1.glb';
+  const exact = auditProjectAssetUsage({
+    assets: [glb], workspaceFiles,
+    artifactFiles: [{ path: 'dist/public/assets/models/hero-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected', artifactDigest: digest, assetResources: [exactPath],
+      boundModelEvidenceStatus: 'inspected', boundModels
+    }
+  });
+  assert.equal(exact.items[0].browserLoad, 'loaded');
+  assert.equal(exact.items[0].status, 'verified');
+  const other = auditProjectAssetUsage({
+    assets: [glb], workspaceFiles,
+    artifactFiles: [{ path: 'dist/public/assets/models/hero-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected', artifactDigest: digest, assetResources: [otherPath],
+      boundModelEvidenceStatus: 'inspected', boundModels
+    }
+  });
+  assert.equal(other.items[0].browserLoad, 'not_observed');
+  assert.notEqual(other.items[0].status, 'verified');
+});
+
 test('Godot script and scene sources participate in exact project asset reference discovery', () => {
   const refs = referencedProjectAssetPaths([
     { path: 'scripts/player.gd', content: 'const HERO_TEXTURE = "res://public/assets/hero-main.png"' },

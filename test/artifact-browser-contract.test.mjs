@@ -22,21 +22,34 @@ test('compiled-artifact Browser Run binds the captured screenshot bytes to a dig
   assert.equal(summary.screenshotDigest.length, 64);
 });
 
-test('Browser Run summary keeps observed asset resource URLs for the asset audit', () => {
-  const glb = 'https://studio.example/v1/projects/p/artifacts/d/t/dist/public/assets/models/hero-1.glb';
+test('Browser Run summary keeps observed asset paths and drops signed artifact tokens', () => {
+  const digest = 'd'.repeat(64);
+  const token = 'capability.' + 's'.repeat(43);
+  const page = 'https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/' + token + '/dist/index.html?access_token=query-secret';
+  const glb = 'https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/' + token + '/dist/public/assets/models/hero-1.glb?token=query-secret';
   const summary = summarizeBuildArtifactBrowserRun({
     status: 'completed',
     result: {
       type: 'build_artifact_browser_run',
       inspection: {
-        readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
+        url: page, readyState: 'complete', pageErrors: [], consoleErrors: [],
+        resourceErrors: [glb], failedImages: [glb],
         resourceCount: 3, assetResources: [glb, 12, '']
       },
       screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
     }
-  }, 'd'.repeat(64));
-  assert.deepEqual(summary.assetResources, [glb]);
+  }, digest, Date.now(), page);
+  const relative = 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/public/assets/models/hero-1.glb';
+  assert.deepEqual(summary.assetResources, [relative]);
+  assert.deepEqual(summary.failedImages, [relative]);
+  assert.deepEqual(summary.resourceErrors, [relative]);
   assert.equal(summary.resourceCount, 3);
+  assert.equal(summary.url, 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(summary.artifactDigest, digest);
+  const serialized = JSON.stringify(summary);
+  assert.equal(serialized.includes(token), false);
+  assert.equal(serialized.includes('query-secret'), false);
+  assert.equal(serialized.includes('access_token'), false);
 });
 
 test('missing or malformed screenshots never receive a screenshot digest', () => {
