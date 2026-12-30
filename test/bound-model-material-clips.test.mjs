@@ -105,6 +105,17 @@ function riggedGlb({ materials, primitives, unnamedDefaults = false } = {}) {
   }, bin);
 }
 
+function interpolatedGlb(interpolation) {
+  const glb = riggedGlb();
+  const jsonLen = glb.readUInt32LE(12);
+  const doc = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8').trim());
+  const binAt = 20 + jsonLen;
+  const binLen = glb.readUInt32LE(binAt);
+  const bin = glb.subarray(binAt + 8, binAt + 8 + binLen);
+  doc.animations[0].samplers[0].interpolation = interpolation;
+  return packGlb(doc, bin);
+}
+
 function targetedGlb(targetNode, nodes) {
   const glb = riggedGlb();
   const jsonLen = glb.readUInt32LE(12);
@@ -237,6 +248,40 @@ test('bound-model loader carries GLB materials and advancing clips into the live
   assert.equal(row.instantiated, true);
   assert.equal(collectBoundModelRuntimeEvidence({ scenarios: { boot } }).length, 1);
   loaded.stop();
+});
+
+test('STEP animation holds its first pose until the next keyframe', async () => {
+  const step = await loadScene(interpolatedGlb('STEP'));
+  const linear = await loadScene(interpolatedGlb('LINEAR'));
+  try {
+    await new Promise(resolve => setTimeout(resolve, 110));
+    const stepMesh = findMesh(step.scene);
+    const linearMesh = findMesh(linear.scene);
+    assert.ok(stepMesh && linearMesh);
+    assert.equal(stepMesh.animationPlayer.bound, true);
+    assert.equal(stepMesh.position[0], 0);
+    assert.ok(linearMesh.position[0] > 0.1, 'LINEAR clip must interpolate while STEP holds');
+  } finally {
+    step.stop();
+    linear.stop();
+  }
+});
+
+test('unsupported CUBICSPLINE clips cannot masquerade as bound animation evidence', async () => {
+  // CUBICSPLINE output accessors contain three values per key (tangent/pose/tangent).
+  // LINEAR sampling over that layout would drive the wrong transforms.
+  const glb = interpolatedGlb('CUBICSPLINE');
+  const loaded = await loadScene(glb);
+  try {
+    const mesh = findMesh(loaded.scene);
+    assert.ok(mesh);
+    assert.equal(mesh.animationPlayer.bound, false);
+    const boot = await probe(loaded.context, glb);
+    assert.equal(boot.boundModels.models[0].instantiated, false);
+    assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
+  } finally {
+    loaded.stop();
+  }
 });
 
 test('probe fails closed when the loader strips the GLB material', async () => {
