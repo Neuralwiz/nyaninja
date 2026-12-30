@@ -1459,7 +1459,17 @@ def _sweep_series(values, count, default):
 _SWEEP_SAMPLE_CACHE = {}
 
 
-def sample_sweep_curve(spec, samples=16):
+def sweep_sample_count(spec, samples=None):
+    ribs = int(spec.get("ribs") or 0)
+    if samples is None:
+        samples = max(16, ribs * 8) if ribs > 0 else 16
+    elif ribs > 0:
+        samples = max(int(samples), ribs * 8)
+    return max(8, min(64, int(samples)))
+
+
+def sample_sweep_curve(spec, samples=None):
+    samples = sweep_sample_count(spec, samples)
     cache_key = (
         samples,
         json.dumps({
@@ -1467,7 +1477,9 @@ def sample_sweep_curve(spec, samples=16):
             "radii": spec.get("radii"),
             "eccentricities": spec.get("eccentricities"),
             "profiles": spec.get("profiles"),
-            "twists": spec.get("twists")
+            "twists": spec.get("twists"),
+            "ribs": spec.get("ribs"),
+            "ribAmp": spec.get("ribAmp")
         }, sort_keys=True, default=lambda value: list(value) if isinstance(value, tuple) else value)
     )
     cached = _SWEEP_SAMPLE_CACHE.get(cache_key)
@@ -1481,14 +1493,19 @@ def sample_sweep_curve(spec, samples=16):
     eccentricities = _sweep_series(spec.get("eccentricities"), len(points), 1.0)
     profiles = _sweep_series(spec.get("profiles"), len(points), 2.0)
     twists = _sweep_series(spec.get("twists"), len(points), 0.0)
+    ribs = int(spec.get("ribs") or 0)
+    rib_amp = float(spec.get("ribAmp") or 0.0)
     sampled = []
     for index, position in enumerate(positions):
         t = index / (count - 1)
+        radius = max(0.004, eval_scalar_spline(radii, t))
+        if ribs > 0 and rib_amp > 0:
+            radius *= 1.0 + rib_amp * math.sin(ribs * 2.0 * math.pi * t)
         sampled.append({
             "position": position,
             "normal": normals[index],
             "binormal": binormals[index],
-            "radius": max(0.004, eval_scalar_spline(radii, t)),
+            "radius": max(0.004, radius),
             "eccentricity": max(0.35, eval_scalar_spline(eccentricities, t)),
             "profile": max(1.4, eval_scalar_spline(profiles, t)),
             "twist": eval_scalar_spline(twists, t),
@@ -1615,12 +1632,14 @@ def sweep_distance_bound(spec):
         "radii": spec.get("radii"),
         "eccentricities": spec.get("eccentricities"),
         "profiles": spec.get("profiles"),
-        "twists": spec.get("twists")
+        "twists": spec.get("twists"),
+        "ribs": spec.get("ribs"),
+        "ribAmp": spec.get("ribAmp")
     }, sort_keys=True, default=lambda value: list(value) if isinstance(value, tuple) else value)
     cached = _SWEEP_DISTANCE_BOUNDS.get(key)
     if cached is not None:
         return cached
-    sampled = sample_sweep_curve(spec, samples=24)
+    sampled = sample_sweep_curve(spec, samples=max(24, sweep_sample_count(spec)))
     probes = []
     for sample in sampled:
         _, normal, binormal = _sweep_frame(sample)
@@ -1681,7 +1700,11 @@ def evaluate_sdf(point, primitives, smooth_k=0.08):
     return 1.0 if value is None else value
 
 
-def _sdf_bounds(primitives, pad=0.2):
+def _ribbed_scene(primitives):
+    return any(spec.get("kind") == "sweep" and int(spec.get("ribs") or 0) > 0 for spec in primitives)
+
+
+def _sdf_bounds(primitives, pad=0.2, ribbed_scene=False):
     mins = [1e9, 1e9, 1e9]
     maxs = [-1e9, -1e9, -1e9]
     for spec in primitives:
@@ -1708,10 +1731,15 @@ def _sdf_bounds(primitives, pad=0.2):
             radius = max(spec["radii"])
             corners = [(min(p[i] for p in spec["points"]) - radius, max(p[i] for p in spec["points"]) + radius) for i in range(3)]
         elif spec.get("kind") == "sweep":
-            sampled = sample_sweep_curve(spec, samples=16)
+            sampled = sample_sweep_curve(spec)
             reach = []
             for sample in sampled:
-                extent = sample["radius"] * max(sample["eccentricity"], 1.0) * 3.0
+                # A ribbed assembly needs the sampling domain close to every
+                # sweep, otherwise the rib period is lost in unused margin.
+                # Unribbed scenes keep the wider bound used by body and plant.
+                ribbed = ribbed_scene or int(spec.get("ribs") or 0) > 0
+                margin = 1.55 if ribbed else 3.0
+                extent = sample["radius"] * max(sample["eccentricity"], 1.0) * margin
                 for axis in range(3):
                     for sign in (-1.0, 1.0):
                         offset = Vector((0.0, 0.0, 0.0))
@@ -1965,14 +1993,14 @@ def build_sdf_mesh(name, primitives, resolution=24, smooth_k=0.08, tolerance=Non
     if not primitives:
         raise ValueError("BLENDER_SDF_INVALID")
     if np is None:
-        mins, maxs = _sdf_bounds(primitives)
+        mins, maxs = _sdf_bounds(primitives, ribbed_scene=_ribbed_scene(primitives))
         return build_field_mesh(name, lambda point: evaluate_sdf(point, primitives, smooth_k), mins, maxs, resolution)
     requested = int(resolution)
     if not 8 <= requested <= 48:
         raise ValueError("BLENDER_SDF_INVALID")
     tolerance, max_vertices = _field_options(tolerance, max_vertices)
     additive = [spec for spec in primitives if spec.get("mode", "union") == "union"] or list(primitives)
-    low, high = (np.asarray(v, dtype=float) for v in _sdf_bounds(additive, pad=0.0))
+    low, high = (np.asarray(v, dtype=float) for v in _sdf_bounds(additive, pad=0.0, ribbed_scene=_ribbed_scene(additive)))
     blend = max(float(spec.get("smoothK", smooth_k)) for spec in primitives)
     low, high = low - blend * 0.5, high + blend * 0.5
     extent = float((high - low).max())
@@ -3169,7 +3197,7 @@ def measure_surface_coverage(obj, tolerance=None, samples=None, reuse=False):
     """Measure source-field to mesh coverage from independently sampled zero-set points."""
     spec, field = sdf_source_field(obj)
     report = field_mesh_report(obj) or {}
-    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(spec["primitives"], pad=0.05))
+    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(spec["primitives"], pad=0.05, ribbed_scene=_ribbed_scene(spec["primitives"])))
     cell = float(report.get("cellSize") or 0.02)
     if tolerance is None:
         stored = spec.get("tolerance")
@@ -3588,7 +3616,7 @@ def measure_surface_agreement(obj, coverage=None, deviation=None, reuse=False):
             curvature_p95 = float(np.percentile(delta[smooth] if smooth.any() else delta, 95))
         else:
             curvature_p95 = None
-        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
+        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05, ribbed_scene=_ribbed_scene(primitives)))
         zero_points, zero_step = _source_observation(
             obj, "zero-set:sharp:32",
             lambda: sample_sdf_zero_set(field, low, high, samples=32),
@@ -3606,7 +3634,7 @@ def measure_surface_agreement(obj, coverage=None, deviation=None, reuse=False):
     elif not len(mesh_sharp) or not len(centers):
         correspondence = 0.0
     else:
-        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05))
+        low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(primitives, pad=0.05, ribbed_scene=_ribbed_scene(primitives)))
         zero_points, zero_step = _source_observation(
             obj, "zero-set:sharp:32",
             lambda: sample_sdf_zero_set(field, low, high, samples=32),
@@ -3672,7 +3700,7 @@ def measure_feature_report(obj, reuse=False):
     report = field_mesh_report(obj) or {}
     primitives = spec["primitives"]
     additive = [item for item in primitives if item.get("mode", "union") == "union"] or list(primitives)
-    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(additive, pad=0.0))
+    low, high = (np.asarray(value, dtype=float) for value in _sdf_bounds(additive, pad=0.0, ribbed_scene=_ribbed_scene(additive)))
     points, step = _sample_bounds_grid(low, high, 28)
     values = _source_observation(obj, "feature-grid:28", lambda: field(points), reuse)
     tree, _ = _world_bvh(obj)

@@ -3597,6 +3597,10 @@ def _sdf_primitives(args, default_k=0.08):
             )
             if isinstance(spec.get("name"), str) and spec.get("name"):
                 item["name"] = spec.get("name")[:63]
+            if spec.get("ribs") is not None:
+                item["ribs"] = int(number(spec.get("ribs"), 0, 16))
+            if spec.get("ribAmp") is not None:
+                item["ribAmp"] = number(spec.get("ribAmp"), 0.0, 0.25)
         else:
             fail("BLENDER_SDF_INVALID")
         cleaned.append(item)
