@@ -116,6 +116,7 @@ import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impac
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
 import { createCandidateVerificationContract, bindCandidateVerificationEvidence, hashLaboratoryFiles } from '../core/candidate-verification-contract.mjs';
 import { detectProjectEngine, selectProjectRuntimeTarget } from '../adapters/game/project-engine-detection.mjs';
+import { argvToFixedCommand, runGodotProductionBuild } from '../adapters/game/godot-production-composition.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import {
   findOwnerDecisionAnswer,
@@ -2905,9 +2906,9 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         }
         // A root project.godot is an explicit engine declaration. Never feed it
         // into the generic npm/standalone-web builder merely because the model
-        // also created package.json or index.html. The production Godot
-        // toolchain, isolated exporter, immutable publisher and game origin are
-        // not yet configured here, so fail closed with precise not_run stages.
+        // also created package.json or index.html. Probe the Laboratory
+        // toolchain, keep runtime selection fail-closed, and call the existing
+        // Godot pipeline only when conformance and publication boundaries exist.
         const projectEngine = detectProjectEngine(snapshot.files);
         const runtimeSelection = selectProjectRuntimeTarget({
           files: snapshot.files,
@@ -2915,33 +2916,43 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           candidates: []
         });
         if (projectEngine.engine === 'godot') {
-          const reason = projectEngine.reason ?? 'GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED';
-          const readiness = {
-            schema: 'nyaninja/godot-production-readiness/v1',
-            status: 'blocked',
-            engine: 'godot',
-            reason,
-            exportStatus: 'not_run',
-            publicationStatus: 'not_run',
-            runtimeStatus: 'not_run',
-            gameplayStatus: 'not_run'
-          };
-          emit({ type: 'build.godot_adapter_blocked', workspaceRevision: snapshot.revision, ...readiness });
-          return {
-            schema: 'nyaninja/project-build-result/v1',
-            mode: 'engine_adapter',
-            engine: 'godot',
-            status: 'blocked',
-            reason,
+          const godotBuild = await runGodotProductionBuild({
+            files: snapshot.files,
             workspaceRevision: snapshot.revision,
-            workspaceIntegrityStatus: 'unknown',
-            buildCommandStatus: 'not_run',
-            artifactStatus: 'not_captured',
-            browserStatus: 'not_run',
-            gameplayStatus: 'not_run',
-            engineReadiness: readiness,
-            runtimeSelection
-          };
+            requirementContract: gameRequirementContract,
+            projectId: requestedProjectId,
+            sourceRevision: typeof snapshot.revision === 'string' && /^[a-f0-9]{64}$/.test(snapshot.revision)
+              ? snapshot.revision : null,
+            buildAttemptId: missionId ? String(missionId).slice(0, 80) : null,
+            executeProbe: executionAgent
+              ? input => executionAgent.executeTerminal(input, snapshot, [], currentMissionRunFence())
+              : null,
+            pipelineBoundaries: {
+              executeCommand: executionAgent
+                ? async ({ argv, timeoutMs }) => {
+                  const result = await executionAgent.executeTerminal({
+                    command: argvToFixedCommand(argv),
+                    cwd: '/workspace',
+                    timeoutSeconds: Math.max(1, Math.min(300, Math.ceil((timeoutMs ?? 180_000) / 1000))),
+                    session: false
+                  }, snapshot, [], currentMissionRunFence());
+                  return {
+                    status: result?.exitCode === 0 ? 'completed' : 'failed',
+                    exitCode: result?.exitCode ?? 1,
+                    timedOut: result?.timedOut === true,
+                    logTruncated: result?.logTruncated === true
+                  };
+                }
+                : null
+            },
+            emit
+          });
+          emit({
+            type: godotBuild.status === 'blocked' ? 'build.godot_adapter_blocked' : 'build.godot_pipeline_completed',
+            workspaceRevision: snapshot.revision,
+            ...godotBuild.engineReadiness
+          });
+          return { ...godotBuild, workspaceRevision: snapshot.revision };
         }
         if (projectAssetScope !== 'product') {
           try {
