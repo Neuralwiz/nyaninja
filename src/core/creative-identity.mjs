@@ -44,10 +44,11 @@ const STOP_WORDS = new Set([
   'eller', 'ell', 'centrerat', 'centrerad', 'mitten', 'mitt', 'tydliga', 'tydligt',
   'bilder', 'bilderna', 'stadigt', 'fritt', 'ihop', 'smälta', 'smalta', 'gotiskt',
   'gothic', 'firmly', 'freely', 'clearly', 'visible', 'stå', 'sta',
-  'for', 'its', 'their', 'then', 'only', 'which', 'when', 'while', 'within', 'carrying', 'holding', 'supporting'
+  'for', 'its', 'their', 'then', 'only', 'which', 'when', 'while', 'within', 'carrying', 'holding', 'supporting',
+  'mysterious', 'deep', 'sea', 'long', 'different', 'direction', 'directions', 'asymmetric', 'alive', 'curl', 'curls', 'curling'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
-const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;
+const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening|tapering|spiral|twisted|ribbed)$/;
 const RELATION_NOISE = new Set([
   'hanging', 'hang', 'centered', 'centre', 'center', 'offset', 'angled', 'must',
   'stay', 'remain', 'extend', 'four', 'three', 'two', 'five', 'six'
