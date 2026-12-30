@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
+import { compileConstructionOperations, deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const blenderAvailable = await createLocalBlenderRunner({
@@ -127,4 +128,63 @@ test('root profile metric ranks a pinched join below a flared root and does not 
   assert.equal(uniform.score < flared.score, true, JSON.stringify({ uniform, flared }));
   assert.equal(blurred.score <= flared.score, true, JSON.stringify({ blurred, flared }));
   assert.equal(uniform.junctionCurvature > flared.junctionCurvature, true, JSON.stringify({ uniform, flared }));
+});
+
+const SHOWCASE = 'A mysterious deep-sea creature: a spiral-twisted ribbed shell, a soft mantle, and six long tapering tentacles that curl in different directions. Asymmetric and alive. All parts must stay connected.';
+const TRUNK = 'Build a trunk with four tapering branches. All parts must stay connected.';
+
+function optInSwept(requirements) {
+  return deriveCreativeGeometryStructure(requirements).parts.map(part => ({
+    part: part.role,
+    count: part.count,
+    operation: 'add_sdf_mesh',
+    reason: 'VERIFIED_SWEPT_SKELETON_METHOD'
+  }));
+}
+
+test('swept appendage roots keep a flare, no neck, and a continuous junction', { skip: !blenderAvailable }, async () => {
+  const compiled = compileConstructionOperations({
+    requirements: TRUNK,
+    structure: deriveCreativeGeometryStructure(TRUNK),
+    algorithms: optInSwept(TRUNK)
+  });
+  assert.equal(compiled.qualityPath, 'sdf_swept_skeleton');
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-root-build-'));
+  try {
+    const runner = createLocalBlenderRunner({
+      workspace,
+      scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+    });
+    const built = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: compiled.operations
+    });
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 800));
+    const roots = built.result?.receipts?.findLast(item => item.op === 'measure_geometry')?.output?.transitions?.appendageRoots;
+    const branches = (roots?.children ?? []).filter(item => String(item.name ?? '').startsWith('branch') && item.status === 'measured');
+    assert.equal(branches.length, 4, JSON.stringify(roots));
+    const minFlare = Math.min(...branches.map(item => item.flareRatio));
+    const minNeck = Math.min(...branches.map(item => item.neckRatio));
+    const maxJunction = Math.max(...branches.map(item => item.junctionCurvature));
+    assert.equal(minFlare >= 1.35, true, JSON.stringify({ minFlare, minNeck, maxJunction, branches }));
+    assert.equal(minNeck >= 0.92, true, JSON.stringify({ minFlare, minNeck, maxJunction }));
+    assert.equal(maxJunction <= 0.22, true, JSON.stringify({ minFlare, minNeck, maxJunction, branches }));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('showcase tentacles author a root flare from the parent attachment', () => {
+  const compiled = compileConstructionOperations({
+    requirements: SHOWCASE,
+    structure: deriveCreativeGeometryStructure(SHOWCASE),
+    algorithms: optInSwept(SHOWCASE)
+  });
+  const tentacles = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives.filter(item => item.kind === 'sweep' && item.name.startsWith('tentacle'));
+  assert.equal(tentacles.length, 6);
+  for (const tentacle of tentacles) {
+    const earlyShaft = tentacle.radii[1];
+    assert.equal(tentacle.radii[0] / earlyShaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, earlyShaft }));
+  }
 });
