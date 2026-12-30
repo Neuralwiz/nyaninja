@@ -49,14 +49,21 @@ const PREVIEW_MIME = Object.freeze({
 });
 export async function readCompleteWorkspaceText(project, path, maxBytes = 256 * 1024) {
   let content = '', offset = 0;
-  while (true) {
+  // A damaged or stale workspace cursor must not keep a preview request alive.
+  // Normal 256 KiB previews need far fewer than this many 24k-character reads.
+  for (let reads = 0; reads < 128; reads++) {
     const part = await project.readWorkspaceFile({ path, offset, maxChars: 24_000 });
     if (!part) return null;
+    if (typeof part.content !== 'string') throw new Error('PROJECT_PREVIEW_READ_INVALID');
     content += part.content;
     if (new TextEncoder().encode(content).byteLength > maxBytes) throw new Error('PROJECT_PREVIEW_FILE_TOO_LARGE');
     if (part.nextOffset == null) return content;
+    if (!part.content.length || !Number.isSafeInteger(part.nextOffset) || part.nextOffset <= offset) {
+      throw new Error('PROJECT_PREVIEW_READ_NO_PROGRESS');
+    }
     offset = part.nextOffset;
   }
+  throw new Error('PROJECT_PREVIEW_READ_LIMIT_EXCEEDED');
 }
 function previewCorsHeaders(request) {
   const origin = request.headers.get('origin');
