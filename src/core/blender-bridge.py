@@ -43,6 +43,26 @@ if _WORKSPACE_LIB.is_dir() and str(_WORKSPACE_LIB) not in sys.path:
     sys.path.insert(0, str(_WORKSPACE_LIB))
 import blender_geom_lib as geom
 
+
+def action_fcurves(action):
+    """Return animation curves for legacy Actions and Blender 5 layered Actions."""
+    if action is None:
+        return []
+    legacy = getattr(action, "fcurves", None)
+    if legacy is not None:
+        return list(legacy)
+    curves = []
+    for layer in list(getattr(action, "layers", []) or []):
+        for strip in list(getattr(layer, "strips", []) or []):
+            bags = getattr(strip, "channelbags", None)
+            if bags is None:
+                bag = getattr(strip, "channelbag", None)
+                bags = [bag] if bag is not None else []
+            for bag in list(bags or []):
+                curves.extend(list(getattr(bag, "fcurves", []) or []))
+    return curves
+
+
 MAX_OPS = 64
 MAX_OBJECTS = 256
 MAX_BONES = 96
@@ -299,7 +319,7 @@ def scene_domains(only=None):
         graph(scene.world.node_tree, "presentation")
     for action in sorted(bpy.data.actions, key=lambda a: a.name):
         add("animation", action.name)
-        for curve in action.fcurves:
+        for curve in action_fcurves(action):
             add("animation", curve.data_path, curve.array_index, curve.extrapolation, curve.mute)
             for point in curve.keyframe_points:
                 add("animation", value(point.co), value(point.handle_left), value(point.handle_right),
@@ -416,10 +436,10 @@ def scene_observation():
         actions.append({
             "name": action.name,
             "frameRange": frame_range,
-            "fcurves": len(action.fcurves),
+            "fcurves": len(action_fcurves(action)),
             "channels": [
                 {"dataPath": curve.data_path, "arrayIndex": int(curve.array_index)}
-                for curve in list(action.fcurves)[:32]
+                for curve in action_fcurves(action)[:32]
             ]
         })
     cameras = [obj.name for obj in bpy.context.scene.objects if obj.type == "CAMERA"]
@@ -2511,7 +2531,7 @@ def sample_motion(args):
     if end - start < 24:
         frames.update(range(start, end + 1))
     elif action:
-        keys = (round(p.co.x) for curve in action.fcurves for p in curve.keyframe_points)
+        keys = (round(p.co.x) for curve in action_fcurves(action) for p in curve.keyframe_points)
         spread_frames(frames, (f for f in keys if start <= f <= end), 16)
     samples = [pose_sample(armature, frame) for frame in sorted(frames)]
     suspicious = {s["frame"] for a, b in zip(samples, samples[1:])
