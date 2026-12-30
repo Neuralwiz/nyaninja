@@ -83,6 +83,9 @@ export function techniqueApplicability(technique, { toolchainVersion, applicatio
   if (technique.applicationId !== applicationId) {
     return Object.freeze({ applicable: false, reason: 'APPLICATION_MISMATCH', reverify: true });
   }
+  if (technique.toolchainVersion != null && (!toolchainVersion || typeof toolchainVersion !== 'string')) {
+    return Object.freeze({ applicable: false, reason: 'TOOLCHAIN_VERSION_UNKNOWN', reverify: true });
+  }
   if (technique.toolchainVersion && toolchainVersion && technique.toolchainVersion !== toolchainVersion) {
     return Object.freeze({ applicable: false, reason: 'TOOLCHAIN_MISMATCH', reverify: true });
   }
