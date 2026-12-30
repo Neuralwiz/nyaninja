@@ -94,12 +94,51 @@ function riggedGlb({ materials, primitives, unnamedDefaults = false } = {}) {
     accessors,
     materials: materials || defaultMaterials,
     meshes: [{ primitives: primitives || [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    nodes: [{ mesh: 0 }],
+    scenes: [{ nodes: [0] }],
+    scene: 0,
     animations: [{
       name: 'Stride',
       samplers: [{ input: timeView, output: translationView }],
       channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }]
     }]
   }, bin);
+}
+
+function targetedGlb(targetNode, nodes) {
+  const glb = riggedGlb();
+  const jsonLen = glb.readUInt32LE(12);
+  const doc = JSON.parse(glb.subarray(20, 20 + jsonLen).toString('utf8').trim());
+  const binAt = 20 + jsonLen;
+  const binLen = glb.readUInt32LE(binAt);
+  const bin = glb.subarray(binAt + 8, binAt + 8 + binLen);
+  doc.nodes = nodes;
+  doc.scenes = [{ nodes: [nodes.length - 1] }];
+  doc.scene = 0;
+  doc.animations[0].channels[0].target.node = targetNode;
+  return packGlb(doc, bin);
+}
+
+function walkNodes(node, visit) {
+  if (!node) return;
+  visit(node);
+  for (const child of node.children || []) walkNodes(child, visit);
+}
+
+function findMesh(scene) {
+  let mesh = null;
+  for (const child of scene.children || []) walkNodes(child, node => {
+    if (!mesh && node.isMesh) mesh = node;
+  });
+  return mesh;
+}
+
+function findGltfNode(scene, index) {
+  let hit = null;
+  for (const child of scene.children || []) walkNodes(child, node => {
+    if (!hit && node.gltfNode === index) hit = node;
+  });
+  return hit;
 }
 
 function twoMaterialGlb() {
@@ -139,7 +178,14 @@ async function loadScene(glb) {
   for (let i = 0; i < 40 && context.window.__NYANINJA_BOUND_MODELS__?.status === 'not_run'; i++) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  return { context, scene, sha256, manifest, stop() { const player = scene.children[0] && scene.children[0].animationPlayer; if (player) player.running = false; } };
+  return {
+    context, scene, sha256, manifest,
+    stop() {
+      for (const child of scene.children || []) walkNodes(child, node => {
+        if (node.animationPlayer) node.animationPlayer.running = false;
+      });
+    }
+  };
 }
 
 async function probe(context, glb, extras = {}) {
@@ -275,11 +321,13 @@ test('loader binds each primitive to its own GLB material index', async () => {
   const { scene } = loaded;
   try {
   loaded.stop();
-  assert.equal(scene.children.length, 2);
-  assert.equal(scene.children[0].material.name, 'Hide');
-  assert.equal(scene.children[1].material.name, 'Shell');
-  assert.equal(scene.children[0].material.metallic, 0.1);
-  assert.equal(scene.children[1].material.metallic, 0.4);
+  const meshes = [];
+  for (const child of scene.children) walkNodes(child, node => { if (node.isMesh) meshes.push(node); });
+  assert.equal(meshes.length, 2);
+  assert.equal(meshes[0].material.name, 'Hide');
+  assert.equal(meshes[1].material.name, 'Shell');
+  assert.equal(meshes[0].material.metallic, 0.1);
+  assert.equal(meshes[1].material.metallic, 0.4);
   } finally {
     loaded.stop();
   }
@@ -289,9 +337,11 @@ test('probe fails closed when primitive materials are swapped or collapsed', asy
   const glb = twoMaterialGlb();
   const swapped = await loadScene(glb);
   try {
-    const first = swapped.scene.children[0].material;
-    swapped.scene.children[0].material = swapped.scene.children[1].material;
-    swapped.scene.children[1].material = first;
+    const meshes = [];
+    for (const child of swapped.scene.children) walkNodes(child, node => { if (node.isMesh) meshes.push(node); });
+    const first = meshes[0].material;
+    meshes[0].material = meshes[1].material;
+    meshes[1].material = first;
     const swappedBoot = await probe(swapped.context, glb);
     swapped.stop();
     assert.equal(swappedBoot.boundModels.models[0].instantiated, false);
@@ -302,7 +352,9 @@ test('probe fails closed when primitive materials are swapped or collapsed', asy
 
   const collapsed = await loadScene(glb);
   try {
-    collapsed.scene.children[1].material = collapsed.scene.children[0].material;
+    const meshes = [];
+    for (const child of collapsed.scene.children) walkNodes(child, node => { if (node.isMesh) meshes.push(node); });
+    meshes[1].material = meshes[0].material;
     const collapsedBoot = await probe(collapsed.context, glb);
     collapsed.stop();
     assert.equal(collapsedBoot.boundModels.models[0].instantiated, false);
@@ -332,6 +384,53 @@ test('unnamed materials with omitted PBR factors instantiate using glTF defaults
   } finally {
     loaded.stop();
   }
+});
+
+test('probe fails closed when a parent-targeted clip only moves the mesh local transform', async () => {
+  const glb = targetedGlb(1, [{ mesh: 0 }, { children: [0] }]);
+  const loaded = await loadScene(glb);
+  const mesh = findMesh(loaded.scene) || loaded.scene.children[0];
+  const parent = findGltfNode(loaded.scene, 1);
+  const meshBefore = transformKey(mesh);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const meshAfter = transformKey(mesh);
+  const boot = await probe(loaded.context, glb);
+  loaded.stop();
+  try {
+    assert.equal(meshAfter, meshBefore);
+    assert.ok(parent);
+    assert.notEqual(transformKey(parent), JSON.stringify([[0, 0, 0], [0, 0, 0, 1], [1, 1, 1], null, null]));
+    assert.equal(boot.boundModels.models[0].instantiated, true);
+  } finally {
+    loaded.stop();
+  }
+});
+
+test('probe accepts a mesh-targeted clip that moves the mesh node', async () => {
+  const glb = targetedGlb(0, [{ mesh: 0 }]);
+  const loaded = await loadScene(glb);
+  const mesh = findMesh(loaded.scene) || loaded.scene.children[0];
+  const before = transformKey(mesh);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const after = transformKey(mesh);
+  const boot = await probe(loaded.context, glb);
+  loaded.stop();
+  try {
+    assert.notEqual(before, after);
+    assert.equal(boot.boundModels.models[0].instantiated, true);
+    assert.equal(collectBoundModelRuntimeEvidence({ scenarios: { boot } }).length, 1);
+  } finally {
+    loaded.stop();
+  }
+});
+
+test('probe fails closed when a clip targets a node that is not in the scene', async () => {
+  const glb = targetedGlb(3, [{ mesh: 0 }]);
+  const loaded = await loadScene(glb);
+  const boot = await probe(loaded.context, glb);
+  loaded.stop();
+  assert.equal(boot.boundModels.models[0].instantiated, false);
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
 });
 
 test('probe fails closed when the renderer has not drawn a frame', async () => {
