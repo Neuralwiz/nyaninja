@@ -4308,7 +4308,8 @@ def measure_fused_transitions(obj):
         "branchSeparability": measure_branch_separability(obj),
         "vertices": len(obj.data.vertices),
         "visualQuality": "not_run",
-        "appendageRoots": measure_appendage_roots(obj)
+        "appendageRoots": measure_appendage_roots(obj),
+        "formHierarchy": measure_form_hierarchy(obj)
     }
 
 
@@ -4528,6 +4529,107 @@ def measure_appendage_roots(obj):
         "minFlareRatio": None if not measured else min(item["flareRatio"] for item in measured),
         "minNeckRatio": None if not measured else min(item["neckRatio"] for item in measured),
         "maxJunctionCurvature": None if not measured else max(item["junctionCurvature"] for item in measured),
+        "visualQuality": "not_run"
+    }
+
+
+def measure_form_hierarchy(obj):
+    """Measure whether one primary mass dominates volume and silhouette.
+
+    Volume is the independent solid of each named sweep, so a fused neighbour
+    cannot hide an oversized appendage. Silhouette share is the occupied
+    projected area of that sweep from front, side and three-quarter views.
+    The result is advisory: it is reported on the measurement receipt and does
+    not block construction or delivery.
+    """
+    advisory = {"advisory": True, "blocksConstruction": False, "blocksDelivery": False}
+    if obj is None or obj.type != "MESH" or not obj.data.vertices:
+        return {"status": "not_run", "reason": "HIERARCHY_MESH_MISSING", **advisory}
+    if np is None:
+        return {"status": "not_run", "reason": "HIERARCHY_SAMPLER_MISSING", **advisory}
+    primitives = _sdf_source_primitives(obj)
+    sweeps = [spec for spec in primitives if spec.get("kind") == "sweep" and spec.get("name")]
+    if len(sweeps) < 2:
+        return {"status": "not_run", "reason": "HIERARCHY_PARTS_MISSING", **advisory}
+    world = np.asarray([tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices], dtype=float)
+    mins = world.min(0) - 0.02
+    maxs = world.max(0) + 0.02
+    steps = 40
+    grid = np.stack(np.meshgrid(
+        np.linspace(mins[0], maxs[0], steps),
+        np.linspace(mins[1], maxs[1], steps),
+        np.linspace(mins[2], maxs[2], steps),
+        indexing="ij"
+    ), -1).reshape(-1, 3)
+    cell = float(np.prod((maxs - mins) / (steps - 1)))
+    volumes = []
+    for spec in sweeps:
+        count = int((np.asarray(_sdf_primitive_batch(grid, spec)) < 0).sum())
+        volumes.append({"name": spec["name"], "volume": round(count * cell, 5), "samples": count})
+    volumes.sort(key=lambda item: item["volume"], reverse=True)
+    primary = volumes[0]
+    if primary["volume"] <= 0:
+        return {"status": "not_run", "reason": "HIERARCHY_VOLUME_MISSING", "parts": volumes, **advisory}
+    secondary = volumes[1:]
+    secondary_volume = sum(item["volume"] for item in secondary)
+    owners = _sdf_vertex_owners(obj, primitives)
+    views = (
+        np.asarray((0.0, -1.0, 0.25)),
+        np.asarray((1.0, 0.0, 0.25)),
+        np.asarray((1.0, -1.0, 0.45))
+    )
+    silhouette = []
+    for view in views:
+        view = view / np.linalg.norm(view)
+        up = np.asarray((0.0, 0.0, 1.0))
+        right = np.cross(view, up)
+        if np.linalg.norm(right) < 1e-6:
+            right = np.asarray((1.0, 0.0, 0.0))
+        right = right / np.linalg.norm(right)
+        up2 = np.cross(right, view)
+        up2 = up2 / np.linalg.norm(up2)
+        projected = np.stack((world @ right, world @ up2), 1)
+        umin, vmin = projected.min(0)
+        umax, vmax = projected.max(0)
+        cells = {}
+        for (u, v), owner in zip(projected, owners):
+            iu = min(63, max(0, int((u - umin) / max(umax - umin, 1e-6) * 63)))
+            iv = min(63, max(0, int((v - vmin) / max(vmax - vmin, 1e-6) * 63)))
+            cells[(iu, iv)] = int(owner)
+        counts = {}
+        for owner in cells.values():
+            name = primitives[owner].get("name") or primitives[owner].get("kind")
+            counts[name] = counts.get(name, 0) + 1
+        total = sum(counts.values()) or 1
+        shares = {name: round(count / total, 4) for name, count in counts.items()}
+        silhouette.append({
+            "primaryShare": shares.get(primary["name"], 0.0),
+            "largestSecondaryShare": max((share for name, share in shares.items() if name != primary["name"]), default=0.0),
+            "shares": shares
+        })
+    min_primary_silhouette = min(item["primaryShare"] for item in silhouette)
+    max_secondary_silhouette = max(item["largestSecondaryShare"] for item in silhouette)
+    largest_secondary_volume = secondary[0]["volume"] if secondary else 0.0
+    passed = (
+        primary["volume"] > largest_secondary_volume
+        and min_primary_silhouette >= max_secondary_silhouette
+    )
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "primary": primary["name"],
+        "primaryVolume": primary["volume"],
+        "secondaryVolume": round(secondary_volume, 5),
+        "secondaryVolumeRatio": round(secondary_volume / primary["volume"], 4),
+        "largestSecondaryVolumeRatio": round(largest_secondary_volume / primary["volume"], 4),
+        "minPrimarySilhouette": round(min_primary_silhouette, 4),
+        "maxSecondarySilhouette": round(max_secondary_silhouette, 4),
+        "parts": volumes,
+        "views": silhouette,
+        "passed": passed,
+        "advisory": True,
+        "blocksConstruction": False,
+        "blocksDelivery": False,
         "visualQuality": "not_run"
     }
 
