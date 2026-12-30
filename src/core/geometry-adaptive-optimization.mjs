@@ -59,7 +59,7 @@ export function deriveGeometryObjectives(measurement = {}, requirements = '') {
     mandatory.push({
       id: 'connected',
       direction: 'maximize',
-      value: measurement.connected === true ? 1 : 0,
+      value: measurement.connected === true || measurement.connected?.connected === true ? 1 : 0,
       role: 'mandatory'
     });
   }
@@ -185,6 +185,7 @@ export async function optimizeGeometryConstruction({
   const baselineObjectives = deriveGeometryObjectives(baselineEval.measurement, requirements);
   const baselineMetrics = metricMap(baselineObjectives);
   const baselineDigest = digest(operations);
+  const cache = new Map([[baselineDigest, baselineEval]]);
   const perturbations = [];
   const candidates = [{
     id: 'baseline',
@@ -199,8 +200,13 @@ export async function optimizeGeometryConstruction({
     const next = Math.min(parameter.max, round3(parameter.value + step));
     const values = { ...candidates[0].values, [parameter.id]: next };
     const trialOps = applyGeometryParameters(operations, values, { mutableIds: [parameter.id] });
-    const measured = await evaluate(trialOps);
-    evaluations += 1;
+    const trialDigest = digest(trialOps);
+    let measured = cache.get(trialDigest);
+    if (!measured) {
+      measured = await evaluate(trialOps);
+      cache.set(trialDigest, measured);
+      evaluations += 1;
+    }
     if (measured?.status !== 'ok' || !measured.measurement) continue;
     const objectives = deriveGeometryObjectives(measured.measurement, requirements);
     const metrics = metricMap(objectives);
@@ -258,6 +264,8 @@ export async function optimizeGeometryConstruction({
     pareto: front.map(row => row.id),
     tradeoffs,
     objectives: baselineObjectives,
+    candidateMetrics: candidates.map(row => ({ id: row.id, feasible: row.feasible, metrics: row.metrics })),
+    reusedEvaluations: Math.max(0, cache.size - evaluations),
     evaluations,
     elapsedMs: Date.now() - started,
     vertices: baselineEval.measurement.vertices ?? null,

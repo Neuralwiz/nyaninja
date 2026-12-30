@@ -58,6 +58,7 @@ test('mandatory regression recovers the baseline and Pareto keeps trade-offs', a
     }
   }, 'All parts must stay connected.');
   assert.equal(objectives.mandatory.some(item => item.id === 'minFlareRatio'), true);
+  assert.equal(deriveGeometryObjectives({ connected: { connected: true, status: 'measured' } }, 'connected').mandatory[0].value, 1);
   assert.equal(objectives.optional.some(item => item.id === 'hierarchyMargin'), true);
   assert.equal(mandatoryRegression(
     { minFlareRatio: 1.4, maxJunctionCurvature: 0.2 },
