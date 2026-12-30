@@ -79,7 +79,11 @@ await browser.close(); server.close();
 if (check) {
   assert.equal(ledger.artifactDigest, digest);
   assert.deepEqual(ledger.pageErrors, []);
-  assert.equal(ledger.summary.total, 22);
+  assert.equal(ledger.summary.total, 24);
+  assert.match(ledger.scenarioDigest ?? '', /^[a-f0-9]{64}$/);
+  assert.equal(ledger.projectPlanStatus, 'accepted');
+  assert.equal(ledger.claims.find(row => row.id === 'project:wasd')?.status, 'proven');
+  assert.equal(ledger.claims.find(row => row.id === 'project:mus')?.status, broken ? 'failed' : 'proven');
   assert.equal(ledger.contractPresent, true);
   assert.ok(frames.length > 0);
   assert.equal(ledger.claims.find(row => row.id === 'game_starts')?.status, 'proven');

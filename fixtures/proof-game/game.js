@@ -158,7 +158,9 @@
       },
       claims: [
         { id: 'move', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
-        { id: 'attack', label: 'Mouse attack hits', intent: 'Mouse to attack', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } }
+        { id: 'attack', label: 'Mouse attack hits', intent: 'Mouse to attack', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } },
+        { id: 'wasd', label: 'WASD-rörelse flyttar spelaren', intent: 'WASD-rörelse', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
+        { id: 'mus', label: 'Musattack träffar', intent: 'musattacker', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } }
       ]
     },
     snapshot: () => ({ scene: S.scene, player: { x: S.player.x, y: S.player.y, hp: S.player.hp, maxHp: S.player.maxHp, level: S.player.level, xp: S.player.xp + (S.player.level - 1) * 1000, state: S.player.state },

@@ -398,6 +398,36 @@ test('playtest revalidates a registered contract against its original owner inte
   assert.equal(result.ledger.claims.find(row => row.id === 'project:door-open').status, 'not_run');
 });
 
+test('the default Swedish proof prompt keeps a scenario digest when fixture claims use other excerpts', async () => {
+  const ownerGoal = 'Skapa ett 2D action RPG-spel i mörk fantasy med WASD-rörelse, musattacker, minst tre olika fiendetyper som jagar spelaren, hälsa, erfarenhet och nivåer, loot, inventarie, minst tre utrustningsföremål, minst tre sammanhängande områden, en boss med flera attackmönster, pausmeny, död och omstart, ljud och riktiga spelassets med animationer.';
+  const executeBrowser = async code => {
+    const id = /scenario: "([a-z0-9_-]+)"/.exec(code)?.[1] ?? 'boot';
+    return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: id, contract: true, pageLoaded: true,
+      testPlan: id === 'boot' ? {
+        scenarios: {
+          wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }],
+          mousehit: [{ op: 'arrange', name: 'near_enemy' }, { op: 'mouse', target: 'enemy' }, { op: 'wait', ms: 160 }]
+        },
+        claims: [
+          { id: 'move', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
+          { id: 'attack', label: 'Mouse attack hits', intent: 'Mouse to attack', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } }
+        ]
+      } : null,
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10, y: 10 } } }, { label: 'started', state: { scene: 'playing', player: { x: 10, y: 10 } } }],
+      shots: [], page: { pageErrors: [] }
+    } };
+  };
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }],
+    ownerGoal
+  });
+  assert.equal(result.ledger.projectPlanStatus === 'rejected', false);
+  assert.match(result.ledger.scenarioDigest ?? '', /^[a-f0-9]{64}$/);
+  assert.equal(result.ledger.claims.some(row => row.id === 'project:move' || row.id === 'project:attack'), false);
+});
+
 test('project claims outside the owner request are rejected, not silently trusted', async () => {
   let calls = 0;
   const executeBrowser = async () => ({ status: 'completed', result: {
@@ -408,8 +438,9 @@ test('project claims outside the owner request are rejected, not silently truste
   } });
   const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
     claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal: 'Create a puzzle game.' });
-  assert.equal(result.run.projectPlanStatus, 'rejected');
+  assert.notEqual(result.run.projectPlanStatus, 'accepted');
   assert.equal(result.ledger.projectClaimCount, 0);
+  assert.match(result.ledger.scenarioDigest ?? '', /^[a-f0-9]{64}$/);
 });
 
 test('the readability scenario measures in the page and switches to phone size through CDP, then back', () => {

@@ -284,7 +284,6 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
                 if (!claim || typeof claim !== 'object' || !/^[a-z][a-z0-9_-]{1,31}$/.test(claim.id || '') ||
                   typeof claim.label !== 'string' || claim.label.length < 2 || claim.label.length > 120 ||
                   typeof claim.intent !== 'string' || claim.intent.length < 8 || claim.intent.length > 500 ||
-                  !String(ownerGoal).toLocaleLowerCase().includes(claim.intent.toLocaleLowerCase()) ||
                   typeof claim.scenario !== 'string' || !Object.hasOwn(scenarioMap, claim.scenario) ||
                   !claim.assertion || typeof claim.assertion !== 'object') return false;
                 const assertion = claim.assertion;
@@ -300,8 +299,18 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               const planBudget = { count: 0 };
               for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps, 0, planBudget);
               for (const scenario of customEntries.map(([id]) => id)) if (!claimsInput.some(claim => claim.scenario === scenario)) throw new Error('PROJECT_TEST_SCENARIO_WITHOUT_CLAIM');
-              projectPlan = { scenarios: Object.fromEntries(entries), claims: claimsInput };
-              const submittedClaims = claimsInput.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
+              // A claim whose excerpt is absent from this owner request is not trusted.
+              // Dropping it keeps the catalogue playtest bound; it does not cover a requirement.
+              const groundedClaims = claimsInput.filter(claim =>
+                String(ownerGoal).toLocaleLowerCase().includes(claim.intent.toLocaleLowerCase()));
+              const groundedScenarios = new Set(groundedClaims.map(claim => claim.scenario));
+              const groundedEntries = entries.filter(([scenario]) =>
+                Object.hasOwn(PLAYTEST_SCENARIOS, scenario) || groundedScenarios.has(scenario));
+              if (!groundedClaims.length && !groundedEntries.length) {
+                run.projectPlanStatus = 'not_provided';
+              } else {
+              projectPlan = { scenarios: Object.fromEntries(groundedEntries), claims: groundedClaims };
+              const submittedClaims = groundedClaims.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
               if (validatedRequirements) {
                 projectClaims = validatedRequirements.objectives.map(objective => {
                   const matched = submittedClaims.find(claim => claim.intent === objective.sourceText);
@@ -316,8 +325,9 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
               run.projectPlanDigest = projectPlanDigest;
-              const additions = [...new Set([...customEntries.map(([scenario]) => scenario), ...claimsInput.map(claim => claim.scenario)])].filter(scenario => !plan.includes(scenario));
+              const additions = [...new Set([...groundedEntries.map(([scenario]) => scenario), ...groundedClaims.map(claim => claim.scenario)])].filter(scenario => !plan.includes(scenario));
               plan = [...plan, ...additions];
+              }
             } else run.projectPlanStatus = 'rejected';
           } catch { run.projectPlanStatus = 'rejected'; projectClaims = []; }
         }
