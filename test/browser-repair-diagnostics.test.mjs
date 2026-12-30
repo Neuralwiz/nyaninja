@@ -60,6 +60,27 @@ test('diagnostic evidence binds a signed artifact URL without returning its capa
   const result = await adapter.diagnose({ ...input, identity: { ...identity, artifactDigest: digest } });
   assert.equal(result.outcome, 'refutes_hypothesis');
   assert.equal(JSON.stringify(result).includes(token), false);
+  const wrongProject = Buffer.from(JSON.stringify({
+    v: 1, projectId: 'b'.repeat(32), executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
+  const wrongDigest = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: sha('other-artifact'), expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
+  for (const slot of ['not-a-token', 'garbage.token', token, wrongProject, wrongDigest]) {
+    const leaked = createBrowserRepairDiagnosticAdapter({
+      getArtifact: () => ({ ...signed, url: signed.url.replace(token, slot) }),
+      inspectArtifact: async () => ({
+        status: 'inspected', artifactDigest: digest, workspaceRevision: 7,
+        url: 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html',
+        readyState: 'complete', screenshotCaptured: true, pageErrors: [], consoleErrors: [],
+        resourceErrors: [], failedImages: []
+      })
+    });
+    const observed = await leaked.diagnose({ ...input, identity: { ...identity, artifactDigest: digest } });
+    assert.equal(JSON.stringify(observed).includes(slot), false);
+  }
 });
 
 test('a clean inspection refutes the browser-failure hypothesis but does not claim product tests passed', async () => {

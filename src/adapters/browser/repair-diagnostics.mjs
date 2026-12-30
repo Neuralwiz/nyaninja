@@ -5,13 +5,18 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const bounded = value => Array.isArray(value) ? value.slice(0, 20).map(item =>
   String(item ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)) : [];
+function diagnosticObservationUrl(value) {
+  if (typeof value !== 'string' || !value) return null;
+  if (!/^https?:\/\//i.test(value) && value.startsWith('v1/projects/')) return value.split(/[?#]/)[0];
+  return redactArtifactObservationUrl(value);
+}
 
 function classifyInspection(inspection, artifact, identity) {
   if (!inspection || typeof inspection !== 'object' ||
       inspection.artifactDigest !== artifact.artifactDigest ||
       inspection.workspaceRevision !== identity.workspaceRevision ||
       typeof inspection.url !== 'string' ||
-      redactArtifactObservationUrl(inspection.url) !== redactArtifactObservationUrl(artifact.url)) {
+      diagnosticObservationUrl(inspection.url) !== diagnosticObservationUrl(artifact.url)) {
     return { outcome: 'inconclusive', reason: 'BROWSER_DIAGNOSTIC_IDENTITY_MISMATCH' };
   }
   const errors = [
@@ -121,7 +126,7 @@ export function createBrowserRepairDiagnosticAdapter({
           reason: classified.reason,
           artifactDigest: artifact.artifactDigest,
           workspaceRevision: artifact.workspaceRevision,
-          url: redactArtifactObservationUrl(artifact.url),
+          url: diagnosticObservationUrl(artifact.url),
           readyState: observed.readyState ?? 'unknown',
           errorCount: classified.errors?.length ?? 0,
           errors: classified.errors ?? [],

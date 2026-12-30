@@ -50,30 +50,48 @@ test('Browser Run summary keeps observed asset paths and drops signed artifact t
   assert.equal(summary.resourceCount, 3);
   assert.equal(summary.url, 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/index.html');
   assert.equal(summary.artifactDigest, digest);
+  assert.equal(redactArtifactObservationUrl(glb), relative);
   const serialized = JSON.stringify(summary);
   assert.equal(serialized.includes(token), false);
   assert.equal(serialized.includes('query-secret'), false);
   assert.equal(serialized.includes('access_token'), false);
 });
 
-test('artifact URL redaction removes only a real capability token and strips query secrets', () => {
+test('artifact URL redaction removes the capability slot by route position', () => {
   const digest = 'd'.repeat(64);
   const projectId = 'a'.repeat(32);
-  const token = Buffer.from(JSON.stringify({
-    v: 1, projectId, executionNamespaceId: 'exec-' + 'e'.repeat(64),
-    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  const payload = extra => Buffer.from(JSON.stringify({
+    v: 1, executionNamespaceId: 'exec-' + 'e'.repeat(64), expiresAt: Date.now() + 60_000, ...extra
   })).toString('base64url') + '.' + 's'.repeat(43);
-  const signed = 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + token + '/dist/index.html?access_token=query-secret';
-  const unsigned = 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html?access_token=query-secret';
-  const other = 'https://studio.example/assets/hero.png?token=query-secret';
-  assert.equal(redactArtifactObservationUrl(signed), 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
-  assert.equal(redactArtifactObservationUrl(unsigned), 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
-  assert.equal(redactArtifactObservationUrl(other), 'https://studio.example/assets/hero.png');
-  assert.equal(JSON.stringify([
-    redactArtifactObservationUrl(signed),
-    redactArtifactObservationUrl(unsigned),
-    redactArtifactObservationUrl(other)
-  ]).includes(token), false);
+  const valid = payload({ projectId, artifactDigest: digest });
+  const wrongProject = payload({ projectId: 'b'.repeat(32), artifactDigest: digest });
+  const wrongDigest = payload({ projectId, artifactDigest: 'c'.repeat(64) });
+  const slots = [valid, 'not-a-token', 'garbage.token', wrongProject, wrongDigest];
+  const redacted = slots.map(slot => redactArtifactObservationUrl(
+    'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + slot + '/dist/index.html?access_token=query-secret#frag'
+  ));
+  for (const value of redacted) {
+    assert.equal(value, 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  }
+  const summaries = slots.map(slot => summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        url: 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + slot + '/dist/index.html',
+        readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
+        assetResources: ['https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + slot + '/dist/public/assets/models/hero-1.glb']
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+    }
+  }, digest));
+  const serialized = JSON.stringify({ redacted, summaries });
+  for (const slot of slots) assert.equal(serialized.includes(slot), false);
+  assert.equal(serialized.includes('query-secret'), false);
+  assert.equal(redactArtifactObservationUrl(
+    'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html?access_token=query-secret'
+  ), 'v1/projects/' + projectId + '/artifacts/' + digest);
+  assert.equal(redactArtifactObservationUrl('https://studio.example/assets/hero.png?token=query-secret#frag'), 'https://studio.example/assets/hero.png');
 });
 
 test('repair diagnostic observation keeps the redacted Browser Run URL', () => {
