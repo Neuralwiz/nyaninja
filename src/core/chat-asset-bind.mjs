@@ -269,7 +269,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '    if (time <= times[0]) return Array.prototype.slice.call(values, 0, comps);\n' +
     '    if (time >= times[last]) return Array.prototype.slice.call(values, last * comps, last * comps + comps);\n' +
     '    var i = 0;\n' +
-    '    while (i < last && times[i + 1] < time) i += 1;\n' +
+    '    while (i < last && (track.interpolation === "STEP" ? times[i + 1] <= time : times[i + 1] < time)) i += 1;\n' +
     '    if (track.interpolation === "STEP") return Array.prototype.slice.call(values, i * comps, i * comps + comps);\n' +
     '    var span = times[i + 1] - times[i];\n' +
     '    var u = span > 0 ? (time - times[i]) / span : 0;\n' +
