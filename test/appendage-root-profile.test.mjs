@@ -211,11 +211,59 @@ test('Method Memory applies the root flare in base construction of a trunk', () 
   const branches = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives.filter(item => item.kind === 'sweep' && item.name.startsWith('branch'));
   assert.equal(branches.length, 4);
   for (const branch of branches) {
-    assert.equal(Math.max(branch.radii[0], branch.radii[1]) > branch.radii[3], true, JSON.stringify({ name: branch.name, radii: branch.radii }));
+    const shaft = branch.radii[Math.min(5, branch.radii.length - 2)];
+    assert.equal(Math.max(branch.radii[0], branch.radii[1]) > shaft, true, JSON.stringify({ name: branch.name, radii: branch.radii, shaft }));
   }
   const repairIndex = compiled.operations.findIndex(item => item.op === 'refine_local');
   const buildIndex = compiled.operations.findIndex(item => item.op === 'add_sdf_mesh');
   assert.equal(buildIndex >= 0 && (repairIndex < 0 || buildIndex < repairIndex), true);
+});
+
+const SHOWCASE_BEFORE = Object.freeze({
+  tentacleA: { flareRatio: 1.2138, neckRatio: 1.1449, junctionCurvature: 0.2471 },
+  tentacleB: { flareRatio: 1.2054, neckRatio: 1.2324, junctionCurvature: 0.2756 },
+  tentacleC: { flareRatio: 1.303, neckRatio: 1.3042, junctionCurvature: 0.234 },
+  tentacleD: { flareRatio: 1.2084, neckRatio: 1.1799, junctionCurvature: 0.2721 },
+  tentacleE: { flareRatio: 1.333, neckRatio: 1.3418, junctionCurvature: 0.2313 },
+  tentacleF: { flareRatio: 1.3191, neckRatio: 1.345, junctionCurvature: 0.2862 }
+});
+
+test('showcase tentacles do not regress flare, neck, or junction curvature', { skip: !blenderAvailable }, async () => {
+  const compiled = compileConstructionOperations({
+    requirements: SHOWCASE,
+    structure: deriveCreativeGeometryStructure(SHOWCASE),
+    algorithms: optInSwept(SHOWCASE)
+  });
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-showcase-roots-'));
+  try {
+    const runner = createLocalBlenderRunner({
+      workspace,
+      scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+    });
+    const built = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: compiled.operations
+    });
+    assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 800));
+    const roots = built.result?.receipts?.findLast(item => item.op === 'measure_geometry')?.output?.transitions?.appendageRoots;
+    const tentacles = (roots?.children ?? []).filter(item => String(item.name ?? '').startsWith('tentacle') && item.status === 'measured');
+    assert.equal(tentacles.length, 6, JSON.stringify(roots));
+    let beforeJunction = 0;
+    let afterJunction = 0;
+    for (const tentacle of tentacles) {
+      const before = SHOWCASE_BEFORE[tentacle.name];
+      assert.equal(Boolean(before), true, tentacle.name);
+      assert.equal(tentacle.flareRatio >= before.flareRatio, true, JSON.stringify({ tentacle, before }));
+      assert.equal(tentacle.neckRatio >= before.neckRatio, true, JSON.stringify({ tentacle, before }));
+      assert.equal(tentacle.junctionCurvature <= before.junctionCurvature, true, JSON.stringify({ tentacle, before }));
+      beforeJunction += before.junctionCurvature;
+      afterJunction += tentacle.junctionCurvature;
+    }
+    assert.equal(afterJunction / tentacles.length < beforeJunction / tentacles.length, true, JSON.stringify({ beforeJunction, afterJunction }));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });
 
 test('showcase tentacles author a root flare from the parent attachment', () => {
@@ -227,7 +275,7 @@ test('showcase tentacles author a root flare from the parent attachment', () => 
   const tentacles = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives.filter(item => item.kind === 'sweep' && item.name.startsWith('tentacle'));
   assert.equal(tentacles.length, 6);
   for (const tentacle of tentacles) {
-    const shaft = tentacle.radii[3];
+    const shaft = tentacle.radii[Math.min(5, tentacle.radii.length - 2)];
     assert.equal(Math.max(tentacle.radii[0], tentacle.radii[1]) / shaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, shaft }));
   }
 });
