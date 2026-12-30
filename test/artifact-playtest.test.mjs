@@ -1,14 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
+import { collectBoundModelRuntimeEvidence, collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
 import { buildPlaytestScenarioCode, buildPlaytestFrameFetchCode, runArtifactPlaytest, PLAYTEST_KEYS, ASSET_SCENARIO } from '../src/adapters/game/artifact-playtest.mjs';
 import { PLAYTEST_SCENARIOS, SCENARIO_ORDER, extractGameClaims } from '../src/core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
 
 const digest = createHash('sha256').update('artifact').digest('hex');
+
+function tinyGlb({ vertexCount = 24, indexCount = 36 } = {}) {
+  const positions = new Float32Array(vertexCount * 3);
+  const indices = new Uint16Array(indexCount);
+  const bin = new Uint8Array(positions.byteLength + indices.byteLength);
+  bin.set(new Uint8Array(positions.buffer), 0);
+  bin.set(new Uint8Array(indices.buffer), positions.byteLength);
+  const json = JSON.stringify({
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' },
+      { bufferView: 1, componentType: 5123, count: indexCount, type: 'SCALAR' }
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }]
+  });
+  const jsonBytes = Buffer.from(json);
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+  const binPad = (4 - (bin.byteLength % 4)) % 4;
+  const total = 12 + 8 + jsonBytes.length + jsonPad + 8 + bin.byteLength + binPad;
+  const out = Buffer.alloc(total);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(total, 8);
+  out.writeUInt32LE(jsonBytes.length + jsonPad, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBytes.copy(out, 20);
+  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonBytes.length + jsonPad);
+  const binAt = 20 + jsonBytes.length + jsonPad;
+  out.writeUInt32LE(bin.byteLength + binPad, binAt);
+  out.writeUInt32LE(0x004e4942, binAt + 4);
+  Buffer.from(bin).copy(out, binAt + 8);
+  return out;
+}
 const URL_ = 'https://nyaninja.example/v1/projects/p/artifacts/x/y/dist/index.html';
 // A real 1x1 JPEG.
 const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=';
@@ -34,6 +73,71 @@ test('every scenario compiles to one bounded Browser Run program with real input
   assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
 });
 
+test('the compiled browser probe records instantiated bound-model identity from the running page', async () => {
+  const glb = tinyGlb();
+  const glbDigest = createHash('sha256').update(glb).digest('hex');
+  const model = {
+    assetId: 'boss-1', sha256: glbDigest, gameObjectId: 'boss-model', path: 'assets/boss-1.glb',
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
+  };
+  const mesh = {
+    isMesh: true, visible: true, assetId: 'boss-1', sha256: glbDigest, gameObjectId: 'boss-model',
+    userData: { assetId: 'boss-1', sha256: glbDigest, gameObjectId: 'boss-model' },
+    geometry: { attributes: { position: { count: 24, array: new Float32Array(72) } }, index: { count: 36 } },
+    children: []
+  };
+  const page = extras => ({
+    location: new URL(URL_),
+    crypto: globalThis.crypto,
+    fetch: async url => url === 'assets/boss-1.glb'
+      ? { ok: true, arrayBuffer: async () => glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) }
+      : { ok: false },
+    window: {
+      __nyaPlaytest: { frames: 2 },
+      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing', boss: { id: 'boss-model' } }) },
+      ...extras
+    }
+  });
+  const context = page({
+    scene: { isScene: true, children: [mesh] },
+    __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model, { ...model, instantiated: false, sceneAttached: false, meshCount: 0, gameObjectId: 'idle-boss' }] }
+  });
+  const code = buildPlaytestScenarioCode(URL_, 'boot', [{ op: 'snap', label: 'after' }]);
+  assert.ok(code.length < 24000);
+  const evaluate = ctx => async ({ method, params: { expression } }) => {
+    assert.equal(method, 'Runtime.evaluate');
+    const value = runInNewContext(expression, ctx);
+    return { result: { value: value && typeof value.then === 'function' ? await value : value } };
+  };
+  const boot = await runInNewContext(code, { browser: { cdp: evaluate(context) } })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), [{
+    assetId: 'boss-1', sha256: glbDigest, gameObjectId: 'boss-model',
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
+  }]);
+  const flagsBoot = await runInNewContext(code, { browser: { cdp: evaluate(page({
+    __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model] }
+  })) } })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: flagsBoot } }), []);
+  const placeholder = {
+    ...mesh,
+    geometry: { attributes: { position: { count: 3, array: new Float32Array(9) } }, index: { count: 3 } }
+  };
+  const placeholderBoot = await runInNewContext(code, { browser: { cdp: evaluate(page({
+    scene: { isScene: true, children: [placeholder] },
+    __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model] }
+  })) } })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: placeholderBoot } }), []);
+  const detachedBoot = await runInNewContext(code, { browser: { cdp: evaluate(page({
+    scene: { isScene: true, children: [] },
+    detachedBoundModels: [mesh],
+    __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model] }
+  })) } })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: detachedBoot } }), []);
+  const runtime = readFileSync(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
+  assert.match(runtime, /collectBoundModelRuntimeEvidence\(playtest\.run\)/);
+  assert.match(runtime, /boundModels: renderedBoundModels/);
+});
+
 test('the compiled browser probe preserves animation provenance across snapshot compaction', async () => {
   const asset = { assetId: 'hero-walk', sequenceId: 'walk', sha256: digest, frameIndex: 1 };
   const row = { assets: [asset], animated: true, framesDrawn: 2, frameIndices: [0, 1] };
@@ -42,7 +146,8 @@ test('the compiled browser probe preserves animation provenance across snapshot 
   const code = buildPlaytestScenarioCode(URL_, 'boot', [{ op: 'snap', label: 'after' }]);
   const browser = { cdp: async ({ method, params: { expression } }) => {
     assert.equal(method, 'Runtime.evaluate');
-    return { result: { value: runInNewContext(expression, context) } };
+    const value = runInNewContext(expression, context);
+    return { result: { value: value && typeof value.then === 'function' ? await value : value } };
   } };
   const observe = runInNewContext(code, { browser });
   const boot = await observe();

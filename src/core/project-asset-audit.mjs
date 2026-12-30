@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { keyedSpriteDrawnRaw } from './game-sprite-delivery.mjs';
 
 const WEB_PATH_PREFIX = 'public/';
@@ -191,6 +192,52 @@ export function collectRenderedSpriteAssetEvidence(run) {
 }
 
 /**
+ * Extract only instantiated bound-model identities observed in the running page.
+ * A fetched GLB, a matching hash, or manifest membership is not scene use.
+ */
+export function collectBoundModelRuntimeEvidence(run) {
+  const found = new Map();
+  const take = row => {
+    if (!row || typeof row.assetId !== 'string' || !ID.test(row.assetId) ||
+        typeof row.sha256 !== 'string' || !HASH.test(row.sha256) ||
+        typeof row.gameObjectId !== 'string' || !ID.test(row.gameObjectId) ||
+        row.instantiated !== true || row.sceneAttached !== true || !(Number(row.meshCount) > 0)) return;
+    const key = [row.assetId, row.sha256, row.gameObjectId].join(':');
+    if (!found.has(key)) found.set(key, {
+      assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,
+      loaded: row.loaded === true, instantiated: true, sceneAttached: true,
+      meshCount: Number(row.meshCount),
+      status: typeof row.status === 'string' ? row.status.slice(0, 32) : 'instantiated'
+    });
+  };
+  for (const scenario of Object.values(run?.scenarios ?? {}).slice(0, 24)) {
+    const models = Array.isArray(scenario?.boundModels?.models) ? scenario.boundModels.models
+      : Array.isArray(scenario?.boundModels) ? scenario.boundModels : [];
+    for (const row of models.slice(0, 64)) take(row);
+    for (const snap of (scenario?.snaps ?? []).slice(0, 16)) {
+      const snapModels = Array.isArray(snap?.state?.boundModels) ? snap.state.boundModels
+        : Array.isArray(snap?.state?.boundModels?.models) ? snap.state.boundModels.models : [];
+      for (const row of snapModels.slice(0, 64)) take(row);
+      if (found.size >= 512) return [...found.values()];
+    }
+    if (found.size >= 512) return [...found.values()];
+  }
+  return [...found.values()];
+}
+
+/** Stable digest of instantiated bound-model identities for observation binding. */
+export function boundModelRuntimeDigest(rows = []) {
+  const identities = (Array.isArray(rows) ? rows : [])
+    .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
+      typeof row.gameObjectId === 'string' && ID.test(row.gameObjectId) &&
+      row.instantiated === true && row.sceneAttached === true && Number(row.meshCount) > 0)
+    .map(row => row.assetId + ':' + row.sha256 + ':' + row.gameObjectId)
+    .sort();
+  return createHash('sha256').update(JSON.stringify(identities)).digest('hex');
+}
+
+/**
  * Cross-checks registered assets, stable game-object/animation bindings, source
  * references, packaged build files and Browser Run resource observations.
  * Unbound, orphaned, missing and unused assets fail closed before delivery.
@@ -212,6 +259,12 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
       typeof row.keyed === 'boolean' && typeof row.hadAlpha === 'boolean' &&
       Array.isArray(row.issues) && row.issues.length <= 8 && row.issues.every(issue => typeof issue === 'string'))
+    .slice(0, 512);
+  const observedBoundModels = (Array.isArray(browserEvidence?.boundModels) ? browserEvidence.boundModels : [])
+    .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
+      typeof row.gameObjectId === 'string' && ID.test(row.gameObjectId) &&
+      row.instantiated === true && row.sceneAttached === true && Number(row.meshCount) > 0)
     .slice(0, 512);
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest|bound-models)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
@@ -294,18 +347,28 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const boundRecord = boundModels.find(model =>
       model.assetId === asset.assetId || assetWebPath(model.path) === webPath);
     const boundHashMismatch = Boolean(boundRecord && HASH.test(boundRecord.sha256) && boundRecord.sha256 !== asset.sha256);
+    const boundObjectId = asset.binding?.gameObjectId ?? boundRecord?.gameObjectId ?? null;
+    const exactBoundModel = Boolean(boundRecord) && observedBoundModels.some(row =>
+      row.assetId === asset.assetId && row.sha256 === asset.sha256 && row.gameObjectId === boundObjectId);
+    const sameBoundWrongHash = Boolean(boundRecord) && observedBoundModels.some(row =>
+      row.assetId === asset.assetId && row.sha256 !== asset.sha256);
+    const boundModelUse = !boundRecord ? 'not_required' : sameBoundWrongHash ? 'provenance_mismatch'
+      : exactBoundModel ? 'instantiated'
+        : browserEvidence?.boundModelEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const status=failed?'browser_load_failed':boundHashMismatch?'bound_model_hash_mismatch':keyedRaw?'keyed_sprite_drawn_raw':!sourceReferences.length?'unused':
       scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':
       animationUse==='provenance_mismatch'?'animation_provenance_mismatch':
       spriteUse==='provenance_mismatch'?'sprite_provenance_mismatch':
+      boundModelUse==='provenance_mismatch'?'bound_model_provenance_mismatch':
       spriteUse==='quality_failed'?'sprite_quality_failed':
       artifactFiles!==null&&!packagedPath?'missing_from_build':
       animationUse==='not_observed'||animationUse==='not_run'?'animation_not_observed':
       spriteUse==='not_observed'?'sprite_not_observed':
+      boundModelUse==='not_observed'||boundModelUse==='not_run'?'bound_model_not_instantiated':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
-      frameIndex:asset.binding?.frameIndex??null,animationUse,spriteUse,sourceReference,sourceFiles:sourceReferences,
+      frameIndex:asset.binding?.frameIndex??null,animationUse,spriteUse,boundModelUse,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};
   });
   const workspaceItems = workspaceAssetFiles.map(file => {
@@ -349,7 +412,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
   }
   const requiredItems=items.filter(item=>item.status!=='unused');
-  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch','keyed_sprite_drawn_raw','bound_model_hash_mismatch'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch','keyed_sprite_drawn_raw','bound_model_hash_mismatch','bound_model_provenance_mismatch'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
@@ -358,5 +421,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     animationEvidenceCount: observedAnimationAssets.length, animationEvidence: observedAnimationAssets,
     spriteEvidenceStatus: browserEvidence?.spriteEvidenceStatus === 'inspected' ? 'inspected' : 'not_run',
     spriteEvidenceCount: observedSpriteAssets.length, spriteEvidence: observedSpriteAssets,
+    boundModelEvidenceStatus: browserEvidence?.boundModelEvidenceStatus === 'inspected' ? 'inspected' : 'not_run',
+    boundModelEvidenceCount: observedBoundModels.length, boundModelEvidence: observedBoundModels,
+    boundModelRuntimeDigest: boundModelRuntimeDigest(observedBoundModels),
     items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }
