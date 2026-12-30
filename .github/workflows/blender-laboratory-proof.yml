@@ -4,6 +4,9 @@ on:
     paths:
       - '.github/workflows/blender-laboratory-proof.yml'
       - 'container/Dockerfile'
+      - 'scripts/laboratory-tool-compat.mjs'
+      - 'scripts/check-laboratory-image-tools.mjs'
+      - 'test/laboratory-tool-compat.test.mjs'
       - 'test/support/method-construction-chain.mjs'
       - 'test/method-construction-chain.test.mjs'
       - 'test/construction-closure-chat.test.mjs'
@@ -96,6 +99,8 @@ jobs:
             sleep "$((attempt * 15))"
           done
           exit 1
+      - name: Fail when Laboratory tool versions do not match the production pin
+        run: node scripts/check-laboratory-image-tools.mjs nyaninja-blender-proof:ci
       - name: Verify measured geometry and targeted repair using real headless Blender
         env:
           NYANINJA_MODEL_MODE: fixture
