@@ -19,7 +19,7 @@ export function confirmedGameRegression(quality) {
     quality.recommendation === 'retain_baseline' &&
     quality.comparisonStatus === 'candidate_regressed' &&
     Array.isArray(quality.regressions) && quality.regressions.length > 0 &&
-    quality.assetComparison?.status === 'comparable' &&
+    ['comparable', 'not_applicable'].includes(quality.assetComparison?.status) &&
     DIGEST.test(quality.baselineDigest ?? '') &&
     DIGEST.test(quality.artifactDigest ?? '') &&
     quality.artifactDigest !== quality.baselineDigest &&
@@ -141,8 +141,10 @@ export async function rollbackConfirmedGameRegression({
   try { rebuilt = await retest(); }
   catch { return fail('ROLLBACK_RETEST_FAILED', { restored: true, restoredDigest }); }
   const artifactDigest = rebuilt?.artifactManifest?.artifactDigest ?? rebuilt?.artifactDigest ?? null;
-  if (artifactDigest !== baselineDigest) {
-    return fail('RESTORED_ARTIFACT_DIGEST_MISMATCH', {
+  const artifactFiles = Array.isArray(rebuilt?.artifactManifest?.files) ? rebuilt.artifactManifest.files : [];
+  const restoredFilesPresent = restored.every(file => artifactFiles.some(row => row?.sha256 === file.sha256));
+  if (!DIGEST.test(artifactDigest ?? '') || !restoredFilesPresent) {
+    return fail('RESTORED_ARTIFACT_FILES_MISMATCH', {
       restored: true, restoredDigest, artifactDigest
     });
   }

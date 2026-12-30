@@ -53,7 +53,10 @@ test('a confirmed regression restores the baseline revision and re-verifies the 
     quality, coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
     retest: async () => ({
-      artifactManifest: { artifactDigest: baselineArtifact },
+      artifactManifest: {
+        artifactDigest: baselineArtifact,
+        files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
+      },
       claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
     })
   });
@@ -89,7 +92,54 @@ test('unknown comparison evidence does not roll back the workspace', async () =>
   assert.equal(journal.entries.some(row => row.name === 'game_regression_rollback'), false);
 });
 
-test('a retest whose artifact digest does not match the baseline fails closed', async () => {
+test('a restored rebuild may mint a new artifact digest when the restored files and claims match', async () => {
+  const { coordinator, journal, baselineRevision, baselineArtifact } = await setupWorkspace();
+  const baselineHtml = '<canvas>baseline</canvas>';
+  const result = await rollbackConfirmedGameRegression({
+    quality: confirmedQuality({
+      baselineArtifact, baselineRevision, candidateDigest: digest('candidate-artifact')
+    }),
+    coordinator, journal, fence,
+    baselineClaims: [{ id: 'project:turn', status: 'proven' }],
+    retest: async () => ({
+      artifactManifest: {
+        artifactDigest: digest('rebuilt-job-artifact'),
+        files: [{ path: 'dist/index.html', sha256: digest(baselineHtml) }]
+      },
+      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    })
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.playtestVerified, true);
+  assert.equal(result.artifactDigest, digest('rebuilt-job-artifact'));
+  const restored = await coordinator.readWorkspaceFile({ path: 'index.html', offset: 0, maxChars: 200 });
+  assert.equal(restored.content, baselineHtml);
+});
+
+test('a confirmed claim regression still rolls back when no bound assets need comparison', async () => {
+  const { coordinator, journal, baselineRevision, baselineArtifact } = await setupWorkspace();
+  const quality = {
+    ...confirmedQuality({
+      baselineArtifact, baselineRevision, candidateDigest: digest('candidate-artifact')
+    }),
+    assetComparison: { status: 'not_applicable' }
+  };
+  assert.equal(confirmedGameRegression(quality), true);
+  const result = await rollbackConfirmedGameRegression({
+    quality, coordinator, journal, fence,
+    baselineClaims: [{ id: 'project:turn', status: 'proven' }],
+    retest: async () => ({
+      artifactManifest: {
+        artifactDigest: digest('rebuilt-job-artifact'),
+        files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
+      },
+      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    })
+  });
+  assert.equal(result.status, 'verified');
+});
+
+test('a retest whose artifact omits the restored file hashes fails closed', async () => {
   const { coordinator, journal, baselineRevision, baselineArtifact } = await setupWorkspace();
   const result = await rollbackConfirmedGameRegression({
     quality: confirmedQuality({
@@ -98,12 +148,15 @@ test('a retest whose artifact digest does not match the baseline fails closed', 
     coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
     retest: async () => ({
-      artifactManifest: { artifactDigest: digest('other-artifact') },
+      artifactManifest: {
+        artifactDigest: digest('other-artifact'),
+        files: [{ path: 'dist/index.html', sha256: digest('<canvas>other</canvas>') }]
+      },
       claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
     })
   });
   assert.equal(result.status, 'failed');
-  assert.equal(result.reason, 'RESTORED_ARTIFACT_DIGEST_MISMATCH');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
 });
 
 test('a restore whose digest does not match the baseline fails closed', async () => {
