@@ -663,7 +663,7 @@ function compileSweptSkeletonOperations(geometry, selected, lod, requirements = 
       }
     },
     { op: 'shade_smooth', args: { name: 'Assembly' } },
-    ...plan.joins.slice(0, 4).map(center => ({
+    ...plan.joins.slice(0, 1).map(center => ({
       op: 'refine_local',
       args: { name: 'Assembly', tolerance: 0.018, maxVertices: 11000, center, radius: 0.15 }
     })),
