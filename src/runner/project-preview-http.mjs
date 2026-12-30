@@ -236,7 +236,7 @@ export async function serveBuildArtifact(projectId, artifactDigest, token, artif
       const artifactConnectSrc = artifactOrigin && artifactBasePath.endsWith('/')
         ? artifactOrigin + artifactBasePath
         : "'none'";
-      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src 'self' data: blob: https: " + artifactOrigin + "; font-src 'self' data: " + artifactOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + artifactOrigin + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
+      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src data: blob: " + artifactConnectSrc + "; font-src 'self' data: " + artifactOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + artifactOrigin + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
     } else {
       textContent = textContent
         .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
