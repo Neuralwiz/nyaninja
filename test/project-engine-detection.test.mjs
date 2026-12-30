@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectProjectEngine } from '../src/adapters/game/project-engine-detection.mjs';
+import { detectProjectEngine, deriveProjectRuntimeRequirements, selectProjectRuntimeTarget } from '../src/adapters/game/project-engine-detection.mjs';
 
 test('detects a root Godot project before generic package or HTML entrypoints', () => {
   assert.deepEqual(detectProjectEngine([
@@ -27,6 +27,24 @@ test('reports invalid and unknown snapshots without guessing an engine', () => {
   assert.equal(detectProjectEngine([{ path: 'README.md' }]).engine, 'unknown');
 });
 
+test('runtime selection stays verification_required until adapters supply conformance receipts', () => {
+  const web = selectProjectRuntimeTarget({
+    files: [{ path: 'index.html' }],
+    requirementContract: {
+      intent: 'Create a playable game with keyboard controls',
+      gameDesign: { coreLoop: 'move and solve the chamber' },
+      objectives: [{ outcome: 'keyboard input moves the player' }]
+    }
+  });
+  assert.equal(web.status, 'verification_required');
+  assert.equal(web.reason, 'RUNTIME_CANDIDATES_UNAVAILABLE');
+  assert.equal(web.selected, null);
+  assert.deepEqual(web.requiredCapabilities, ['runtime.web_export', 'runtime.input']);
+  const godot = deriveProjectRuntimeRequirements([{ path: 'project.godot' }]);
+  assert.equal(godot.declaredEngine.engine, 'godot');
+  assert.ok(godot.requiredCapabilities.includes('runtime.scene_graph'));
+});
+
 test('production project_build gates root Godot projects before the generic build runner', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
@@ -42,4 +60,6 @@ test('production project_build gates root Godot projects before the generic buil
   assert.match(guard, /publicationStatus: 'not_run'/);
   assert.match(guard, /runtimeStatus: 'not_run'/);
   assert.match(guard, /gameplayStatus: 'not_run'/);
+  assert.match(source, /selectProjectRuntimeTarget/);
+  assert.match(source, /runtimeSelection/);
 });
