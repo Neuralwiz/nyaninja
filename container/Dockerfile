@@ -45,9 +45,22 @@ RUN python3 -m py_compile /usr/local/bin/glb-preview.py
 COPY creative-cpu-probe.py /usr/local/bin/creative-cpu-probe.py
 COPY creative-cpu-postprocess.py /usr/local/bin/creative-cpu-postprocess.py
 COPY godot-headless-smoke.py /usr/local/bin/godot-headless-smoke.py
+COPY godot-laboratory-verify.py /usr/local/bin/godot-laboratory-verify.py
 RUN python3 -m py_compile /usr/local/bin/creative-cpu-probe.py \
     /usr/local/bin/creative-cpu-postprocess.py \
-    /usr/local/bin/godot-headless-smoke.py
+    /usr/local/bin/godot-headless-smoke.py \
+    /usr/local/bin/godot-laboratory-verify.py
+
+# Official Godot 4.7-stable editor and matching export templates.
+# Headless import/build/export is verified here; a missing binary or template fails the image build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libfontconfig1 libx11-6 libxcursor1 libxinerama1 libxi6 libxrandr2 libxext6 libxrender1 libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY godot-install.sh /tmp/godot-install.sh
+RUN bash /tmp/godot-install.sh && rm -f /tmp/godot-install.sh \
+    && python3 /usr/local/bin/godot-laboratory-verify.py preflight \
+    && python3 /usr/local/bin/godot-laboratory-verify.py accept --project /tmp/nyaninja-godot-image-gate
+ENV GODOT_EXPORT_TEMPLATES=/opt/godot/export_templates/4.7.stable
 
 RUN mkdir -p /workspace && chmod 0777 /workspace
 WORKDIR /workspace
