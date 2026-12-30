@@ -14,7 +14,8 @@ const rendered = (size = 256) => composeRenderReuseIdentity({
 const record = { ...rendered(256), artifactSha256: sha, artifactSize: 1024 };
 
 test('render reuse rejects a changed resolution even when scene and camera match', () => {
-  assert.equal(inspectRenderReuse(record, rendered(256)).reuse, true);
+  assert.equal(inspectRenderReuse(record, rendered(256), { sha256: sha, size: 1024 }).reuse, true);
+  assert.equal(inspectRenderReuse(record, rendered(256)).reason, 'RENDER_REUSE_ARTIFACT_UNOBSERVED');
   assert.deepEqual(inspectRenderReuse(record, rendered(2048)).reason, 'RENDER_REUSE_DIMENSIONS_CHANGED');
   assert.equal(inspectRenderReuse({ ...record, width: undefined }, rendered(256)).reuse, false);
   assert.equal(inspectRenderReuse({ ...record, digest: another }, rendered(256)).reason, 'RENDER_REUSE_IDENTITY_CHANGED');
