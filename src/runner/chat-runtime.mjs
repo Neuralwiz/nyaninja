@@ -86,6 +86,7 @@ import { validateGameRequirementContract, assertGameDesignReady, isGameWorkInten
 import { isProjectStatusRequest, renderCurrentProjectTask, resolveCurrentProjectTask, withCurrentProjectStatusAnswerPolicy, inspectionStillValid } from '../core/current-project-task.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { observeGameBuild, gameFeedback, createProjectFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { confirmedGameRegression, rollbackConfirmedGameRegression } from './game-regression-rollback.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
@@ -1598,6 +1599,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let closingBuildUsed = runtime.journal.entries.some(row => row.name === 'project_build' && row.output?.closingRetest === true);
   // Set only while the run itself performs the closing retest after the model has finished.
   let closingRetestRequested = false;
+  let rollbackRetestInProgress = false;
   let lastBuiltRevision = null;
   if (!localModelSelected && env.XAI_API_KEY) {
   registry.register({
@@ -3032,7 +3034,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // The closing build is reserved for the run's own retest of the final source; the model gets the six.
         const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;
         if (closingBuild) { closingBuildUsed = true; emit({ type: 'build.closing_build_started', revision: snapshot.revision }); }
-        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild) {
+        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild && !rollbackRetestInProgress) {
           emit({ type: 'build.project_build_limit_reached', revision: snapshot.revision, attempts: projectBuildAttempts });
           return {
             schema: 'nyaninja/project-build-result/v1',
@@ -3049,7 +3051,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             note: 'Your builds for this run are used. Stop editing: when you finish, NyaNinja builds and playtests the final source once more automatically and appends that ledger to your answer.'
           };
         }
-        projectBuildAttempts++;
+        if (!rollbackRetestInProgress) projectBuildAttempts++;
         lastBuiltRevision = snapshot.revision;
         activeGameArtifact = null;
         let result;
@@ -3698,6 +3700,21 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
         }
         projectBuildResults.set(buildKey, completedBuild);
+        if (!rollbackRetestInProgress && confirmedGameRegression(completedBuild.qualityFeedback)) {
+          rollbackRetestInProgress = true;
+          try {
+            completedBuild.regressionRollback = await rollbackConfirmedGameRegression({
+              quality: completedBuild.qualityFeedback,
+              coordinator: projectCoordinator,
+              journal: runtime.journal,
+              fence: currentMissionRunFence(),
+              baselineClaims: completedBuild.qualityFeedback.baselineClaims,
+              retest: () => registry.get('project_build').execute({ includeTests: true })
+            });
+          } finally {
+            rollbackRetestInProgress = false;
+          }
+        }
         return completedBuild;
       },
       toModelOutput: ({ output }) => {

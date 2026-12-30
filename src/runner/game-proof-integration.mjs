@@ -673,6 +673,8 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     observation: receipt.id, revision, artifactDigest: candidate.artifactDigest,
     scenarioDigest: candidate.scenarioDigest, baselineDigest: baseline?.artifactDigest ?? null,
     baselineRevision: baseline?.revision ?? null, recommendation, regressions,
+    comparisonStatus: comparison?.status ?? null,
+    baselineClaims: baseline?.claims ?? null,
     assetComparison: comparison?.assetComparison ?? null,
     improvements: comparison?.improvements.map(row => row.id) ?? [],
     unresolved: comparison?.unresolved.map(row => row.id) ?? [],
