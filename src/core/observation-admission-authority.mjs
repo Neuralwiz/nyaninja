@@ -3,7 +3,7 @@
  * A persisted admission identity is recoverable evidence, never a permanent
  * grant to create Missions, commit plans, claim tasks, or mutate externally.
  */
-import { parseStewardshipPolicy, stewardMayAdmitMissions } from '../policy/stewardship-policy.mjs';
+import { parseStewardshipPolicy, stewardMayAdmitMissions, stewardMayMutate } from '../policy/stewardship-policy.mjs';
 import { findingStillPresent } from './repository-deterministic-analysis.mjs';
 
 export const OBSERVATION_AUTHORITY_SCHEMA = 'nyaninja/observation-admission-authority/v1';
@@ -26,8 +26,8 @@ export function evaluateObservationAdmissionAuthority({
   projection = null,
   repository = null,
   boundRepository = null,
-  budgetAvailable = true,
-  mutation = true
+  budgetAvailable = false,
+  mutation = false
 } = {}) {
   const resolved = parseStewardshipPolicy(policy);
   const deny = (reason, extra = {}) => Object.freeze({
@@ -46,11 +46,22 @@ export function evaluateObservationAdmissionAuthority({
   if (boundRepository && repository && boundRepository !== repository) {
     return deny('REPOSITORY_SCOPE_MISMATCH');
   }
+  // Creating or mutating externally from an observation requires a concrete,
+  // current repository binding. Omitting either identity cannot grant scope.
+  if (mutation === true && (!repository || !boundRepository)) {
+    return deny('REPOSITORY_SCOPE_UNVERIFIED');
+  }
+  if (mutation === true && (!finding || !projection)) {
+    return deny('OBSERVATION_EVIDENCE_REQUIRED');
+  }
   if (finding && projection && findingStillPresent(finding, projection) !== true && mutation) {
     return deny('OBSERVED_PROBLEM_RESOLVED');
   }
   if (!stewardMayAdmitMissions(resolved)) {
     return deny('STEWARDSHIP_ADMISSION_DISABLED');
+  }
+  if (mutation === true && !stewardMayMutate(resolved)) {
+    return deny('STEWARDSHIP_MUTATION_DISABLED');
   }
   if (budgetAvailable !== true) {
     return deny('BUDGET_RESERVATION_UNAVAILABLE');

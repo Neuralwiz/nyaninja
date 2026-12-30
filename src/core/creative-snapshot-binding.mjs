@@ -13,7 +13,8 @@ const SHA256 = /^[a-f0-9]{64}$/;
 function expired(capturedAt, now, ttlDays = SNAPSHOT_TTL_DAYS) {
   const captured = typeof capturedAt === 'number' ? capturedAt : Date.parse(capturedAt);
   if (!Number.isFinite(captured)) return true;
-  return now - captured > ttlDays * 24 * 60 * 60 * 1000;
+  // A snapshot timestamp in the future is not evidence of a valid capture.
+  return captured > now || now - captured > ttlDays * 24 * 60 * 60 * 1000;
 }
 
 export function createSnapshotHandle({
@@ -60,6 +61,8 @@ export function planSnapshotRestore({
   missionHandle = null,
   baselineHandle = null,
   imageIdentity = null,
+  projectId = null,
+  jobId = null,
   now = Date.now()
 } = {}) {
   const candidates = [];
@@ -69,9 +72,13 @@ export function planSnapshotRestore({
     if (expired(handle.capturedAt, now, handle.ttlDays || SNAPSHOT_TTL_DAYS)) {
       continue;
     }
-    if (imageIdentity && handle.imageIdentity && handle.imageIdentity !== imageIdentity) {
-      continue;
-    }
+    // A snapshot digest is integrity evidence, not an authorization grant:
+    // scope must match the current project/job and image before restoration.
+    if (typeof projectId !== 'string' || !projectId || handle.projectId !== projectId) continue;
+    if (handle.kind === 'mission' &&
+        (typeof jobId !== 'string' || !jobId || handle.jobId !== jobId)) continue;
+    if (typeof imageIdentity !== 'string' || !imageIdentity ||
+        !handle.imageIdentity || handle.imageIdentity !== imageIdentity) continue;
     return Object.freeze({
       status: 'restore',
       snapshotId: handle.snapshotId,
@@ -88,7 +95,7 @@ export function planSnapshotRestore({
     snapshotId: null,
     kind: null,
     handle: null,
-    reason: candidates.length ? 'SNAPSHOT_IMAGE_MISMATCH' : 'SNAPSHOT_HANDLE_MISSING'
+    reason: candidates.length ? 'SNAPSHOT_SCOPE_OR_IMAGE_MISMATCH' : 'SNAPSHOT_HANDLE_MISSING'
   });
 }
 
@@ -99,6 +106,12 @@ export function freezeMissionEnvironment({
   snapshotHandle
 } = {}) {
   if (!job?.jobId || !job?.projectId) throw new Error('CREATIVE_JOB_INVALID');
+  if (snapshotHandle &&
+      (!verifySnapshotHandle(snapshotHandle) ||
+       snapshotHandle.projectId !== job.projectId ||
+       (snapshotHandle.kind === 'mission' && snapshotHandle.jobId !== job.jobId))) {
+    throw new Error('CREATIVE_SNAPSHOT_SCOPE_MISMATCH');
+  }
   const frozen = {
     schema: 'nyaninja/creative-mission-freeze/v1',
     jobId: job.jobId,
@@ -125,6 +138,8 @@ export function resumeMissionEnvironment({ freeze, imageIdentity = null, now = D
     missionHandle: freeze.snapshot?.kind === 'mission' ? freeze.snapshot : null,
     baselineHandle: freeze.snapshot?.kind === 'baseline' ? freeze.snapshot : null,
     imageIdentity,
+    projectId: freeze.projectId,
+    jobId: freeze.jobId,
     now
   });
   return Object.freeze({

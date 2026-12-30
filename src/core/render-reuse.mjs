@@ -53,13 +53,25 @@ export function inspectRenderReuse(record, expected, artifact = null) {
   if (record.environmentDigest !== identity.environmentDigest || record.implementationId !== identity.implementationId) {
     return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ENVIRONMENT_CHANGED' });
   }
+  // Dimensions are part of render identity. Older records without dimensions
+  // must not satisfy a request for a specific resolution.
+  if ((record.width ?? null) !== identity.width || (record.height ?? null) !== identity.height) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_DIMENSIONS_CHANGED' });
+  }
+  // An existing identity digest, when present, must match the complete request.
+  if (record.digest != null && record.digest !== identity.digest) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_IDENTITY_CHANGED' });
+  }
   if (!SHA256.test(record.artifactSha256 ?? '') || !Number.isSafeInteger(record.artifactSize) || record.artifactSize < 1) {
     return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ARTIFACT_UNVERIFIED' });
   }
-  if (artifact) {
-    if (artifact.sha256 !== record.artifactSha256 || artifact.size !== record.artifactSize) {
-      return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ARTIFACT_MISMATCH' });
-    }
+  // Metadata in a historical cache record is not proof the artifact still exists.
+  // Callers must provide an independently inspected artifact identity.
+  if (!isRecord(artifact)) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ARTIFACT_UNOBSERVED' });
+  }
+  if (artifact.sha256 !== record.artifactSha256 || artifact.size !== record.artifactSize) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ARTIFACT_MISMATCH' });
   }
   return Object.freeze({ reuse: true, reason: null, identityDigest: identity.digest, artifactSha256: record.artifactSha256 });
 }
