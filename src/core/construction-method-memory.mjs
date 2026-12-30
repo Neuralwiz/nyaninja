@@ -110,6 +110,11 @@ export const SWEPT_SKELETON_LESSONS = Object.freeze([
     claim: 'The showcase root measurement needs more than the default 180s Blender limit.',
     status: 'supported',
     measurement: 'Local showcase build elapsedMs 129796; Laboratory timed out at 180000 and passed with a 300000 limit.'
+  }),
+  Object.freeze({
+    claim: 'Form hierarchy can enlarge the primary mass without moving showcase root metrics away from current main.',
+    status: 'refuted',
+    measurement: 'Vs 11351fb4: A flare 1.7775 to 1.6101, B junction 0.2195 to 0.2442, C junction 0.1417 to 0.1503. Repair attempts missed hierarchy or regressed another limb.'
   })
 ]);
 
