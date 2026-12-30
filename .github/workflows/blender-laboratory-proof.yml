@@ -23,7 +23,6 @@ on:
       - 'test/swept-sdf-skeleton.test.mjs'
       - 'test/appendage-root-profile.test.mjs'
       - 'test/form-hierarchy.test.mjs'
-      - 'src/core/form-hierarchy-proxy.mjs'
       - 'test/structural-fuse-feedforward.test.mjs'
       - 'test/operator-geometry-construction.test.mjs'
       - 'test/creative-reality-loop.test.mjs'

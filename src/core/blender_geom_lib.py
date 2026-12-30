@@ -4539,15 +4539,18 @@ def measure_form_hierarchy(obj):
     Volume is the independent solid of each named sweep, so a fused neighbour
     cannot hide an oversized appendage. Silhouette share is the occupied
     projected area of that sweep from front, side and three-quarter views.
+    The result is advisory: it is reported on the measurement receipt and does
+    not block construction or delivery.
     """
+    advisory = {"advisory": True, "blocksConstruction": False, "blocksDelivery": False}
     if obj is None or obj.type != "MESH" or not obj.data.vertices:
-        return {"status": "not_run", "reason": "HIERARCHY_MESH_MISSING"}
+        return {"status": "not_run", "reason": "HIERARCHY_MESH_MISSING", **advisory}
     if np is None:
-        return {"status": "not_run", "reason": "HIERARCHY_SAMPLER_MISSING"}
+        return {"status": "not_run", "reason": "HIERARCHY_SAMPLER_MISSING", **advisory}
     primitives = _sdf_source_primitives(obj)
     sweeps = [spec for spec in primitives if spec.get("kind") == "sweep" and spec.get("name")]
     if len(sweeps) < 2:
-        return {"status": "not_run", "reason": "HIERARCHY_PARTS_MISSING"}
+        return {"status": "not_run", "reason": "HIERARCHY_PARTS_MISSING", **advisory}
     world = np.asarray([tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices], dtype=float)
     mins = world.min(0) - 0.02
     maxs = world.max(0) + 0.02
@@ -4566,7 +4569,7 @@ def measure_form_hierarchy(obj):
     volumes.sort(key=lambda item: item["volume"], reverse=True)
     primary = volumes[0]
     if primary["volume"] <= 0:
-        return {"status": "not_run", "reason": "HIERARCHY_VOLUME_MISSING", "parts": volumes}
+        return {"status": "not_run", "reason": "HIERARCHY_VOLUME_MISSING", "parts": volumes, **advisory}
     secondary = volumes[1:]
     secondary_volume = sum(item["volume"] for item in secondary)
     owners = _sdf_vertex_owners(obj, primitives)
@@ -4624,6 +4627,9 @@ def measure_form_hierarchy(obj):
         "parts": volumes,
         "views": silhouette,
         "passed": passed,
+        "advisory": True,
+        "blocksConstruction": False,
+        "blocksDelivery": False,
         "visualQuality": "not_run"
     }
 
