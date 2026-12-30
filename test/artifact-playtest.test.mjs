@@ -37,7 +37,7 @@ test('every scenario compiles to one bounded Browser Run program with real input
 test('the compiled browser probe records instantiated bound-model identity from the running page', async () => {
   const model = {
     assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
-    loaded: true, instantiated: true, status: 'loaded'
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
   };
   const context = {
     location: new URL(URL_),
@@ -55,7 +55,7 @@ test('the compiled browser probe records instantiated bound-model identity from 
   const boot = await runInNewContext(code, { browser })();
   assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), [{
     assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
-    loaded: true, instantiated: true, status: 'loaded'
+    loaded: true, instantiated: true, status: 'instantiated'
   }]);
   const runtime = readFileSync(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(runtime, /collectBoundModelRuntimeEvidence\(playtest\.run\)/);

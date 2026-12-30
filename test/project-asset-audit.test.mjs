@@ -350,7 +350,7 @@ test('manifest-driven runtime asset loading hydrates and audits only assets from
 test('bound GLB runtime evidence keeps only instantiated hash-bound scene identities', () => {
   const row = {
     assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
-    loaded: true, instantiated: true, status: 'loaded'
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
   };
   const evidence = collectBoundModelRuntimeEvidence({ scenarios: { boot: {
     boundModels: { status: 'loaded', models: [
@@ -358,7 +358,8 @@ test('bound GLB runtime evidence keeps only instantiated hash-bound scene identi
       { ...row, instantiated: false },
       { ...row, sha256: 'invalid' },
       { ...row, assetId: '../escape' },
-      { ...row, gameObjectId: 'other-boss', instantiated: true }
+      { ...row, gameObjectId: 'other-boss', instantiated: true, sceneAttached: true, meshCount: 1 },
+      { ...row, gameObjectId: 'loaded-only', instantiated: true, sceneAttached: false, meshCount: 0 }
     ] },
     snaps: [{ state: { boundModels: [{ ...row, gameObjectId: 'snap-boss' }] } }]
   } } });
@@ -401,6 +402,25 @@ test('bound GLB manifests count as runtime references only when the loader is pr
   assert.equal(loaded.items[0].binding, 'bound');
   assert.equal(loaded.items[0].status, 'bound_model_not_instantiated');
   assert.notEqual(loaded.status, 'verified');
+  const loadedOnly = auditProjectAssetUsage({
+    assets: [glb],
+    workspaceFiles: [
+      manifest,
+      { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/boss-1.glb'],
+      boundModelEvidenceStatus: 'inspected',
+      boundModels: [{
+        assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
+        loaded: true, instantiated: false, sceneAttached: false, meshCount: 0
+      }]
+    }
+  });
+  assert.equal(loadedOnly.items[0].status, 'bound_model_not_instantiated');
   assert.deepEqual([...referencedProjectAssetPaths([
     manifest,
     { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
@@ -420,7 +440,7 @@ test('bound GLB manifests count as runtime references only when the loader is pr
       boundModelEvidenceStatus: 'inspected',
       boundModels: [{
         assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
-        loaded: true, instantiated: true
+        loaded: true, instantiated: true, sceneAttached: true, meshCount: 1
       }]
     }
   });
@@ -442,7 +462,7 @@ test('bound GLB manifests count as runtime references only when the loader is pr
       boundModelEvidenceStatus: 'inspected',
       boundModels: [{
         assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model',
-        loaded: true, instantiated: true
+        loaded: true, instantiated: true, sceneAttached: true, meshCount: 1
       }]
     }
   });

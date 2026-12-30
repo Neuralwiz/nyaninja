@@ -328,9 +328,16 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.status, 'loaded');
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.length, 2);
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.every(row => row.loaded === true && row.instantiated === false), true);
-  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, manifest.models.find(model => model.assetId === first.chatAsset.assetId).gameObjectId), true);
+  const firstBound = manifest.models.find(model => model.assetId === first.chatAsset.assetId);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), false);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, false);
+  const host = { id: firstBound.gameObjectId, children: [] };
+  context.window.__NYANINJA_SCENE__ = { getObjectByName: name => name === firstBound.gameObjectId ? host : null };
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, firstBound.gameObjectId, first.chatAsset.sha256), true);
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, true);
-  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, 'wrong-object'), false);
+  assert.equal(host.boundModel.sha256, first.chatAsset.sha256);
+  assert.ok(host.boundModel.meshCount > 0);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, 'wrong-object', first.chatAsset.sha256), false);
 
   const tampered = {
     window: {},

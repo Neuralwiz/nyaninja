@@ -159,6 +159,8 @@ export function boundModelRuntimeSource(binding = {}) {
     '        row.loaded = true;\n' +
     '        row.status = "loaded";\n' +
     '        row.bytes = bytes.length;\n' +
+    '        row.buffer = bytes;\n' +
+    '        row.meshCount = meshCount(bytes);\n' +
     '        return row;\n' +
     '      });\n' +
     '    }).catch(function (error) {\n' +
@@ -168,11 +170,54 @@ export function boundModelRuntimeSource(binding = {}) {
     '      throw error;\n' +
     '    });\n' +
     '  }\n' +
-    '  state.markInstantiated = function (assetId, gameObjectId) {\n' +
+    '  function meshCount(bytes) {\n' +
+    '    try {\n' +
+    '      if (!bytes || bytes.length < 20) return 0;\n' +
+    '      var jsonLen = bytes[12] | (bytes[13] << 8) | (bytes[14] << 16) | (bytes[15] << 24);\n' +
+    '      if (jsonLen < 2 || 20 + jsonLen > bytes.length) return 0;\n' +
+    '      var json = "";\n' +
+    '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
+    '      var doc = JSON.parse(json);\n' +
+    '      return Array.isArray(doc.meshes) ? doc.meshes.length : 0;\n' +
+    '    } catch (e) { return 0; }\n' +
+    '  }\n' +
+    '  function findGameObject(gameObjectId) {\n' +
+    '    var scene = window.__NYANINJA_SCENE__;\n' +
+    '    if (scene && typeof scene.getObjectByName === "function") {\n' +
+    '      var named = scene.getObjectByName(gameObjectId);\n' +
+    '      if (named) return named;\n' +
+    '    }\n' +
+    '    var gameplay = window.__NYANINJA_GAMEPLAY__;\n' +
+    '    var snap = null;\n' +
+    '    try { snap = gameplay && typeof gameplay.snapshot === "function" ? gameplay.snapshot() : gameplay && gameplay.state; } catch (e) { snap = null; }\n' +
+    '    var lists = snap && typeof snap === "object" ? [snap.player, snap.boss].concat(Array.isArray(snap.enemies) ? snap.enemies : [], Array.isArray(snap.objects) ? snap.objects : []) : [];\n' +
+    '    for (var i = 0; i < lists.length; i++) {\n' +
+    '      var item = lists[i];\n' +
+    '      if (item && (item.id === gameObjectId || item.gameObjectId === gameObjectId || item.name === gameObjectId)) return item;\n' +
+    '    }\n' +
+    '    return null;\n' +
+    '  }\n' +
+    '  function attachMesh(row, host) {\n' +
+    '    if (!row || !host || row.loaded !== true || !(row.meshCount > 0)) return false;\n' +
+    '    var node = { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, meshCount: row.meshCount, attached: true };\n' +
+    '    host.boundModel = node;\n' +
+    '    if (Array.isArray(host.children)) host.children.push(node);\n' +
+    '    row.sceneAttached = true;\n' +
+    '    row.instantiated = true;\n' +
+    '    row.status = "instantiated";\n' +
+    '    return true;\n' +
+    '  }\n' +
+    '  state.markInstantiated = function (assetId, gameObjectId, sha256) {\n' +
     '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
     '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
-    '    row.instantiated = true;\n' +
-    '    return true;\n' +
+    '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
+    '    return attachMesh(row, findGameObject(gameObjectId));\n' +
+    '  };\n' +
+    '  state.observeScene = function () {\n' +
+    '    state.models.forEach(function (row) {\n' +
+    '      if (row.loaded === true && row.instantiated !== true) state.markInstantiated(row.assetId, row.gameObjectId, row.sha256);\n' +
+    '    });\n' +
+    '    return state.models;\n' +
     '  };\n' +
     '  fetch("assets/bound-models.json", { cache: "no-store" }).then(function (res) {\n' +
     '    if (!res.ok) throw new Error("BOUND_MODEL_MANIFEST_FAILED");\n' +
@@ -184,6 +229,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }).then(function () {\n' +
     '    state.loaded = state.models.length > 0 && state.models.every(function (row) { return row.loaded; });\n' +
     '    state.status = state.loaded ? "loaded" : "failed";\n' +
+    '    state.observeScene();\n' +
     '  }).catch(function (error) {\n' +
     '    fail(error && error.message || error);\n' +
     '  });\n' +

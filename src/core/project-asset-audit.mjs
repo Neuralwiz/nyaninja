@@ -201,7 +201,7 @@ export function collectBoundModelRuntimeEvidence(run) {
     if (!row || typeof row.assetId !== 'string' || !ID.test(row.assetId) ||
         typeof row.sha256 !== 'string' || !HASH.test(row.sha256) ||
         typeof row.gameObjectId !== 'string' || !ID.test(row.gameObjectId) ||
-        row.instantiated !== true) return;
+        row.instantiated !== true || row.sceneAttached !== true || !(Number(row.meshCount) > 0)) return;
     const key = [row.assetId, row.sha256, row.gameObjectId].join(':');
     if (!found.has(key)) found.set(key, {
       assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,
@@ -230,7 +230,7 @@ export function boundModelRuntimeDigest(rows = []) {
     .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
       typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
       typeof row.gameObjectId === 'string' && ID.test(row.gameObjectId) &&
-      row.instantiated === true)
+      row.instantiated === true && row.sceneAttached === true && Number(row.meshCount) > 0)
     .map(row => row.assetId + ':' + row.sha256 + ':' + row.gameObjectId)
     .sort();
   return createHash('sha256').update(JSON.stringify(identities)).digest('hex');
@@ -263,7 +263,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
       typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
       typeof row.gameObjectId === 'string' && ID.test(row.gameObjectId) &&
-      row.instantiated === true)
+      row.instantiated === true && row.sceneAttached === true && Number(row.meshCount) > 0)
     .slice(0, 512);
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest|bound-models)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
