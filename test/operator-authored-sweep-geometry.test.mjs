@@ -4,6 +4,7 @@ import {
   compileConstructionOperations,
   validateAuthoredSweepSkeleton
 } from '../src/core/creative-geometry-structure.mjs';
+import { selectGeometryAlgorithms, selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
 
 const structure = {
   parts: [
@@ -84,4 +85,31 @@ test('authoring does not silently bypass a method decision or claim independent 
   assert.equal(missingMethod.reason, 'AUTHORED_SWEEP_METHOD_NOT_SELECTED');
   assert.equal(missingMethod.operations.length, 0);
   assert.equal(compile(authored).recipeUsed, false);
+});
+
+
+test('explicit geometry participates in native method selection but method memory alone does not force it', () => {
+  const requirements = 'A strange creature with a mantle and two curling tentacles, connected to its body.';
+  const selected = selectGeometryAlgorithms({
+    requirements, blenderAvailable: true,
+    blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive'],
+    authoredSkeleton: authored
+  });
+  assert.equal(selected.parts.length > 0, true);
+  assert.equal(selected.parts.every(part =>
+    part.operation === 'add_sdf_mesh' && part.reason === 'OPERATOR_AUTHORED_SWEPT_METHOD'), true);
+  const old = selectGeometryAlgorithms({
+    requirements, blenderAvailable: true,
+    blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive']
+  });
+  assert.equal(old.parts.some(part => part.reason === 'OPERATOR_AUTHORED_SWEPT_METHOD'), false);
+  const selectedMethod = selectCreativeConstructionMethod({
+    requirements, blenderAvailable: true,
+    blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive', 'measure_geometry'],
+    authoredSkeleton: authored
+  });
+  assert.equal(selectedMethod.geometryAlgorithms.parts.every(part =>
+    part.reason === 'OPERATOR_AUTHORED_SWEPT_METHOD'), true);
+  assert.equal(selectedMethod.composition.executableOperations.verification, 'not_run');
+  assert.equal(selectedMethod.composition.executableOperations.recipeUsed, false);
 });
