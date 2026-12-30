@@ -39,11 +39,18 @@ test('the compiled browser probe records instantiated bound-model identity from 
     assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
     loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
   };
+  const mesh = {
+    isMesh: true, assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
+    userData: { assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model' },
+    geometry: { attributes: { position: { count: 3, array: new Float32Array(9) } } },
+    children: []
+  };
   const context = {
     location: new URL(URL_),
     window: {
-      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing' }) },
-      __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model, { ...model, instantiated: false, gameObjectId: 'idle-boss' }] }
+      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing', boss: { id: 'boss-model' } }) },
+      scene: { isScene: true, children: [mesh] },
+      __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model, { ...model, instantiated: false, sceneAttached: false, meshCount: 0, gameObjectId: 'idle-boss' }] }
     }
   };
   const code = buildPlaytestScenarioCode(URL_, 'boot', [{ op: 'snap', label: 'after' }]);
@@ -55,8 +62,20 @@ test('the compiled browser probe records instantiated bound-model identity from 
   const boot = await runInNewContext(code, { browser })();
   assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), [{
     assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
-    loaded: true, instantiated: true, status: 'instantiated'
+    loaded: true, instantiated: true, sceneAttached: true, meshCount: 1, status: 'instantiated'
   }]);
+  const flagsOnly = {
+    location: new URL(URL_),
+    window: {
+      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing', boss: { id: 'boss-model' } }) },
+      __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model] }
+    }
+  };
+  const flagsBoot = await runInNewContext(code, { browser: { cdp: async ({ method, params: { expression } }) => {
+    assert.equal(method, 'Runtime.evaluate');
+    return { result: { value: runInNewContext(expression, flagsOnly) } };
+  } } })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: flagsBoot } }), []);
   const runtime = readFileSync(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(runtime, /collectBoundModelRuntimeEvidence\(playtest\.run\)/);
   assert.match(runtime, /boundModels: renderedBoundModels/);

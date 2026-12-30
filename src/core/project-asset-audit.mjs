@@ -205,8 +205,9 @@ export function collectBoundModelRuntimeEvidence(run) {
     const key = [row.assetId, row.sha256, row.gameObjectId].join(':');
     if (!found.has(key)) found.set(key, {
       assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,
-      loaded: row.loaded === true, instantiated: true,
-      status: typeof row.status === 'string' ? row.status.slice(0, 32) : 'loaded'
+      loaded: row.loaded === true, instantiated: true, sceneAttached: true,
+      meshCount: Number(row.meshCount),
+      status: typeof row.status === 'string' ? row.status.slice(0, 32) : 'instantiated'
     });
   };
   for (const scenario of Object.values(run?.scenarios ?? {}).slice(0, 24)) {

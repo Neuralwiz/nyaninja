@@ -160,7 +160,9 @@ export function boundModelRuntimeSource(binding = {}) {
     '        row.status = "loaded";\n' +
     '        row.bytes = bytes.length;\n' +
     '        row.buffer = bytes;\n' +
-    '        row.meshCount = meshCount(bytes);\n' +
+    '        row.instantiated = false;\n' +
+    '        row.sceneAttached = false;\n' +
+    '        row.meshCount = 0;\n' +
     '        return row;\n' +
     '      });\n' +
     '    }).catch(function (error) {\n' +
@@ -170,52 +172,118 @@ export function boundModelRuntimeSource(binding = {}) {
     '      throw error;\n' +
     '    });\n' +
     '  }\n' +
-    '  function meshCount(bytes) {\n' +
+    '  function u32(bytes, offset) {\n' +
+    '    return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;\n' +
+    '  }\n' +
+    '  function parseGlbMeshes(bytes) {\n' +
     '    try {\n' +
-    '      if (!bytes || bytes.length < 20) return 0;\n' +
-    '      var jsonLen = bytes[12] | (bytes[13] << 8) | (bytes[14] << 16) | (bytes[15] << 24);\n' +
-    '      if (jsonLen < 2 || 20 + jsonLen > bytes.length) return 0;\n' +
+    '      if (!bytes || bytes.length < 28) return [];\n' +
+    '      var jsonLen = u32(bytes, 12);\n' +
+    '      if (u32(bytes, 16) !== 0x4e4f534a || jsonLen < 2 || 20 + jsonLen > bytes.length) return [];\n' +
     '      var json = "";\n' +
     '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
     '      var doc = JSON.parse(json);\n' +
-    '      return Array.isArray(doc.meshes) ? doc.meshes.length : 0;\n' +
-    '    } catch (e) { return 0; }\n' +
+    '      var bin = null;\n' +
+    '      var binAt = 20 + jsonLen;\n' +
+    '      if (binAt + 8 <= bytes.length && u32(bytes, binAt + 4) === 0x004e4942) {\n' +
+    '        var binLen = u32(bytes, binAt);\n' +
+    '        if (binAt + 8 + binLen <= bytes.length) bin = bytes.subarray(binAt + 8, binAt + 8 + binLen);\n' +
+    '      }\n' +
+    '      var meshes = [];\n' +
+    '      var list = Array.isArray(doc.meshes) ? doc.meshes : [];\n' +
+    '      for (var m = 0; m < list.length; m++) {\n' +
+    '        var prims = Array.isArray(list[m].primitives) ? list[m].primitives : [];\n' +
+    '        for (var p = 0; p < prims.length; p++) {\n' +
+    '          var positions = readPositions(doc, bin, prims[p] && prims[p].attributes && prims[p].attributes.POSITION);\n' +
+    '          if (positions && positions.length >= 9) meshes.push({ positions: positions, vertexCount: positions.length / 3 });\n' +
+    '        }\n' +
+    '      }\n' +
+    '      return meshes;\n' +
+    '    } catch (e) { return []; }\n' +
     '  }\n' +
-    '  function findGameObject(gameObjectId) {\n' +
-    '    var scene = window.__NYANINJA_SCENE__;\n' +
-    '    if (scene && typeof scene.getObjectByName === "function") {\n' +
-    '      var named = scene.getObjectByName(gameObjectId);\n' +
-    '      if (named) return named;\n' +
+    '  function readPositions(doc, bin, index) {\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    if (!acc || !view || !bin || acc.componentType !== 5126 || acc.type !== "VEC3" || !(acc.count > 0)) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || 12;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + 12 > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Float32Array(acc.count * 3);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      out[i * 3] = dv.getFloat32(at, true);\n' +
+    '      out[i * 3 + 1] = dv.getFloat32(at + 4, true);\n' +
+    '      out[i * 3 + 2] = dv.getFloat32(at + 8, true);\n' +
     '    }\n' +
-    '    var gameplay = window.__NYANINJA_GAMEPLAY__;\n' +
-    '    var snap = null;\n' +
-    '    try { snap = gameplay && typeof gameplay.snapshot === "function" ? gameplay.snapshot() : gameplay && gameplay.state; } catch (e) { snap = null; }\n' +
-    '    var lists = snap && typeof snap === "object" ? [snap.player, snap.boss].concat(Array.isArray(snap.enemies) ? snap.enemies : [], Array.isArray(snap.objects) ? snap.objects : []) : [];\n' +
-    '    for (var i = 0; i < lists.length; i++) {\n' +
-    '      var item = lists[i];\n' +
-    '      if (item && (item.id === gameObjectId || item.gameObjectId === gameObjectId || item.name === gameObjectId)) return item;\n' +
-    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function isSceneGraph(obj) {\n' +
+    '    return Boolean(obj && typeof obj === "object" && Array.isArray(obj.children));\n' +
+    '  }\n' +
+    '  function liveScene() {\n' +
+    '    if (isSceneGraph(window.scene)) return window.scene;\n' +
+    '    if (isSceneGraph(window.__NYANINJA_SCENE__)) return window.__NYANINJA_SCENE__;\n' +
     '    return null;\n' +
     '  }\n' +
-    '  function attachMesh(row, host) {\n' +
-    '    if (!row || !host || row.loaded !== true || !(row.meshCount > 0)) return false;\n' +
-    '    var node = { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, meshCount: row.meshCount, attached: true };\n' +
-    '    host.boundModel = node;\n' +
-    '    if (Array.isArray(host.children)) host.children.push(node);\n' +
-    '    row.sceneAttached = true;\n' +
-    '    row.instantiated = true;\n' +
-    '    row.status = "instantiated";\n' +
-    '    return true;\n' +
+    '  function countSceneMeshes(scene, assetId, sha256, gameObjectId) {\n' +
+    '    var n = 0;\n' +
+    '    function walk(node) {\n' +
+    '      if (!node || typeof node !== "object") return;\n' +
+    '      var pos = node.geometry && node.geometry.attributes && node.geometry.attributes.position;\n' +
+    '      var hasVerts = Boolean(pos && ((pos.count > 0) || (pos.array && pos.array.length >= 9)));\n' +
+    '      var id = (node.userData && node.userData.assetId) || node.assetId;\n' +
+    '      var hash = (node.userData && node.userData.sha256) || node.sha256;\n' +
+    '      var objectId = (node.userData && node.userData.gameObjectId) || node.gameObjectId || node.name;\n' +
+    '      if (hasVerts && id === assetId && hash === sha256 && objectId === gameObjectId) n += 1;\n' +
+    '      var kids = node.children;\n' +
+    '      if (Array.isArray(kids)) for (var i = 0; i < kids.length; i++) walk(kids[i]);\n' +
+    '    }\n' +
+    '    walk(scene);\n' +
+    '    return n;\n' +
+    '  }\n' +
+    '  function attachRow(row, scene) {\n' +
+    '    if (!row || !scene || row.loaded !== true || !row.buffer) return false;\n' +
+    '    var meshes = parseGlbMeshes(row.buffer);\n' +
+    '    if (!meshes.length) return false;\n' +
+    '    for (var i = 0; i < meshes.length; i++) {\n' +
+    '      var node = {\n' +
+    '        isMesh: true, type: "Mesh", name: row.gameObjectId,\n' +
+    '        assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
+    '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId },\n' +
+    '        geometry: { attributes: { position: { count: meshes[i].vertexCount, array: meshes[i].positions } } },\n' +
+    '        children: []\n' +
+    '      };\n' +
+    '      if (typeof scene.add === "function") scene.add(node);\n' +
+    '      else scene.children.push(node);\n' +
+    '    }\n' +
+    '    return countSceneMeshes(scene, row.assetId, row.sha256, row.gameObjectId) > 0;\n' +
+    '  }\n' +
+    '  function clearInstantiation(row) {\n' +
+    '    if (!row) return;\n' +
+    '    row.instantiated = false;\n' +
+    '    row.sceneAttached = false;\n' +
+    '    row.meshCount = 0;\n' +
+    '    if (row.loaded === true) row.status = "loaded";\n' +
     '  }\n' +
     '  state.markInstantiated = function (assetId, gameObjectId, sha256) {\n' +
     '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
     '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
     '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
-    '    return attachMesh(row, findGameObject(gameObjectId));\n' +
+    '    var scene = liveScene();\n' +
+    '    if (!scene) { clearInstantiation(row); return false; }\n' +
+    '    if (countSceneMeshes(scene, row.assetId, row.sha256, row.gameObjectId) < 1) attachRow(row, scene);\n' +
+    '    var meshCount = countSceneMeshes(scene, row.assetId, row.sha256, row.gameObjectId);\n' +
+    '    if (!(meshCount > 0)) { clearInstantiation(row); return false; }\n' +
+    '    row.meshCount = meshCount;\n' +
+    '    row.sceneAttached = true;\n' +
+    '    row.instantiated = true;\n' +
+    '    row.status = "instantiated";\n' +
+    '    return true;\n' +
     '  };\n' +
     '  state.observeScene = function () {\n' +
     '    state.models.forEach(function (row) {\n' +
-    '      if (row.loaded === true && row.instantiated !== true) state.markInstantiated(row.assetId, row.gameObjectId, row.sha256);\n' +
+    '      if (row.loaded === true) state.markInstantiated(row.assetId, row.gameObjectId, row.sha256);\n' +
     '    });\n' +
     '    return state.models;\n' +
     '  };\n' +
