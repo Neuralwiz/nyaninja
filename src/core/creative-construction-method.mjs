@@ -295,20 +295,24 @@ export function selectGeometryAlgorithms({
   blenderOperations = BLENDER_BRIDGE_OPS,
   graphCompilerAvailable = true,
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  authoredSkeleton = null
 } = {}) {
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
-  // Keep the swept path opt-in until surface quality and join transitions are gated.
+  // Historical method memory alone does not promote swept construction.
+  // An explicit authored skeleton selects the method but still requires
+  // semantic validation and independent Blender verification to pass.
+  const authoredSwept = authoredSkeleton != null && blenderAvailable && ops.has('add_sdf_mesh');
   const sweptDefault = false;
   const smoothDefault = blenderAvailable && ops.has('add_sdf_mesh')
     && verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements);
   const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
     && verifiedFusedDefault(constructionMethods, environmentDigest, requirements);
   const selected = structural.parts.map(part => {
-    const operation = sweptDefault || smoothDefault || fusedDefault
+    const operation = authoredSwept || sweptDefault || smoothDefault || fusedDefault
       ? 'add_sdf_mesh'
       : partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
     return Object.freeze({
@@ -316,7 +320,7 @@ export function selectGeometryAlgorithms({
       count: part.count,
       operation,
       alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
-      reason: sweptDefault ? 'VERIFIED_SWEPT_SKELETON_METHOD' : smoothDefault ? 'VERIFIED_SMOOTH_TRANSITION_METHOD' : fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
+      reason: authoredSwept ? 'OPERATOR_AUTHORED_SWEPT_METHOD' : sweptDefault ? 'VERIFIED_SWEPT_SKELETON_METHOD' : smoothDefault ? 'VERIFIED_SMOOTH_TRANSITION_METHOD' : fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
     });
   }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission
@@ -470,7 +474,8 @@ export function selectCreativeConstructionMethod({
   priorCandidateValid = false,
   algorithmSteps = [],
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  authoredSkeleton = null
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
@@ -499,14 +504,16 @@ export function selectCreativeConstructionMethod({
     blenderOperations,
     graphCompilerAvailable,
     constructionMethods,
-    environmentDigest
+    environmentDigest,
+    authoredSkeleton
   });
   const composition = planCreativeConstructionComposition({
     requirements: text,
     structure,
     blenderOperations,
     algorithmSteps,
-    geometryAlgorithms: geometryAlgorithms.parts
+    geometryAlgorithms: geometryAlgorithms.parts,
+    authoredSkeleton
   });
   const candidates = candidateMethods({
     blenderAvailable,
