@@ -101,7 +101,9 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
     objectives, evaluated, frontier: frontier.map(row => row.id), selected };
   return Object.freeze({
     schema: 'nyaninja/geometry-tradeoffs/v1', status, reason: selected ? null : 'NO_NONREGRESSING_IMPROVEMENT',
-    selected, frontier: Object.freeze(frontier.map(row => row.id)), evaluated: Object.freeze(evaluated),
+    selected, baselineSceneDigest: baseline.sceneDigest,
+    selectedSceneDigest: selected ? evaluated.find(row => row.id === selected)?.sceneDigest ?? null : null,
+    frontier: Object.freeze(frontier.map(row => row.id)), evaluated: Object.freeze(evaluated),
     evidenceDigest: hash(evidence), visualQuality: 'not_run', changesAuthorized: false
   });
 }
