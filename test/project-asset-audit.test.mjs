@@ -346,6 +346,66 @@ test('manifest-driven runtime asset loading hydrates and audits only assets from
   assert.deepEqual(result.items[0].sourceFiles, ['src/game.js']);
 });
 
+test('bound GLB manifests count as runtime references only when the loader is present', () => {
+  const glb = {
+    assetId: 'boss-1', path: 'public/assets/boss-1.glb', kind: 'prop',
+    sha256: 'a'.repeat(64), binding: { gameObjectId: 'boss-model' }
+  };
+  const manifest = {
+    path: 'assets/bound-models.json',
+    content: JSON.stringify({
+      schema: 'nyaninja/bound-models/v1',
+      models: [{ assetId: 'boss-1', path: 'public/assets/boss-1.glb', sha256: 'a'.repeat(64), gameObjectId: 'boss-model' }]
+    })
+  };
+  const unused = auditProjectAssetUsage({
+    assets: [glb],
+    workspaceFiles: [manifest, { path: 'index.html', content: '<canvas></canvas>' }],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/boss-1.glb'] }
+  });
+  assert.equal(unused.items[0].status, 'unused');
+  assert.deepEqual([...referencedProjectAssetPaths([manifest, { path: 'index.html', content: '<canvas></canvas>' }])], []);
+
+  const loaded = auditProjectAssetUsage({
+    assets: [glb],
+    workspaceFiles: [
+      manifest,
+      { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/boss-1.glb'] }
+  });
+  assert.equal(loaded.items[0].sourceReference, 'referenced');
+  assert.equal(loaded.items[0].binding, 'bound');
+  assert.equal(loaded.items[0].status, 'verified');
+  assert.deepEqual([...referencedProjectAssetPaths([
+    manifest,
+    { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+  ])], ['public/assets/boss-1.glb']);
+});
+
+test('bound GLB hash mismatch fails closed', () => {
+  const result = auditProjectAssetUsage({
+    assets: [{
+      assetId: 'boss-1', path: 'public/assets/boss-1.glb', kind: 'prop',
+      sha256: 'a'.repeat(64), binding: { gameObjectId: 'boss-model' }
+    }],
+    workspaceFiles: [
+      { path: 'assets/bound-models.json', content: JSON.stringify({
+        schema: 'nyaninja/bound-models/v1',
+        models: [{ assetId: 'boss-1', path: 'public/assets/boss-1.glb', sha256: 'b'.repeat(64), gameObjectId: 'boss-model' }]
+      }) },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/boss-1.glb'] }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].status, 'bound_model_hash_mismatch');
+});
+
 test('asset manifest membership alone does not count as a runtime source reference', () => {
   const result=auditProjectAssetUsage({
     assets,
