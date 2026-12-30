@@ -86,9 +86,11 @@ whose per-file and total size limits are not suitable for Godot exports.
 The explicit Godot adapter currently declares planning and inventory validation
 as supported; browser startup probing and gameplay playtesting remain
 best-effort; export execution, immutable publication and isolated preview
-hosting are explicitly unsupported. No production Godot binary has yet been
-run by this planner, no artifact has been uploaded, and no live Godot browser
-or gameplay proof is claimed.
+hosting are explicitly unsupported on the production `project_build` path.
+The Laboratory image installs checksum-pinned Godot 4.7-stable and matching
+export templates, and `container/godot-laboratory-verify.py` fail-closes when
+the binary or templates are missing. That image proof is not a production
+`project_build`, artifact upload, live browser, or gameplay claim.
 
 The regression fixture uses VOWROT's real project.godot from commit
 0b19795a14debd1e4a47ce83d4ee1ee480e5807a. Its export preset is synthetic:

@@ -46,13 +46,18 @@ export function createGodotHeadlessAdapter({
         session: false
       }, snapshot, binaryAssets, fence);
       const stdout = String(result?.stdout || '');
-      if (stdout.includes('GODOT_HEADLESS_NOT_INSTALLED') || result?.exitCode === 2) {
+      if (stdout.includes('GODOT_HEADLESS_NOT_INSTALLED') || stdout.includes('GODOT_EXPORT_TEMPLATES_MISSING') ||
+          result?.exitCode === 2) {
+        const reason = stdout.includes('GODOT_EXPORT_TEMPLATES_MISSING')
+          ? 'GODOT_EXPORT_TEMPLATES_MISSING'
+          : 'GODOT_HEADLESS_NOT_INSTALLED';
         return {
           status: 'not_run',
-          reason: 'GODOT_HEADLESS_NOT_INSTALLED',
+          reason,
           gameplay: 'not_run',
           runtime: 'not_run',
           import: 'not_run',
+          export: 'not_run',
           exitCode: result?.exitCode ?? null
         };
       }
