@@ -115,7 +115,7 @@ import { classifyReusableTerminalCommand, createActionIdentity } from '../core/a
 import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impact.mjs';
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
 import { createCandidateVerificationContract, bindCandidateVerificationEvidence, hashLaboratoryFiles } from '../core/candidate-verification-contract.mjs';
-import { detectProjectEngine } from '../adapters/game/project-engine-detection.mjs';
+import { detectProjectEngine, selectProjectRuntimeTarget } from '../adapters/game/project-engine-detection.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import {
   findOwnerDecisionAnswer,
@@ -2908,6 +2908,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         // toolchain, isolated exporter, immutable publisher and game origin are
         // not yet configured here, so fail closed with precise not_run stages.
         const projectEngine = detectProjectEngine(snapshot.files);
+        const runtimeSelection = selectProjectRuntimeTarget({
+          files: snapshot.files,
+          requirementContract: gameRequirementContract,
+          candidates: []
+        });
         if (projectEngine.engine === 'godot') {
           const reason = projectEngine.reason ?? 'GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED';
           const readiness = {
@@ -2933,7 +2938,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             artifactStatus: 'not_captured',
             browserStatus: 'not_run',
             gameplayStatus: 'not_run',
-            engineReadiness: readiness
+            engineReadiness: readiness,
+            runtimeSelection
           };
         }
         if (projectAssetScope !== 'product') {
@@ -3597,6 +3603,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          runtimeSelection,
           assetInventoryDigest: binaryAssets.inventoryDigest,
           ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
           repairContext,
