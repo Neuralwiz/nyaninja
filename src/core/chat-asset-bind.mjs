@@ -144,11 +144,19 @@ export function boundModelRuntimeSource(binding = {}) {
     '    return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");\n' +
     '  }\n' +
     '  function loadOne(spec) {\n' +
-    '    var path = String(spec.path || "").replace(/^public\\//, "");\n' +
+    '    var requested = String(spec.path || "");\n' +
+    '    var stripped = requested.replace(/^public\\//, "");\n' +
+    '    var path = requested;\n' +
     '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, instantiated: false, status: "not_run" };\n' +
     '    state.models.push(row);\n' +
-    '    return fetch(path, { cache: "no-store" }).then(function (res) {\n' +
-    '      if (!res.ok) throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '    return fetch(requested, { cache: "no-store" }).then(function (res) {\n' +
+    '      if (res && res.ok) { row.path = requested; return res; }\n' +
+    '      if (stripped && stripped !== requested) return fetch(stripped, { cache: "no-store" }).then(function (fallback) {\n' +
+    '        if (fallback && fallback.ok) { row.path = stripped; return fallback; }\n' +
+    '        throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '      });\n' +
+    '      throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
+    '    }).then(function (res) {\n' +
     '      return res.arrayBuffer();\n' +
     '    }).then(function (buf) {\n' +
     '      var bytes = new Uint8Array(buf);\n' +
