@@ -9,11 +9,18 @@ import { canonicalJson } from './journal.mjs';
 const SHA = /^[a-f0-9]{64}$/;
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hash = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+/** Hash the measured values together with their scene and execution environment. */
+export function geometryMeasurementDigest({ sceneDigest, environmentDigest, metrics } = {}) {
+  if (!SHA.test(sceneDigest ?? '') || !SHA.test(environmentDigest ?? '') ||
+      !record(metrics) || !Object.values(metrics).every(Number.isFinite)) return null;
+  return hash({ schema: 'nyaninja/geometry-measurement/v1', sceneDigest, environmentDigest, metrics });
+}
 const reject = reason => Object.freeze({ schema: 'nyaninja/geometry-tradeoffs/v1', status: 'not_run', reason, selected: null, frontier: [] });
 
 function validObservation(row, names) {
   return record(row) && typeof row.id === 'string' && row.id.length > 0 &&
-    SHA.test(row.sceneDigest ?? '') && SHA.test(row.measurementDigest ?? '') &&
+    SHA.test(row.sceneDigest ?? '') && SHA.test(row.environmentDigest ?? '') &&
+    row.measurementDigest === geometryMeasurementDigest(row) &&
     record(row.metrics) && names.every(name => Number.isFinite(row.metrics[name]));
 }
 
@@ -40,7 +47,7 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
   const names = objectives.map(row => row.key);
   if (!validObservation(baseline, names)) return reject('BASELINE_MEASUREMENT_UNBOUND');
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 64 ||
-      !candidates.every(row => validObservation(row, names) && row.id !== baseline.id) ||
+      !candidates.every(row => validObservation(row, names) && row.id !== baseline.id && row.environmentDigest === baseline.environmentDigest) ||
       new Set(candidates.map(row => row.id)).size !== candidates.length) {
     return reject('CANDIDATE_MEASUREMENT_UNBOUND');
   }
@@ -84,9 +91,9 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
   const frontier = comparable.filter(row => !comparable.some(other => other.id !== row.id && dominates(other, row)));
   // A candidate with any regression is not automatic improvement even if Pareto-optimal.
   const safe = frontier.filter(row => row.dominatesBaseline).sort((a, b) => a.id.localeCompare(b.id));
-  const selected = safe.length ? safe[0].id : null;
-  const status = selected ? 'measured_improvement' : frontier.length ? 'tradeoff_requires_review' : 'no_feasible_candidate';
-  const evidence = { baseline: { id: baseline.id, sceneDigest: baseline.sceneDigest, measurementDigest: baseline.measurementDigest },
+  const selected = safe.length === 1 ? safe[0].id : null;
+  const status = selected ? 'measured_improvement' : safe.length > 1 ? 'multiple_improvements_requires_review' : frontier.length ? 'tradeoff_requires_review' : 'no_feasible_candidate';
+  const evidence = { baseline: { id: baseline.id, sceneDigest: baseline.sceneDigest, measurementDigest: baseline.measurementDigest, environmentDigest: baseline.environmentDigest },
     objectives, evaluated, frontier: frontier.map(row => row.id), selected };
   return Object.freeze({
     schema: 'nyaninja/geometry-tradeoffs/v1', status, reason: selected ? null : 'NO_NONREGRESSING_IMPROVEMENT',
@@ -103,7 +110,7 @@ export function estimateGeometrySensitivity({ parameter, lower, upper, objective
       new Set(objectives.map(row => row.key)).size !== objectives.length ||
       !validObservation(lower, objectives.map(row => row.key)) ||
       !validObservation(upper, objectives.map(row => row.key)) ||
-      lower.id === upper.id) return Object.freeze({ status: 'not_run', reason: 'SENSITIVITY_EVIDENCE_INVALID' });
+      lower.id === upper.id || lower.environmentDigest !== upper.environmentDigest) return Object.freeze({ status: 'not_run', reason: 'SENSITIVITY_EVIDENCE_INVALID' });
   const step = upper.parameterValue - lower.parameterValue;
   return Object.freeze({
     schema: 'nyaninja/geometry-sensitivity/v1', status: 'measured', parameter,
