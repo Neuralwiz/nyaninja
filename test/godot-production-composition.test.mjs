@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import {
   GODOT_TOOLCHAIN_PROBE_COMMAND,
   argvToFixedCommand,
+  godotBuildAttemptId,
+  godotSourceRevision,
   parseGodotToolchainObservation,
-  runGodotProductionBuild
+  runGodotProductionBuild,
+  workspaceDigestFromFiles
 } from '../src/adapters/game/godot-production-composition.mjs';
 
 const godotFiles = [
@@ -99,9 +102,44 @@ test('export argv cannot introduce a shell command', () => {
   assert.throws(() => argvToFixedCommand(['/usr/local/bin/godot', '--path', '.', ';', 'id']), /GODOT_EXPORT_ARGV_INVALID/);
 });
 
+test('Godot source revision is the workspace content digest, not the sequence number', () => {
+  const snapshot = {
+    revision: 7,
+    manifestSha256: 'e'.repeat(64),
+    files: godotFiles
+  };
+  assert.equal(godotSourceRevision(snapshot), 'e'.repeat(64));
+  assert.notEqual(godotSourceRevision(snapshot), String(snapshot.revision));
+  assert.equal(godotSourceRevision({ revision: 7, files: godotFiles }), workspaceDigestFromFiles(godotFiles));
+  assert.match(godotSourceRevision({ revision: 7, files: godotFiles }), /^[a-f0-9]{64}$/);
+});
+
+test('Godot build attempt ids are deterministic and match the binder pattern', () => {
+  const input = {
+    missionId: '3f1c0a6e-2b94-4d11-9c0a-7e8f1a2b3c4d',
+    projectId: 'a'.repeat(32),
+    sourceRevision: 'e'.repeat(64),
+    workspaceRevision: 7
+  };
+  const first = godotBuildAttemptId(input);
+  const second = godotBuildAttemptId(input);
+  assert.equal(first, second);
+  assert.match(first, /^[a-z][a-z0-9._/-]{1,119}$/);
+  assert.notEqual(first, input.missionId);
+  assert.notEqual(godotBuildAttemptId({ ...input, workspaceRevision: 8 }), first);
+});
+
 test('production project_build calls the Godot composition path', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
   assert.match(source, /runGodotProductionBuild/);
+  assert.match(source, /godotSourceRevision\(snapshot\)/);
+  assert.match(source, /godotBuildAttemptId\(/);
+  assert.doesNotMatch(source, /sourceRevision: typeof snapshot\.revision === 'string'/);
+  assert.doesNotMatch(source, /buildAttemptId: missionId \? String\(missionId\)/);
+  assert.match(source, /executeBrowserScoped/);
+  assert.match(source, /runtimeOrigin/);
+  assert.match(source, /candidates: \[\]/);
+  assert.doesNotMatch(source, /publishArtifact:\s*(?:async\s*)?\(/);
   assert.doesNotMatch(source, /GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED/);
 });

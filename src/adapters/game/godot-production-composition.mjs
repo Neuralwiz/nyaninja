@@ -3,6 +3,7 @@ import { detectProjectEngine, selectProjectRuntimeTarget } from './project-engin
 import { runGodotWebPipeline } from './godot-web-pipeline.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
+const BUILD_ATTEMPT = /^[a-z][a-z0-9._/-]{1,119}$/;
 const SAFE_EXEC = /^\/[A-Za-z0-9._/-]{1,240}$/;
 const SAFE_ARG = /^[A-Za-z0-9_./:=+-]{1,240}$/;
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -85,6 +86,30 @@ export function argvToFixedCommand(argv) {
     throw new Error('GODOT_EXPORT_ARGV_INVALID');
   }
   return argv.join(' ');
+}
+
+/** Bind Godot artifacts to the workspace content digest, never the sequence number. */
+export function godotSourceRevision(snapshot = {}) {
+  if (typeof snapshot?.manifestSha256 === 'string' && SHA256.test(snapshot.manifestSha256)) {
+    return snapshot.manifestSha256;
+  }
+  return workspaceDigestFromFiles(snapshot?.files);
+}
+
+/** Mission UUIDs are not valid Godot build-attempt ids. Derive a conforming id. */
+export function godotBuildAttemptId({
+  missionId = null,
+  projectId = null,
+  sourceRevision = null,
+  workspaceRevision = null
+} = {}) {
+  const digest = sha256([
+    typeof missionId === 'string' ? missionId : '',
+    typeof projectId === 'string' ? projectId : '',
+    typeof sourceRevision === 'string' ? sourceRevision : '',
+    workspaceRevision == null ? '' : String(workspaceRevision)
+  ].join(':')).slice(0, 24);
+  return 'godot-build/' + digest;
 }
 
 export function workspaceDigestFromFiles(files) {
@@ -226,6 +251,16 @@ export async function runGodotProductionBuild({
         reason,
         missingBoundaries: missing
       },
+      runtimeSelection,
+      observation
+    });
+  }
+
+  if (!SHA256.test(sourceRevision ?? '') || !BUILD_ATTEMPT.test(buildAttemptId ?? '')) {
+    const reason = 'GODOT_ARTIFACT_BINDING_INVALID';
+    return blockedReceipt({
+      reason,
+      readiness: { ...observationBase, status: 'blocked', reason },
       runtimeSelection,
       observation
     });

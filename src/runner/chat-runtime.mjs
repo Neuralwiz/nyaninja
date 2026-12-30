@@ -116,7 +116,7 @@ import { analyzeMissionDependencyImpact } from '../core/mission-dependency-impac
 import { composeObservationBatch, observationBatchEligibleForReuse } from '../core/observation-batch.mjs';
 import { createCandidateVerificationContract, bindCandidateVerificationEvidence, hashLaboratoryFiles } from '../core/candidate-verification-contract.mjs';
 import { detectProjectEngine, selectProjectRuntimeTarget } from '../adapters/game/project-engine-detection.mjs';
-import { argvToFixedCommand, runGodotProductionBuild } from '../adapters/game/godot-production-composition.mjs';
+import { argvToFixedCommand, godotBuildAttemptId, godotSourceRevision, runGodotProductionBuild } from '../adapters/game/godot-production-composition.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import {
   findOwnerDecisionAnswer,
@@ -2916,18 +2916,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           candidates: []
         });
         if (projectEngine.engine === 'godot') {
+          const sourceRevision = godotSourceRevision(snapshot);
+          let runtimeOrigin = null;
+          try { runtimeOrigin = requestUrl ? new URL(requestUrl).origin : null; } catch { runtimeOrigin = null; }
           const godotBuild = await runGodotProductionBuild({
             files: snapshot.files,
             workspaceRevision: snapshot.revision,
             requirementContract: gameRequirementContract,
             projectId: requestedProjectId,
-            sourceRevision: typeof snapshot.revision === 'string' && /^[a-f0-9]{64}$/.test(snapshot.revision)
-              ? snapshot.revision : null,
-            buildAttemptId: missionId ? String(missionId).slice(0, 80) : null,
+            sourceRevision,
+            buildAttemptId: godotBuildAttemptId({
+              missionId, projectId: requestedProjectId, sourceRevision, workspaceRevision: snapshot.revision
+            }),
             executeProbe: executionAgent
               ? input => executionAgent.executeTerminal(input, snapshot, [], currentMissionRunFence())
               : null,
             pipelineBoundaries: {
+              // Existing production sources only. No conformance receipt store,
+              // Godot publisher or export reader is connected yet, so those
+              // stay absent and the pipeline remains fail-closed.
+              candidates: [],
+              runtimeOrigin,
+              executeBrowser: executionAgent
+                ? code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code })
+                : null,
               executeCommand: executionAgent
                 ? async ({ argv, timeoutMs }) => {
                   const result = await executionAgent.executeTerminal({
