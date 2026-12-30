@@ -259,6 +259,34 @@ function constructionContract({ algorithmId, inputRequired, outputRequired, prec
   });
 }
 
+function publicReusedMethod(record, decision) {
+  if (!record || decision?.reusable !== true) return null;
+  return Object.freeze({
+    identity: record.identity,
+    methodId: record.methodId,
+    technique: record.technique,
+    reason: decision.reason ?? null
+  });
+}
+
+function reusedConstructionMethod(constructionMethods, environmentDigest, requirements) {
+  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
+  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return null;
+  const situations = [
+    situationFromMeasurement({ hardTransition: true, object: 'assembly' }),
+    situationFromMeasurement({ disconnected: true, object: 'assembly' }),
+    situationFromMeasurement({ primitiveFusionCeiling: true, object: 'assembly' })
+  ];
+  for (const record of constructionMethods) {
+    for (const situation of situations) {
+      const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
+      const published = publicReusedMethod(record, decision);
+      if (published) return published;
+    }
+  }
+  return null;
+}
+
 function verifiedFusedDefault(constructionMethods, environmentDigest, requirements) {
   const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
   if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
@@ -526,6 +554,7 @@ export function selectCreativeConstructionMethod({
     structure,
     composition,
     geometryAlgorithms,
+    reusedMethod: reusedConstructionMethod(constructionMethods, environmentDigest, text),
     candidateMethods: candidates,
     selectedProvider: null,
     unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),

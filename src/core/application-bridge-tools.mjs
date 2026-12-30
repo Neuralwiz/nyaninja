@@ -399,7 +399,12 @@ export function createApplicationBridgeTools({
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
-  const structuralFeedback = (observation, requirements = missionRequirements, extras = {}) => {
+  const currentConstructionMethods = async () => {
+    if (typeof listConstructionMethods !== 'function') return constructionMethods;
+    try { return await listConstructionMethods(); }
+    catch { return constructionMethods; }
+  };
+  const structuralFeedback = async (observation, requirements = missionRequirements, extras = {}) => {
     const bound = String(missionRequirements || requirements || '').trim();
     if (!bound || !observation) {
       return { structuralVerification: null, structuralRepair: null, requirementSatisfaction: null };
@@ -414,7 +419,7 @@ export function createApplicationBridgeTools({
     const algorithms = selectCreativeConstructionMethod({
       requirements: bound,
       blenderAvailable: true,
-      constructionMethods,
+      constructionMethods: await currentConstructionMethods(),
       environmentDigest: constructionEnvironmentDigest
     }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
@@ -691,7 +696,10 @@ export function createApplicationBridgeTools({
           construction: {
             method: construction.method ?? null, reason: construction.reason ?? null,
             needs: construction.feasibility?.needs ?? null,
-            parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({ part: item.part, count: item.count }))
+            reusedMethod: construction.reusedMethod ?? null,
+            parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({
+              part: item.part, count: item.count, operation: item.operation ?? null, reason: item.reason ?? null
+            }))
           },
           operations: blenderOperationSignatures(requested).join('\n'),
           ...(requested ? {} : {
@@ -761,7 +769,7 @@ export function createApplicationBridgeTools({
           workspaceRevision
         });
         const extras = measurementExtras(ran, observation, { glbSha256, workspaceRevision });
-        const structural = structuralFeedback(observation, missionRequirements, extras);
+        const structural = await structuralFeedback(observation, missionRequirements, extras);
         lastMeasured = { observation, verification: structural.structuralVerification };
         return {
           status: 'observed',
@@ -867,7 +875,7 @@ export function createApplicationBridgeTools({
             algorithms: selectCreativeConstructionMethod({
               requirements: missionRequirements,
               blenderAvailable: true,
-              constructionMethods,
+              constructionMethods: await currentConstructionMethods(),
               environmentDigest: constructionEnvironmentDigest
             }).geometryAlgorithms?.parts ?? []
           });
@@ -1037,7 +1045,7 @@ export function createApplicationBridgeTools({
             if (base.status !== 'ok') return base;
             baseObservation = base.result.observation;
             if (rollbackOnRegression === true) {
-              baseVerification = structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation)).structuralVerification;
+              baseVerification = await structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation)).structuralVerification;
             }
             if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
               return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
@@ -1121,7 +1129,7 @@ export function createApplicationBridgeTools({
             const scriptReceipt = receipts.find(item => item.op === 'run_isolated_script') ?? null;
             const observation = receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation;
             const extras = measurementExtras(trial, observation);
-            const verification = structuralFeedback(observation, missionRequirements, extras).structuralVerification;
+            const verification = await structuralFeedback(observation, missionRequirements, extras).structuralVerification;
             const renders = receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
             const visual = renders.length ? await observeCreativeVisuals({ renders, sceneDigest: observation.sceneDigest, objects: observation.objects, readBytes }) : null;
             const metrics = measureCandidate(plan.metrics, { receipts, observation, geometry: extras.geometryMeasurements, verification, visual });
@@ -1223,7 +1231,7 @@ export function createApplicationBridgeTools({
           }
           const baseExtras = measurementExtras(base, baseObservation);
           const baseVerification = rollbackOnRegression === true
-            ? structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
+            ? await structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
             : null;
           const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
           const previousSettings = previousVisual?.renderConfig ?? {};
@@ -1274,7 +1282,7 @@ export function createApplicationBridgeTools({
           const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
           const revision = rollbackOnRegression === true ? compareStructuralRevisions({
             before: baseVerification,
-            after: structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification,
+            after: await structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification,
             beforeObservation: baseObservation,
             afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
             targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
@@ -1432,7 +1440,7 @@ export function createApplicationBridgeTools({
           }
         }
         const extras = measurementExtras(ran, observation, { glbSha256: boundGlbSha256, workspaceRevision });
-        const structural = structuralFeedback(observation, missionRequirements, extras);
+        const structural = await structuralFeedback(observation, missionRequirements, extras);
         let structuralRevision = null;
         if (isolateVerification !== true) {
           const baselineDigest = ran.result.baseline?.sceneDigest ?? null;
@@ -1688,7 +1696,7 @@ export function createApplicationBridgeTools({
           ...observation,
           ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
         };
-        const structural = structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
+        const structural = await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
         const connectionDefects = (structural.structuralVerification?.unsatisfied ?? [])
           .filter(row => row.kind === 'connected' && row.reason === 'PARTS_NOT_IN_CONTACT' &&
             typeof row.instance === 'string' && typeof row.object === 'string')
@@ -1861,7 +1869,7 @@ export function createApplicationBridgeTools({
           animationCurrent: animationObservationCurrent(animation, observation.sceneDigest),
           renders,
           identity,
-          ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
+          ...await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
           glbSha256,
           exportSceneDigest,
           exportContentDigest,
