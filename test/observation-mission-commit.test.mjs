@@ -46,6 +46,9 @@ async function harness(env = {}) {
     GITHUB_STEWARDSHIP_POLICY_JSON: JSON.stringify({ stage: 'engineering', admitMissions: true }),
     ...env
   });
+  // Simulate an explicit, current budget check. Missing coordinator budget
+  // authority is now fail-closed rather than silently admitting the Mission.
+  coordinator.observationBudgetAvailable = async ({ projectId: queried }) => queried === projectId;
   return coordinator;
 }
 
