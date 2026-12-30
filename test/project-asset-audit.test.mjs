@@ -449,6 +449,29 @@ test('bound GLB manifests count as runtime references only when the loader is pr
   assert.equal(instantiated.items[0].status, 'verified');
   assert.equal(instantiated.status, 'verified');
 
+  const characterGlb = auditProjectAssetUsage({
+    assets: [{ ...glb, kind: 'character' }],
+    workspaceFiles: [
+      manifest,
+      { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/public/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/public/assets/boss-1.glb'],
+      spriteEvidenceStatus: 'inspected',
+      boundModelEvidenceStatus: 'inspected',
+      boundModels: [{
+        assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
+        loaded: true, instantiated: true, sceneAttached: true, meshCount: 1
+      }]
+    }
+  });
+  assert.equal(characterGlb.items[0].spriteUse, 'not_required');
+  assert.equal(characterGlb.items[0].boundModelUse, 'instantiated');
+  assert.equal(characterGlb.items[0].status, 'verified');
+
   const wrongHash = auditProjectAssetUsage({
     assets: [glb],
     workspaceFiles: [
