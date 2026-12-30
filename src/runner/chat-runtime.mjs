@@ -1407,10 +1407,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
                 );
               }
               const observation = summarizeBuildArtifactBrowserRun(browserResult, artifact.artifactDigest);
-              const observedUrl = browserResult?.result?.inspection?.url ?? null;
               return {
                 ...observation,
-                url: observedUrl,
                 workspaceRevision: artifact.workspaceRevision
               };
             }

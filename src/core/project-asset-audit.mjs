@@ -13,9 +13,16 @@ function resourcePath(value) {
   try { return decodeURIComponent(new URL(value, 'https://nyaninja.invalid').pathname).replace(/^\/+/, ''); }
   catch { return null; }
 }
-function includesAssetPath(value, webPath) {
+function resourceArtifactDigest(value) {
   const path = resourcePath(value);
-  return Boolean(path && (path === webPath || path.endsWith('/' + webPath)));
+  const match = path && path.match(/(?:^|\/)artifacts\/([a-f0-9]{64})(?:\/|$)/);
+  return match ? match[1] : null;
+}
+function includesAssetPath(value, webPath, artifactDigest = null) {
+  const path = resourcePath(value);
+  if (!path || !(path === webPath || path.endsWith('/' + webPath))) return false;
+  const observedDigest = resourceArtifactDigest(value);
+  return !(observedDigest && typeof artifactDigest === 'string' && observedDigest !== artifactDigest);
 }
 function sourceAssetReferences(files, manifestFiles = []) {
   const found = new Map();
@@ -338,9 +345,9 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const packagedPath=packagedFile?.path??null;
     const packagedWebPath=packagedPath?.replace(/^(?:dist|build)\//,'')??webPath;
     const failed=[...(browserEvidence?.failedImages??[]),...(browserEvidence?.resourceErrors??[])].some(value=>
-      includesAssetPath(value,webPath)||includesAssetPath(value,packagedWebPath));
+      includesAssetPath(value,webPath,browserEvidence?.artifactDigest)||includesAssetPath(value,packagedWebPath,browserEvidence?.artifactDigest));
     const loaded=(browserEvidence?.assetResources??[]).some(value=>
-      includesAssetPath(value,webPath)||includesAssetPath(value,packagedWebPath));
+      includesAssetPath(value,webPath,browserEvidence?.artifactDigest)||includesAssetPath(value,packagedWebPath,browserEvidence?.artifactDigest));
     const browserLoad=failed?'failed':loaded?'loaded':
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
@@ -381,9 +388,9 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const packagedWebPath = packaged?.path?.startsWith('dist/') ? packaged.path.slice(5)
       : packaged?.path?.startsWith('build/') ? packaged.path.slice(6) : webPath;
     const failed = [...(browserEvidence?.failedImages ?? []), ...(browserEvidence?.resourceErrors ?? [])]
-      .some(value => includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath));
+      .some(value => includesAssetPath(value, webPath, browserEvidence?.artifactDigest) || includesAssetPath(value, packagedWebPath, browserEvidence?.artifactDigest));
     const loaded = (browserEvidence?.assetResources ?? []).some(value =>
-      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath));
+      includesAssetPath(value, webPath, browserEvidence?.artifactDigest) || includesAssetPath(value, packagedWebPath, browserEvidence?.artifactDigest));
     const browserLoad = failed ? 'failed' : loaded ? 'loaded' :
       ['inspected','failed'].includes(browserEvidence?.status) ? 'not_observed' : 'not_run';
     const buildArtifact = artifactFiles === null ? 'not_run' : packaged ? 'present' : 'missing';
