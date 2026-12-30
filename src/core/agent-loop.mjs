@@ -778,6 +778,10 @@ export async function runAgent({
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
   if(remainingRunMs()<=0){emit({type:'agent.run_budget_exhausted',step,reason:'RUN_TIME_BUDGET',remainingActiveMs:0});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};}
+  if(budget.remainingUsd()===0){
+   emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd:runCostUsd(),remainingUsd:0});
+   return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};
+  }
   if(policy.maxRunCostUsd>0&&runCostUsd()>=policy.maxRunCostUsd){
    emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd:runCostUsd()});
    return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};
@@ -1352,6 +1356,10 @@ export async function runAgent({
     if(hold)return {status:signal?.aborted?'cancelled':'blocked',reason:hold,receipts:deliveredReceipts(),journal};
     const repairBudget=remainingRunMs();
     if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
+    if(budget.remainingUsd()===0){
+     emit({type:'agent.run_budget_exhausted',step,reason:'COST_CEILING_EXCEEDED',runCostUsd:runCostUsd(),remainingUsd:0});
+     return {status:'blocked',reason:'COST_CEILING_EXCEEDED',receipts:deliveredReceipts(),journal,runCostUsd:runCostUsd(),progress:progressReport()};
+    }
     syncRuntimeToolMap([]);
     repairContextDigest=refreshSystemSelfModel();
     repair=await withTimeout(innerSignal=>model.complete({
