@@ -136,9 +136,48 @@ function briefSubject(brief, fallback) {
   return text.length >= 12 ? text.slice(0, 160) : fallback;
 }
 
-export function deriveGameAssetDemand(brief) {
-  const text = String(brief || '').replace(/\s+/g, ' ').trim();
-  if (text.length < 12) throw new Error('GAME_ASSET_PLAN_BRIEF_INVALID');
+function requirementEvidenceText(requirementContract) {
+  if (!requirementContract || typeof requirementContract !== 'object' || Array.isArray(requirementContract)) return '';
+  const parts = [];
+  if (typeof requirementContract.intent === 'string') parts.push(requirementContract.intent);
+  const design = requirementContract.gameDesign;
+  if (design && typeof design === 'object') {
+    for (const key of ['coreLoop', 'visualDirection']) {
+      if (typeof design[key] === 'string') parts.push(design[key]);
+    }
+    for (const item of Array.isArray(design.constraints) ? design.constraints : []) {
+      if (typeof item === 'string') parts.push(item);
+    }
+  }
+  for (const objective of Array.isArray(requirementContract.objectives) ? requirementContract.objectives : []) {
+    if (typeof objective?.sourceText === 'string') parts.push(objective.sourceText);
+    if (typeof objective?.outcome === 'string') parts.push(objective.outcome);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+export function assessGameAssetDemandCompleteness(brief, requirementContract = null) {
+  const missing = [];
+  if (!requirementContract || requirementContract.schema !== 'nyaninja/game-requirement-contract/v1') {
+    missing.push('requirement_contract_missing');
+  } else if (requirementContract.gameDesign?.readiness && requirementContract.gameDesign.readiness !== 'ready') {
+    missing.push('requirement_contract_not_ready');
+  }
+  const text = [brief, requirementEvidenceText(requirementContract)].filter(Boolean).join(' ');
+  if (!has(text, /spel|game|playable|hero|hjälte|protagonist|player|spelare|crate|puzzle|craft|vehicle/i)) {
+    missing.push('playable_subject_unspecified');
+  }
+  return {
+    status: missing.length ? 'incomplete' : 'complete',
+    missing,
+    requirementDigest: typeof requirementContract?.digest === 'string' ? requirementContract.digest : null
+  };
+}
+
+export function deriveGameAssetDemand(brief, { requirementContract = null } = {}) {
+  const briefText = String(brief || '').replace(/\s+/g, ' ').trim();
+  if (briefText.length < 12) throw new Error('GAME_ASSET_PLAN_BRIEF_INVALID');
+  const text = [briefText, requirementEvidenceText(requirementContract)].filter(Boolean).join(' ');
   const playable = has(text, /spel|game|playable|hero|hjälte|protagonist|player|spelare/i);
   const combat = has(text, /fiende|fiender|enemy|enemies|monster|boss|strid|combat|attack|svärd|sword|loot/i);
   const topDown = has(text, /top[-\s]?down|isometr|ovanifrån|tile(?:set)?|rutnät|grid/i);
@@ -243,7 +282,8 @@ function pathMatches(assetPath, pathBase) {
  * from another game stays unmatched.
  */
 export function buildGameAssetPlan({
-  brief, gameId, artDirection, styleBible, existingAssets = [], offset = 0, batchSize = 6
+  brief, gameId, artDirection, styleBible, existingAssets = [], offset = 0, batchSize = 6,
+  requirementContract = null
 } = {}) {
   if (typeof brief !== 'string' || brief.trim().length < 12 || brief.length > 2000 ||
       typeof artDirection !== 'string' || artDirection.trim().length < 12 || artDirection.length > 1000 ||
@@ -254,7 +294,8 @@ export function buildGameAssetPlan({
   if (styleBible !== undefined && !validStyleBible(styleBible)) throw new Error('GAME_ASSET_PLAN_STYLE_BIBLE_INVALID');
   const resolvedGameId = typeof gameId === 'string' && ID.test(gameId) ? gameId : slug(brief.split(/\s+/).slice(0, 4).join(' '));
   if (!ID.test(resolvedGameId)) throw new Error('GAME_ASSET_PLAN_GAME_ID_INVALID');
-  const demand = deriveGameAssetDemand(brief);
+  const demand = deriveGameAssetDemand(brief, { requirementContract });
+  const completeness = assessGameAssetDemandCompleteness(brief, requirementContract);
   const required = requiredAssets(resolvedGameId, demand, brief);
   if (offset > required.length) throw new Error('GAME_ASSET_PLAN_OFFSET_INVALID');
 
@@ -297,6 +338,7 @@ export function buildGameAssetPlan({
     status: assets.length === 0 ? 'reused' : assets.length === 1 ? 'single_asset' : 'batch_ready',
     gameId: resolvedGameId,
     brief: brief.trim(),
+    completeness,
     artDirection: artDirection.trim(),
     styleBible: styleBible ? structuredClone(styleBible) : null,
     demand: required.map(item => ({
@@ -336,7 +378,9 @@ export function buildGameAssetPlan({
   return result;
 }
 
-export function createGameAssetPlanTool({ projectCoordinator, projectId, getRunBudget = null } = {}) {
+export function createGameAssetPlanTool({
+  projectCoordinator, projectId, getRunBudget = null, getRequirementContract = null
+} = {}) {
   if (typeof projectId !== 'string' || !projectId ||
       typeof projectCoordinator?.listProjectAssets !== 'function') {
     throw new Error('GAME_ASSET_PLAN_ADAPTERS_REQUIRED');
@@ -344,21 +388,22 @@ export function createGameAssetPlanTool({ projectCoordinator, projectId, getRunB
   return {
     name: 'game_asset_plan',
     idempotency: 'per_call',
-    description: 'Plan the visual roles this exact game brief needs. Derive subjects from the brief itself; do not add genre fallback enemies, bosses, landmarks or world templates. Reads the existing project asset inventory, locked art bible when present, and remaining budget. Reuses only exact matching asset IDs, roles, bindings and hashes. Leftover art from another game stays unmatched. Returns the exact game_asset_generate_set batch. It does not generate images, spend budget, create a second asset store, or claim that assets were loaded or used.',
+    description: 'Plan the visual roles this exact game brief and registered requirement contract need. Derive subjects from those sources; do not add genre fallback enemies, bosses, landmarks or world templates. Incomplete demand stays incomplete. Reads the existing project asset inventory, locked art bible when present, and remaining budget. Reuses only exact matching asset IDs, roles, bindings and hashes. Leftover art from another game stays unmatched. Returns the exact game_asset_generate_set batch. It does not generate images, spend budget, create a second asset store, or claim that assets were loaded or used.',
     risk: 'read',
     version: '1.0.0',
     capabilities: ['workspace.read'],
     effects: ['workspace.read'],
     inputSchema: GAME_ASSET_PLAN_INPUT_SCHEMA,
     execute: async ({ brief, gameId, artDirection, styleBible, offset = 0, batchSize = 6 } = {}) => {
-      const [assets, budget, runBudget, bibleFile] = await Promise.all([
+      const [assets, budget, runBudget, bibleFile, requirementContract] = await Promise.all([
         projectCoordinator.listProjectAssets({ projectId }),
         typeof projectCoordinator.getGameAssetBudget === 'function'
           ? projectCoordinator.getGameAssetBudget() : Promise.resolve(null),
         typeof getRunBudget === 'function' ? getRunBudget() : Promise.resolve(null),
         typeof projectCoordinator.readWorkspaceFile === 'function'
           ? projectCoordinator.readWorkspaceFile({ path: 'assets/art-bible.json', offset: 0, maxChars: 24000 }).catch(() => null)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
+        typeof getRequirementContract === 'function' ? getRequirementContract() : Promise.resolve(null)
       ]);
       if (!Array.isArray(assets)) throw new Error('GAME_ASSET_INVENTORY_UNAVAILABLE');
       let lockedStyle = styleBible;
@@ -371,7 +416,8 @@ export function createGameAssetPlanTool({ projectCoordinator, projectId, getRunB
       }
       if (!lockedStyle) throw new Error('GAME_ASSET_PLAN_STYLE_BIBLE_REQUIRED');
       const result = buildGameAssetPlan({
-        brief, gameId, artDirection, styleBible: lockedStyle, existingAssets: assets, offset, batchSize
+        brief, gameId, artDirection, styleBible: lockedStyle, existingAssets: assets, offset, batchSize,
+        requirementContract
       });
       if (budget || runBudget) result.budget = { ...(budget ?? {}), ...(runBudget ?? {}) };
       return result;
