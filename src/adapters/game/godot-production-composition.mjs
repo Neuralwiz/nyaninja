@@ -88,12 +88,11 @@ export function argvToFixedCommand(argv) {
   return argv.join(' ');
 }
 
-/** Bind Godot artifacts to the workspace content digest, never the sequence number. */
+/** Bind Godot artifacts to snapshot.manifestSha256, never the sequence number. */
 export function godotSourceRevision(snapshot = {}) {
-  if (typeof snapshot?.manifestSha256 === 'string' && SHA256.test(snapshot.manifestSha256)) {
-    return snapshot.manifestSha256;
-  }
-  return workspaceDigestFromFiles(snapshot?.files);
+  return typeof snapshot?.manifestSha256 === 'string' && SHA256.test(snapshot.manifestSha256)
+    ? snapshot.manifestSha256
+    : null;
 }
 
 /** Mission UUIDs are not valid Godot build-attempt ids. Derive a conforming id. */

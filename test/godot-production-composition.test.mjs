@@ -102,16 +102,16 @@ test('export argv cannot introduce a shell command', () => {
   assert.throws(() => argvToFixedCommand(['/usr/local/bin/godot', '--path', '.', ';', 'id']), /GODOT_EXPORT_ARGV_INVALID/);
 });
 
-test('Godot source revision is the workspace content digest, not the sequence number', () => {
+test('Godot source revision is snapshot.manifestSha256, not the sequence number', () => {
   const snapshot = {
     revision: 7,
     manifestSha256: 'e'.repeat(64),
     files: godotFiles
   };
-  assert.equal(godotSourceRevision(snapshot), 'e'.repeat(64));
+  assert.equal(godotSourceRevision(snapshot), snapshot.manifestSha256);
   assert.notEqual(godotSourceRevision(snapshot), String(snapshot.revision));
-  assert.equal(godotSourceRevision({ revision: 7, files: godotFiles }), workspaceDigestFromFiles(godotFiles));
-  assert.match(godotSourceRevision({ revision: 7, files: godotFiles }), /^[a-f0-9]{64}$/);
+  assert.equal(godotSourceRevision({ revision: 7, files: godotFiles }), null);
+  assert.notEqual(godotSourceRevision({ revision: 7, files: godotFiles }), workspaceDigestFromFiles(godotFiles));
 });
 
 test('Godot build attempt ids are deterministic and match the binder pattern', () => {
@@ -126,7 +126,11 @@ test('Godot build attempt ids are deterministic and match the binder pattern', (
   assert.equal(first, second);
   assert.match(first, /^[a-z][a-z0-9._/-]{1,119}$/);
   assert.notEqual(first, input.missionId);
+  assert.doesNotMatch(input.missionId, /^[a-z][a-z0-9._/-]{1,119}$/);
   assert.notEqual(godotBuildAttemptId({ ...input, workspaceRevision: 8 }), first);
+  const digitPrefixed = godotBuildAttemptId({ ...input, missionId: '9f1c0a6e-2b94-4d11-9c0a-7e8f1a2b3c4d' });
+  assert.match(digitPrefixed, /^[a-z][a-z0-9._/-]{1,119}$/);
+  assert.notEqual(digitPrefixed, '9f1c0a6e-2b94-4d11-9c0a-7e8f1a2b3c4d');
 });
 
 test('production project_build calls the Godot composition path', async () => {
