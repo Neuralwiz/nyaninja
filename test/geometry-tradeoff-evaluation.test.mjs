@@ -89,3 +89,12 @@ test('multiple safe Pareto choices require review rather than arbitrary selectio
   assert.equal(r.selected, null);
   assert.equal(r.frontier.length, 2);
 });
+
+test('baseline-dominated candidates are not mistaken for Pareto trade-offs', () => {
+  const r = evaluateGeometryTradeoffs({
+    baseline: base, candidates: [obs('worse', { hierarchy: 0.1, junctionDeviation: 0.3 })], objectives
+  });
+  assert.equal(r.status, 'no_improving_candidate');
+  assert.deepEqual(r.frontier, []);
+  assert.equal(r.selected, null);
+});
