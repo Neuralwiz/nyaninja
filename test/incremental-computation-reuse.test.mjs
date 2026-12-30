@@ -84,6 +84,33 @@ function assertVerdictsMatch(compare, label) {
   assert.equal(compare.fullCoverage, compare.reusedCoverage, label + ' coverage');
 }
 
+test('identical SDF batches reuse the previous evaluation without changing values', { skip: !blenderAvailable }, async () => {
+  await withRunner(async runner => {
+    const ran = await runner.run({
+      schema: 'nyaninja/blender-bridge-request/v1',
+      resetScene: true,
+      operations: [{ op: 'run_isolated_script', args: {
+        path: 'assets/application/scripts/sdf-batch-reuse.py',
+        source: [
+          'import blender_geom_lib as geom',
+          'import numpy as np',
+          'points = np.array([[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.3, 0.1]], dtype=float)',
+          'primitives = [{"kind": "sphere", "center": [0.0, 0.0, 0.0], "radius": 0.25, "mode": "union", "smoothK": 0.0}]',
+          'first = geom.evaluate_sdf_batch(points, primitives, 0.0)',
+          'second = geom.evaluate_sdf_batch(points, primitives, 0.0)',
+          'stats = geom.sdf_batch_reuse_stats()',
+          'result = {"equal": bool(np.array_equal(first, second)), "hits": stats["hits"], "misses": stats["misses"]}'
+        ].join('\n')
+      } }]
+    });
+    assert.equal(ran.status, 'ok', JSON.stringify(ran).slice(0, 800));
+    const result = receipt(ran, 'run_isolated_script')?.result;
+    assert.equal(result.equal, true, JSON.stringify(result));
+    assert.equal(result.hits >= 1, true, JSON.stringify(result));
+    assert.equal(result.misses >= 1, true, JSON.stringify(result));
+  });
+});
+
 test('cup receipt uses independent full verification and records source reuse', { skip: !blenderAvailable }, async () => {
   await withRunner(async runner => {
     const { mesh } = await buildMutateCompare(runner, cup);

@@ -1944,11 +1944,52 @@ def _primitive_exterior_bound(points, spec):
     return np.linalg.norm(outside, axis=1)
 
 
+_SDF_BATCH_CACHE = {}
+_SDF_BATCH_STATS = {"hits": 0, "misses": 0, "bytes": 0}
+_SDF_BATCH_CACHE_LIMIT = 256
+_SDF_BATCH_CACHE_BYTES = 64 * 1024 * 1024
+
+
+def sdf_batch_reuse_stats():
+    return {
+        "hits": int(_SDF_BATCH_STATS["hits"]),
+        "misses": int(_SDF_BATCH_STATS["misses"]),
+        "entries": len(_SDF_BATCH_CACHE),
+        "bytes": int(_SDF_BATCH_STATS["bytes"])
+    }
+
+
+def _sdf_batch_key(points, primitives, smooth_k):
+    digest = hashlib.sha256()
+    digest.update(np.ascontiguousarray(points, dtype=np.float64).tobytes())
+    digest.update(json.dumps(primitives, sort_keys=True, default=lambda value: np.asarray(value).tolist()).encode("utf-8"))
+    digest.update(repr(float(smooth_k)).encode("ascii"))
+    return digest.hexdigest()
+
+
 def evaluate_sdf_batch(points, primitives, smooth_k=0.08):
     """Vectorized evaluate_sdf for an (n, 3) array of points."""
     points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if np is None or len(points) == 0:
+        return _evaluate_sdf_batch_uncached(points, primitives, smooth_k)
+    key = _sdf_batch_key(points, primitives, smooth_k)
+    cached = _SDF_BATCH_CACHE.get(key)
+    if cached is not None:
+        _SDF_BATCH_STATS["hits"] += 1
+        return cached.copy()
+    _SDF_BATCH_STATS["misses"] += 1
+    values = _evaluate_sdf_batch_uncached(points, primitives, smooth_k)
+    nbytes = int(values.nbytes) + int(points.nbytes)
+    if len(_SDF_BATCH_CACHE) < _SDF_BATCH_CACHE_LIMIT and _SDF_BATCH_STATS["bytes"] + nbytes <= _SDF_BATCH_CACHE_BYTES:
+        _SDF_BATCH_CACHE[key] = values.copy()
+        _SDF_BATCH_STATS["bytes"] += nbytes
+    return values
+
+
+def _evaluate_sdf_batch_uncached(points, primitives, smooth_k=0.08):
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
     if len(points) > 65536:
-        return np.concatenate([evaluate_sdf_batch(points[i:i + 65536], primitives, smooth_k) for i in range(0, len(points), 65536)])
+        return np.concatenate([_evaluate_sdf_batch_uncached(points[i:i + 65536], primitives, smooth_k) for i in range(0, len(points), 65536)])
     if any(spec.get("kind") == "sweep" for spec in primitives):
         bound = None
         for spec in primitives:
@@ -1957,7 +1998,7 @@ def evaluate_sdf_batch(points, primitives, smooth_k=0.08):
         near = bound <= 0.05
         if np.any(near) and not np.all(near):
             values = np.array(bound, dtype=float)
-            values[near] = evaluate_sdf_batch(points[near], primitives, smooth_k)
+            values[near] = _evaluate_sdf_batch_uncached(points[near], primitives, smooth_k)
             return values
     value = None
     for spec in primitives:
@@ -3008,7 +3049,8 @@ def computation_reuse_stats():
         "capabilityVersion": SDF_OBSERVE_VERSION,
         "identityState": _REUSE_STATS["identityState"],
         "requiredIdentities": list(_REUSE_STATS["requiredIdentities"]),
-        "impact": _REUSE_STATS["impact"]
+        "impact": _REUSE_STATS["impact"],
+        "sdfBatch": sdf_batch_reuse_stats()
     }
 
 
