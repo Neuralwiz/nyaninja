@@ -130,11 +130,16 @@ export const SWEPT_SKELETON_LESSONS = Object.freeze([
     claim: 'Receding the front-dominant tentacle lets the primary mass own the front silhouette.',
     status: 'refuted',
     measurement: 'Tentacle C front share fell 0.174 to 0.155, shell rose 0.173 to 0.177, mantle stayed 0.132, hierarchy still failed.'
+  }),
+  Object.freeze({
+    claim: 'A hierarchy pass from rederived parent scale is an open trade-off under the no-regression rule.',
+    status: 'open',
+    measurement: 'rederived-1.18 passed hierarchy; tentacle A flare fell about 9% and tentacle C junction rose about 25%. Main was kept.'
   })
 ]);
 
 function normalizeLessons(lessons) {
-  return (Array.isArray(lessons) ? lessons : []).slice(0, 8).map(item => ({
+  return (Array.isArray(lessons) ? lessons : []).slice(0, 12).map(item => ({
     claim: String(item?.claim ?? '').slice(0, 180),
     status: ['refuted', 'supported', 'open'].includes(item?.status) ? item.status : 'open',
     measurement: String(item?.measurement ?? '').slice(0, 180)
