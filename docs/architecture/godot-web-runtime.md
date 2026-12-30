@@ -1,6 +1,6 @@
 # Godot Web Runtime — export and browser boundary
 
-Status: the fail-closed export contract, engine-neutral adapter selection, Godot Web build planner and byte-verified export manifest are implemented with tests. The production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet wired or verified.
+Status: the fail-closed export contract, engine-neutral adapter selection, Godot Web build planner and byte-verified export manifest are implemented with tests. Production `project_build` now probes the Laboratory Godot binary and export templates, keeps runtime selection fail-closed, and calls the existing Godot pipeline only when conformance and publication boundaries exist. Missing Godot, missing templates, missing conformance or missing publisher stay `blocked`/`not_run`. The production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet verified.
 
 ## Supported first target
 
