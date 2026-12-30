@@ -979,7 +979,8 @@ export function compileConstructionOperations({
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
   const sweptSkeleton = selected.length > 0
-    && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SWEPT_SKELETON_METHOD');
+    && selected.every(item => item.operation === 'add_sdf_mesh' &&
+      ['VERIFIED_SWEPT_SKELETON_METHOD', 'OPERATOR_AUTHORED_SWEPT_METHOD'].includes(item.reason));
   if (authoredSkeleton != null && !sweptSkeleton) {
     return Object.freeze({
       schema: 'nyaninja/construction-operations/v1',
