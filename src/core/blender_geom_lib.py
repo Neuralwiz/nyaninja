@@ -4355,7 +4355,7 @@ def _owned_section_radius(world, owners, owner, origin, axis, authored):
     return radii[int(len(radii) * 0.75)]
 
 
-def _join_neck_radius(world, owners, parent_index, start, end, authored):
+def _join_neck_radius(world, owners, allowed_owners, start, end, authored):
     axis = end - start
     span = axis.length
     if span < 1e-4:
@@ -4368,7 +4368,7 @@ def _join_neck_radius(world, owners, parent_index, start, end, authored):
         origin = start + direction * (span * step / 7.0)
         radii = []
         for point, owner in zip(world, owners):
-            if int(owner) == parent_index:
+            if int(owner) not in allowed_owners:
                 continue
             offset = point - origin
             along = offset.dot(direction)
@@ -4466,9 +4466,21 @@ def measure_appendage_roots(obj):
             outward = Vector((1.0, 0.0, 0.0))
         outward.normalize()
         join_start = parent_center + outward * (parent_radius * 0.82)
-        neck = _join_neck_radius(world, owners, parent_index, join_start, first["position"], first["authored"])
+        connector_indices = {
+            index for index, primitive in enumerate(primitives)
+            if primitive.get("kind") != "sweep"
+        }
+        neck = _join_neck_radius(
+            world,
+            owners,
+            {child_index, *connector_indices},
+            join_start,
+            first["position"],
+            first["authored"]
+        )
         if neck is None:
-            neck = min(row["measured"] for row in root_window)
+            children.append({"name": spec["name"], "status": "not_run", "reason": "ROOT_NECK_MISSING"})
+            continue
         peak = max(range(len(usable)), key=lambda index: usable[index]["measured"] if index <= max(2, len(usable) // 5) else -1.0)
         steps = 0
         monotone = 0

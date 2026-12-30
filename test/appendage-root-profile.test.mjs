@@ -95,12 +95,31 @@ bm.to_mesh(blurred.data)
 bm.free()
 blurred.data.update()
 
+sibling = geom.build_sdf_mesh("SiblingPinch", pinched + [{
+    "kind": "sweep",
+    "name": "armB",
+    "points": [[0.12, 0.07, 0.4], [0.2, 0.16, 0.41], [0.32, 0.24, 0.42]],
+    "radii": [0.07, 0.06, 0.04],
+    "mode": "union",
+    "smoothK": 0.02,
+}], resolution=24, smooth_k=0.02)
+missing = geom.build_sdf_mesh("MissingNeck", [body, uniform_arm], resolution=24, smooth_k=0.03)
+bm = bmesh.new()
+bm.from_mesh(missing.data)
+doomed = [vert for vert in bm.verts if 0.08 <= vert.co.x <= 0.36 and abs(vert.co.y) <= 0.09]
+bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+bm.to_mesh(missing.data)
+bm.free()
+missing.data.update()
+
 with open(${JSON.stringify(resultPath)}, "w") as handle:
     json.dump({
         "flared": geom.measure_appendage_roots(flared),
         "uniform": geom.measure_appendage_roots(uniform),
         "pinched": geom.measure_appendage_roots(pinch),
         "blurred": geom.measure_appendage_roots(blurred),
+        "siblingPinch": geom.measure_appendage_roots(sibling),
+        "missingNeck": geom.measure_appendage_roots(missing),
     }, handle)
 `);
   try {
@@ -128,6 +147,12 @@ test('root profile metric ranks a pinched join below a flared root and does not 
   assert.equal(uniform.score < flared.score, true, JSON.stringify({ uniform, flared }));
   assert.equal(blurred.score <= flared.score, true, JSON.stringify({ blurred, flared }));
   assert.equal(uniform.junctionCurvature > flared.junctionCurvature, true, JSON.stringify({ uniform, flared }));
+  assert.equal(measured.missingNeck.children[0].status, 'not_run', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.children[0].reason, 'ROOT_NECK_MISSING', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.siblingPinch.children.find(item => item.name === 'armA').neckRatio < measured.pinched.children.find(item => item.name === 'armA').neckRatio + 0.08, true, JSON.stringify({
+    pinched: measured.pinched.children,
+    siblingPinch: measured.siblingPinch.children
+  }));
 });
 
 const SHOWCASE = 'A mysterious deep-sea creature: a spiral-twisted ribbed shell, a soft mantle, and six long tapering tentacles that curl in different directions. Asymmetric and alive. All parts must stay connected.';
