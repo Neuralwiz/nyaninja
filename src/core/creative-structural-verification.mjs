@@ -936,8 +936,11 @@ export function measureFormDefinition(observation = null) {
     meanConcavity: Number.isFinite(measured.meanConcavity) ? measured.meanConcavity : null,
     minConcavity: Number.isFinite(measured.minConcavity) ? measured.minConcavity : null,
     curvatureContrast: Number.isFinite(measured.curvatureContrast) ? measured.curvatureContrast : null,
+    curvatureContrastRaw: Number.isFinite(measured.curvatureContrastRaw) ? measured.curvatureContrastRaw : null,
     silhouetteContrast: Number.isFinite(measured.silhouetteContrast) ? measured.silhouetteContrast : null,
     silhouetteInformation: Number.isFinite(measured.silhouetteInformation) ? measured.silhouetteInformation : null,
+    sectionFidelity: Number.isFinite(measured.sectionFidelity) ? measured.sectionFidelity : null,
+    sectionVariation: Number.isFinite(measured.sectionVariation) ? measured.sectionVariation : null,
     sectionEccentricityRange: Number.isFinite(measured.sectionEccentricityRange) ? measured.sectionEccentricityRange : null,
     meanSectionEccentricity: Number.isFinite(measured.meanSectionEccentricity) ? measured.meanSectionEccentricity : null,
     maxSectionEccentricity: Number.isFinite(measured.maxSectionEccentricity) ? measured.maxSectionEccentricity : null,
@@ -989,12 +992,18 @@ export function compareFormRepresentations({ fused = null, swept = null } = {}) 
   }
   const silhouetteInformationGain = (swept.silhouetteInformation ?? 0) - (fused.silhouetteInformation ?? 0);
   const curvatureVarietyGain = (swept.curvatureContrast ?? 0) - (fused.curvatureContrast ?? 0);
-  const eccentricityGain = (swept.sectionEccentricityRange ?? 0) - (fused.sectionEccentricityRange ?? 0);
+  const eccentricityGain = (swept.sectionFidelity ?? 0) - (fused.sectionFidelity ?? 0);
+  const appendageEccentricity = form => {
+    const arms = (form.sectionEccentricities ?? []).filter(item => item.name !== 'body' && Number.isFinite(item.eccentricity));
+    if (!arms.length) return 1;
+    return arms.reduce((sum, item) => sum + item.eccentricity, 0) / arms.length;
+  };
+  const appendageEccentricityGain = appendageEccentricity(swept) - appendageEccentricity(fused);
   const silhouetteContrastGain = (swept.silhouetteContrast ?? 0) - (fused.silhouetteContrast ?? 0);
     const wins = [
     silhouetteInformationGain > 0,
     curvatureVarietyGain > 0,
-    eccentricityGain > 0,
+    eccentricityGain > 0 || appendageEccentricityGain > 0,
     silhouetteContrastGain > 0
   ].filter(Boolean).length;
   const formDefinitionPreserved = silhouetteContrastGain >= 0
@@ -1007,6 +1016,8 @@ export function compareFormRepresentations({ fused = null, swept = null } = {}) 
     silhouetteInformationGain: Number(silhouetteInformationGain.toFixed(6)),
     curvatureVarietyGain: Number(curvatureVarietyGain.toFixed(6)),
     eccentricityGain: Number(eccentricityGain.toFixed(6)),
+    appendageEccentricityGain: Number(appendageEccentricityGain.toFixed(6)),
+    sectionVariationGain: Number((((swept.sectionVariation ?? 0) - (fused.sectionVariation ?? 0))).toFixed(6)),
     silhouetteContrastGain: Number(silhouetteContrastGain.toFixed(6))
   });
 }

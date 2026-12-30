@@ -123,9 +123,13 @@ test('form metrics rank smooth, eccentric, and unblurred forms above adversarial
     circular: measured.circular.sectionEccentricities,
     eccentric: measured.eccentric.sectionEccentricities
   }));
-  assert.equal(measured.circular.sectionEccentricityRange < measured.eccentric.sectionEccentricityRange, true, JSON.stringify({
-    circularRange: measured.circular.sectionEccentricityRange,
-    eccentricRange: measured.eccentric.sectionEccentricityRange
+  assert.equal(measured.eccentric.sectionFidelity > measured.circular.sectionFidelity, true, JSON.stringify({
+    circularFidelity: measured.circular.sectionFidelity,
+    eccentricFidelity: measured.eccentric.sectionFidelity
+  }));
+  assert.equal(measured.eccentric.sectionVariation > measured.circular.sectionVariation, true, JSON.stringify({
+    circularVariation: measured.circular.sectionVariation,
+    eccentricVariation: measured.eccentric.sectionVariation
   }));
   assert.equal(measured.blurred.curvatureContrast < measured.circular.curvatureContrast, true, JSON.stringify({
     base: measured.circular.curvatureContrast,

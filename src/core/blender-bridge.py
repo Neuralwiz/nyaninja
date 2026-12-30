@@ -3595,6 +3595,8 @@ def _sdf_primitives(args, default_k=0.08):
                 profiles=series("profiles", 1.4, 6.0, 2.0),
                 twists=series("twists", -3.2, 3.2, 0.0),
             )
+            if isinstance(spec.get("name"), str) and spec.get("name"):
+                item["name"] = spec.get("name")[:63]
         else:
             fail("BLENDER_SDF_INVALID")
         cleaned.append(item)

@@ -1831,41 +1831,53 @@ def _sdf_sweep_batch_raw(points, spec):
         end_pt = np.asarray(tuple(sampled[index + 1]["position"]), dtype=float)
         segment = end_pt - start_pt
         denom = float(segment @ segment)
-        rel = points - start_pt
-        raw = np.zeros(len(points)) if denom <= 1e-12 else rel @ segment / denom
-        t = np.clip(raw, 0.0, 1.0)
-        closest = start_pt + t[:, None] * segment
-        twist = sampled[index]["twist"] + (sampled[index + 1]["twist"] - sampled[index]["twist"]) * t
-        cosine, sine = np.cos(twist), np.sin(twist)
-        n0 = np.asarray(tuple(sampled[index]["normal"]), dtype=float)
-        n1 = np.asarray(tuple(sampled[index + 1]["normal"]), dtype=float)
-        b0 = np.asarray(tuple(sampled[index]["binormal"]), dtype=float)
-        b1 = np.asarray(tuple(sampled[index + 1]["binormal"]), dtype=float)
-        normals = n0 + (n1 - n0) * t[:, None]
-        binormals = b0 + (b1 - b0) * t[:, None]
-        normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
-        binormals = binormals / np.maximum(np.linalg.norm(binormals, axis=1, keepdims=True), 1e-8)
-        radii = sampled[index]["radius"] + (sampled[index + 1]["radius"] - sampled[index]["radius"]) * t
-        eccentricity = sampled[index]["eccentricity"] + (sampled[index + 1]["eccentricity"] - sampled[index]["eccentricity"]) * t
-        profile = sampled[index]["profile"] + (sampled[index + 1]["profile"] - sampled[index]["profile"]) * t
-        n_vec = normals * cosine[:, None] + binormals * sine[:, None]
-        b_vec = binormals * cosine[:, None] - normals * sine[:, None]
-        tangent = np.cross(n_vec, b_vec)
-        tangent = tangent / np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-8)
-        radial_rel = points - closest
-        radial_rel = radial_rel - tangent * (radial_rel * tangent).sum(-1)[:, None]
-        x = (radial_rel * n_vec).sum(-1) / np.maximum(radii * eccentricity, 1e-6)
-        y = (radial_rel * b_vec).sum(-1) / np.maximum(radii, 1e-6)
-        metric = (np.abs(x) ** profile + np.abs(y) ** profile) ** (1.0 / profile)
-        radial = (metric - 1.0) * radii * np.minimum(1.0, eccentricity)
-        length = math.sqrt(max(denom, 0.0))
-        edge = np.minimum(np.clip(raw, 0.0, 1.0), 1.0 - np.clip(raw, 0.0, 1.0)) * length
-        near_joint = np.where(raw < 0.5, joints[index], joints[index + 1])
-        finite = np.where(raw < -1e-6, joints[index], radial)
-        finite = np.where(raw > 1.0 + 1e-6, joints[index + 1], finite)
-        inside_near = (raw >= -1e-6) & (raw <= 1.0 + 1e-6) & (edge < 0.016)
-        fade = np.clip(edge / 0.016, 0.0, 1.0)
-        finite = np.where(inside_near, fade * radial + (1.0 - fade) * near_joint, finite)
+        reach = max(sampled[index]["radius"], sampled[index + 1]["radius"]) * max(
+            sampled[index]["eccentricity"], sampled[index + 1]["eccentricity"], 1.0
+        ) + 0.03
+        lower = np.minimum(start_pt, end_pt) - reach
+        upper = np.maximum(start_pt, end_pt) + reach
+        outside = np.maximum(lower - points, 0.0) + np.maximum(points - upper, 0.0)
+        lower_bound = np.linalg.norm(outside, axis=1) - 0.02
+        active = ~np.isfinite(ranked[:, 3]) | (lower_bound <= ranked[:, 3] + 0.02)
+        finite = np.full(len(points), 1.0e3)
+        if np.any(active):
+            local = points[active]
+            rel = local - start_pt
+            raw = np.zeros(len(local)) if denom <= 1e-12 else rel @ segment / denom
+            t = np.clip(raw, 0.0, 1.0)
+            closest = start_pt + t[:, None] * segment
+            twist = sampled[index]["twist"] + (sampled[index + 1]["twist"] - sampled[index]["twist"]) * t
+            cosine, sine = np.cos(twist), np.sin(twist)
+            n0 = np.asarray(tuple(sampled[index]["normal"]), dtype=float)
+            n1 = np.asarray(tuple(sampled[index + 1]["normal"]), dtype=float)
+            b0 = np.asarray(tuple(sampled[index]["binormal"]), dtype=float)
+            b1 = np.asarray(tuple(sampled[index + 1]["binormal"]), dtype=float)
+            normals = n0 + (n1 - n0) * t[:, None]
+            binormals = b0 + (b1 - b0) * t[:, None]
+            normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-8)
+            binormals = binormals / np.maximum(np.linalg.norm(binormals, axis=1, keepdims=True), 1e-8)
+            radii = sampled[index]["radius"] + (sampled[index + 1]["radius"] - sampled[index]["radius"]) * t
+            eccentricity = sampled[index]["eccentricity"] + (sampled[index + 1]["eccentricity"] - sampled[index]["eccentricity"]) * t
+            profile = sampled[index]["profile"] + (sampled[index + 1]["profile"] - sampled[index]["profile"]) * t
+            n_vec = normals * cosine[:, None] + binormals * sine[:, None]
+            b_vec = binormals * cosine[:, None] - normals * sine[:, None]
+            tangent = np.cross(n_vec, b_vec)
+            tangent = tangent / np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-8)
+            radial_rel = local - closest
+            radial_rel = radial_rel - tangent * (radial_rel * tangent).sum(-1)[:, None]
+            x = (radial_rel * n_vec).sum(-1) / np.maximum(radii * eccentricity, 1e-6)
+            y = (radial_rel * b_vec).sum(-1) / np.maximum(radii, 1e-6)
+            metric = (np.abs(x) ** profile + np.abs(y) ** profile) ** (1.0 / profile)
+            radial = (metric - 1.0) * radii * np.minimum(1.0, eccentricity)
+            length = math.sqrt(max(denom, 0.0))
+            edge = np.minimum(np.clip(raw, 0.0, 1.0), 1.0 - np.clip(raw, 0.0, 1.0)) * length
+            near_joint = np.where(raw < 0.5, joints[index][active], joints[index + 1][active])
+            local_finite = np.where(raw < -1e-6, joints[index][active], radial)
+            local_finite = np.where(raw > 1.0 + 1e-6, joints[index + 1][active], local_finite)
+            inside_near = (raw >= -1e-6) & (raw <= 1.0 + 1e-6) & (edge < 0.016)
+            fade = np.clip(edge / 0.016, 0.0, 1.0)
+            local_finite = np.where(inside_near, fade * radial + (1.0 - fade) * near_joint, local_finite)
+            finite[active] = local_finite
         ranked = np.sort(np.concatenate([ranked, finite[:, None]], axis=1), axis=1)[:, :4]
     values = ranked[:, 0]
     for column in range(1, 4):
@@ -1881,11 +1893,44 @@ def _smooth_min_batch(left, right, k):
     return low - h * h * k * 0.25
 
 
+def _primitive_exterior_bound(points, spec):
+    kind = spec.get("kind")
+    if kind == "sweep":
+        pts = np.asarray(spec["points"], dtype=float)
+        reach = max(spec["radii"]) * max(max(spec.get("eccentricities") or [1.0]), 1.0) + 0.03
+        lower = pts.min(axis=0) - reach
+        upper = pts.max(axis=0) + reach
+    elif kind in ("capsule", "cylinder"):
+        pts = np.asarray([spec["start"], spec["end"]], dtype=float)
+        reach = float(spec["radius"]) + 0.03
+        lower = pts.min(axis=0) - reach
+        upper = pts.max(axis=0) + reach
+    elif kind in ("sphere", "ellipsoid"):
+        center = np.asarray(spec.get("center"), dtype=float)
+        radii = np.asarray(spec.get("radii") or [spec.get("radius")] * 3, dtype=float)
+        lower = center - radii - 0.03
+        upper = center + radii + 0.03
+    else:
+        return np.zeros(len(points))
+    outside = np.maximum(lower - points, 0.0) + np.maximum(points - upper, 0.0)
+    return np.linalg.norm(outside, axis=1)
+
+
 def evaluate_sdf_batch(points, primitives, smooth_k=0.08):
     """Vectorized evaluate_sdf for an (n, 3) array of points."""
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     if len(points) > 65536:
         return np.concatenate([evaluate_sdf_batch(points[i:i + 65536], primitives, smooth_k) for i in range(0, len(points), 65536)])
+    if any(spec.get("kind") == "sweep" for spec in primitives):
+        bound = None
+        for spec in primitives:
+            current = _primitive_exterior_bound(points, spec)
+            bound = current if bound is None else np.minimum(bound, current)
+        near = bound <= 0.05
+        if np.any(near) and not np.all(near):
+            values = np.array(bound, dtype=float)
+            values[near] = evaluate_sdf_batch(points[near], primitives, smooth_k)
+            return values
     value = None
     for spec in primitives:
         current = _sdf_primitive_batch(points, spec)
@@ -3218,19 +3263,25 @@ def _field_wall_thickness(field, points, values, step):
     grad = _field_gradient(field, sample, eps)
     normals = grad / np.maximum(_norm(grad), 1e-12)[:, None]
     thickness = []
-    for point, normal in zip(sample, normals):
-        span = 0.0
-        for sign in (1.0, -1.0):
-            travelled = 0.0
-            probe = point.copy()
-            for _ in range(24):
-                probe = probe + normal * (sign * step * 0.35)
-                travelled += step * 0.35
-                if float(field(probe[None])[0]) >= 0:
-                    break
-            span += travelled
-        if span > 0:
-            thickness.append(span)
+    step_size = step * 0.35
+    for sign in (1.0, -1.0):
+        probes = sample.copy()
+        travelled = np.zeros(len(sample))
+        active = np.ones(len(sample), dtype=bool)
+        for _ in range(24):
+            if not np.any(active):
+                break
+            probes[active] = probes[active] + normals[active] * (sign * step_size)
+            travelled[active] += step_size
+            values_now = np.asarray(field(probes[active]), dtype=float)
+            done = values_now >= 0
+            active_index = np.flatnonzero(active)
+            active[active_index[done]] = False
+        if sign > 0:
+            spans = travelled.copy()
+        else:
+            spans = spans + travelled
+    thickness = [float(span) for span in spans if span > 0]
     if not thickness:
         half = float((-values[values < 0]).max()) if (values < 0).any() else None
         return (None if half is None else round(2.0 * half, 6)), None
@@ -4389,17 +4440,39 @@ def measure_form_definition(obj):
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.normal_update()
-    scores = []
-    stride = max(1, len(bm.edges) // 2400)
-    for index, edge in enumerate(bm.edges):
-        if index % stride or len(edge.link_faces) != 2:
+    raw_scores = []
+    edge_angles = {}
+    for edge in bm.edges:
+        if len(edge.link_faces) != 2:
             continue
-        scores.append(edge.link_faces[0].normal.angle(edge.link_faces[1].normal))
+        angle = edge.link_faces[0].normal.angle(edge.link_faces[1].normal)
+        edge_angles[edge.index] = angle
+        raw_scores.append(angle)
+    smoothed = []
+    for edge in bm.edges:
+        if edge.index not in edge_angles:
+            continue
+        neighborhood = []
+        for vertex in edge.verts:
+            for linked in vertex.link_edges:
+                if linked.index in edge_angles:
+                    neighborhood.append(edge_angles[linked.index])
+        if neighborhood:
+            smoothed.append(sum(neighborhood) / len(neighborhood))
     bm.free()
-    if not scores:
-        scores = [0.0]
-    mean = sum(scores) / len(scores)
-    variance = sum((score - mean) ** 2 for score in scores) / len(scores)
+    if not raw_scores:
+        raw_scores = [0.0]
+    if not smoothed:
+        smoothed = [0.0]
+    raw_mean = sum(raw_scores) / len(raw_scores)
+    raw_variance = sum((score - raw_mean) ** 2 for score in raw_scores) / len(raw_scores)
+    mean = sum(smoothed) / len(smoothed)
+    coarse_variance = sum((score - mean) ** 2 for score in smoothed) / len(smoothed)
+    high_frequency = 0.0
+    if len(raw_scores) == len(smoothed):
+        high_frequency = sum(abs(raw - coarse) for raw, coarse in zip(raw_scores, smoothed)) / len(raw_scores)
+    variance = (coarse_variance ** 0.5) / (1.0 + 16.0 * high_frequency)
+    variance = variance ** 2
     xs = [point.x for point in world]
     ys = [point.y for point in world]
     asymmetry = abs((max(xs) + min(xs)) / 2) + abs((max(ys) + min(ys)) / 2)
@@ -4420,31 +4493,90 @@ def measure_form_definition(obj):
         share = value / silhouette_total
         if share > 1e-12:
             silhouette_information -= share * math.log(share, 2)
+    source_primitives = []
+    stored = obj.get("nyaninjaSdfSource")
+    if isinstance(stored, str) and stored:
+        try:
+            source_primitives = json.loads(stored).get("primitives") or []
+        except json.JSONDecodeError:
+            source_primitives = []
+    body_center = parts[0]["center"] if parts else Vector((0.0, 0.0, 0.0))
     eccentricities = []
+    fidelities = []
+    variations = []
     for part in parts:
-        reach = max(0.1, (min(part["size"]) * 0.55) if part["size"] else 0.12)
-        nearby = [point - part["center"] for point in world if (point - part["center"]).length <= reach]
-        if len(nearby) < 12:
-            eccentricities.append({"name": part["name"], "eccentricity": 1.0})
-            continue
-        cov = [[0.0, 0.0, 0.0] for _ in range(3)]
-        for offset in nearby:
-            coords = (offset.x, offset.y, offset.z)
-            for i in range(3):
-                for j in range(3):
-                    cov[i][j] += coords[i] * coords[j]
-        scale = 1.0 / len(nearby)
-        matrix = [[cov[i][j] * scale for j in range(3)] for i in range(3)]
-        if np is not None:
-            values = sorted(float(item) for item in np.linalg.eigvalsh(np.asarray(matrix, dtype=float)))
+        primitive = next((item for item in source_primitives if item.get("name") == part["name"] and item.get("kind") == "sweep"), None)
+        if primitive is None:
+            sweeps = [item for item in source_primitives if item.get("kind") == "sweep"]
+            if len(sweeps) == len(parts):
+                primitive = sweeps[parts.index(part)]
+        if part["size"]:
+            axis_index = max(range(3), key=lambda index: part["size"][index])
+            axis = Vector((0.0, 0.0, 0.0))
+            axis[axis_index] = 1.0
         else:
-            values = sorted(matrix[i][i] for i in range(3))
-        minor = max(values[0], 1e-8)
-        mid = max(values[1], minor)
+            axis = part["center"] - body_center
+            if axis.length < 1e-6:
+                axis = Vector((0.0, 0.0, 1.0))
+            else:
+                axis.normalize()
+        helper = Vector((0.0, 0.0, 1.0)) if abs(axis.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+        normal = axis.cross(helper).normalized()
+        binormal = axis.cross(normal).normalized()
+        stations = [part["center"]]
+        authored = []
+        if primitive is not None:
+            sampled = sample_sweep_curve(primitive, samples=8)
+            stations = [sample["position"] for sample in sampled[1:-1]] or stations
+            authored = [sample["eccentricity"] for sample in sampled[1:-1]]
+            tangent = sampled[min(len(sampled) - 1, len(sampled) // 2)]["position"] - sampled[0]["position"]
+            if tangent.length > 1e-6:
+                axis = tangent.normalized()
+                helper = Vector((0.0, 0.0, 1.0)) if abs(axis.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+                normal = axis.cross(helper).normalized()
+                binormal = axis.cross(normal).normalized()
+        elif part["size"]:
+            ordered = sorted(part["size"])
+            authored = [max(ordered[1] / max(ordered[0], 1e-6), 1.0)]
+        measured_ecc = []
+        measured_radius = []
+        for station in stations:
+            supports = []
+            for direction in (normal, binormal, -normal, -binormal):
+                best = 0.0
+                for point in world:
+                    offset = point - station
+                    if abs(offset.dot(axis)) > 0.03:
+                        continue
+                    owner = min(parts, key=lambda other: (point - other["center"]).length)
+                    if owner["name"] != part["name"]:
+                        continue
+                    reach = (max(part["size"]) * 0.55) if part["size"] else 0.16
+                    if primitive is not None:
+                        reach = max(reach, max(primitive.get("radii") or [0.08]) * max(primitive.get("eccentricities") or [1.0]) * 1.35)
+                    if offset.length > reach:
+                        continue
+                    best = max(best, offset.dot(direction))
+                supports.append(best)
+            major = max(supports)
+            minor = min(value for value in supports if value > 1e-6) if any(value > 1e-6 for value in supports) else 0.0
+            if minor <= 1e-6:
+                continue
+            measured_ecc.append(major / minor)
+            measured_radius.append(0.5 * (major + minor))
+        eccentricity = sum(measured_ecc) / len(measured_ecc) if measured_ecc else 1.0
+        authored_ecc = sum(authored) / len(authored) if authored else 1.0
+        fidelity = 1.0 / (1.0 + abs(eccentricity - authored_ecc))
+        variation = (max(measured_radius) - min(measured_radius)) if len(measured_radius) >= 2 else 0.0
         eccentricities.append({
             "name": part["name"],
-            "eccentricity": round(math.sqrt(mid / minor), 4)
+            "eccentricity": round(eccentricity, 4),
+            "authoredEccentricity": round(authored_ecc, 4),
+            "fidelity": round(fidelity, 4),
+            "variation": round(variation, 4)
         })
+        fidelities.append(fidelity)
+        variations.append(variation)
     ecc_values = [item["eccentricity"] for item in eccentricities]
     depths = [item["depth"] for item in concavities]
     return {
@@ -4455,9 +4587,12 @@ def measure_form_definition(obj):
         "meanConcavity": None if not depths else round(sum(depths) / len(depths), 4),
         "minConcavity": None if not depths else round(min(depths), 4),
         "curvatureContrast": round(variance ** 0.5, 6),
+        "curvatureContrastRaw": round(raw_variance ** 0.5, 6),
         "silhouetteContrast": round(silhouette_var ** 0.5, 6),
         "silhouetteInformation": round(silhouette_information, 6),
         "sectionEccentricities": eccentricities,
+        "sectionFidelity": None if not fidelities else round(sum(fidelities) / len(fidelities), 4),
+        "sectionVariation": None if not variations else round(sum(variations) / len(variations), 4),
         "sectionEccentricityRange": None if not ecc_values else round(max(ecc_values) - min(ecc_values), 4),
         "meanSectionEccentricity": None if not ecc_values else round(sum(ecc_values) / len(ecc_values), 4),
         "maxSectionEccentricity": None if not ecc_values else round(max(ecc_values), 4),
