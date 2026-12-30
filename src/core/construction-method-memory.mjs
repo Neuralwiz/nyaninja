@@ -293,33 +293,41 @@ function measuredSamples(rows) {
   return samples;
 }
 
+// Do not infer a successful method from an unrelated later scene. Require
+// independently verified structure, a scoped execution and the same semantic
+// part (or explicitly matching object where no part identity exists).
 export function verifiedStructuralCasesFromReceipts(rows = []) {
   const cases = [];
   let pending = null;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const verification = row.output?.structuralVerification;
-    const connected = verification?.unsatisfied?.some(item => item.kind === 'connected')
-      || row.output?.geometryMeasurements?.connected?.connected === false;
-    if (connected && verification?.status === 'failed') {
+    const binding = verification?.bindings?.find(item =>
+      typeof item?.part === 'string' || (Array.isArray(item?.objects) && item.objects.length > 0));
+    const object = binding?.objects?.[0] ?? row.output?.geometryMeasurements?.connected?.object ?? null;
+    const part = binding?.part ?? null;
+    const connected = verification?.unsatisfied?.some(item => item.kind === 'connected') ||
+      row.output?.geometryMeasurements?.connected?.connected === false;
+    if (connected && verification?.status === 'failed' && (part || object)) {
       pending = {
-        object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
-        situation: situationFromMeasurement({
-          object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
-          disconnected: true,
-          preserved: false
-        })
+        object: object ?? part,
+        part,
+        scope: receiptScope(row),
+        situation: situationFromMeasurement({ object: object ?? part, disconnected: true, preserved: false })
       };
       continue;
     }
     const fused = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh');
-    if (pending && fused && (verification?.status === 'passed' || row.output?.geometryMeasurements?.connected?.connected === true)) {
+    const sameTarget = pending && (pending.part && part ? pending.part === part :
+      pending.object === object || row.input?.operations?.some(item => item?.op === 'add_sdf_mesh' && item.args?.name === pending.object));
+    if (pending && fused && sameTarget && sameReceiptScope(pending.scope, receiptScope(row)) &&
+        verification?.status === 'passed') {
       cases.push({
         technique: 'change_method',
         caseId: pending.object + ':disconnected:' + (row.output?.sceneDigest ?? cases.length),
         object: pending.object,
         situation: pending.situation,
-        quality: { coveragePercent: 100, preserved: true },
+        quality: { coveragePercent: null, preserved: true },
         cost: { vertices: Number.isFinite(row.output?.vertices) ? row.output.vertices : null, elapsedMs: null }
       });
       pending = null;
@@ -332,29 +340,29 @@ export function verifiedTransitionCasesFromReceipts(rows = []) {
   const cases = [];
   let pending = null;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const transitions = row.output?.geometryMeasurements?.transitions ?? row.output?.transitions;
-    const hard = Array.isArray(transitions?.hardTransitions) ? transitions.hardTransitions : [];
-    if (hard.length) {
+    if (transitions?.status !== 'measured' || typeof transitions.object !== 'string' || !transitions.object) continue;
+    const hard = Array.isArray(transitions.hardTransitions) ? transitions.hardTransitions : null;
+    if (!hard) continue;
+    if (hard.length > 0) {
       pending = {
-        object: transitions.object ?? 'assembly',
-        situation: situationFromMeasurement({
-          object: transitions.object ?? 'assembly',
-          hardTransition: true,
-          preserved: false
-        }),
-        minNeckRatio: transitions.minNeckRatio ?? null
+        object: transitions.object,
+        scope: receiptScope(row),
+        situation: situationFromMeasurement({ object: transitions.object, hardTransition: true, preserved: false })
       };
       continue;
     }
-    const repaired = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh' && item?.method === 'sdf_smooth_transition');
-    if (pending && repaired && transitions?.status === 'measured' && hard.length === 0) {
+    const repaired = Array.isArray(row.input?.operations) && row.input.operations.some(item =>
+      item?.op === 'add_sdf_mesh' && item.method === 'sdf_smooth_transition' && item.args?.name === transitions.object);
+    if (pending && repaired && transitions.object === pending.object &&
+        sameReceiptScope(pending.scope, receiptScope(row))) {
       cases.push({
         technique: 'change_method',
         caseId: pending.object + ':transition:' + (row.output?.sceneDigest ?? cases.length),
         object: pending.object,
         situation: pending.situation,
-        quality: { coveragePercent: 100, preserved: true },
+        quality: { coveragePercent: null, preserved: true },
         cost: { vertices: Number.isFinite(transitions.vertices) ? transitions.vertices : null, elapsedMs: null }
       });
       pending = null;
