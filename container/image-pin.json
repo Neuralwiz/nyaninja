@@ -1,7 +1,7 @@
 {
   "schema": "nyaninja/container-image-pin/v1",
-  "sourceDigest": "b5fe8c24e6a1ceaf3db67f986fed8902851aca9b6376d14993b4cab5691c26a6",
-  "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:a706ce046726e8b73795071769eb097b6c61997fd1df6f1b9ef71908b45152af",
+  "sourceDigest": "07171418b1cded2db50c1dc7255f00c9989aaab271d2c10c12bc6a7eecef3142",
+  "image": "registry.cloudflare.com/60aa46c0b3fbb2c5db5894476ab018eb/nyaninja-repair-control-nyaninjaexecutionagent-base@sha256:18f25358f841f5042af4cb5131e91355c4431e13dee65802b69f9e5041db36cd",
   "repository": "nyaninja-repair-control-nyaninjaexecutionagent-base",
   "observedProductionTag": "0aa3d7306054c15260f52dec67d04bf195f98565",
   "observedAt": "2026-12-26T09:03:23.250332Z"
