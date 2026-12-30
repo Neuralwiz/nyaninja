@@ -6,6 +6,8 @@ import {
   createConstructionMethodRecord,
   ingestVerifiedConstructionCases,
   verifiedCasesFromReceipts,
+  verifiedStructuralCasesFromReceipts,
+  verifiedTransitionCasesFromReceipts,
   situationFromMeasurement
 } from '../src/core/construction-method-memory.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
@@ -298,4 +300,49 @@ test('a below-threshold coverage report cannot count as independently preserved 
   assert.deepEqual(verifiedCasesFromReceipts([failed, lowCoverage]), []);
   const goodCoverage = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 98, vertices: 800, maxVertices: 6000, op: 'refine_local' });
   assert.equal(verifiedCasesFromReceipts([failed, goodCoverage]).length, 1);
+});
+
+
+function structuralReceipt({ part = 'mantle', object = 'Body', runId = 'a', status = 'failed', fused = false, bound = true } = {}) {
+  return {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId,
+    input: { operations: [{ op: fused ? 'add_sdf_mesh' : 'inspect', args: { name: 'Assembly' } }] },
+    output: {
+      status: 'ok', sceneDigest: 'a'.repeat(64),
+      structuralVerification: {
+        status,
+        bindings: bound ? [{ part, objects: [object] }] : [],
+        unsatisfied: status === 'failed' ? [{ kind: 'connected', part }] : []
+      }
+    }
+  };
+}
+
+test('structural learning requires verified same-part repair within the same run', () => {
+  const failed = structuralReceipt();
+  const valid = structuralReceipt({ object: 'FusedBody', status: 'passed', fused: true });
+  assert.equal(verifiedStructuralCasesFromReceipts([failed, valid]).length, 1);
+  assert.deepEqual(verifiedStructuralCasesFromReceipts([failed, { ...valid, runId: 'b' }]), []);
+  assert.deepEqual(verifiedStructuralCasesFromReceipts([failed, structuralReceipt({ part: 'arm', object: 'Arm', status: 'passed', fused: true })]), []);
+  assert.deepEqual(verifiedStructuralCasesFromReceipts([failed, structuralReceipt({ status: 'failed', fused: true })]), []);
+  assert.deepEqual(verifiedStructuralCasesFromReceipts([failed, structuralReceipt({ status: 'passed', fused: true, bound: false })]), []);
+});
+
+function transitionReceipt({ object = 'Assembly', runId = 'a', hard = true, measured = true, repaired = false } = {}) {
+  return {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId,
+    input: { operations: [{ op: repaired ? 'add_sdf_mesh' : 'inspect', method: repaired ? 'sdf_smooth_transition' : null, args: { name: object } }] },
+    output: { status: 'ok', sceneDigest: 'b'.repeat(64), transitions: {
+      status: measured ? 'measured' : 'not_run', object, hardTransitions: hard ? [{ defect: 'neck' }] : [], vertices: 2000
+    } }
+  };
+}
+
+test('transition learning rejects unrelated scenes, targets, and unmeasured quality', () => {
+  const failed = transitionReceipt();
+  const success = transitionReceipt({ hard: false, repaired: true });
+  assert.equal(verifiedTransitionCasesFromReceipts([failed, success]).length, 1);
+  assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, { ...success, runId: 'b' }]), []);
+  assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, transitionReceipt({ object: 'Other', hard: false, repaired: true })]), []);
+  assert.deepEqual(verifiedTransitionCasesFromReceipts([failed, transitionReceipt({ hard: false, repaired: true, measured: false })]), []);
 });
