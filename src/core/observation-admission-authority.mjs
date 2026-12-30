@@ -26,8 +26,8 @@ export function evaluateObservationAdmissionAuthority({
   projection = null,
   repository = null,
   boundRepository = null,
-  budgetAvailable = true,
-  mutation = true
+  budgetAvailable = false,
+  mutation = false
 } = {}) {
   const resolved = parseStewardshipPolicy(policy);
   const deny = (reason, extra = {}) => Object.freeze({
@@ -45,6 +45,14 @@ export function evaluateObservationAdmissionAuthority({
   }
   if (boundRepository && repository && boundRepository !== repository) {
     return deny('REPOSITORY_SCOPE_MISMATCH');
+  }
+  // Creating or mutating externally from an observation requires a concrete,
+  // current repository binding. Omitting either identity cannot grant scope.
+  if (mutation === true && (!repository || !boundRepository)) {
+    return deny('REPOSITORY_SCOPE_UNVERIFIED');
+  }
+  if (mutation === true && (!finding || !projection)) {
+    return deny('OBSERVATION_EVIDENCE_REQUIRED');
   }
   if (finding && projection && findingStillPresent(finding, projection) !== true && mutation) {
     return deny('OBSERVED_PROBLEM_RESOLVED');
