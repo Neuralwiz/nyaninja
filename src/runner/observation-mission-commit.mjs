@@ -64,9 +64,11 @@ export async function commitAndExecuteObservationMission({
   const authority = evaluateObservationAdmissionAuthority({
     policy: currentStewardshipPolicyFromEnv(env),
     repository,
+    // Observed missions may propose work, never inherit mutation privileges.
+    mutation: false,
     budgetAvailable: typeof coordinator.observationBudgetAvailable === 'function'
       ? await coordinator.observationBudgetAvailable({ projectId, missionId })
-      : true
+      : false
   });
   if (!authority.authorized) {
     return {

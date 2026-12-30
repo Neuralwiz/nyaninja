@@ -22,6 +22,14 @@ export function assessAcquiredCapabilityValidity({
       currentRevocationGeneration > (pkg.revocationGeneration ?? 0)) {
     return Object.freeze({ status: 'revoked', applicable: false, reason: 'CAPABILITY_STALE_GENERATION' });
   }
+  // Genome-based compatibility is an additional check when this evidence is
+  // supplied. Packages without genome observations still use their independently
+  // verified environmentDigest at the acquisition/execution boundary.
+  // Never interpret *one* missing genome as a match for the other.
+  if ((environmentGenome != null || previousGenome != null) &&
+      (!environmentGenome || !previousGenome)) {
+    return Object.freeze({ status: 'needs_reverification', applicable: false, reason: 'ENVIRONMENT_IDENTITY_MISSING' });
+  }
   if (environmentGenome && previousGenome) {
     const reuse = inspectEnvironmentReuse(previousGenome, environmentGenome);
     if (reuse.reuse !== true) {
