@@ -56,6 +56,16 @@ function assertArtifactConnectPolicy(csp, pageUrl) {
   assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + '/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/other-token/dist/assets/bound-models.json'), false);
   assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + page.pathname.replace(/\/artifacts\/[a-f0-9]{64}\//, '/artifacts/' + 'c'.repeat(64) + '/').replace(/\/dist\/index\.html$/, '/dist/assets/bound-models.json')), false);
   assert.equal(artifactConnectAllows(csp, pageUrl, 'https://evil.example/assets/bound-models.json'), false);
+  // A path-restricted connect-src is insufficient if image requests can exfiltrate
+  // signed preview tokens or project data to arbitrary HTTPS hosts.
+  const imageDirective = String(csp).split(';').map(part => part.trim())
+    .find(part => part.startsWith('img-src '));
+  assert.ok(imageDirective, 'Artifact HTML must explicitly define img-src');
+  const imageSources = imageDirective.slice('img-src '.length).split(/\s+/).filter(Boolean);
+  assert.deepEqual(imageSources, ['data:', 'blob:', page.origin + basePath]);
+  assert.equal(imageSources.includes("'self'"), false);
+  assert.equal(imageSources.includes('https:'), false);
+  assert.equal(imageSources.includes(page.origin), false);
 }
 const stub = {
   async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
