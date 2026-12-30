@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compileConstructionOperations,
+  deriveCreativeGeometryStructure,
   validateAuthoredSweepSkeleton
 } from '../src/core/creative-geometry-structure.mjs';
 import { selectGeometryAlgorithms, selectCreativeConstructionMethod } from '../src/core/creative-construction-method.mjs';
@@ -103,13 +104,26 @@ test('explicit geometry participates in native method selection but method memor
     blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive']
   });
   assert.equal(old.parts.some(part => part.reason === 'OPERATOR_AUTHORED_SWEPT_METHOD'), false);
+  const parsed = deriveCreativeGeometryStructure(requirements);
+  const matching = {
+    sweeps: parsed.parts.flatMap(part => Array.from({ length: part.count ?? 1 }, (_, index) => ({
+      kind: 'sweep',
+      name: part.role + '_' + index,
+      semanticId: part.id ?? part.role,
+      points: [[index, 0, 0], [index + 0.1, 0.2, 0.4], [index + 0.3, 0.3, 1]],
+      radii: [0.2, 0.3, 0.1]
+    })))
+  };
+  assert.ok(matching.sweeps.length > 0);
   const selectedMethod = selectCreativeConstructionMethod({
     requirements, blenderAvailable: true,
     blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive', 'measure_geometry'],
-    authoredSkeleton: authored
+    authoredSkeleton: matching
   });
   assert.equal(selectedMethod.geometryAlgorithms.parts.every(part =>
     part.reason === 'OPERATOR_AUTHORED_SWEPT_METHOD'), true);
+  assert.equal(selectedMethod.composition.executableOperations.status, 'ready',
+    JSON.stringify(selectedMethod.composition.executableOperations));
   assert.equal(selectedMethod.composition.executableOperations.verification, 'not_run');
   assert.equal(selectedMethod.composition.executableOperations.recipeUsed, false);
 });
