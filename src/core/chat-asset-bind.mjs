@@ -145,7 +145,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }\n' +
     '  function loadOne(spec) {\n' +
     '    var path = String(spec.path || "").replace(/^public\\//, "");\n' +
-    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, status: "not_run" };\n' +
+    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, instantiated: false, status: "not_run" };\n' +
     '    state.models.push(row);\n' +
     '    return fetch(path, { cache: "no-store" }).then(function (res) {\n' +
     '      if (!res.ok) throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
@@ -168,6 +168,12 @@ export function boundModelRuntimeSource(binding = {}) {
     '      throw error;\n' +
     '    });\n' +
     '  }\n' +
+    '  state.markInstantiated = function (assetId, gameObjectId) {\n' +
+    '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
+    '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
+    '    row.instantiated = true;\n' +
+    '    return true;\n' +
+    '  };\n' +
     '  fetch("assets/bound-models.json", { cache: "no-store" }).then(function (res) {\n' +
     '    if (!res.ok) throw new Error("BOUND_MODEL_MANIFEST_FAILED");\n' +
     '    return res.json();\n' +

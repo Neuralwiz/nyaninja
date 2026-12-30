@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../src/core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectBoundModelRuntimeEvidence, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
   { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }
@@ -85,6 +85,7 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     frameIndex: null,
     animationUse: 'not_required',
     spriteUse: 'not_run',
+    boundModelUse: 'not_required',
     sourceReference: 'referenced',
     sourceFiles: ['src/game.js'],
     buildArtifact: 'present',
@@ -346,6 +347,25 @@ test('manifest-driven runtime asset loading hydrates and audits only assets from
   assert.deepEqual(result.items[0].sourceFiles, ['src/game.js']);
 });
 
+test('bound GLB runtime evidence keeps only instantiated hash-bound scene identities', () => {
+  const row = {
+    assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
+    loaded: true, instantiated: true, status: 'loaded'
+  };
+  const evidence = collectBoundModelRuntimeEvidence({ scenarios: { boot: {
+    boundModels: { status: 'loaded', models: [
+      row, row,
+      { ...row, instantiated: false },
+      { ...row, sha256: 'invalid' },
+      { ...row, assetId: '../escape' },
+      { ...row, gameObjectId: 'other-boss', instantiated: true }
+    ] },
+    snaps: [{ state: { boundModels: [{ ...row, gameObjectId: 'snap-boss' }] } }]
+  } } });
+  assert.deepEqual(evidence.map(item => item.gameObjectId).sort(), ['boss-model', 'other-boss', 'snap-boss']);
+  assert.equal(evidence.every(item => item.sha256 === 'a'.repeat(64) && item.instantiated === true), true);
+});
+
 test('bound GLB manifests count as runtime references only when the loader is present', () => {
   const glb = {
     assetId: 'boss-1', path: 'public/assets/boss-1.glb', kind: 'prop',
@@ -379,11 +399,55 @@ test('bound GLB manifests count as runtime references only when the loader is pr
   });
   assert.equal(loaded.items[0].sourceReference, 'referenced');
   assert.equal(loaded.items[0].binding, 'bound');
-  assert.equal(loaded.items[0].status, 'verified');
+  assert.equal(loaded.items[0].status, 'bound_model_not_instantiated');
+  assert.notEqual(loaded.status, 'verified');
   assert.deepEqual([...referencedProjectAssetPaths([
     manifest,
     { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
   ])], ['public/assets/boss-1.glb']);
+
+  const instantiated = auditProjectAssetUsage({
+    assets: [glb],
+    workspaceFiles: [
+      manifest,
+      { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/boss-1.glb'],
+      boundModelEvidenceStatus: 'inspected',
+      boundModels: [{
+        assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model',
+        loaded: true, instantiated: true
+      }]
+    }
+  });
+  assert.equal(instantiated.items[0].boundModelUse, 'instantiated');
+  assert.equal(instantiated.items[0].status, 'verified');
+  assert.equal(instantiated.status, 'verified');
+
+  const wrongHash = auditProjectAssetUsage({
+    assets: [glb],
+    workspaceFiles: [
+      manifest,
+      { path: 'index.html', content: '<canvas></canvas><script src="bound-model.js"></script>' },
+      { path: 'bound-model.js', content: 'fetch("assets/bound-models.json")' }
+    ],
+    artifactFiles: [{ path: 'dist/assets/boss-1.glb', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/boss-1.glb'],
+      boundModelEvidenceStatus: 'inspected',
+      boundModels: [{
+        assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model',
+        loaded: true, instantiated: true
+      }]
+    }
+  });
+  assert.equal(wrongHash.items[0].status, 'bound_model_provenance_mismatch');
+  assert.equal(wrongHash.status, 'failed');
 });
 
 test('bound GLB hash mismatch fails closed', () => {

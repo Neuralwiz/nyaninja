@@ -327,6 +327,10 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
   }
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.status, 'loaded');
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.length, 2);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.every(row => row.loaded === true && row.instantiated === false), true);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, manifest.models.find(model => model.assetId === first.chatAsset.assetId).gameObjectId), true);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.models.find(row => row.assetId === first.chatAsset.assetId).instantiated, true);
+  assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, 'wrong-object'), false);
 
   const tampered = {
     window: {},

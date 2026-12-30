@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
-import { collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
+import { collectBoundModelRuntimeEvidence, collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
 import { buildPlaytestScenarioCode, buildPlaytestFrameFetchCode, runArtifactPlaytest, PLAYTEST_KEYS, ASSET_SCENARIO } from '../src/adapters/game/artifact-playtest.mjs';
 import { PLAYTEST_SCENARIOS, SCENARIO_ORDER, extractGameClaims } from '../src/core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
@@ -32,6 +32,34 @@ test('every scenario compiles to one bounded Browser Run program with real input
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'eval', code: 'x' }]), /OP_INVALID/);
   assert.throws(() => buildPlaytestFrameFetchCode('a"b'), /LABEL_INVALID/);
   assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
+});
+
+test('the compiled browser probe records instantiated bound-model identity from the running page', async () => {
+  const model = {
+    assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
+    loaded: true, instantiated: true, status: 'loaded'
+  };
+  const context = {
+    location: new URL(URL_),
+    window: {
+      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing' }) },
+      __NYANINJA_BOUND_MODELS__: { status: 'loaded', models: [model, { ...model, instantiated: false, gameObjectId: 'idle-boss' }] }
+    }
+  };
+  const code = buildPlaytestScenarioCode(URL_, 'boot', [{ op: 'snap', label: 'after' }]);
+  assert.ok(code.length < 24000);
+  const browser = { cdp: async ({ method, params: { expression } }) => {
+    assert.equal(method, 'Runtime.evaluate');
+    return { result: { value: runInNewContext(expression, context) } };
+  } };
+  const boot = await runInNewContext(code, { browser })();
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), [{
+    assetId: 'boss-1', sha256: digest, gameObjectId: 'boss-model',
+    loaded: true, instantiated: true, status: 'loaded'
+  }]);
+  const runtime = readFileSync(new URL('../src/runner/chat-runtime.mjs', import.meta.url), 'utf8');
+  assert.match(runtime, /collectBoundModelRuntimeEvidence\(playtest\.run\)/);
+  assert.match(runtime, /boundModels: renderedBoundModels/);
 });
 
 test('the compiled browser probe preserves animation provenance across snapshot compaction', async () => {
