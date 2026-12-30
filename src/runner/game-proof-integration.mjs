@@ -406,6 +406,172 @@ function kitUsage(path) {
         };
 }
 
+const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const DIGEST = /^[a-f0-9]{64}$/;
+
+function boundModelIdentity(row) {
+  return Boolean(row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
+    typeof row.sha256 === 'string' && DIGEST.test(row.sha256));
+}
+
+function boundModelRowsFromBuild(build) {
+  const sources = [
+    build?.assetAudit?.boundModelEvidence,
+    build?.browserEvidence?.boundModels,
+    build?.claimLedger?.boundModels,
+    build?.boundModels
+  ];
+  for (const rows of sources) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const models = rows.filter(boundModelIdentity)
+      .slice(0, 64)
+      .map(row => ({
+        assetId: row.assetId, sha256: row.sha256,
+        loaded: row.loaded === true,
+        instantiated: row.instantiated === true,
+        sceneAttached: row.sceneAttached === true,
+        meshCount: Number(row.meshCount) || 0,
+        ...(typeof row.gameObjectId === 'string' ? { gameObjectId: row.gameObjectId } : {})
+      }));
+    if (models.length) return models;
+  }
+  return [];
+}
+
+function artifactDigestOf(row) {
+  return row?.artifactDigest ?? row?.artifactManifest?.artifactDigest ?? row?.input?.evidence?.digests?.artifact ?? null;
+}
+
+function buildForArtifact({ artifactDigest, build, journal, previous }) {
+  if (typeof artifactDigest !== 'string' || !DIGEST.test(artifactDigest)) return null;
+  if (build?.artifactManifest?.artifactDigest === artifactDigest) return build;
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  for (const row of rows.slice(-32).reverse()) {
+    const output = row?.output;
+    if (output?.schema === 'nyaninja/project-build-result/v1' && output.artifactManifest?.artifactDigest === artifactDigest) {
+      return output;
+    }
+  }
+  return null;
+}
+
+function sceneIdForArtifact(args) {
+  const found = buildForArtifact(args);
+  const sceneId = found?.claimLedger?.sceneId ?? found?.browserEvidence?.sceneId ?? found?.sceneId ?? null;
+  return typeof sceneId === 'string' && sceneId.length > 0 ? sceneId : null;
+}
+
+function verifiedReceiptIds({ journal, previous }) {
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  const ids = [];
+  for (const row of rows.slice(-64)) {
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    for (const value of [row.attemptId, row.output?.attemptId, row.output?.buildAttemptId, row.output?.correctionId, row.id, row.hash]) {
+      if (typeof value === 'string' && value.length >= 2 && value.length <= 160) ids.push(value);
+    }
+  }
+  return ids;
+}
+
+function boundModelsForObservation({ artifactDigest, build, journal, previous }) {
+  const exact = buildForArtifact({ artifactDigest, build, journal, previous });
+  if (exact) {
+    const current = boundModelRowsFromBuild(exact);
+    if (current.length) return current;
+  }
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  for (const row of rows.slice(-32).reverse()) {
+    if (!Array.isArray(row?.boundModels) || !row.boundModels.length) continue;
+    if (artifactDigestOf(row) !== artifactDigest) continue;
+    const models = boundModelRowsFromBuild({ boundModels: row.boundModels });
+    if (models.length) return models;
+  }
+  return [];
+}
+
+async function readWorkspaceJson(coordinator, path) {
+  if (typeof coordinator?.readWorkspaceFile !== 'function') return null;
+  let offset = 0;
+  let content = '';
+  let sha256 = null;
+  for (;;) {
+    let file = null;
+    try { file = await coordinator.readWorkspaceFile({ path, offset, maxChars: 24000 }); }
+    catch { return null; }
+    if (!file || typeof file.content !== 'string') return null;
+    if (sha256 && file.sha256 !== sha256) return null;
+    sha256 = file.sha256;
+    content += file.content;
+    if (file.nextOffset == null) break;
+    offset = file.nextOffset;
+  }
+  try { return JSON.parse(content); }
+  catch { return null; }
+}
+
+function recordedParentDigest(revision) {
+  return typeof revision?.parentSha256 === 'string' && DIGEST.test(revision.parentSha256) ? revision.parentSha256
+    : typeof revision?.previousSha256 === 'string' && DIGEST.test(revision.previousSha256) ? revision.previousSha256
+      : null;
+}
+
+function productionReceiptForDigest({ journal, previous, assetId, sha256 }) {
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  for (const row of rows.slice(-64).reverse()) {
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    const output = row.output && typeof row.output === 'object' ? row.output : {};
+    const digest = [output.sha256, output.glbSha256, output.chatAsset?.sha256, output.assetRevision?.glbSha256]
+      .find(value => typeof value === 'string' && DIGEST.test(value));
+    const id = output.assetId ?? output.chatAsset?.assetId ?? output.assetRevision?.assetId ?? null;
+    if (digest !== sha256 || id !== assetId) continue;
+    const receipt = [row.attemptId, output.attemptId, output.buildAttemptId, output.correctionId, row.id, row.hash]
+      .find(value => typeof value === 'string' && value.length >= 2 && value.length <= 160);
+    if (receipt) return receipt;
+  }
+  return null;
+}
+
+async function dnaParentDigest({ coordinator, assetId, sha256 }) {
+  const pointer = await readWorkspaceJson(coordinator, 'assets/construction/dna/by-asset/' + assetId + '.json');
+  const versionId = typeof pointer?.versionId === 'string' && DIGEST.test(pointer.versionId) ? pointer.versionId : null;
+  if (!versionId || pointer?.glbSha256 !== sha256) return null;
+  const sidecar = await readWorkspaceJson(coordinator, 'assets/construction/dna/' + versionId + '.json');
+  if (sidecar?.revision?.glbSha256 !== sha256) return null;
+  const parentVersionId = typeof sidecar?.revision?.parentVersionId === 'string' && DIGEST.test(sidecar.revision.parentVersionId)
+    ? sidecar.revision.parentVersionId : null;
+  if (!parentVersionId) return null;
+  const parent = await readWorkspaceJson(coordinator, 'assets/construction/dna/' + parentVersionId + '.json');
+  return typeof parent?.revision?.glbSha256 === 'string' && DIGEST.test(parent.revision.glbSha256)
+    ? parent.revision.glbSha256
+    : typeof parent?.glbSha256 === 'string' && DIGEST.test(parent.glbSha256) ? parent.glbSha256 : null;
+}
+
+async function assetRevisionLineageFromStore({ coordinator, projectId, assetIds, journal, previous }) {
+  const lineage = [];
+  if (!projectId || typeof coordinator?.getProjectAsset !== 'function' ||
+      typeof coordinator?.getProjectAssetRevision !== 'function') return lineage;
+  for (const assetId of [...new Set(assetIds)].slice(0, 32)) {
+    let current = null;
+    try { current = await coordinator.getProjectAsset({ projectId, assetId }); }
+    catch { current = null; }
+    const version = Number(current?.version);
+    if (!Number.isSafeInteger(version) || version < 1) continue;
+    for (let next = 1; next <= Math.min(version, 64); next++) {
+      let revision = null;
+      try { revision = await coordinator.getProjectAssetRevision({ projectId, assetId, version: next }); }
+      catch { revision = null; }
+      const sha256 = typeof revision?.sha256 === 'string' && DIGEST.test(revision.sha256) ? revision.sha256
+        : typeof revision?.glbSha256 === 'string' && DIGEST.test(revision.glbSha256) ? revision.glbSha256
+          : null;
+      if (!sha256) continue;
+      const previousSha256 = recordedParentDigest(revision) ?? await dnaParentDigest({ coordinator, assetId, sha256 });
+      const receiptId = productionReceiptForDigest({ journal, previous, assetId, sha256 });
+      if (previousSha256 && receiptId) lineage.push({ assetId, sha256, previousSha256, receiptId });
+    }
+  }
+  return lineage;
+}
+
 /** One signed evidence entry per real playtest. Historical entries can be
  * baselines only, never evidence of the current revision. */
 export async function observeGameBuild({ build, contract, fence, journal, coordinator, previous = [],
@@ -446,7 +612,12 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     return {
       schema: ledger.schema, projectId: row.projectId, revision: Number(evidence.subject.id),
       artifactDigest: evidence.digests.artifact, scenarioDigest: evidence.digests.evaluator,
-      status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind}))
+      environmentDigest: evidence.digests.environment,
+      sceneId: sceneIdForArtifact({ artifactDigest: evidence.digests.artifact, build, journal, previous }),
+      status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind})),
+      boundModels: boundModelsForObservation({
+        artifactDigest: evidence.digests.artifact, build, journal, previous
+      })
     };
   };
   const candidate = await read(receipt);
@@ -454,6 +625,9 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
       JSON.stringify(candidate.claims) !== JSON.stringify(claims) ||
       entry.input.evidence.digests.source !== build.planDigest ||
       entry.input.evidence.digests.environment !== observationEnvironmentDigest) return null;
+  candidate.boundModels = boundModelRowsFromBuild(build);
+  candidate.environmentDigest = entry.input.evidence.digests.environment;
+  candidate.sceneId = sceneIdForArtifact({ artifactDigest: candidate.artifactDigest, build, journal, previous });
 
   // Prefer the last fully proven control. A regression must not become the
   // new standard just because the next build follows it chronologically.
@@ -466,7 +640,13 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     if (prior.claims.every(c => c.status === 'proven')) { baseline = prior; break; }
     baseline ??= prior;
   }
-  const comparison = baseline ? compareGameplayRealityRuns({ baseline, candidate }) : null;
+  const lineage = baseline ? await assetRevisionLineageFromStore({
+    coordinator, projectId: fence.projectId, journal, previous,
+    assetIds: [...(baseline.boundModels ?? []), ...(candidate.boundModels ?? [])].map(row => row.assetId)
+  }) : [];
+  const comparison = baseline ? compareGameplayRealityRuns({
+    baseline, candidate, lineage, verifiedReceipts: verifiedReceiptIds({ journal, previous })
+  }) : null;
   const regressions = comparison?.regressions.map(row => row.id) ?? [];
   const objectives = contract.objectives;
   const bindings = objectives.map(objective => ({
@@ -493,6 +673,9 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     observation: receipt.id, revision, artifactDigest: candidate.artifactDigest,
     scenarioDigest: candidate.scenarioDigest, baselineDigest: baseline?.artifactDigest ?? null,
     baselineRevision: baseline?.revision ?? null, recommendation, regressions,
+    comparisonStatus: comparison?.status ?? null,
+    baselineClaims: baseline?.claims ?? null,
+    assetComparison: comparison?.assetComparison ?? null,
     improvements: comparison?.improvements.map(row => row.id) ?? [],
     unresolved: comparison?.unresolved.map(row => row.id) ?? [],
     selected: decision.selected, fidelity, promotionAuthorized:false

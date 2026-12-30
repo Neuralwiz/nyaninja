@@ -156,17 +156,170 @@ export function buildGameplayRealityFeedback({
 }
 
 
+const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+
+function boundModelIdentity(row) {
+  return Boolean(row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
+    typeof row.sha256 === 'string' && DIGEST.test(row.sha256) &&
+    typeof row.gameObjectId === 'string' && ASSET_ID.test(row.gameObjectId));
+}
+
+function instantiatedBoundModel(row) {
+  return boundModelIdentity(row) && row.instantiated === true &&
+    row.sceneAttached === true && Number(row.meshCount) > 0;
+}
+
+function boundModelRows(ledger) {
+  return (Array.isArray(ledger?.boundModels) ? ledger.boundModels : []).filter(instantiatedBoundModel);
+}
+
+function uninstantiatedBoundModels(ledger) {
+  return (Array.isArray(ledger?.boundModels) ? ledger.boundModels : [])
+    .some(row => boundModelIdentity(row) && !instantiatedBoundModel(row));
+}
+
+function lineageDigest(row) {
+  return typeof row?.sha256 === 'string' && DIGEST.test(row.sha256) ? row.sha256
+    : typeof row?.glbSha256 === 'string' && DIGEST.test(row.glbSha256) ? row.glbSha256
+      : null;
+}
+
+function lineagePrevious(row) {
+  return typeof row?.previousSha256 === 'string' && DIGEST.test(row.previousSha256) ? row.previousSha256
+    : typeof row?.parentSha256 === 'string' && DIGEST.test(row.parentSha256) ? row.parentSha256
+      : null;
+}
+
+function lineageReceipt(row) {
+  for (const value of [row?.receiptId, row?.attemptId, row?.buildAttemptId, row?.correctionId]) {
+    if (typeof value === 'string' && value.length >= 2 && value.length <= 160) return value;
+  }
+  return null;
+}
+
+/** Walk recorded revisions from the candidate digest back to the baseline digest. */
+export function assetRevisionLineageLinks({
+  assetId, baselineSha256, candidateSha256, lineage = [], verifiedReceipts = []
+} = {}) {
+  if (typeof assetId !== 'string' || !ASSET_ID.test(assetId) ||
+      !DIGEST.test(baselineSha256 ?? '') || !DIGEST.test(candidateSha256 ?? '')) return false;
+  if (baselineSha256 === candidateSha256) return true;
+  const verified = new Set((Array.isArray(verifiedReceipts) ? verifiedReceipts : [])
+    .filter(value => typeof value === 'string' && value.length >= 2 && value.length <= 160));
+  if (!verified.size) return false;
+  const previous = new Map();
+  for (const row of Array.isArray(lineage) ? lineage : []) {
+    if (row?.assetId !== assetId) continue;
+    const digest = lineageDigest(row);
+    const parent = lineagePrevious(row);
+    const receipt = lineageReceipt(row);
+    if (digest && parent && receipt && verified.has(receipt)) previous.set(digest, parent);
+  }
+  const seen = new Set();
+  for (let digest = candidateSha256; digest && !seen.has(digest); digest = previous.get(digest)) {
+    if (digest === baselineSha256) return true;
+    seen.add(digest);
+  }
+  return false;
+}
+
+function compareBoundModelIdentity({ baseline, candidate, lineage = [], verifiedReceipts = [] } = {}) {
+  if (uninstantiatedBoundModels(baseline) || uninstantiatedBoundModels(candidate)) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_NOT_INSTANTIATED',
+      assets: Object.freeze([])
+    });
+  }
+  const before = boundModelRows(baseline);
+  const after = boundModelRows(candidate);
+  if (!before.length && !after.length) {
+    return Object.freeze({ status: 'not_applicable', reason: null, assets: Object.freeze([]) });
+  }
+  if (!before.length || !after.length) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_IDENTITY_MISSING',
+      assets: Object.freeze([])
+    });
+  }
+  const present = value => typeof value === 'string' && value.length > 0;
+  const same = (left, right) => present(left) && present(right) && left === right;
+  if (!same(baseline.projectId, candidate.projectId) ||
+      !same(baseline.sceneId, candidate.sceneId) ||
+      !same(baseline.scenarioDigest, candidate.scenarioDigest) ||
+      !same(baseline.environmentDigest, candidate.environmentDigest)) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_COMPARISON_CONTEXT_MISMATCH',
+      assets: Object.freeze([])
+    });
+  }
+  const assets = [];
+  for (const prior of before) {
+    const next = after.find(row => row.assetId === prior.assetId);
+    const record = {
+      assetId: prior.assetId,
+      baselineSha256: prior.sha256,
+      candidateSha256: next?.sha256 ?? null
+    };
+    if (!next) {
+      assets.push({ ...record, status: 'unknown', reason: 'ASSET_IDENTITY_MISSING' });
+      continue;
+    }
+    const linked = assetRevisionLineageLinks({
+      assetId: prior.assetId,
+      baselineSha256: prior.sha256,
+      candidateSha256: next.sha256,
+      lineage,
+      verifiedReceipts
+    });
+    assets.push({
+      ...record,
+      status: linked ? 'comparable' : 'unknown',
+      reason: linked ? null : 'ASSET_LINEAGE_UNVERIFIED'
+    });
+  }
+  const unknown = assets.find(row => row.status === 'unknown');
+  return Object.freeze({
+    status: unknown ? 'unknown' : 'comparable',
+    reason: unknown?.reason ?? null,
+    assets: Object.freeze(assets)
+  });
+}
+
 /**
  * Compare two immutable playtest ledgers from the same claim/scenario contract.
  * This is the Reality Loop's baseline-versus-candidate gate for gameplay:
  * it detects regressions and improvements but never promotes or deploys a build.
+ * Bound-model identity is the logical asset id plus a verified revision lineage.
+ * Exact digests are recorded on both sides; an unlinked digest stays unknown.
  */
-export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
+export function compareGameplayRealityRuns({ baseline, candidate, lineage = [], verifiedReceipts = [] } = {}) {
   const validLedger = ledger => isRecord(ledger) &&
     ledger.schema === 'nyaninja/game-claim-ledger/v1' &&
     DIGEST.test(ledger.artifactDigest ?? '') && Array.isArray(ledger.claims);
   if (!validLedger(baseline) || !validLedger(candidate)) fail('GAMEPLAY_COMPARISON_LEDGER_INVALID');
   if (baseline.artifactDigest === candidate.artifactDigest) fail('GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL');
+  const assetComparison = compareBoundModelIdentity({ baseline, candidate, lineage, verifiedReceipts });
+  if (assetComparison.status === 'unknown') {
+    return Object.freeze({
+      schema: 'nyaninja/gameplay-reality-comparison/v1',
+      status: 'unknown',
+      candidateDisposition: 'more_evidence_required',
+      baselineArtifactDigest: baseline.artifactDigest,
+      candidateArtifactDigest: candidate.artifactDigest,
+      assetComparison,
+      summary: { total: 0, improved: 0, regressed: 0, unresolved: 0, unchanged: 0 },
+      regressions: Object.freeze([]),
+      improvements: Object.freeze([]),
+      unresolved: Object.freeze([]),
+      rows: Object.freeze([]),
+      recommendation: 'collect_evidence',
+      promotion: 'not_performed',
+      caveat: 'An unrelated or unlinked asset digest is not a comparable revision. Exact digests are recorded as evidence only.'
+    });
+  }
 
   const index = ledger => {
     const map = new Map();
@@ -198,12 +351,14 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
     if ((prior.scenario ?? null) !== (next.scenario ?? null)) {
       fail('GAMEPLAY_COMPARISON_SCENARIO_MISMATCH');
     }
+    const missingAfterProof = prior.status === 'proven' &&
+      (next.status === 'not_run' || next.status === 'not_implemented');
     return {
       id,
       scenario: next.scenario ?? null,
       baseline: prior.status,
       candidate: next.status,
-      outcome: status === 'inconclusive' ? 'unresolved' : status,
+      outcome: missingAfterProof ? 'regression' : status === 'inconclusive' ? 'unresolved' : status,
       baselineArtifactDigest: baseline.artifactDigest,
       candidateArtifactDigest: candidate.artifactDigest
     };
@@ -226,6 +381,7 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
         : 'eligible_for_review',
     baselineArtifactDigest: baseline.artifactDigest,
     candidateArtifactDigest: candidate.artifactDigest,
+    assetComparison,
     summary: {
       total: rows.length,
       improved: improvements.length,
@@ -237,8 +393,9 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
     improvements,
     unresolved,
     rows,
-    recommendation: comparison.recommendation === 'review_candidate' && status !== 'candidate_ready_for_review'
-      ? 'collect_evidence' : comparison.recommendation,
+    recommendation: regressions.length ? 'retain_baseline'
+      : comparison.recommendation === 'review_candidate' && status !== 'candidate_ready_for_review'
+        ? 'collect_evidence' : comparison.recommendation,
     promotion: 'not_performed',
     caveat: 'A clean matched playtest makes a candidate eligible for review only. It does not establish fun, balance, general quality, or deployment approval.'
   });

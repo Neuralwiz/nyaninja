@@ -58,6 +58,28 @@ test('a successful search that finds another file does not refute the previously
   assert.equal(set.refutedIds.includes('cause_at:src/decoy.mjs'), false);
 });
 
+test('missing recorded identity does not match a known current identity', () => {
+  const receipt = {
+    kind: 'tool', name: 'run_tests', status: 'ok',
+    output: { status: 'passed', workspaceRevision: 2 }
+  };
+  assert.equal(receiptAppliesToCurrentContext(receipt, {
+    workspaceRevision: 2,
+    commitSha: 'a'.repeat(40)
+  }), false);
+  assert.equal(receiptAppliesToCurrentContext(receipt, {
+    workspaceRevision: 2,
+    environmentDigest: 'b'.repeat(64)
+  }), false);
+  assert.equal(receiptAppliesToCurrentContext({
+    ...receipt, commitSha: 'a'.repeat(40), environmentDigest: 'b'.repeat(64)
+  }, {
+    workspaceRevision: 2,
+    commitSha: 'a'.repeat(40),
+    environmentDigest: 'b'.repeat(64)
+  }), true);
+});
+
 test('missing required identity is unknown and never applicable', () => {
   const receipt = {
     kind: 'tool', name: 'run_tests', status: 'ok',

@@ -134,19 +134,20 @@ export function receiptAppliesToCurrentContext(entry, {
     if (recordedRevision == null || recordedRevision !== workspaceRevision) return false;
   }
   const recordedRepository = receiptRepository(entry);
-  if (recordedRepository != null && typeof repository === 'string' && repository &&
-      recordedRepository !== repository) {
-    return false;
+  if (typeof repository === 'string' && repository) {
+    if (recordedRepository == null || recordedRepository !== repository) return false;
   }
   const recordedCommit = receiptCommitSha(entry);
-  if (recordedCommit != null && typeof commitSha === 'string' && COMMIT.test(commitSha) &&
-      recordedCommit !== commitSha.toLowerCase()) {
-    return false;
+  if (typeof commitSha === 'string' && COMMIT.test(commitSha)) {
+    if (recordedCommit == null || recordedCommit !== commitSha.toLowerCase()) return false;
   }
   const recordedEnvironment = receiptEnvironmentDigest(entry);
-  if (recordedEnvironment != null && SHA256.test(environmentDigest ?? '') &&
-      recordedEnvironment !== environmentDigest) {
-    return false;
+  if (SHA256.test(environmentDigest ?? '')) {
+    if (recordedEnvironment == null || recordedEnvironment !== environmentDigest) return false;
+  }
+  const recordedScene = receiptSceneDigest(entry);
+  if (SHA256.test(sceneDigest ?? '')) {
+    if (recordedScene == null || recordedScene !== sceneDigest) return false;
   }
   return true;
 }
