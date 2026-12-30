@@ -288,7 +288,10 @@ test('Method Memory keeps the swept-root lessons bound to the stored method', as
   assert.equal(record.lessons.some(item => item.status === 'supported' && /local-normal exit/.test(item.claim)), true);
   assert.equal(record.lessons.some(item => item.status === 'open' && /crease/.test(item.claim) && /0\.2498/.test(item.measurement)), true);
   assert.equal(record.lessons.some(item => /129796/.test(item.measurement) && /300000/.test(item.measurement)), true);
-  assert.equal(record.lessons.some(item => item.status === 'refuted' && /recover the baseline/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /regressed root metrics/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /1\.91 to 1\.58/.test(item.measurement) && /0\.161 to 0\.274/.test(item.measurement) && /864s/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /0\.274 to 0\.155/.test(item.measurement) && /1\.777 to 1\.675/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /shell rose 0\.173 to 0\.177/.test(item.measurement)), true);
   assert.equal(record.cost.elapsedMs, 129796);
   const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'swept-lessons' });
   await library.remember(record);

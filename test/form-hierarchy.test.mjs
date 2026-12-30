@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { compileConstructionOperations, deriveCreativeGeometryStructure } from '../src/core/creative-geometry-structure.mjs';
+import { compareHierarchyProxy, estimateFormHierarchy } from '../src/core/form-hierarchy-proxy.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const blenderAvailable = await createLocalBlenderRunner({
@@ -63,6 +64,23 @@ async function buildBrief(requirements) {
   }
 }
 
+test('hierarchy proxy ranks a dominant primary mass without meshing', () => {
+  const dominant = estimateFormHierarchy([
+    { kind: 'sweep', name: 'body', points: [[0, 0, 0.2], [0, 0, 0.38], [0, 0, 0.56]], radii: [0.16, 0.16, 0.11] },
+    { kind: 'sweep', name: 'armA', points: [[0.12, 0, 0.38], [0.28, 0, 0.38], [0.42, 0, 0.38]], radii: [0.035, 0.03, 0.018] }
+  ]);
+  const oversized = estimateFormHierarchy([
+    { kind: 'sweep', name: 'body', points: [[0, 0, 0.2], [0, 0, 0.34], [0, 0, 0.48]], radii: [0.10, 0.10, 0.07] },
+    { kind: 'sweep', name: 'armA', points: [[0.08, 0, 0.34], [0.42, 0, 0.34], [0.78, 0, 0.34]], radii: [0.09, 0.08, 0.05] }
+  ]);
+  assert.equal(dominant.status, 'measured', JSON.stringify(dominant));
+  assert.equal(oversized.status, 'measured', JSON.stringify(oversized));
+  assert.equal(dominant.primary, 'body', JSON.stringify(dominant));
+  assert.equal(dominant.passed, true, JSON.stringify(dominant));
+  assert.equal(oversized.primary === 'body', false, JSON.stringify(oversized));
+  assert.equal(dominant.elapsedMs < 250, true, JSON.stringify({ elapsedMs: dominant.elapsedMs }));
+});
+
 test('form hierarchy metric ranks a dominant primary mass above an oversized appendage', { skip: !blenderAvailable }, async () => {
   const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-hierarchy-metric-'));
   const scriptPath = path.join(workspace, 'measure.py');
@@ -114,11 +132,23 @@ const SHOWCASE = 'A mysterious deep-sea creature: a spiral-twisted ribbed shell,
 const TRUNK = 'Build a trunk with four tapering branches. All parts must stay connected.';
 
 test('hierarchy measurement stays available without a showcase-specific scale rule', { skip: !blenderAvailable }, async () => {
+  const compiled = compileConstructionOperations({
+    requirements: SHOWCASE,
+    structure: deriveCreativeGeometryStructure(SHOWCASE),
+    algorithms: optInSwept(SHOWCASE)
+  });
+  const primitives = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives;
+  const proxy = estimateFormHierarchy(primitives);
   const hierarchy = await buildBrief(SHOWCASE);
+  const agreement = compareHierarchyProxy(proxy, hierarchy);
   assert.equal(hierarchy?.status, 'measured', JSON.stringify(hierarchy));
   assert.equal(hierarchy.primary, 'mantle', JSON.stringify(hierarchy));
   assert.equal(Number.isFinite(hierarchy.secondaryVolumeRatio), true, JSON.stringify(hierarchy));
   assert.equal(Number.isFinite(hierarchy.minPrimarySilhouette), true, JSON.stringify(hierarchy));
+  assert.equal(proxy.primary, 'mantle', JSON.stringify(proxy));
+  assert.equal(agreement.primaryMatch, true, JSON.stringify(agreement));
+  assert.equal(Math.abs(agreement.secondaryVolumeRatioDelta) < 0.2, true, JSON.stringify(agreement));
+  assert.equal(proxy.elapsedMs < 250, true, JSON.stringify({ elapsedMs: proxy.elapsedMs }));
 });
 
 test('trunk hierarchy uses the same dominance measure', { skip: !blenderAvailable }, async () => {

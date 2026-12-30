@@ -114,7 +114,22 @@ export const SWEPT_SKELETON_LESSONS = Object.freeze([
   Object.freeze({
     claim: 'A fixed primary-scale change can improve hierarchy without a measured root trade-off.',
     status: 'refuted',
-    measurement: 'On 11351fb4 the scale change raised hierarchy and regressed root metrics. The optimizer must recover the baseline when a mandatory metric regresses.'
+    measurement: 'On 11351fb4 the scale change raised hierarchy and regressed root metrics versus current main.'
+  }),
+  Object.freeze({
+    claim: 'Blind one-at-a-time radius perturbation can resolve form hierarchy without breaking appendage roots.',
+    status: 'refuted',
+    measurement: 'Primitive 0 improved volume dominance 1.91 to 1.58, spiked tentacle A junction 0.161 to 0.274, and cost 864s over 6 Blender builds.'
+  }),
+  Object.freeze({
+    claim: 'Re-deriving attachment stations after a parent-scale change holds every appendage root metric.',
+    status: 'refuted',
+    measurement: 'Scale 1.08 with re-derived frames recovered tentacle A junction 0.274 to 0.155, but A flare 1.777 to 1.675 and C junction 0.142 to 0.181.'
+  }),
+  Object.freeze({
+    claim: 'Receding the front-dominant tentacle lets the primary mass own the front silhouette.',
+    status: 'refuted',
+    measurement: 'Tentacle C front share fell 0.174 to 0.155, shell rose 0.173 to 0.177, mantle stayed 0.132, hierarchy still failed.'
   })
 ]);
 
