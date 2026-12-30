@@ -3707,7 +3707,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               journal: runtime.journal,
               fence: currentMissionRunFence(),
               baselineClaims: completedBuild.qualityFeedback.baselineClaims,
-              retest: () => registry.get('project_build').execute({ includeTests: true })
+              retest: () => registry.get('project_build').execute({ includeTests: true }),
+              loadBinaryAssets: snapshot => loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+                workspaceFiles: snapshot?.files, assetScope: projectAssetScope
+              })
             });
           } finally {
             rollbackRetestInProgress = false;

@@ -4,6 +4,7 @@
  * and restores files with restoreWorkspaceFile.
  */
 import { createHash } from 'node:crypto';
+import { standaloneArtifactBundle } from '../build/ninja-build-plan.mjs';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 
@@ -73,6 +74,24 @@ async function restoreBaselineFiles({ coordinator, target, fence }) {
   }
 }
 
+function mappedOutputsMatch(expected, artifactFiles) {
+  if (!Array.isArray(expected) || !Array.isArray(artifactFiles) || expected.length !== artifactFiles.length) return false;
+  const actual = new Map();
+  for (const row of artifactFiles) {
+    if (typeof row?.path !== 'string' || !DIGEST.test(row?.sha256 ?? '') || actual.has(row.path)) return false;
+    actual.set(row.path, row.sha256);
+  }
+  return expected.every(file => actual.get(file.path) === file.sha256);
+}
+
+async function expectedStandaloneOutputs(coordinator, binaryAssets) {
+  if (typeof coordinator?.getWorkspaceReferenceSnapshot !== 'function') return null;
+  const snapshot = await coordinator.getWorkspaceReferenceSnapshot();
+  if (!Array.isArray(snapshot?.files)) return null;
+  const bundle = standaloneArtifactBundle({ files: snapshot.files, binaryAssets });
+  return bundle.files.map(file => ({ path: file.path, sha256: file.sha256 }));
+}
+
 function claimsMatch(baselineClaims, candidateClaims) {
   if (!Array.isArray(baselineClaims) || !Array.isArray(candidateClaims)) return false;
   if (baselineClaims.length !== candidateClaims.length) return false;
@@ -100,7 +119,7 @@ async function recordReceipt(journal, status, output) {
  * unrestored. A restored digest that does not match the baseline fails closed.
  */
 export async function rollbackConfirmedGameRegression({
-  quality, coordinator, journal, fence = null, baselineClaims = null, retest
+  quality, coordinator, journal, fence = null, baselineClaims = null, retest, loadBinaryAssets = null
 } = {}) {
   if (!confirmedGameRegression(quality)) {
     return Object.freeze({
@@ -141,14 +160,43 @@ export async function rollbackConfirmedGameRegression({
   try { rebuilt = await retest(); }
   catch { return fail('ROLLBACK_RETEST_FAILED', { restored: true, restoredDigest }); }
   const artifactDigest = rebuilt?.artifactManifest?.artifactDigest ?? rebuilt?.artifactDigest ?? null;
+  const restoredSnapshot = await coordinator.getWorkspaceSnapshot();
+  const restoredRevision = restoredSnapshot?.revision;
+  if (!Number.isSafeInteger(restoredRevision) ||
+      rebuilt?.workspaceRevision !== restoredRevision ||
+      rebuilt?.artifactManifest?.workspaceRevision !== restoredRevision) {
+    return fail('RESTORED_REVISION_MISMATCH', {
+      restored: true, restoredDigest, artifactDigest, restoredRevision: restoredRevision ?? null
+    });
+  }
+  if (rebuilt?.mode != null && rebuilt.mode !== 'standalone_html') {
+    return fail('RESTORED_ARTIFACT_MAPPING_UNAVAILABLE', { restored: true, restoredDigest, artifactDigest });
+  }
+  let binaryAssets = [];
+  if (typeof loadBinaryAssets === 'function') {
+    try {
+      const reference = typeof coordinator.getWorkspaceReferenceSnapshot === 'function'
+        ? await coordinator.getWorkspaceReferenceSnapshot() : restoredSnapshot;
+      binaryAssets = await loadBinaryAssets(reference);
+    }
+    catch { return fail('RESTORED_BINARY_ASSETS_UNAVAILABLE', { restored: true, restoredDigest, artifactDigest }); }
+    if (!Array.isArray(binaryAssets)) {
+      return fail('RESTORED_BINARY_ASSETS_UNAVAILABLE', { restored: true, restoredDigest, artifactDigest });
+    }
+  }
+  let expectedOutputs = null;
+  try { expectedOutputs = await expectedStandaloneOutputs(coordinator, binaryAssets); }
+  catch { expectedOutputs = null; }
   const artifactFiles = Array.isArray(rebuilt?.artifactManifest?.files) ? rebuilt.artifactManifest.files : [];
-  const restoredFilesPresent = restored.every(file => artifactFiles.some(row => row?.sha256 === file.sha256));
-  if (!DIGEST.test(artifactDigest ?? '') || !restoredFilesPresent) {
+  if (!DIGEST.test(artifactDigest ?? '') || !mappedOutputsMatch(expectedOutputs, artifactFiles)) {
     return fail('RESTORED_ARTIFACT_FILES_MISMATCH', {
       restored: true, restoredDigest, artifactDigest
     });
   }
   const claims = rebuilt?.claimLedger?.claims ?? rebuilt?.claims ?? null;
+  if (rebuilt?.claimLedger?.artifactDigest !== artifactDigest) {
+    return fail('RESTORED_PLAYTEST_UNBOUND', { restored: true, restoredDigest, artifactDigest });
+  }
   if (baselineClaims && !claimsMatch(baselineClaims, claims)) {
     return fail('RESTORED_PLAYTEST_MISMATCH', { restored: true, restoredDigest, artifactDigest });
   }

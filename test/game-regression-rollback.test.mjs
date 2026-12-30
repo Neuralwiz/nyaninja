@@ -31,6 +31,16 @@ async function setupWorkspace() {
   return { coordinator, journal, baselineRevision, baselineArtifact };
 }
 
+async function boundRetest(coordinator, { artifactDigest, files, claims = [{ id: 'project:turn', status: 'proven' }] }) {
+  const revision = (await coordinator.getWorkspaceSnapshot()).revision;
+  return {
+    mode: 'standalone_html',
+    workspaceRevision: revision,
+    artifactManifest: { artifactDigest, workspaceRevision: revision, files },
+    claimLedger: { artifactDigest, claims }
+  };
+}
+
 function confirmedQuality({ baselineArtifact, baselineRevision, candidateDigest }) {
   return {
     recommendation: 'retain_baseline',
@@ -52,12 +62,9 @@ test('a confirmed regression restores the baseline revision and re-verifies the 
   const result = await rollbackConfirmedGameRegression({
     quality, coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
-    retest: async () => ({
-      artifactManifest: {
-        artifactDigest: baselineArtifact,
-        files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
-      },
-      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: baselineArtifact,
+      files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
     })
   });
   assert.equal(result.status, 'verified');
@@ -101,12 +108,9 @@ test('a restored rebuild may mint a new artifact digest when the restored files 
     }),
     coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
-    retest: async () => ({
-      artifactManifest: {
-        artifactDigest: digest('rebuilt-job-artifact'),
-        files: [{ path: 'dist/index.html', sha256: digest(baselineHtml) }]
-      },
-      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: digest('rebuilt-job-artifact'),
+      files: [{ path: 'dist/index.html', sha256: digest(baselineHtml) }]
     })
   });
   assert.equal(result.status, 'verified');
@@ -128,15 +132,42 @@ test('a confirmed claim regression still rolls back when no bound assets need co
   const result = await rollbackConfirmedGameRegression({
     quality, coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
-    retest: async () => ({
-      artifactManifest: {
-        artifactDigest: digest('rebuilt-job-artifact'),
-        files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
-      },
-      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: digest('rebuilt-job-artifact'),
+      files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
     })
   });
   assert.equal(result.status, 'verified');
+});
+
+test('baseline bytes at an unrelated artifact path do not verify rollback', async () => {
+  const { coordinator, journal, baselineRevision, baselineArtifact } = await setupWorkspace();
+  const baselineHtml = '<canvas>baseline</canvas>';
+  const result = await rollbackConfirmedGameRegression({
+    quality: confirmedQuality({
+      baselineArtifact, baselineRevision, candidateDigest: digest('candidate-artifact')
+    }),
+    coordinator, journal, fence,
+    baselineClaims: [{ id: 'project:turn', status: 'proven' }],
+    retest: async () => ({
+      mode: 'standalone_html',
+      workspaceRevision: (await coordinator.getWorkspaceSnapshot()).revision,
+      artifactManifest: {
+        artifactDigest: digest('rebuilt-job-artifact'),
+        workspaceRevision: (await coordinator.getWorkspaceSnapshot()).revision,
+        files: [
+          { path: 'dist/unused.html', sha256: digest(baselineHtml) },
+          { path: 'dist/index.html', sha256: digest('<canvas>other</canvas>') }
+        ]
+      },
+      claimLedger: {
+        artifactDigest: digest('rebuilt-job-artifact'),
+        claims: [{ id: 'project:turn', status: 'proven' }]
+      }
+    })
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
 });
 
 test('a retest whose artifact omits the restored file hashes fails closed', async () => {
@@ -147,14 +178,89 @@ test('a retest whose artifact omits the restored file hashes fails closed', asyn
     }),
     coordinator, journal, fence,
     baselineClaims: [{ id: 'project:turn', status: 'proven' }],
-    retest: async () => ({
-      artifactManifest: {
-        artifactDigest: digest('other-artifact'),
-        files: [{ path: 'dist/index.html', sha256: digest('<canvas>other</canvas>') }]
-      },
-      claimLedger: { claims: [{ id: 'project:turn', status: 'proven' }] }
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: digest('other-artifact'),
+      files: [{ path: 'dist/index.html', sha256: digest('<canvas>other</canvas>') }]
     })
   });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
+});
+
+async function rollbackAgainst(files, extra = {}) {
+  const { coordinator, journal, baselineRevision, baselineArtifact } = await setupWorkspace();
+  if (extra.gameJs) {
+    await coordinator.writeWorkspaceFile({
+      path: 'game.js', content: 'baseline-game', mode: 'create', expectedSha256: null
+    });
+  }
+  const result = await rollbackConfirmedGameRegression({
+    quality: confirmedQuality({
+      baselineArtifact, baselineRevision, candidateDigest: digest('candidate-artifact')
+    }),
+    coordinator, journal, fence,
+    baselineClaims: [{ id: 'project:turn', status: 'proven' }],
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: digest('rebuilt-job-artifact'),
+      files: typeof files === 'function' ? files() : files
+    })
+  });
+  return result;
+}
+
+test('a moved restored file fails closed', async () => {
+  const result = await rollbackAgainst([
+    { path: 'dist/game.js', sha256: digest('<canvas>baseline</canvas>') }
+  ]);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
+});
+
+test('an extra mapped artifact file fails closed', async () => {
+  const result = await rollbackAgainst([
+    { path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') },
+    { path: 'dist/unused.html', sha256: digest('<canvas>baseline</canvas>') }
+  ]);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
+});
+
+test('a missing mapped artifact file fails closed', async () => {
+  const storage = projectStorage();
+  const coordinator = new RepairCoordinator({ storage }, { RUNNER_RECEIPT_SIGNING_KEY: randomBytes(32).toString('base64') });
+  await coordinator.claimMissionRun({ ...fence, now: Date.now() });
+  const journal = new RunJournal({ ...identity, store: coordinator.journalStore });
+  await coordinator.writeWorkspaceFile({
+    path: 'index.html', content: '<canvas>baseline</canvas>', mode: 'create', expectedSha256: null
+  });
+  await coordinator.writeWorkspaceFile({
+    path: 'game.js', content: 'let turn = 0;', mode: 'create', expectedSha256: null
+  });
+  const baselineRevision = (await coordinator.getWorkspaceSnapshot()).revision;
+  const baselineArtifact = digest('baseline-artifact');
+  await coordinator.writeWorkspaceFile({
+    path: 'index.html', content: '<canvas>regressed</canvas>', mode: 'replace',
+    expectedSha256: digest('<canvas>baseline</canvas>')
+  });
+  const result = await rollbackConfirmedGameRegression({
+    quality: confirmedQuality({
+      baselineArtifact, baselineRevision, candidateDigest: digest('candidate-artifact')
+    }),
+    coordinator, journal, fence,
+    baselineClaims: [{ id: 'project:turn', status: 'proven' }],
+    retest: async () => boundRetest(coordinator, {
+      artifactDigest: digest('rebuilt-job-artifact'),
+      files: [{ path: 'dist/index.html', sha256: digest('<canvas>baseline</canvas>') }]
+    })
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
+});
+
+test('a rebuilt entry point whose bytes differ from the baseline fails closed', async () => {
+  const result = await rollbackAgainst([
+    { path: 'dist/index.html', sha256: digest('<canvas>other</canvas>') }
+  ]);
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'RESTORED_ARTIFACT_FILES_MISMATCH');
 });
