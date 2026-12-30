@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateGeometryTradeoffs, estimateGeometrySensitivity } from '../src/core/geometry-tradeoff-evaluation.mjs';
+import { evaluateGeometryTradeoffs, estimateGeometrySensitivity, geometryMeasurementDigest } from '../src/core/geometry-tradeoff-evaluation.mjs';
 
 const a = 'a'.repeat(64), b = 'b'.repeat(64), c = 'c'.repeat(64);
-const obs = (id, metrics, sceneDigest = a) => ({ id, metrics, sceneDigest, measurementDigest: id === 'base' ? b : c });
+const obs = (id, metrics, sceneDigest = a, environmentDigest = b) => ({
+  id, metrics, sceneDigest, environmentDigest,
+  measurementDigest: geometryMeasurementDigest({ metrics, sceneDigest, environmentDigest })
+});
 const objectives = [
   { key: 'hierarchy', direction: 'maximize' },
   { key: 'junctionDeviation', direction: 'minimize' }
@@ -68,4 +71,21 @@ test('sensitivity uses measured parameter perturbations rather than geometry-spe
   assert.ok(Math.abs(r.derivatives.hierarchy - 0.1) < 1e-12);
   assert.ok(Math.abs(r.derivatives.junctionDeviation + 0.1) < 1e-12);
   assert.equal(r.changesAuthorized, false);
+});
+
+test('metric tampering and environment changes invalidate reuse', () => {
+  const valid = obs('valid', { hierarchy: 0.21, junctionDeviation: 0.14 });
+  const tampered = { ...valid, metrics: { ...valid.metrics, hierarchy: 0.51 } };
+  assert.equal(evaluateGeometryTradeoffs({ baseline: base, candidates: [tampered], objectives }).status, 'not_run');
+  assert.equal(evaluateGeometryTradeoffs({ baseline: base, candidates: [obs('other-env', valid.metrics, a, c)], objectives }).status, 'not_run');
+});
+
+test('multiple safe Pareto choices require review rather than arbitrary selection', () => {
+  const r = evaluateGeometryTradeoffs({ baseline: base, candidates: [
+    obs('strong-hierarchy', { hierarchy: 0.22, junctionDeviation: 0.19 }),
+    obs('strong-junction', { hierarchy: 0.16, junctionDeviation: 0.11 })
+  ], objectives });
+  assert.equal(r.status, 'multiple_improvements_requires_review');
+  assert.equal(r.selected, null);
+  assert.equal(r.frontier.length, 2);
 });
