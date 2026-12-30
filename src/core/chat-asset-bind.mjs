@@ -210,6 +210,66 @@ export function boundModelRuntimeSource(binding = {}) {
     '      return meshes;\n' +
     '    } catch (e) { return []; }\n' +
     '  }\n' +
+    '  function parseGlbDoc(bytes) {\n' +
+    '    try {\n' +
+    '      if (!bytes || bytes.length < 28) return null;\n' +
+    '      var jsonLen = u32(bytes, 12);\n' +
+    '      if (u32(bytes, 16) !== 0x4e4f534a || jsonLen < 2 || 20 + jsonLen > bytes.length) return null;\n' +
+    '      var json = "";\n' +
+    '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
+    '      var doc = JSON.parse(json);\n' +
+    '      var bin = null;\n' +
+    '      var binAt = 20 + jsonLen;\n' +
+    '      if (binAt + 8 <= bytes.length && u32(bytes, binAt + 4) === 0x004e4942) {\n' +
+    '        var binLen = u32(bytes, binAt);\n' +
+    '        if (binAt + 8 + binLen <= bytes.length) bin = bytes.subarray(binAt + 8, binAt + 8 + binLen);\n' +
+    '      }\n' +
+    '      return { doc: doc, bin: bin };\n' +
+    '    } catch (e) { return null; }\n' +
+    '  }\n' +
+    '  function glbMaterials(doc) {\n' +
+    '    return (Array.isArray(doc && doc.materials) ? doc.materials : []).slice(0, 8).map(function (item, index) {\n' +
+    '      var pbr = item && item.pbrMetallicRoughness || {};\n' +
+    '      return { name: typeof item.name === "string" && item.name ? item.name : ("material-" + index), color: Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor.slice(0, 4) : null, metallic: Number.isFinite(pbr.metallicFactor) ? pbr.metallicFactor : null, roughness: Number.isFinite(pbr.roughnessFactor) ? pbr.roughnessFactor : null };\n' +
+    '    });\n' +
+    '  }\n' +
+    '  function clipDuration(doc, bin, clip) {\n' +
+    '    var duration = 0;\n' +
+    '    var samplers = Array.isArray(clip && clip.samplers) ? clip.samplers : [];\n' +
+    '    for (var i = 0; i < samplers.length; i++) {\n' +
+    '      var acc = doc.accessors && doc.accessors[samplers[i] && samplers[i].input];\n' +
+    '      if (acc && Array.isArray(acc.max) && Number.isFinite(acc.max[0])) duration = Math.max(duration, acc.max[0]);\n' +
+    '      else if (acc && bin && acc.componentType === 5126 && acc.count > 0) {\n' +
+    '        var view = doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '        if (!view) continue;\n' +
+    '        var at = (view.byteOffset || 0) + (acc.byteOffset || 0) + (acc.count - 1) * (view.byteStride || 4);\n' +
+    '        if (at + 4 <= bin.byteLength) duration = Math.max(duration, new DataView(bin.buffer, bin.byteOffset, bin.byteLength).getFloat32(at, true));\n' +
+    '      }\n' +
+    '    }\n' +
+    '    return duration;\n' +
+    '  }\n' +
+    '  function glbClips(doc, bin) {\n' +
+    '    return (Array.isArray(doc && doc.animations) ? doc.animations : []).slice(0, 16).map(function (clip, index) {\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip) };\n' +
+    '    });\n' +
+    '  }\n' +
+    '  function bindClipPlayer(node, clips) {\n' +
+    '    if (!node || !clips.length) return;\n' +
+    '    var player = { clips: clips, clip: clips[0].name, time: 0, pose: 0, bound: true, running: true };\n' +
+    '    node.animations = clips;\n' +
+    '    node.animationPlayer = player;\n' +
+    '    var last = 0;\n' +
+    '    function tick(now) {\n' +
+    '      if (!player.running) return;\n' +
+    '      var clip = clips.find(function (item) { return item.name === player.clip; }) || clips[0];\n' +
+    '      var dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;\n' +
+    '      last = now || 0;\n' +
+    '      player.time = clip.duration > 0 ? (player.time + dt) % clip.duration : player.time + dt;\n' +
+    '      player.pose = player.time;\n' +
+    '      if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
+    '    }\n' +
+    '    if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
+    '  }\n' +
     '  function readPositions(doc, bin, index) {\n' +
     '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
     '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
@@ -284,14 +344,19 @@ export function boundModelRuntimeSource(binding = {}) {
     '    if (!row || !scene || row.loaded !== true || !row.buffer) return false;\n' +
     '    var meshes = parseGlbMeshes(row.buffer);\n' +
     '    if (!meshes.length) return false;\n' +
+    '    var parsed = parseGlbDoc(row.buffer);\n' +
+    '    var materials = parsed ? glbMaterials(parsed.doc) : [];\n' +
+    '    var clips = parsed ? glbClips(parsed.doc, parsed.bin) : [];\n' +
     '    for (var i = 0; i < meshes.length; i++) {\n' +
     '      var node = {\n' +
     '        isMesh: true, type: "Mesh", name: row.gameObjectId, visible: true,\n' +
     '        assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
+    '        material: materials[0] || null,\n' +
     '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, vertexCount: meshes[i].vertexCount, indexCount: meshes[i].indexCount },\n' +
     '        geometry: { attributes: { position: { count: meshes[i].vertexCount, array: meshes[i].positions } }, index: meshes[i].indices ? { count: meshes[i].indexCount, array: meshes[i].indices } : null },\n' +
     '        children: []\n' +
     '      };\n' +
+    '      bindClipPlayer(node, clips);\n' +
     '      if (typeof scene.add === "function") scene.add(node);\n' +
     '      else scene.children.push(node);\n' +
     '    }\n' +

@@ -89,6 +89,7 @@ test('the compiled browser probe records instantiated bound-model identity from 
   const page = extras => ({
     location: new URL(URL_),
     crypto: globalThis.crypto,
+    TextDecoder,
     fetch: async url => url === 'assets/boss-1.glb'
       ? { ok: true, arrayBuffer: async () => glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength) }
       : { ok: false },
