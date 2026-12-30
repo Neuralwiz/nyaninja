@@ -47,7 +47,12 @@ export function deriveCreativeGeometryStructure(requirements = '') {
   const structural = deriveStructuralRequirements(requirements);
   const text = typeof requirements === 'string' ? requirements : String(requirements?.sourceText ?? requirements?.requirements ?? '');
   const derived = deriveCreativeRequirements(text);
-  const parts = structural.parts.map(part => Object.freeze({
+  const namedParts = structural.parts.filter(part => {
+    const role = String(part.name ?? '').toLowerCase();
+    const category = /^(?:creature|organism|model)$/.test(role);
+    return !category || structural.parts.length === 1;
+  });
+  const parts = namedParts.map(part => Object.freeze({
     role: part.name,
     id: part.id ?? part.name,
     count: part.count == null ? 1 : part.count,
@@ -493,8 +498,14 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
   if (!parts.length) return null;
   const source = String(requirements || geometry?.structural?.sourceText || geometry?.source || '');
   const stemPart = parts.find(part => /(?:stem|stalk|trunk)/i.test(part.role));
-  const core = stemPart ?? parts[0];
+  const masses = parts.filter(part => part.branching !== true);
+  const softCore = masses.find(part => (part.modifiers ?? []).includes('soft') || /mantle/i.test(part.role));
+  const core = stemPart ?? softCore ?? parts[0];
   const stacked = parts.length === 2 && parts.every(part => part.branching !== true);
+  const spiral = /\b(?:spiral|twist(?:ed)?)\b/i.test(source);
+  const ribbed = /\brib(?:bed|s)?\b/i.test(source);
+  const curled = /\bcurl(?:ed|ing|s)?\b/i.test(source);
+  const lengthened = /\b(?:long|tapering)\b/i.test(source);
   const sweeps = [];
   const fusedParts = [];
   const joins = [];
@@ -511,7 +522,7 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     ? sweepSeries(coreCount, 0.12, 0.21, 0.1)
     : stemPart
       ? sweepSeries(coreCount, 0.07, 0.055, 0.035)
-      : sweepSeries(coreCount, 0.1, 0.21, 0.085);
+      : sweepSeries(coreCount, softCore ? 0.16 : 0.1, softCore ? 0.24 : 0.21, softCore ? 0.14 : 0.085);
   sweeps.push({
     kind: 'sweep',
     name: core.role,
@@ -519,8 +530,9 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     radii: coreRadii,
     eccentricities: sweepSeries(coreCount, 1.08, 1.22, 1.1),
     profiles: sweepSeries(coreCount, 2.05, 2.25, 2.1),
-    twists: sweepSeries(coreCount, 0.04, 0.16, 0.26),
-    smoothK: 0.05
+    twists: spiral && /(?:shell|coil)/i.test(core.role) ? sweepSeries(coreCount, 0.2, 1.4, 2.6) : sweepSeries(coreCount, 0.04, 0.16, 0.26),
+    smoothK: 0.05,
+    ...(ribbed && /(?:shell|coil)/i.test(core.role) ? { ribs: 9, ribAmp: 0.11 } : {})
   });
   fusedParts.push({
     name: core.role,
@@ -557,7 +569,51 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     });
     joins.push(neckPoints[0]);
   } else {
-    for (const part of parts.filter(item => item !== core)) {
+    let stackTop = corePoints[corePoints.length - 1][2];
+    for (const part of parts.filter(item => item !== core && item.branching !== true)) {
+      const coreTopRadius = coreRadii[coreRadii.length - 1];
+      const base = stackTop - coreTopRadius * 0.72;
+      const coverBase = Math.max(0.1, coreTopRadius * 0.78);
+      const points = Array.from({ length: 6 }, (_, index) => {
+        const t = index / 5;
+        const angle = spiral ? t * Math.PI * 2.8 : t * 0.4;
+        const orbit = spiral ? 0.07 + t * 0.15 : 0.02;
+        return [
+          round3(corePoints[1][0] + Math.cos(angle) * orbit),
+          round3(corePoints[1][1] + Math.sin(angle) * orbit),
+          round3(base + t * 0.56)
+        ];
+      });
+      const radii = sweepSeries(6, coverBase, coverBase * 0.72, coverBase * 0.32);
+      sweeps.push({
+        kind: 'sweep',
+        name: part.role,
+        points,
+        radii,
+        eccentricities: sweepSeries(6, 1.18, 1.42, 1.1),
+        profiles: sweepSeries(6, 2.2, 2.6, 2.1),
+        twists: spiral ? sweepSeries(6, 0.2, 1.6, 3.0) : sweepSeries(6, 0.04, 0.1, 0.16),
+        smoothK: 0.04,
+        ...(ribbed ? { ribs: 5, ribAmp: 0.25 } : {})
+      });
+      fusedParts.push({
+        name: part.role,
+        semanticId: part.id,
+        points: [points[2]],
+        radii: [radii[2]],
+        size: [round3(coverBase * 3.2), round3(coverBase * 2.8), 0.44]
+      });
+      joins.push(points[0]);
+      fillets.push({
+        kind: 'capsule',
+        start: points[0],
+        end: corePoints[1],
+        radius: round3(Math.max(coverBase * 0.92, coreTopRadius * 0.7)),
+        smoothK: roleFillet(part.role + ' ' + core.role, coverBase)
+      });
+      stackTop = points[points.length - 1][2];
+    }
+    for (const part of parts.filter(item => item !== core && item.branching === true)) {
       const count = Math.max(1, part.count ?? 1);
       for (let index = 0; index < count; index += 1) {
         const name = instanceName(part.role, index, count);
@@ -565,32 +621,46 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
         const angle = count === 1
           ? 0.35 + phase
           : (index / count) * Math.PI * 2 + 0.21 + phase * 0.15;
-        const reach = part.branching ? 0.62 + (index % 2) * 0.12 : 0.5 + (index % 2) * 0.09 + briefUnit(source, name + ':reach') * 0.06;
-        const attach = part.branching
-          ? corePoints[Math.min(corePoints.length - 1, 1 + (index % 3))]
-          : corePoints[1 + (index % 2)];
-        const lift = part.branching ? 0.16 + index * 0.05 : 0.04 + (index % 2) * 0.05;
-        const root = [
-          round3(attach[0] * 0.12),
-          round3(attach[1] * 0.12),
-          round3(attach[2])
-        ];
+        const reach = (lengthened ? 0.88 : 0.62) + (index % 2) * 0.12;
+        const spread = curled || lengthened;
+        const attach = spread
+          ? [
+            corePoints[1][0] + Math.cos(angle) * coreRadii[1] * 0.62,
+            corePoints[1][1] + Math.sin(angle) * coreRadii[1] * 0.62,
+            corePoints[1][2] - 0.02 + (index % 3) * 0.03
+          ]
+          : corePoints[Math.min(corePoints.length - 1, 1 + (index % 3))];
+        const lift = spread ? (index % 2 === 0 ? 0.16 : -0.04) + index * 0.02 : 0.16 + index * 0.05;
+        const root = spread
+          ? [round3(attach[0]), round3(attach[1]), round3(attach[2])]
+          : [round3(attach[0] * 0.12), round3(attach[1] * 0.12), round3(attach[2])];
+        const bend = curled ? 0.28 + (index % 3) * 0.06 : 0;
+        const side = index % 2 === 0 ? 1 : -1;
+        const tip = [attach[0] + Math.cos(angle) * reach, attach[1] + Math.sin(angle) * reach * 0.9, attach[2] + lift];
         const points = [
           root,
           [round3(attach[0] + Math.cos(angle) * reach * 0.36), round3(attach[1] + Math.sin(angle) * reach * 0.3), round3(attach[2] + lift * 0.35)],
           [round3(attach[0] + Math.cos(angle) * reach * 0.7), round3(attach[1] + Math.sin(angle) * reach * 0.62), round3(attach[2] + lift * 0.8)],
-          [round3(attach[0] + Math.cos(angle) * reach), round3(attach[1] + Math.sin(angle) * reach * 0.9), round3(attach[2] + lift)]
+          [round3(tip[0]), round3(tip[1]), round3(tip[2])]
         ];
-        const thick = part.branching ? 0.068 - (index % 2) * 0.01 : 0.074 + (index % 2) * 0.01;
-        const radii = sweepSeries(4, Math.max(0.135, thick * 1.55), thick * 1.32, thick * 0.42);
+        if (curled) {
+          points.push(
+            [round3(tip[0] + Math.cos(angle + 1.15) * bend), round3(tip[1] + Math.sin(angle + 1.15) * bend * side), round3(tip[2] - 0.06 - (index % 3) * 0.03)],
+            [round3(tip[0] + Math.cos(angle + 2.05) * bend * 1.35), round3(tip[1] + Math.sin(angle + 2.05) * bend * 1.2 * side), round3(tip[2] - 0.14 - (index % 2) * 0.04)]
+          );
+        }
+        const thick = 0.068 - (index % 2) * 0.01;
+        const radii = spread
+          ? sweepSeries(points.length, thick * 1.15, thick * 0.95, thick * 0.22)
+          : sweepSeries(points.length, Math.max(0.135, thick * 1.55), thick * 1.32, thick * 0.42);
         sweeps.push({
           kind: 'sweep',
           name,
           points,
           radii,
-          eccentricities: sweepSeries(4, 1.28, 1.62 + (index % 2) * 0.12, 1.18),
-          profiles: sweepSeries(4, 2.08, 2.28, 2.05),
-          twists: sweepSeries(4, 0.05, 0.12 + index * 0.03, 0.22),
+          eccentricities: sweepSeries(points.length, 1.28, 1.62 + (index % 2) * 0.12, 1.18),
+          profiles: sweepSeries(points.length, 2.08, 2.28, 2.05),
+          twists: sweepSeries(points.length, 0.05, 0.12 + index * 0.03, curled ? 0.55 : 0.22),
           smoothK: 0.07
         });
         fusedParts.push({
@@ -605,9 +675,11 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
         const fillet = roleFillet(part.role + ' ' + core.role, neighbor);
         fillets.push({
           kind: 'capsule',
-          start: [round3(attach[0]), round3(attach[1]), round3(attach[2])],
+          start: spread
+            ? [round3(corePoints[1][0]), round3(corePoints[1][1]), round3(corePoints[1][2])]
+            : [round3(attach[0]), round3(attach[1]), round3(attach[2])],
           end: points[1],
-          radius: round3(Math.max(neighbor * 0.92, 0.055)),
+          radius: round3(Math.max(neighbor * (spread ? 1.15 : 0.92), spread ? 0.06 : 0.055)),
           smoothK: fillet
         });
       }

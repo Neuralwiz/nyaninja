@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveCreativeRequirements } from '../src/core/creative-identity.mjs';
+import { deriveCreativeRequirements, deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
 import {
   creativeStructureDigest,
   deriveCreativeGeometryStructure,
@@ -21,6 +21,13 @@ test('requirement tokens do not treat original or right as rig evidence', () => 
   assert.equal(derived.requested.articulation.includes('right'), false);
   assert.equal(derived.requested.articulation.includes('articulated'), true);
   assert.equal(derived.requested.limbCount, 3);
+});
+
+test('an assembly name before the colon is not a required mesh when the body names the parts', () => {
+  const tide = deriveStructuralRequirements(UNSEEN);
+  assert.deepEqual(tide.parts.map(part => part.name), ['hull', 'stilt', 'sail', 'spar']);
+  const fen = deriveStructuralRequirements('Build an original asymmetric fen-warden: a low chitin carapace offset to the left, three uneven articulated stilts, two feelers on the left, one claw on the right, a translucent vane above the carapace, the vane must stay above the carapace, and a slow scanning motion of the vane.');
+  assert.deepEqual(fen.parts.map(part => part.name), ['carapace', 'stilt', 'feeler', 'claw', 'vane']);
 });
 
 test('unseen brief becomes parts, counts and spatial relations', () => {

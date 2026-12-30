@@ -44,10 +44,11 @@ const STOP_WORDS = new Set([
   'eller', 'ell', 'centrerat', 'centrerad', 'mitten', 'mitt', 'tydliga', 'tydligt',
   'bilder', 'bilderna', 'stadigt', 'fritt', 'ihop', 'smälta', 'smalta', 'gotiskt',
   'gothic', 'firmly', 'freely', 'clearly', 'visible', 'stå', 'sta',
-  'for', 'its', 'their', 'then', 'only', 'which', 'when', 'while', 'within', 'carrying', 'holding', 'supporting'
+  'for', 'its', 'their', 'then', 'only', 'which', 'when', 'while', 'within', 'carrying', 'holding', 'supporting',
+  'mysterious', 'deep', 'sea', 'long', 'different', 'direction', 'directions', 'asymmetric', 'alive', 'curl', 'curls', 'curling'
 ]);
 const MATERIAL_WORDS = /^(?:iron|steel|metal|rusted|rust|wood|wooden|glass|obsidian|hide|chitin|cloth|gold|crystal|stone|bone|copper|bronze|organic|translucent|armor|layered|bark|barkmaterial)$/;
-const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening)$/;
+const FORM_WORDS = /^(?:triangular|mechanical|organic|translucent|low|inner|dim|uneven|equal|trailing|hinged|articulated|soft|rigid|hard|angled|thin|tunna|tunn|branching|förgrening|forgrening|tapering|spiral|twisted|ribbed)$/;
 const RELATION_NOISE = new Set([
   'hanging', 'hang', 'centered', 'centre', 'center', 'offset', 'angled', 'must',
   'stay', 'remain', 'extend', 'four', 'three', 'two', 'five', 'six'
@@ -547,9 +548,15 @@ export function deriveStructuralRequirements(requirements = '') {
   const text = split.text;
   const body = structuralBody(text);
   const prefix = body === text ? '' : text.slice(0, text.length - body.length);
+  const bodyParts = extractPartsFromText(body);
+  // A name before the colon is the assembly. When the body already names the
+  // meshes, that assembly name is not itself a required part.
+  const prefixParts = bodyParts.length > 0
+    ? []
+    : extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source)));
   const extractedRaw = [
-    ...extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source))),
-    ...extractPartsFromText(body)
+    ...prefixParts,
+    ...bodyParts
   ].filter((part, index, rows) => rows.findIndex(item => item.name === part.name) === index);
   const extracted = extractedRaw.filter(part => !extractedRaw.some(other =>
     other.name !== part.name && other.name.length >= part.name.length + 1 &&
