@@ -297,6 +297,69 @@ test('registered owner requirements must each be covered by an exact-artifact pr
   assert.equal(missing.reason, 'PROJECT_REQUIREMENT_NOT_COVERED');
 });
 
+test('a proven generic movement claim does not cover a registered project requirement', async () => {
+  const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD movement', outcome: 'The player moves with WASD', importance: 1 },
+    { id: 'attack', sourceText: 'Mouse to attack', outcome: 'Mouse attack hits', importance: 0.8 }
+  ] }, ownerGoal);
+  const executeBrowser = async code => {
+    const id = /scenario: "([a-z0-9_-]+)"/.exec(code)?.[1] ?? 'boot';
+    const moved = id === 'move';
+    return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: id, contract: true, pageLoaded: true,
+      snaps: [
+        { label: 'before', state: { scene: 'playing', player: { x: 10, y: 10 }, combat: { hits: 0 } } },
+        { label: 'after', state: { scene: 'playing', player: { x: moved ? 40 : 10, y: 10 }, combat: { hits: id === 'attack' ? 1 : 0 } } }
+      ],
+      shots: [], page: { pageErrors: [] },
+      runtime: { frames: 4, maxGapMs: 16, viewport: { w: 1280, h: 720 }, input: { keyDown: 2, keyUp: 2 }, canvases: [{ width: 960, height: 540, visible: true, inViewport: true }] }
+    } };
+  };
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest, ownerGoal, requirementContract,
+    claims: [
+      { id: 'game_starts', label: 'starts', scenario: 'boot' },
+      { id: 'movement', label: 'movement', scenario: 'move' },
+      { id: 'melee_attack', label: 'attack', scenario: 'attack' }
+    ]
+  });
+  assert.equal(result.ledger.claims.find(row => row.id === 'movement').status, 'proven');
+  assert.equal(result.ledger.claims.find(row => row.id === 'melee_attack').status, 'proven');
+  for (const id of ['project:move', 'project:attack']) {
+    const row = result.ledger.claims.find(item => item.id === id);
+    assert.equal(row.status, 'not_run');
+    assert.equal(row.reason, 'PROJECT_REQUIREMENT_NOT_COVERED');
+  }
+});
+
+test('a registered requirement is covered only by a project probe whose intent equals its source text', async () => {
+  const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD movement', outcome: 'The player moves with WASD', importance: 1 }
+  ] }, ownerGoal);
+  let calls = 0;
+  const executeBrowser = async () => {
+    calls++;
+    if (calls === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: { wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }] },
+        claims: [{ id: 'move', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } }]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10 } } }], shots: [], page: { pageErrors: [] }
+    } };
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'wasdmove', contract: true,
+      snaps: [{ label: 'before', state: { player: { x: 10 } } }, { label: 'after', state: { player: { x: 48 } } }],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [], ownerGoal, requirementContract });
+  assert.equal(result.ledger.projectPlanStatus, 'accepted');
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:move').status, 'proven');
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:move').evidence.path, 'player.x');
+  assert.equal(result.ledger.requirementCoverage.status, 'covered');
+});
+
 test('registered requirements remain visible as not-run when the project provides no test plan', async () => {
   const ownerGoal = 'Create a puzzle game. Open the ancient door.';
   const requirementContract = validateGameRequirementContract({ objectives: [

@@ -150,6 +150,17 @@
   K.contract({
     seed, canvas, worldToCanvas: (x, y) => ({ x, y }),
     controls: { attack: 'mouse', inventory: 'KeyI', pause: 'Escape', restart: 'KeyR', interact: 'KeyE' },
+    // Project probes for owner excerpts. Coverage requires claim.intent to equal the registered sourceText.
+    testPlan: {
+      scenarios: {
+        wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }],
+        mousehit: [{ op: 'arrange', name: 'near_enemy' }, { op: 'mouse', target: 'enemy' }, { op: 'wait', ms: 160 }]
+      },
+      claims: [
+        { id: 'move', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
+        { id: 'attack', label: 'Mouse attack hits', intent: 'Mouse to attack', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } }
+      ]
+    },
     snapshot: () => ({ scene: S.scene, player: { x: S.player.x, y: S.player.y, hp: S.player.hp, maxHp: S.player.maxHp, level: S.player.level, xp: S.player.xp + (S.player.level - 1) * 1000, state: S.player.state },
       enemies: S.enemies.map(e => ({ id: e.id, type: e.type, x: e.x, y: e.y, hp: e.hp, maxHp: e.maxHp, alive: e.alive, state: e.state })),
       combat: { ...S.combat }, loot: { dropped: S.lootStats.dropped, pickedUp: S.lootStats.pickedUp, onGround: S.loot.map(l => ({ id: l.id, type: l.type, x: l.x, y: l.y })) },

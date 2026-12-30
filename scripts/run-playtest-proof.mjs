@@ -64,7 +64,7 @@ const prompt = promptFile ? await readFile(promptFile, 'utf8') : 'Skapa ett 2D a
 const claims = extractGameClaims(prompt);
 const digest = externalUrl ? sha(url) : sha(JSON.stringify(manifest));
 const t0 = Date.now();
-const { ledger, frames, run } = await runArtifactPlaytest({ executeBrowser, artifactUrl: url, artifactDigest: digest, claims, emit: event => { if (event.type.endsWith('scenario_started')) process.stdout.write(event.scenario + ' '); } });
+const { ledger, frames, run } = await runArtifactPlaytest({ executeBrowser, artifactUrl: url, artifactDigest: digest, claims, ownerGoal: prompt, emit: event => { if (event.type.endsWith('scenario_started')) process.stdout.write(event.scenario + ' '); } });
 console.log('\n' + ledgerAnswerSection(ledger));
 console.log('\n' + ledgerRepairBrief(ledger));
 console.log('\nplaytest ' + (Date.now() - t0) + ' ms, frames ' + frames.length);
