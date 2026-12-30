@@ -424,9 +424,16 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
       typeof coordinator.attestGameplayObservation !== 'function' ||
       await currentAssetDigest() !== build.assetInventoryDigest) return null;
   const claims = ledger.claims.map(({ id, status }) => ({ id, status }));
+  const boundModelRuntimeDigest = Number(build.assetAudit?.boundModelEvidenceCount) > 0 &&
+    typeof build.assetAudit?.boundModelRuntimeDigest === 'string' &&
+    /^[a-f0-9]{64}$/.test(build.assetAudit.boundModelRuntimeDigest)
+    ? build.assetAudit.boundModelRuntimeDigest : null;
+  const observationEnvironmentDigest = boundModelRuntimeDigest
+    ? createHash('sha256').update(build.assetInventoryDigest + ':' + boundModelRuntimeDigest).digest('hex')
+    : build.assetInventoryDigest;
   const entry = await coordinator.attestGameplayObservation({
     fence, revision, artifactDigest: manifest.artifactDigest, planDigest: build.planDigest,
-    assetInventoryDigest: build.assetInventoryDigest, scenarioDigest: ledger.scenarioDigest, contractDigest: contract.digest, claims
+    assetInventoryDigest: observationEnvironmentDigest, scenarioDigest: ledger.scenarioDigest, contractDigest: contract.digest, claims
   });
   const receipt = await journal.append(entry);
   const read = async row => {
@@ -446,7 +453,7 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
   if (!candidate || receipt.runId !== fence.runId || receipt.missionId !== fence.missionId || candidate.revision !== revision || candidate.artifactDigest !== ledger.artifactDigest ||
       JSON.stringify(candidate.claims) !== JSON.stringify(claims) ||
       entry.input.evidence.digests.source !== build.planDigest ||
-      entry.input.evidence.digests.environment !== build.assetInventoryDigest) return null;
+      entry.input.evidence.digests.environment !== observationEnvironmentDigest) return null;
 
   // Prefer the last fully proven control. A regression must not become the
   // new standard just because the next build follows it chronologically.

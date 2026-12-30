@@ -65,7 +65,7 @@ import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
 import { createMissionAssetCostBudget } from '../core/mission-asset-cost-budget.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence } from '../core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectBoundModelRuntimeEvidence, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence } from '../core/project-asset-audit.mjs';
 import { buildObservationChain, observationFromReceipts } from '../core/observation-chain.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence, inspectAnimationSequenceMotion } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
@@ -3373,6 +3373,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           }
         } catch { slotSpec = null; }
         let playtestFrames = [];
+        let renderedBoundModels = [];
         let renderedAnimationAssets = [];
         let renderedSpriteAssets = [];
         let renderEvidenceStatus = 'not_run';
@@ -3391,6 +3392,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             claimLedger = playtest.ledger;
             renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
             renderedSpriteAssets = collectRenderedSpriteAssetEvidence(playtest.run);
+            renderedBoundModels = collectBoundModelRuntimeEvidence(playtest.run);
             renderEvidenceStatus = playtest.run?.contract === true ? 'inspected' : 'not_run';
             playtestFrames = playtest.frames;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
@@ -3531,7 +3533,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
               animationEvidenceStatus: renderEvidenceStatus,
-              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: renderEvidenceStatus }
+              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: renderEvidenceStatus,
+              boundModels: renderedBoundModels, boundModelEvidenceStatus: renderEvidenceStatus }
           });
         } catch (error) {
           assetAudit = {

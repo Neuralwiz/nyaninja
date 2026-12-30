@@ -145,7 +145,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }\n' +
     '  function loadOne(spec) {\n' +
     '    var path = String(spec.path || "").replace(/^public\\//, "");\n' +
-    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, status: "not_run" };\n' +
+    '    var row = { assetId: spec.assetId, path: path, sha256: spec.sha256, gameObjectId: spec.gameObjectId, loaded: false, instantiated: false, status: "not_run" };\n' +
     '    state.models.push(row);\n' +
     '    return fetch(path, { cache: "no-store" }).then(function (res) {\n' +
     '      if (!res.ok) throw new Error("BOUND_MODEL_FETCH_FAILED");\n' +
@@ -159,6 +159,10 @@ export function boundModelRuntimeSource(binding = {}) {
     '        row.loaded = true;\n' +
     '        row.status = "loaded";\n' +
     '        row.bytes = bytes.length;\n' +
+    '        row.buffer = bytes;\n' +
+    '        row.instantiated = false;\n' +
+    '        row.sceneAttached = false;\n' +
+    '        row.meshCount = 0;\n' +
     '        return row;\n' +
     '      });\n' +
     '    }).catch(function (error) {\n' +
@@ -168,6 +172,159 @@ export function boundModelRuntimeSource(binding = {}) {
     '      throw error;\n' +
     '    });\n' +
     '  }\n' +
+    '  function u32(bytes, offset) {\n' +
+    '    return (bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24)) >>> 0;\n' +
+    '  }\n' +
+    '  function parseGlbMeshes(bytes) {\n' +
+    '    try {\n' +
+    '      if (!bytes || bytes.length < 28) return [];\n' +
+    '      var jsonLen = u32(bytes, 12);\n' +
+    '      if (u32(bytes, 16) !== 0x4e4f534a || jsonLen < 2 || 20 + jsonLen > bytes.length) return [];\n' +
+    '      var json = "";\n' +
+    '      for (var i = 0; i < jsonLen; i++) json += String.fromCharCode(bytes[20 + i]);\n' +
+    '      var doc = JSON.parse(json);\n' +
+    '      var bin = null;\n' +
+    '      var binAt = 20 + jsonLen;\n' +
+    '      if (binAt + 8 <= bytes.length && u32(bytes, binAt + 4) === 0x004e4942) {\n' +
+    '        var binLen = u32(bytes, binAt);\n' +
+    '        if (binAt + 8 + binLen <= bytes.length) bin = bytes.subarray(binAt + 8, binAt + 8 + binLen);\n' +
+    '      }\n' +
+    '      var meshes = [];\n' +
+    '      var list = Array.isArray(doc.meshes) ? doc.meshes : [];\n' +
+    '      for (var m = 0; m < list.length; m++) {\n' +
+    '        var prims = Array.isArray(list[m].primitives) ? list[m].primitives : [];\n' +
+    '        for (var p = 0; p < prims.length; p++) {\n' +
+    '          var positions = readPositions(doc, bin, prims[p] && prims[p].attributes && prims[p].attributes.POSITION);\n' +
+    '          var indices = readIndices(doc, bin, prims[p] && prims[p].indices);\n' +
+    '          if (positions && positions.length >= 9) meshes.push({ positions: positions, vertexCount: positions.length / 3, indices: indices, indexCount: indices ? indices.length : 0 });\n' +
+    '        }\n' +
+    '      }\n' +
+    '      return meshes;\n' +
+    '    } catch (e) { return []; }\n' +
+    '  }\n' +
+    '  function readPositions(doc, bin, index) {\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    if (!acc || !view || !bin || acc.componentType !== 5126 || acc.type !== "VEC3" || !(acc.count > 0)) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || 12;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + 12 > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Float32Array(acc.count * 3);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      out[i * 3] = dv.getFloat32(at, true);\n' +
+    '      out[i * 3 + 1] = dv.getFloat32(at + 4, true);\n' +
+    '      out[i * 3 + 2] = dv.getFloat32(at + 8, true);\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function readIndices(doc, bin, index) {\n' +
+    '    if (index == null) return null;\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    if (!acc || !view || !bin || acc.type !== "SCALAR" || !(acc.count > 0)) return null;\n' +
+    '    var size = acc.componentType === 5123 ? 2 : acc.componentType === 5125 ? 4 : acc.componentType === 5121 ? 1 : 0;\n' +
+    '    if (!size) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || size;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + size > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Uint32Array(acc.count);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      out[i] = size === 1 ? dv.getUint8(at) : size === 2 ? dv.getUint16(at, true) : dv.getUint32(at, true);\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function isSceneGraph(obj) {\n' +
+    '    return Boolean(obj && typeof obj === "object" && Array.isArray(obj.children));\n' +
+    '  }\n' +
+    '  function liveScene() {\n' +
+    '    if (isSceneGraph(window.scene)) return window.scene;\n' +
+    '    if (isSceneGraph(window.__NYANINJA_SCENE__)) return window.__NYANINJA_SCENE__;\n' +
+    '    return null;\n' +
+    '  }\n' +
+    '  function geometryMatches(node, mesh) {\n' +
+    '    var pos = node && node.geometry && node.geometry.attributes && node.geometry.attributes.position;\n' +
+    '    var idx = node && node.geometry && node.geometry.index;\n' +
+    '    if (!pos || !mesh || !(mesh.vertexCount > 0)) return false;\n' +
+    '    var vertexCount = pos.count > 0 ? pos.count : (pos.array ? pos.array.length / 3 : 0);\n' +
+    '    var indexCount = idx && idx.count > 0 ? idx.count : (idx && idx.array ? idx.array.length : 0);\n' +
+    '    if (vertexCount !== mesh.vertexCount) return false;\n' +
+    '    if (mesh.indexCount > 0 && indexCount !== mesh.indexCount) return false;\n' +
+    '    return node.visible !== false;\n' +
+    '  }\n' +
+    '  function countSceneMeshes(scene, row) {\n' +
+    '    var n = 0;\n' +
+    '    var meshes = row && row.buffer ? parseGlbMeshes(row.buffer) : [];\n' +
+    '    function walk(node) {\n' +
+    '      if (!node || typeof node !== "object") return;\n' +
+    '      var id = (node.userData && node.userData.assetId) || node.assetId;\n' +
+    '      var hash = (node.userData && node.userData.sha256) || node.sha256;\n' +
+    '      var objectId = (node.userData && node.userData.gameObjectId) || node.gameObjectId || node.name;\n' +
+    '      if (id === row.assetId && hash === row.sha256 && objectId === row.gameObjectId) {\n' +
+    '        for (var i = 0; i < meshes.length; i++) if (geometryMatches(node, meshes[i])) { n += 1; break; }\n' +
+    '      }\n' +
+    '      var kids = node.children;\n' +
+    '      if (Array.isArray(kids)) for (var k = 0; k < kids.length; k++) walk(kids[k]);\n' +
+    '    }\n' +
+    '    walk(scene);\n' +
+    '    return n;\n' +
+    '  }\n' +
+    '  function attachRow(row, scene) {\n' +
+    '    if (!row || !scene || row.loaded !== true || !row.buffer) return false;\n' +
+    '    var meshes = parseGlbMeshes(row.buffer);\n' +
+    '    if (!meshes.length) return false;\n' +
+    '    for (var i = 0; i < meshes.length; i++) {\n' +
+    '      var node = {\n' +
+    '        isMesh: true, type: "Mesh", name: row.gameObjectId, visible: true,\n' +
+    '        assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
+    '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, vertexCount: meshes[i].vertexCount, indexCount: meshes[i].indexCount },\n' +
+    '        geometry: { attributes: { position: { count: meshes[i].vertexCount, array: meshes[i].positions } }, index: meshes[i].indices ? { count: meshes[i].indexCount, array: meshes[i].indices } : null },\n' +
+    '        children: []\n' +
+    '      };\n' +
+    '      if (typeof scene.add === "function") scene.add(node);\n' +
+    '      else scene.children.push(node);\n' +
+    '    }\n' +
+    '    return true;\n' +
+    '  }\n' +
+    '  function clearInstantiation(row) {\n' +
+    '    if (!row) return;\n' +
+    '    row.instantiated = false;\n' +
+    '    row.sceneAttached = false;\n' +
+    '    row.meshCount = 0;\n' +
+    '    if (row.loaded === true) row.status = "loaded";\n' +
+    '  }\n' +
+    '  state.instantiate = function (assetId, gameObjectId, sha256) {\n' +
+    '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
+    '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
+    '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
+    '    var scene = liveScene();\n' +
+    '    if (!scene) return false;\n' +
+    '    if (countSceneMeshes(scene, row) > 0) return true;\n' +
+    '    return attachRow(row, scene);\n' +
+    '  };\n' +
+    '  state.markInstantiated = function (assetId, gameObjectId, sha256) {\n' +
+    '    var row = state.models.find(function (item) { return item.assetId === assetId && item.gameObjectId === gameObjectId; });\n' +
+    '    if (!row || row.loaded !== true || typeof row.sha256 !== "string" || row.sha256.length !== 64) return false;\n' +
+    '    if (typeof sha256 === "string" && sha256 !== row.sha256) return false;\n' +
+    '    var scene = liveScene();\n' +
+    '    if (!scene) { clearInstantiation(row); return false; }\n' +
+    '    var meshCount = countSceneMeshes(scene, row);\n' +
+    '    if (!(meshCount > 0)) { clearInstantiation(row); return false; }\n' +
+    '    row.meshCount = meshCount;\n' +
+    '    row.sceneAttached = true;\n' +
+    '    row.instantiated = true;\n' +
+    '    row.status = "instantiated";\n' +
+    '    return true;\n' +
+    '  };\n' +
+    '  state.observeScene = function () {\n' +
+    '    state.models.forEach(function (row) {\n' +
+    '      if (row.loaded === true) state.markInstantiated(row.assetId, row.gameObjectId, row.sha256);\n' +
+    '    });\n' +
+    '    return state.models;\n' +
+    '  };\n' +
     '  fetch("assets/bound-models.json", { cache: "no-store" }).then(function (res) {\n' +
     '    if (!res.ok) throw new Error("BOUND_MODEL_MANIFEST_FAILED");\n' +
     '    return res.json();\n' +
@@ -178,6 +335,8 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }).then(function () {\n' +
     '    state.loaded = state.models.length > 0 && state.models.every(function (row) { return row.loaded; });\n' +
     '    state.status = state.loaded ? "loaded" : "failed";\n' +
+    '    state.models.forEach(function (row) { if (row.loaded === true) state.instantiate(row.assetId, row.gameObjectId, row.sha256); });\n' +
+    '    state.observeScene();\n' +
     '  }).catch(function (error) {\n' +
     '    fail(error && error.message || error);\n' +
     '  });\n' +
