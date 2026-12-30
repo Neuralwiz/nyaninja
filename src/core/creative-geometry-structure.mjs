@@ -796,6 +796,20 @@ function compileSweptSkeletonOperations(geometry, selected, lod, requirements = 
         resolution: plan.resolution, smoothK: plan.smoothK,
         maxVertices: plan.maxVertices
       }, method: 'sdf_swept_skeleton', reason: 'OPERATOR_AUTHORED_SWEEP_GEOMETRY' },
+      {
+        op: 'run_isolated_script',
+        args: {
+          path: 'assets/application/scripts/retain-fused-assembly.py',
+          inputs: { fusedPartsJson: JSON.stringify(plan.fusedParts), remove: [] },
+          source: [
+            'obj = bpy.data.objects.get("Assembly")',
+            'if obj is None:',
+            '    raise RuntimeError("ASSEMBLY_MISSING")',
+            'obj["fusedParts"] = inputs["fusedPartsJson"]',
+            'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
+          ].join('\\n')
+        }
+      },
       { op: 'shade_smooth', args: { name: 'Assembly' } },
       { op: 'measure_geometry', args: {} },
       { op: 'inspect', args: {} }
