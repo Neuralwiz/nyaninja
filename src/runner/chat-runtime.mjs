@@ -141,6 +141,7 @@ import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
 import { createGameAssetPlanTool } from '../core/game-asset-plan.mjs';
+import { adviseGameStructure, extractGameStructure } from '../core/game-structural-intelligence.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
@@ -4299,7 +4300,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     });
     registry.register({
       name: 'game_register_requirements',
-      description: 'Before implementing a requested game, register both observable requirements and an open-vocabulary gameDesign contract. Preserve the owner’s genre language without a fixed genre enum; quote exact owner-request evidence for genre and core loop; describe the core loop, visual direction, constraints and forbidden patterns; mark readiness as ready or needs_clarification with one blocking question when needed. Never infer content from a negative instruction. Include every explicit mechanic, content item, interaction, progression rule and delivery constraint; do not invent genre defaults. Each objective sourceText and design evidence must be exact contiguous excerpts from the owner request. Registration is traceability, not implementation or proof. Use before editing/building.',
+      description: 'Before implementing a requested game, register both observable requirements and an open-vocabulary gameDesign contract. Preserve the owner’s genre language without a fixed genre enum; quote exact owner-request evidence for genre and core loop; describe the core loop, visual direction, constraints and forbidden patterns; mark readiness as ready or needs_clarification with one blocking question when needed. Never infer content from a negative instruction. Include every explicit mechanic, content item, interaction, progression rule and delivery constraint; do not invent genre defaults. Each objective sourceText and design evidence must be exact contiguous excerpts from the owner request. Registration is traceability, not implementation or proof. The receipt includes advisory structural comparison against the previous contract when one exists; continuation is never penalized for retained mechanics. Use before editing/building.',
       risk: 'write', version: '1.0.0',
       capabilities: ["workspace.write"], effects: ["workspace.write"],
       inputSchema: {
@@ -4335,7 +4336,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         required: ['objectives','gameDesign'], additionalProperties: false
       },
       execute: async input => {
+        const previousContract = gameRequirementContract;
         const contract = validateGameRequirementContract(input, ownerGoal);
+        const structureAdvice = adviseGameStructure({
+          current: contract,
+          priors: previousContract ? [previousContract] : [],
+          continuation: Boolean(previousContract) || isGameContinuationRequest(ownerGoal)
+        });
         await persistRequirementContract(contract);
         emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
           requirementContract: contract, contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
@@ -4346,12 +4353,13 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
-          caveat: 'Requirements are owner-grounded and registered, not implemented or proven. Each objective must be connected to source and exact-artifact test evidence.' };
+          structureAdvice,
+          caveat: 'Requirements are owner-grounded and registered, not implemented or proven. Each objective must be connected to source and exact-artifact test evidence. Structural comparison is advisory and never a novelty penalty.' };
       }
     });
     registry.register({
       name: 'game_inspect_project',
-      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), bounded static source map (relative imports, unresolved imports, cycles and entrypoint candidates; lexical evidence, not runtime proof), asset inventory and gameplay-system signals. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
+      description: 'Inspect the existing game project before changing it. Returns one joined project map: bounded source evidence and entry points, integrity-checked project intelligence (manifests, dependencies, lockfiles, runtime requirements, CI/task commands and evidence digest), bounded static source map (relative imports, unresolved imports, cycles and entrypoint candidates; lexical evidence, not runtime proof), asset inventory and gameplay-system signals. When a game requirement contract is registered, it also returns advisory structural features from that contract and the inspected source signals. Structural comparison is not gameplay proof. It also detects specialized mechanics subsystems from source evidence and returns their navigation map only when relevant. Subsystem profiles are source declarations, never certification. Commands are untrusted candidates, not permission to execute. Does not execute or verify gameplay.',
       risk: 'read', version: '1.2.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -4370,8 +4378,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             if (registry.get(name)) registry.setAvailability(name, true);
           }
         }
+        const structure = extractGameStructure({
+          ...(gameRequirementContract ?? {}),
+          gameplaySignals: game.gameplaySignals
+        });
         return {
-          ...game, projectIntelligence, projectSourceMap,
+          ...game, projectIntelligence, projectSourceMap, structure,
+          ...(gameRequirementContract ? {
+            structureAdvice: adviseGameStructure({
+              current: { ...gameRequirementContract, gameplaySignals: game.gameplaySignals },
+              priors: [gameRequirementContract],
+              continuation: true
+            })
+          } : {}),
           ...(currentProjectTask ? { currentProjectTask } : {}),
           ...(slotConfirmed ? { slotDomain, specializedProductionGuidance: slotProductionGuidance() } : {})
         };
