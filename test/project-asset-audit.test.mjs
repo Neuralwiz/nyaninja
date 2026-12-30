@@ -78,6 +78,7 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     assetId: 'hero-main',
     path: 'public/assets/hero-main.png',
     kind: 'character',
+    sha256: 'a'.repeat(64),
     binding: 'bound',
     gameObjectId: 'hero',
     animationState: null,

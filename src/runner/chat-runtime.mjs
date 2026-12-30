@@ -7000,7 +7000,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         'creative_compute_plan','creative_compute_preflight','creative_compute_produce','creative_compute_resume',
         'application_discover','application_observe','application_invoke','application_visual_observe',
         'algorithm_method_reuse','algorithm_evaluate'
-      ].filter(name => registry.get(name)), { remainingUsd, constructionMethods, environmentDigest: constructionEnvironmentDigest });
+      ].filter(name => registry.get(name)), { remainingUsd, constructionMethods, environmentDigest: constructionEnvironmentDigest, constructionTarget: base?.constructionTarget ?? null });
       if (!base && !current && !construction && !creative) return null;
       if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };

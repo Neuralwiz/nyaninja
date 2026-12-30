@@ -366,7 +366,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       spriteUse==='not_observed'?'sprite_not_observed':
       boundModelUse==='not_observed'||boundModelUse==='not_run'?'bound_model_not_instantiated':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
-    return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
+    return {assetId:asset.assetId,path:asset.path,kind:asset.kind,sha256:asset.sha256,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
       frameIndex:asset.binding?.frameIndex??null,animationUse,spriteUse,boundModelUse,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};

@@ -703,8 +703,33 @@ function projectQualityFeedback(quality, rows, index, revision) {
   };
 }
 
+const BOUND_MODEL_DEFECTS = new Set([
+  'bound_model_not_instantiated', 'bound_model_hash_mismatch', 'bound_model_provenance_mismatch'
+]);
+
+export function constructionTargetFromBuild(build) {
+  const artifactDigest = build?.artifactManifest?.artifactDigest ?? build?.claimLedger?.artifactDigest ?? null;
+  const items = Array.isArray(build?.assetAudit?.items) ? build.assetAudit.items : [];
+  const defect = items.find(item => BOUND_MODEL_DEFECTS.has(item?.status) &&
+    typeof item.assetId === 'string' && item.assetId &&
+    typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256));
+  if (!defect || typeof artifactDigest !== 'string' || !/^[a-f0-9]{64}$/.test(artifactDigest)) return null;
+  return Object.freeze({
+    assetId: defect.assetId,
+    sha256: defect.sha256,
+    gameObjectId: typeof defect.gameObjectId === 'string' ? defect.gameObjectId : null,
+    status: defect.status,
+    artifactDigest
+  });
+}
+
 export function gameFeedback(rows, revision, prior, contractDigest) {
   const { build, ledger, index, changedAfter } = latestBuildLedger(rows);
+  const constructionTarget = !changedAfter && revision === build?.workspaceRevision
+    ? constructionTargetFromBuild(build) : null;
+  const withTarget = value => constructionTarget
+    ? { ...(value ?? { revision }), constructionTarget }
+    : value;
   const chain = build?.observationChain && !changedAfter && revision === build.workspaceRevision
     ? compactObservation(build.observationChain) : null;
   const artifactDigest = build?.artifactManifest?.artifactDigest;
@@ -722,14 +747,14 @@ export function gameFeedback(rows, revision, prior, contractDigest) {
     return {revision, next:'verify_changed_source'};
   }
   if (index >= 0) {
-    if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return withChain(null);
+    if (!ledger || ledger.requirementContractDigest !== contractDigest || !build.qualityFeedback) return withTarget(withChain(null));
     if (build.qualityFeedback.revision != null && build.qualityFeedback.revision !== revision) {
       return { revision, next: 'verify_changed_source' };
     }
     if (build.qualityFeedback.artifactDigest && build.qualityFeedback.artifactDigest !== ledger.artifactDigest) {
-      return withChain(null);
+      return withTarget(withChain(null));
     }
-    return withChain(projectQualityFeedback(build.qualityFeedback, rows, index, revision));
+    return withTarget(withChain(projectQualityFeedback(build.qualityFeedback, rows, index, revision)));
   }
   // The coordinator returned authenticated history for the same project and
   // contract. A new run must build again to prove its current state.
