@@ -229,4 +229,3 @@ test('verified structural receipts admit a durable method that a later mission c
   assert.equal(later.receipt.output.construction.reusedMethod.identity, stored.identity);
   assert.equal(later.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
 });
-
