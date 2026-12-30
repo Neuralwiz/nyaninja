@@ -541,6 +541,17 @@ export function selectCreativeConstructionMethod({
     visualQuality: 'not_run',
     creativeComputeAvailable: creativeComputeAvailable === true
   };
+  if (authoredSkeleton != null && composition.executableOperations?.status !== 'ready') {
+    // Explicit authored geometry is an owner/Operator constraint, not a hint.
+    // Never replace a rejected plan with a preset or unrelated construction.
+    return Object.freeze({
+      ...base,
+      method: null,
+      status: 'not_run',
+      reason: composition.executableOperations?.reason ?? 'AUTHORED_SWEEP_NOT_COMPILED',
+      regenerateEntireAsset: false
+    });
+  }
   if (priorCandidateValid && defects.length && blenderAvailable) {
     return Object.freeze({
       ...base,
