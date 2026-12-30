@@ -316,7 +316,9 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const animationUse = !animationBound ? 'not_required' : sameAssetWrongHash ? 'provenance_mismatch'
       : exactAnimationFrame ? 'rendered'
         : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
-    const spriteBound = scope === 'game' && SPRITE_KINDS.has(asset.kind);
+    const boundRecord = boundModels.find(model =>
+      model.assetId === asset.assetId || assetWebPath(model.path) === webPath);
+    const spriteBound = scope === 'game' && SPRITE_KINDS.has(asset.kind) && !boundRecord && !/\.glb$/i.test(webPath);
     const exactSpriteEvidence = spriteBound && observedSpriteAssets.find(row =>
       row.assetId === asset.assetId && row.sha256 === asset.sha256 && includesAssetPath(row.url, webPath));
     const sameSpriteWrongProvenance = spriteBound && observedSpriteAssets.some(row =>
@@ -344,8 +346,6 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
     const keyedRaw=keyedSpriteDrawnRaw({asset,assets,workspaceFiles:source});
-    const boundRecord = boundModels.find(model =>
-      model.assetId === asset.assetId || assetWebPath(model.path) === webPath);
     const boundHashMismatch = Boolean(boundRecord && HASH.test(boundRecord.sha256) && boundRecord.sha256 !== asset.sha256);
     const boundObjectId = asset.binding?.gameObjectId ?? boundRecord?.gameObjectId ?? null;
     const exactBoundModel = Boolean(boundRecord) && observedBoundModels.some(row =>

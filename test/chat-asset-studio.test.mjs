@@ -315,7 +315,7 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
       if (url === 'assets/bound-models.json') {
         return { ok: true, json: async () => manifest };
       }
-      const asset = saved.find(item => item.path.replace(/^public\//, '') === url);
+      const asset = saved.find(item => item.path === url || item.path.replace(/^public\//, '') === url);
       if (!asset) return { ok: false };
       const bytes = asset.assetId === first.chatAsset.assetId ? firstBytes : secondBytes;
       return { ok: true, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
