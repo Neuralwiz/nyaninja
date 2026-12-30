@@ -42,6 +42,7 @@ test('end-to-end recorded Chrome playtest of the working fixture proves every cl
   const ledger = evaluateClaimLedger({ claims, run, artifactDigest: digest });
   assert.equal(ledger.verdict, 'proven', JSON.stringify(ledger.claims.filter(row => row.status !== 'proven')));
   assert.equal(ledger.summary.proven, claims.length);
+  assert.equal(typeof ledger.sceneId === 'string' && ledger.sceneId.length > 0, true);
   const attack = ledger.claims.find(row => row.id === 'melee_attack');
   assert.equal(attack.method, 'arranged_input', 'set-up via arrange() is disclosed, the hit itself was real input');
   assert.ok(attack.frames.some(frame => frame.label.startsWith('attack-') && /^[a-f0-9]{64}$/.test(frame.sha256)));

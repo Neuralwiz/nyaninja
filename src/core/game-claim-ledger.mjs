@@ -653,7 +653,9 @@ export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactD
     : rows.find(row => row.id === 'game_starts')?.status === 'failed' ? 'unplayable'
     : 'partial';
   if (run?.renderedVisuals?.status === 'failed' && verdict === 'proven') verdict = 'partial';
-  return { schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, inspectedAt, verdict, summary, contractPresent, seed: run?.seed ?? null, claims: rows, pageErrors: pageErrors.slice(0, 5), renderedVisuals: run?.renderedVisuals ?? null };
+  const scenes = [...new Set(allStates.map(state => typeof state.scene === 'string' ? state.scene.trim().slice(0, 64) : '').filter(Boolean))].sort();
+  const sceneId = scenes.length ? scenes.join('+').slice(0, 160) : null;
+  return { schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, inspectedAt, verdict, summary, contractPresent, seed: run?.seed ?? null, sceneId, claims: rows, pageErrors: pageErrors.slice(0, 5), renderedVisuals: run?.renderedVisuals ?? null };
 }
 
 const REASON_TEXT = {
@@ -764,7 +766,7 @@ function compactEvidence(evidence) {
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
-    scenarioDigest: ledger.scenarioDigest ?? null, visualEvidence: ledger.visualEvidence ?? null,
+    scenarioDigest: ledger.scenarioDigest ?? null, sceneId: ledger.sceneId ?? null, visualEvidence: ledger.visualEvidence ?? null,
     projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0, requirementContractDigest: ledger.requirementContractDigest ?? null, requirementCoverage: ledger.requirementCoverage ?? null,
     claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), scenario: row.scenario ?? null, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
