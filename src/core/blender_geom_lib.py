@@ -4561,16 +4561,19 @@ def measure_appendage_roots(obj):
             ]
         })
     measured = [item for item in children if item.get("status") == "measured"]
-    scores = [item["score"] for item in measured]
+    complete = bool(children) and len(measured) == len(children)
+    scores = [item["score"] for item in measured] if complete else []
     return {
-        "status": "measured" if measured else "not_run",
+        "status": "measured" if complete else ("partial" if measured else "not_run"),
         "object": obj.name,
         "parent": parent.get("name"),
         "children": children,
+        "measuredChildren": len(measured),
+        "totalChildren": len(children),
         "minScore": None if not scores else min(scores),
-        "minFlareRatio": None if not measured else min(item["flareRatio"] for item in measured),
-        "minNeckRatio": None if not measured else min(item["neckRatio"] for item in measured),
-        "maxJunctionCurvature": None if not measured else max(item["junctionCurvature"] for item in measured),
+        "minFlareRatio": min(item["flareRatio"] for item in measured) if complete else None,
+        "minNeckRatio": min(item["neckRatio"] for item in measured) if complete else None,
+        "maxJunctionCurvature": max(item["junctionCurvature"] for item in measured) if complete else None,
         "visualQuality": "not_run"
     }
 
