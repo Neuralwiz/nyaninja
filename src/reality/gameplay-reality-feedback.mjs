@@ -160,7 +160,8 @@ const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 
 function boundModelIdentity(row) {
   return Boolean(row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
-    typeof row.sha256 === 'string' && DIGEST.test(row.sha256));
+    typeof row.sha256 === 'string' && DIGEST.test(row.sha256) &&
+    typeof row.gameObjectId === 'string' && ASSET_ID.test(row.gameObjectId));
 }
 
 function instantiatedBoundModel(row) {
@@ -197,16 +198,22 @@ function lineageReceipt(row) {
 }
 
 /** Walk recorded revisions from the candidate digest back to the baseline digest. */
-export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSha256, lineage = [] } = {}) {
+export function assetRevisionLineageLinks({
+  assetId, baselineSha256, candidateSha256, lineage = [], verifiedReceipts = []
+} = {}) {
   if (typeof assetId !== 'string' || !ASSET_ID.test(assetId) ||
       !DIGEST.test(baselineSha256 ?? '') || !DIGEST.test(candidateSha256 ?? '')) return false;
   if (baselineSha256 === candidateSha256) return true;
+  const verified = new Set((Array.isArray(verifiedReceipts) ? verifiedReceipts : [])
+    .filter(value => typeof value === 'string' && value.length >= 2 && value.length <= 160));
+  if (!verified.size) return false;
   const previous = new Map();
   for (const row of Array.isArray(lineage) ? lineage : []) {
     if (row?.assetId !== assetId) continue;
     const digest = lineageDigest(row);
     const parent = lineagePrevious(row);
-    if (digest && parent && lineageReceipt(row)) previous.set(digest, parent);
+    const receipt = lineageReceipt(row);
+    if (digest && parent && receipt && verified.has(receipt)) previous.set(digest, parent);
   }
   const seen = new Set();
   for (let digest = candidateSha256; digest && !seen.has(digest); digest = previous.get(digest)) {
@@ -216,7 +223,7 @@ export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSh
   return false;
 }
 
-function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
+function compareBoundModelIdentity({ baseline, candidate, lineage = [], verifiedReceipts = [] } = {}) {
   if (uninstantiatedBoundModels(baseline) || uninstantiatedBoundModels(candidate)) {
     return Object.freeze({
       status: 'unknown',
@@ -236,7 +243,8 @@ function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
       assets: Object.freeze([])
     });
   }
-  const same = (left, right) => left == null || right == null || left === right;
+  const present = value => typeof value === 'string' && value.length > 0;
+  const same = (left, right) => present(left) && present(right) && left === right;
   if (!same(baseline.projectId, candidate.projectId) ||
       !same(baseline.sceneId, candidate.sceneId) ||
       !same(baseline.scenarioDigest, candidate.scenarioDigest) ||
@@ -263,7 +271,8 @@ function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
       assetId: prior.assetId,
       baselineSha256: prior.sha256,
       candidateSha256: next.sha256,
-      lineage
+      lineage,
+      verifiedReceipts
     });
     assets.push({
       ...record,
@@ -286,13 +295,13 @@ function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
  * Bound-model identity is the logical asset id plus a verified revision lineage.
  * Exact digests are recorded on both sides; an unlinked digest stays unknown.
  */
-export function compareGameplayRealityRuns({ baseline, candidate, lineage = [] } = {}) {
+export function compareGameplayRealityRuns({ baseline, candidate, lineage = [], verifiedReceipts = [] } = {}) {
   const validLedger = ledger => isRecord(ledger) &&
     ledger.schema === 'nyaninja/game-claim-ledger/v1' &&
     DIGEST.test(ledger.artifactDigest ?? '') && Array.isArray(ledger.claims);
   if (!validLedger(baseline) || !validLedger(candidate)) fail('GAMEPLAY_COMPARISON_LEDGER_INVALID');
   if (baseline.artifactDigest === candidate.artifactDigest) fail('GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL');
-  const assetComparison = compareBoundModelIdentity({ baseline, candidate, lineage });
+  const assetComparison = compareBoundModelIdentity({ baseline, candidate, lineage, verifiedReceipts });
   if (assetComparison.status === 'unknown') {
     return Object.freeze({
       schema: 'nyaninja/gameplay-reality-comparison/v1',
@@ -342,12 +351,14 @@ export function compareGameplayRealityRuns({ baseline, candidate, lineage = [] }
     if ((prior.scenario ?? null) !== (next.scenario ?? null)) {
       fail('GAMEPLAY_COMPARISON_SCENARIO_MISMATCH');
     }
+    const missingAfterProof = prior.status === 'proven' &&
+      (next.status === 'not_run' || next.status === 'not_implemented');
     return {
       id,
       scenario: next.scenario ?? null,
       baseline: prior.status,
       candidate: next.status,
-      outcome: status === 'inconclusive' ? 'unresolved' : status,
+      outcome: missingAfterProof ? 'regression' : status === 'inconclusive' ? 'unresolved' : status,
       baselineArtifactDigest: baseline.artifactDigest,
       candidateArtifactDigest: candidate.artifactDigest
     };
@@ -382,8 +393,9 @@ export function compareGameplayRealityRuns({ baseline, candidate, lineage = [] }
     improvements,
     unresolved,
     rows,
-    recommendation: comparison.recommendation === 'review_candidate' && status !== 'candidate_ready_for_review'
-      ? 'collect_evidence' : comparison.recommendation,
+    recommendation: regressions.length ? 'retain_baseline'
+      : comparison.recommendation === 'review_candidate' && status !== 'candidate_ready_for_review'
+        ? 'collect_evidence' : comparison.recommendation,
     promotion: 'not_performed',
     caveat: 'A clean matched playtest makes a candidate eligible for review only. It does not establish fun, balance, general quality, or deployment approval.'
   });

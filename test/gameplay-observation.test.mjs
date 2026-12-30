@@ -52,7 +52,7 @@ function playtestBuild({ revision, artifactDigest, sha256, claimStatus }) {
     artifactManifest: { artifactDigest, workspaceRevision: revision, planDigest },
     browserStatus: 'inspected',
     browserEvidence: {
-      artifactDigest, status: 'inspected',
+      artifactDigest, status: 'inspected', sceneId: 'arena',
       boundModels: [{
         assetId: 'boss-1', sha256, gameObjectId: 'boss-model',
         loaded: true, instantiated: true, sceneAttached: true, meshCount: 1
@@ -61,7 +61,7 @@ function playtestBuild({ revision, artifactDigest, sha256, claimStatus }) {
     assetAudit: { status: 'verified' },
     artifactPreview: { status: 'available', expiresAt: Date.now() + 60000 },
     claimLedger: {
-      schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, scenarioDigest, contractPresent: true,
+      schema: 'nyaninja/game-claim-ledger/v1', artifactDigest, scenarioDigest, sceneId: 'arena', contractPresent: true,
       requirementContractDigest: contractDigest, verdict: claimStatus === 'proven' ? 'proven' : 'partial',
       claims: [{ id: 'project:turn', status: claimStatus, label: 'Turn' }],
       summary: { total: 1, failed: claimStatus === 'failed' ? 1 : 0, proven: claimStatus === 'proven' ? 1 : 0, notRun: 0, notImplemented: 0 }
@@ -223,6 +223,49 @@ test('loaded and hash-checked bound models without scene instantiation stay unkn
   const result = await observe(candidate);
   assert.equal(result?.assetComparison?.status, 'unknown');
   assert.equal(result?.recommendation, 'collect_evidence');
+});
+
+test('historical bound-model evidence must match the exact artifact digest', async () => {
+  const storage = projectStorage();
+  const coordinator = new RepairCoordinator({ storage }, { RUNNER_RECEIPT_SIGNING_KEY: randomBytes(32).toString('base64') });
+  await coordinator.claimMissionRun({ ...fence, now: Date.now() });
+  const baselineSha = 'a'.repeat(64);
+  const improvedSha = 'b'.repeat(64);
+  coordinator.getProjectAsset = async () => ({ assetId: 'boss-1', version: 2, sha256: improvedSha });
+  coordinator.getProjectAssetRevision = async ({ version }) => version === 1
+    ? { assetId: 'boss-1', version: 1, sha256: baselineSha }
+    : { assetId: 'boss-1', version: 2, sha256: improvedSha, parentSha256: baselineSha };
+  const journal = new RunJournal({ ...identity, store: coordinator.journalStore });
+  const contract = {
+    digest: contractDigest, intent: 'Turn when asked.',
+    objectives: [{ id: 'turn', outcome: 'The player can turn.', importance: 1 }]
+  };
+  const observe = build => observeGameBuild({
+    build, contract, fence, journal, coordinator, previous: [],
+    currentAssetDigest: async () => input.assetInventoryDigest,
+    isAvailable: () => true, emit() {}
+  });
+  const baselineBuild = playtestBuild({
+    revision: 0, artifactDigest: '1'.repeat(64), sha256: baselineSha, claimStatus: 'failed'
+  });
+  await observe(baselineBuild);
+  await journal.append({
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: playtestBuild({ revision: 0, artifactDigest: '9'.repeat(64), sha256: improvedSha, claimStatus: 'failed' }),
+    projectId: identity.projectId, missionId: identity.missionId, runId: identity.runId
+  });
+  await coordinator.writeWorkspaceFile({
+    path: 'index.html', content: '<canvas></canvas>', mode: 'create', expectedSha256: null
+  });
+  await journal.append({
+    kind: 'tool', name: 'chat_asset_revise', status: 'ok',
+    output: { assetId: 'boss-1', sha256: improvedSha, attemptId: fence.attemptId },
+    projectId: identity.projectId, missionId: identity.missionId, runId: identity.runId
+  });
+  const result = await observe(playtestBuild({
+    revision: 1, artifactDigest: '2'.repeat(64), sha256: improvedSha, claimStatus: 'proven'
+  }));
+  assert.equal(result?.assetComparison?.status, 'unknown');
 });
 
 test('asset drift, expired preview and mismatched browser receipts prevent signing', async () => {

@@ -438,24 +438,53 @@ function boundModelRowsFromBuild(build) {
   return [];
 }
 
-function boundModelsForObservation({ artifactDigest, revision, build, journal, previous }) {
-  if (build?.artifactManifest?.artifactDigest === artifactDigest || build?.workspaceRevision === revision) {
-    const current = boundModelRowsFromBuild(build);
+function artifactDigestOf(row) {
+  return row?.artifactDigest ?? row?.artifactManifest?.artifactDigest ?? row?.input?.evidence?.digests?.artifact ?? null;
+}
+
+function buildForArtifact({ artifactDigest, build, journal, previous }) {
+  if (typeof artifactDigest !== 'string' || !DIGEST.test(artifactDigest)) return null;
+  if (build?.artifactManifest?.artifactDigest === artifactDigest) return build;
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  for (const row of rows.slice(-32).reverse()) {
+    const output = row?.output;
+    if (output?.schema === 'nyaninja/project-build-result/v1' && output.artifactManifest?.artifactDigest === artifactDigest) {
+      return output;
+    }
+  }
+  return null;
+}
+
+function sceneIdForArtifact(args) {
+  const found = buildForArtifact(args);
+  const sceneId = found?.claimLedger?.sceneId ?? found?.browserEvidence?.sceneId ?? found?.sceneId ?? null;
+  return typeof sceneId === 'string' && sceneId.length > 0 ? sceneId : null;
+}
+
+function verifiedReceiptIds({ journal, previous }) {
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  const ids = [];
+  for (const row of rows.slice(-64)) {
+    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    for (const value of [row.attemptId, row.output?.attemptId, row.output?.buildAttemptId, row.output?.correctionId, row.id, row.hash]) {
+      if (typeof value === 'string' && value.length >= 2 && value.length <= 160) ids.push(value);
+    }
+  }
+  return ids;
+}
+
+function boundModelsForObservation({ artifactDigest, build, journal, previous }) {
+  const exact = buildForArtifact({ artifactDigest, build, journal, previous });
+  if (exact) {
+    const current = boundModelRowsFromBuild(exact);
     if (current.length) return current;
   }
   const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
   for (const row of rows.slice(-32).reverse()) {
-    if (Array.isArray(row?.boundModels) && row.boundModels.length) {
-      const models = boundModelRowsFromBuild({ boundModels: row.boundModels });
-      if (models.length && (row.artifactDigest === artifactDigest || row.revision === revision ||
-          row.input?.evidence?.digests?.artifact === artifactDigest)) return models;
-    }
-    const output = row?.output;
-    if (output?.schema === 'nyaninja/project-build-result/v1' &&
-        (output.artifactManifest?.artifactDigest === artifactDigest || output.workspaceRevision === revision)) {
-      const models = boundModelRowsFromBuild(output);
-      if (models.length) return models;
-    }
+    if (!Array.isArray(row?.boundModels) || !row.boundModels.length) continue;
+    if (artifactDigestOf(row) !== artifactDigest) continue;
+    const models = boundModelRowsFromBuild({ boundModels: row.boundModels });
+    if (models.length) return models;
   }
   return [];
 }
@@ -494,7 +523,7 @@ function productionReceiptForDigest({ journal, previous, assetId, sha256 }) {
     const digest = [output.sha256, output.glbSha256, output.chatAsset?.sha256, output.assetRevision?.glbSha256]
       .find(value => typeof value === 'string' && DIGEST.test(value));
     const id = output.assetId ?? output.chatAsset?.assetId ?? output.assetRevision?.assetId ?? null;
-    if (digest !== sha256 || (id != null && id !== assetId)) continue;
+    if (digest !== sha256 || id !== assetId) continue;
     const receipt = [row.attemptId, output.attemptId, output.buildAttemptId, output.correctionId, row.id, row.hash]
       .find(value => typeof value === 'string' && value.length >= 2 && value.length <= 160);
     if (receipt) return receipt;
@@ -583,10 +612,11 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     return {
       schema: ledger.schema, projectId: row.projectId, revision: Number(evidence.subject.id),
       artifactDigest: evidence.digests.artifact, scenarioDigest: evidence.digests.evaluator,
+      environmentDigest: evidence.digests.environment,
+      sceneId: sceneIdForArtifact({ artifactDigest: evidence.digests.artifact, build, journal, previous }),
       status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind})),
       boundModels: boundModelsForObservation({
-        artifactDigest: evidence.digests.artifact, revision: Number(evidence.subject.id),
-        build, journal, previous
+        artifactDigest: evidence.digests.artifact, build, journal, previous
       })
     };
   };
@@ -596,6 +626,8 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
       entry.input.evidence.digests.source !== build.planDigest ||
       entry.input.evidence.digests.environment !== observationEnvironmentDigest) return null;
   candidate.boundModels = boundModelRowsFromBuild(build);
+  candidate.environmentDigest = entry.input.evidence.digests.environment;
+  candidate.sceneId = sceneIdForArtifact({ artifactDigest: candidate.artifactDigest, build, journal, previous });
 
   // Prefer the last fully proven control. A regression must not become the
   // new standard just because the next build follows it chronologically.
@@ -612,7 +644,9 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     coordinator, projectId: fence.projectId, journal, previous,
     assetIds: [...(baseline.boundModels ?? []), ...(candidate.boundModels ?? [])].map(row => row.assetId)
   }) : [];
-  const comparison = baseline ? compareGameplayRealityRuns({ baseline, candidate, lineage }) : null;
+  const comparison = baseline ? compareGameplayRealityRuns({
+    baseline, candidate, lineage, verifiedReceipts: verifiedReceiptIds({ journal, previous })
+  }) : null;
   const regressions = comparison?.regressions.map(row => row.id) ?? [];
   const objectives = contract.objectives;
   const bindings = objectives.map(objective => ({

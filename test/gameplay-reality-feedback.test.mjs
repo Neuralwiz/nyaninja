@@ -143,18 +143,19 @@ test('an improved asset with a new digest and valid lineage is a valid compariso
   const baseline = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
   };
   const candidate = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
   };
   const result = compareGameplayRealityRuns({
     baseline, candidate,
-    lineage: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64), receiptId: 'r-revise-1' }]
+    lineage: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64), receiptId: 'r-revise-1' }],
+    verifiedReceipts: ['r-revise-1']
   });
   assert.equal(result.status, 'candidate_ready_for_review');
   assert.equal(result.summary.improved, 1);
@@ -169,13 +170,13 @@ test('a swapped unrelated asset with the same id and no lineage yields unknown',
   const baseline = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
   };
   const candidate = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'c'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'c'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
   };
   const result = compareGameplayRealityRuns({ baseline, candidate, lineage: [] });
@@ -192,13 +193,13 @@ test('a lineage link without a production receipt yields unknown', async () => {
   const baseline = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
   };
   const candidate = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
   };
   const result = compareGameplayRealityRuns({
@@ -207,6 +208,94 @@ test('a lineage link without a production receipt yields unknown', async () => {
   });
   assert.equal(result.status, 'unknown');
   assert.equal(result.assetComparison.reason, 'ASSET_LINEAGE_UNVERIFIED');
+});
+
+test('missing or mismatched bound-model comparison context yields unknown', async () => {
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const baseline = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
+  };
+  const candidate = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
+  };
+  const lineage = [];
+  for (const field of ['projectId', 'sceneId', 'scenarioDigest', 'environmentDigest']) {
+    const missingBaseline = { ...baseline };
+    delete missingBaseline[field];
+    const missing = compareGameplayRealityRuns({ baseline: missingBaseline, candidate, lineage });
+    assert.equal(missing.status, 'unknown', field + ' missing on baseline');
+    assert.equal(missing.assetComparison.reason, 'ASSET_COMPARISON_CONTEXT_MISMATCH');
+    const missingCandidate = { ...candidate };
+    delete missingCandidate[field];
+    const missingOther = compareGameplayRealityRuns({ baseline, candidate: missingCandidate, lineage });
+    assert.equal(missingOther.status, 'unknown', field + ' missing on candidate');
+  }
+  const mismatched = compareGameplayRealityRuns({
+    baseline, candidate: { ...candidate, environmentDigest: '3'.repeat(64) }, lineage
+  });
+  assert.equal(mismatched.status, 'unknown');
+  assert.equal(mismatched.assetComparison.reason, 'ASSET_COMPARISON_CONTEXT_MISMATCH');
+});
+
+test('adversarial comparisons cannot accept swapped artifacts, forged receipts or hidden regressions', async () => {
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const baseline = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [
+      { id: 'movement', scenario: 'move', status: 'proven' },
+      { id: 'combat', scenario: 'attack', status: 'failed' }
+    ]
+  };
+  const improved = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [
+      { id: 'movement', scenario: 'move', status: 'proven' },
+      { id: 'combat', scenario: 'attack', status: 'proven' }
+    ]
+  };
+  const lineage = [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64), receiptId: 'r-revise-1' }];
+  const forged = compareGameplayRealityRuns({
+    baseline, candidate: improved, lineage, verifiedReceipts: ['r-other-receipt']
+  });
+  assert.equal(forged.status, 'unknown');
+  assert.equal(forged.assetComparison.reason, 'ASSET_LINEAGE_UNVERIFIED');
+  const swappedArtifact = compareGameplayRealityRuns({
+    baseline,
+    candidate: {
+      ...improved,
+      boundModels: [{ assetId: 'boss-1', sha256: 'c'.repeat(64), gameObjectId: 'boss-model', instantiated: true, sceneAttached: true, meshCount: 1 }]
+    },
+    lineage, verifiedReceipts: ['r-revise-1']
+  });
+  assert.equal(swappedArtifact.status, 'unknown');
+  const missingEnv = compareGameplayRealityRuns({
+    baseline, candidate: { ...improved, environmentDigest: undefined }, lineage, verifiedReceipts: ['r-revise-1']
+  });
+  assert.equal(missingEnv.status, 'unknown');
+  const hidden = compareGameplayRealityRuns({
+    baseline,
+    candidate: {
+      ...improved,
+      claims: [
+        { id: 'movement', scenario: 'move', status: 'not_run' },
+        { id: 'combat', scenario: 'attack', status: 'proven' }
+      ]
+    },
+    lineage, verifiedReceipts: ['r-revise-1']
+  });
+  assert.equal(hidden.status, 'candidate_regressed');
+  assert.deepEqual(hidden.regressions.map(row => row.id), ['movement']);
+  assert.equal(hidden.recommendation, 'retain_baseline');
 });
 
 test('comparison refuses different claim sets, scenarios or identical artifacts', async () => {
