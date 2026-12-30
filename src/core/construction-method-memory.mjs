@@ -74,6 +74,21 @@ function identityBody(record) {
   };
 }
 
+// Keep the method contract identity stable while separately binding the actual
+// observations, failures and freshness used to justify reuse. Older unbound
+// records fail closed until regenerated from verified receipts.
+function evidenceBody(record) {
+  return {
+    verifiedCases: record.verifiedCases,
+    knownFailures: record.knownFailures,
+    quality: record.quality,
+    cost: record.cost,
+    origin: record.origin,
+    storedAt: record.storedAt,
+    distinctObjects: record.distinctObjects
+  };
+}
+
 function caseDigest(item) {
   return digestValue({
     object: item.object,
@@ -169,7 +184,7 @@ export function createConstructionMethodRecord({
     generalSkillVerified: false,
     distinctObjects: distinctObjects.size
   };
-  return Object.freeze({ ...body, identity: digestValue(identityBody(body)) });
+  return Object.freeze({ ...body, identity: digestValue(identityBody(body)), evidenceDigest: digestValue(evidenceBody(body)) });
 }
 
 export function assessConstructionMethodReuse(record, {
@@ -178,6 +193,9 @@ export function assessConstructionMethodReuse(record, {
   if (!isRecord(record) || record.schema !== CONSTRUCTION_METHOD_SCHEMA) return refuse('CONSTRUCTION_METHOD_INVALID');
   if (revoked) return refuse('CONSTRUCTION_METHOD_REVOKED');
   if (digestValue(identityBody(record)) !== record.identity) return refuse('CONSTRUCTION_METHOD_TAMPERED');
+  if (!SHA256.test(record.evidenceDigest ?? '') || digestValue(evidenceBody(record)) !== record.evidenceDigest) {
+    return refuse('CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+  }
   if (record.grantsPermission !== false || record.generalSkillVerified !== false) return refuse('CONSTRUCTION_METHOD_INVALID');
   if (!SHA256.test(environmentDigest ?? '') || environmentDigest !== record.environmentDigest) {
     return refuse('CONSTRUCTION_METHOD_ENVIRONMENT_CHANGED');
@@ -387,6 +405,8 @@ export function createConstructionMethodLibrary({ projectMemoryStore, projectId,
     },
     async remember(record) {
       if (record?.schema !== CONSTRUCTION_METHOD_SCHEMA) fail('CONSTRUCTION_METHOD_INVALID');
+      if (!SHA256.test(record.evidenceDigest ?? '') || digestValue(evidenceBody(record)) !== record.evidenceDigest ||
+          digestValue(identityBody(record)) !== record.identity) fail('CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
       await persist(record, 'stored');
       methods.set(record.identity, record);
       return record;
