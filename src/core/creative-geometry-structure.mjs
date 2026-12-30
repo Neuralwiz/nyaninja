@@ -743,6 +743,10 @@ function compileSmoothTransitionOperations(geometry, selected, lod) {
       }
     },
     { op: 'shade_smooth', args: { name: 'Assembly' } },
+    ...plan.joins.slice(0, 3).map(center => ({
+      op: 'refine_local',
+      args: { name: 'Assembly', tolerance: 0.02, maxVertices: 10000, center, radius: 0.16 }
+    })),
     {
       op: 'deform_region',
       args: {
