@@ -28,6 +28,7 @@ function sourceAssetReferences(files, manifestFiles = []) {
     found.set(webPath,row);
   };
   const manifestConsumer = /(?:public\/)?assets\/(?:asset-manifest|assets\.manifest)\.json(?:[?#][^\s"'\x60)]*)?/i;
+  const boundModelConsumer = /(?:public\/)?(?:assets\/)?bound-models\.json(?:[?#][^\s"'\x60)]*)?|(?:^|\/)bound-model\.js(?:[?#][^\s"'\x60)]*)?/i;
   for (const file of files) {
     const content = typeof file?.content === 'string' ? file.content : '';
     for (const match of content.matchAll(pattern)) add(match[0], file.path);
@@ -46,18 +47,48 @@ function sourceAssetReferences(files, manifestFiles = []) {
       }
     }
   }
+  const boundConsumers = files.filter(file =>
+    (typeof file?.path === 'string' && /(?:^|\/)bound-model\.js$/i.test(file.path)) ||
+    (typeof file?.content === 'string' && boundModelConsumer.test(file.content)));
+  if (boundConsumers.length && Array.isArray(manifestFiles)) {
+    for (const manifestFile of manifestFiles) {
+      if (!/(?:^|\/)bound-models\.json$/i.test(manifestFile?.path ?? '')) continue;
+      let manifest;
+      try { manifest = JSON.parse(manifestFile?.content ?? ''); } catch { continue; }
+      if (manifest?.schema !== 'nyaninja/bound-models/v1' || !Array.isArray(manifest.models)) continue;
+      for (const model of manifest.models.slice(0, 64)) {
+        if (typeof model?.path !== 'string' || !model.path.startsWith('public/assets/')) continue;
+        for (const consumer of boundConsumers) add(model.path, consumer.path);
+      }
+    }
+  }
   return found;
+}
+
+function boundModelRecords(files) {
+  const records = [];
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!/(?:^|\/)bound-models\.json$/i.test(file?.path ?? '') || typeof file?.content !== 'string') continue;
+    let manifest;
+    try { manifest = JSON.parse(file.content); } catch { continue; }
+    if (manifest?.schema !== 'nyaninja/bound-models/v1' || !Array.isArray(manifest.models)) continue;
+    for (const model of manifest.models.slice(0, 64)) {
+      if (typeof model?.path !== 'string' || typeof model?.sha256 !== 'string' || typeof model?.gameObjectId !== 'string') continue;
+      records.push(model);
+    }
+  }
+  return records;
 }
 
 /** Exact project asset paths referenced by the current source snapshot. */
 export function referencedProjectAssetPaths(files = []) {
   if (!Array.isArray(files)) throw new Error('PROJECT_ASSET_REFERENCE_INPUT_INVALID');
   const source = files.filter(file => typeof file?.path === 'string' &&
-    !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) &&
+    !/(?:^|\/)(?:asset-manifest|assets\.manifest|bound-models)\.json$/i.test(file.path) &&
     /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc|gd|tscn|tres|godot)$/i.test(file.path))
     .map(file => ({ path: file.path, content: typeof file.content === 'string' ? file.content : '' }));
   const manifestFiles = files.filter(file => typeof file?.path === 'string' &&
-    /^(?:assets\/(?:asset-manifest|assets\.manifest)\.json)$/i.test(file.path));
+    /^(?:assets\/(?:asset-manifest|assets\.manifest|bound-models)\.json)$/i.test(file.path));
   return new Set([...sourceAssetReferences(source, manifestFiles).keys()].map(path => 'public/' + path));
 }
 function validBinding(binding) {
@@ -182,12 +213,16 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       typeof row.keyed === 'boolean' && typeof row.hadAlpha === 'boolean' &&
       Array.isArray(row.issues) && row.issues.length <= 8 && row.issues.every(issue => typeof issue === 'string'))
     .slice(0, 512);
-  const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
+  const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest|bound-models)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
   const manifestFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
-    /^(?:assets\/(?:asset-manifest|assets\.manifest)\.json)$/i.test(file.path));
+    /^(?:assets\/(?:asset-manifest|assets\.manifest|bound-models)\.json)$/i.test(file.path));
   const references = sourceAssetReferences(source, manifestFiles);
   const declaredGameObjects = sourceGameObjectIds(source);
+  const boundModels = boundModelRecords(workspaceFiles);
+  for (const model of boundModels) {
+    if (ID.test(model.gameObjectId)) declaredGameObjects.add(model.gameObjectId);
+  }
   const workspaceAssetFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
     /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
   const workspaceAssetPaths = new Set(workspaceAssetFiles.map(file => file.path.slice(7)));
@@ -256,7 +291,10 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
     const keyedRaw=keyedSpriteDrawnRaw({asset,assets,workspaceFiles:source});
-    const status=failed?'browser_load_failed':keyedRaw?'keyed_sprite_drawn_raw':!sourceReferences.length?'unused':
+    const boundRecord = boundModels.find(model =>
+      model.assetId === asset.assetId || assetWebPath(model.path) === webPath);
+    const boundHashMismatch = Boolean(boundRecord && HASH.test(boundRecord.sha256) && boundRecord.sha256 !== asset.sha256);
+    const status=failed?'browser_load_failed':boundHashMismatch?'bound_model_hash_mismatch':keyedRaw?'keyed_sprite_drawn_raw':!sourceReferences.length?'unused':
       scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':
       animationUse==='provenance_mismatch'?'animation_provenance_mismatch':
       spriteUse==='provenance_mismatch'?'sprite_provenance_mismatch':
@@ -311,7 +349,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
   }
   const requiredItems=items.filter(item=>item.status!=='unused');
-  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch','keyed_sprite_drawn_raw'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch','keyed_sprite_drawn_raw','bound_model_hash_mismatch'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
