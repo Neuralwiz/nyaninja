@@ -807,7 +807,7 @@ function compileSweptSkeletonOperations(geometry, selected, lod, requirements = 
             '    raise RuntimeError("ASSEMBLY_MISSING")',
             'obj["fusedParts"] = inputs["fusedPartsJson"]',
             'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
-          ].join('\\n')
+        ].join('\n')
         }
       },
       { op: 'shade_smooth', args: { name: 'Assembly' } },
