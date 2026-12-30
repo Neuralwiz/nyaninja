@@ -96,12 +96,19 @@ bm.free()
 blurred.data.update()
 
 with open(${JSON.stringify(resultPath)}, "w") as handle:
-    json.dump({
+    results = {
         "flared": geom.measure_appendage_roots(flared),
         "uniform": geom.measure_appendage_roots(uniform),
         "pinched": geom.measure_appendage_roots(pinch),
         "blurred": geom.measure_appendage_roots(blurred),
-    }, handle)
+    }
+    original = geom._join_neck_radius
+    try:
+        geom._join_neck_radius = lambda *args: None
+        results["unmeasured"] = geom.measure_appendage_roots(flared)
+    finally:
+        geom._join_neck_radius = original
+    json.dump(results, handle)
 `);
   try {
     await runBlender(scriptPath);
@@ -128,6 +135,10 @@ test('root profile metric ranks a pinched join below a flared root and does not 
   assert.equal(uniform.score < flared.score, true, JSON.stringify({ uniform, flared }));
   assert.equal(blurred.score <= flared.score, true, JSON.stringify({ blurred, flared }));
   assert.equal(uniform.junctionCurvature > flared.junctionCurvature, true, JSON.stringify({ uniform, flared }));
+  assert.equal(measured.unmeasured.status, 'not_run', JSON.stringify(measured.unmeasured));
+  assert.equal(measured.unmeasured.minScore, null);
+  assert.equal(measured.unmeasured.minNeckRatio, null);
+  assert.equal(child(measured.unmeasured).reason, 'ROOT_NECK_UNMEASURED');
 });
 
 const SHOWCASE = 'A mysterious deep-sea creature: a spiral-twisted ribbed shell, a soft mantle, and six long tapering tentacles that curl in different directions. Asymmetric and alive. All parts must stay connected.';
