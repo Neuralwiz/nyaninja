@@ -143,18 +143,18 @@ test('an improved asset with a new digest and valid lineage is a valid compariso
   const baseline = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64) }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
   };
   const candidate = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64) }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
   };
   const result = compareGameplayRealityRuns({
     baseline, candidate,
-    lineage: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64) }]
+    lineage: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64), receiptId: 'r-revise-1' }]
   });
   assert.equal(result.status, 'candidate_ready_for_review');
   assert.equal(result.summary.improved, 1);
@@ -169,13 +169,13 @@ test('a swapped unrelated asset with the same id and no lineage yields unknown',
   const baseline = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64) }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
   };
   const candidate = {
     ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
     scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
-    boundModels: [{ assetId: 'boss-1', sha256: 'c'.repeat(64) }],
+    boundModels: [{ assetId: 'boss-1', sha256: 'c'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
     claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
   };
   const result = compareGameplayRealityRuns({ baseline, candidate, lineage: [] });
@@ -185,6 +185,28 @@ test('a swapped unrelated asset with the same id and no lineage yields unknown',
   assert.equal(result.assetComparison.reason, 'ASSET_LINEAGE_UNVERIFIED');
   assert.equal(result.assetComparison.assets[0].baselineSha256, 'a'.repeat(64));
   assert.equal(result.assetComparison.assets[0].candidateSha256, 'c'.repeat(64));
+});
+
+test('a lineage link without a production receipt yields unknown', async () => {
+  const { compareGameplayRealityRuns } = await import('../src/reality/gameplay-reality-feedback.mjs');
+  const baseline = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'd'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'a'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [{ id: 'movement', scenario: 'move', status: 'failed' }]
+  };
+  const candidate = {
+    ...ledger, projectId: 'project-a', status: 'observed', artifactDigest: 'e'.repeat(64),
+    scenarioDigest: '1'.repeat(64), sceneId: 'arena', environmentDigest: '2'.repeat(64),
+    boundModels: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), instantiated: true, sceneAttached: true, meshCount: 1 }],
+    claims: [{ id: 'movement', scenario: 'move', status: 'proven' }]
+  };
+  const result = compareGameplayRealityRuns({
+    baseline, candidate,
+    lineage: [{ assetId: 'boss-1', sha256: 'b'.repeat(64), previousSha256: 'a'.repeat(64) }]
+  });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.assetComparison.reason, 'ASSET_LINEAGE_UNVERIFIED');
 });
 
 test('comparison refuses different claim sets, scenarios or identical artifacts', async () => {

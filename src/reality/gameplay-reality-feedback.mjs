@@ -158,10 +158,23 @@ export function buildGameplayRealityFeedback({
 
 const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 
+function boundModelIdentity(row) {
+  return Boolean(row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
+    typeof row.sha256 === 'string' && DIGEST.test(row.sha256));
+}
+
+function instantiatedBoundModel(row) {
+  return boundModelIdentity(row) && row.instantiated === true &&
+    row.sceneAttached === true && Number(row.meshCount) > 0;
+}
+
 function boundModelRows(ledger) {
+  return (Array.isArray(ledger?.boundModels) ? ledger.boundModels : []).filter(instantiatedBoundModel);
+}
+
+function uninstantiatedBoundModels(ledger) {
   return (Array.isArray(ledger?.boundModels) ? ledger.boundModels : [])
-    .filter(row => row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
-      typeof row.sha256 === 'string' && DIGEST.test(row.sha256));
+    .some(row => boundModelIdentity(row) && !instantiatedBoundModel(row));
 }
 
 function lineageDigest(row) {
@@ -176,6 +189,13 @@ function lineagePrevious(row) {
       : null;
 }
 
+function lineageReceipt(row) {
+  for (const value of [row?.receiptId, row?.attemptId, row?.buildAttemptId, row?.correctionId]) {
+    if (typeof value === 'string' && value.length >= 2 && value.length <= 160) return value;
+  }
+  return null;
+}
+
 /** Walk recorded revisions from the candidate digest back to the baseline digest. */
 export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSha256, lineage = [] } = {}) {
   if (typeof assetId !== 'string' || !ASSET_ID.test(assetId) ||
@@ -186,7 +206,7 @@ export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSh
     if (row?.assetId !== assetId) continue;
     const digest = lineageDigest(row);
     const parent = lineagePrevious(row);
-    if (digest && parent) previous.set(digest, parent);
+    if (digest && parent && lineageReceipt(row)) previous.set(digest, parent);
   }
   const seen = new Set();
   for (let digest = candidateSha256; digest && !seen.has(digest); digest = previous.get(digest)) {
@@ -197,6 +217,13 @@ export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSh
 }
 
 function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
+  if (uninstantiatedBoundModels(baseline) || uninstantiatedBoundModels(candidate)) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_NOT_INSTANTIATED',
+      assets: Object.freeze([])
+    });
+  }
   const before = boundModelRows(baseline);
   const after = boundModelRows(candidate);
   if (!before.length && !after.length) {
