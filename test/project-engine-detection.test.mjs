@@ -55,11 +55,12 @@ test('production project_build gates root Godot projects before the generic buil
   assert.ok(assetHydration > godotGate, 'Godot projects must be gated before asset hydration');
   assert.ok(genericBuild > assetHydration, 'Godot projects must be gated before generic build execution');
   const guard = source.slice(godotGate, assetHydration);
-  assert.match(guard, /GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED/);
-  assert.match(guard, /exportStatus: 'not_run'/);
-  assert.match(guard, /publicationStatus: 'not_run'/);
-  assert.match(guard, /runtimeStatus: 'not_run'/);
-  assert.match(guard, /gameplayStatus: 'not_run'/);
+  assert.match(guard, /runGodotProductionBuild/);
+  assert.match(guard, /godotSourceRevision\(snapshot\)/);
+  assert.match(guard, /godotBuildAttemptId\(/);
+  assert.match(guard, /executeProbe/);
+  assert.match(guard, /executeBrowserScoped/);
+  assert.doesNotMatch(guard, /publishArtifact:\s*(?:async\s*)?\(/);
   assert.match(source, /selectProjectRuntimeTarget/);
   assert.match(source, /runtimeSelection/);
 });
