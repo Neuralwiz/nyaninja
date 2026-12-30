@@ -68,7 +68,8 @@ export function judgeCreativeRevision({
   remainingUsd = null,
   revisionCount = 0,
   maxRevisions = 4,
-  significant = false
+  significant = false,
+  geometryTradeoffs = null
 } = {}) {
   if (Number.isFinite(remainingUsd) && remainingUsd <= 0) {
     return Object.freeze({
@@ -108,12 +109,20 @@ export function judgeCreativeRevision({
         reason: 'COMPARABLE_INDEPENDENT_EVIDENCE_REQUIRED'
       });
     }
+    // An optional measured geometry contract is an additional gate, not a visual verdict.
+    // Unknown or unrelated scene measurements can never waive this gate.
+    const geometryBound = geometryTradeoffs === null ||
+      (geometryTradeoffs?.schema === 'nyaninja/geometry-tradeoffs/v1' &&
+       geometryTradeoffs.status === 'measured_improvement' &&
+       geometryTradeoffs.baselineSceneDigest === before.sceneDigest &&
+       geometryTradeoffs.selectedSceneDigest === after.sceneDigest &&
+       geometryTradeoffs.selected != null);
     const improved = independentAfter.visualQuality === 'passed' && independentBefore.visualQuality === 'failed' &&
-      afterDefects <= beforeDefects;
+      afterDefects <= beforeDefects && geometryBound;
     return Object.freeze({
       schema: 'nyaninja/creative-revision-judgment/v1',
       decision: improved ? 'accept' : 'reject',
-      reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
+      reason: improved ? 'INDEPENDENT_ASSESSMENT_IMPROVED' : !geometryBound ? 'GEOMETRY_TRADEOFF_UNRESOLVED' : 'INDEPENDENT_ASSESSMENT_DID_NOT_IMPROVE',
       accepted: improved,
       visualQuality: independentAfter?.visualQuality ?? 'not_run',
       measuredDefectsAreNotVisualQuality: true
