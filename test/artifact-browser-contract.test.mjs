@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
+import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
   const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
@@ -49,6 +49,7 @@ test('Browser Run summary keeps observed asset paths and drops signed artifact t
   assert.deepEqual(summary.resourceErrors, [relative]);
   assert.equal(summary.resourceCount, 3);
   assert.equal(summary.url, 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(summary.urlDigest, artifactObservationUrlDigest(page));
   assert.equal(summary.artifactDigest, digest);
   assert.equal(redactArtifactObservationUrl(glb), relative);
   const serialized = JSON.stringify(summary);

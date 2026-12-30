@@ -3,6 +3,15 @@ import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
+export function artifactObservationUrlDigest(value) {
+  if (typeof value !== 'string' || !value || value.length > 4096) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return createHash('sha256').update(url.origin + url.pathname).digest('hex');
+  } catch { return null; }
+}
+
 export function redactArtifactObservationUrl(value) {
   if (typeof value !== 'string' || !value || value.length > 4096) return null;
   let url;
@@ -307,6 +316,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     inspectedAt,
     readyState: String(inspection.readyState ?? 'unknown'),
     url: redactArtifactObservationUrl(inspection.url),
+    urlDigest: artifactObservationUrlDigest(inspection.url),
     reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
     errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),

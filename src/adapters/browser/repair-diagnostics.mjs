@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { redactArtifactObservationUrl } from '../../runner/artifact-browser-contract.mjs';
+import { artifactObservationUrlDigest, redactArtifactObservationUrl } from '../../runner/artifact-browser-contract.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -10,13 +10,22 @@ function diagnosticObservationUrl(value) {
   if (!/^https?:\/\//i.test(value) && value.startsWith('v1/projects/')) return value.split(/[?#]/)[0];
   return redactArtifactObservationUrl(value);
 }
+function diagnosticUrlDigest(inspection, artifact) {
+  const expected = artifactObservationUrlDigest(artifact?.url);
+  if (!expected) return null;
+  if (typeof inspection?.urlDigest === 'string' && /^[a-f0-9]{64}$/.test(inspection.urlDigest)) {
+    return inspection.urlDigest === expected ? expected : null;
+  }
+  const observed = artifactObservationUrlDigest(inspection?.url);
+  return observed && observed === expected ? expected : null;
+}
 
 function classifyInspection(inspection, artifact, identity) {
+  const urlDigest = diagnosticUrlDigest(inspection, artifact);
   if (!inspection || typeof inspection !== 'object' ||
       inspection.artifactDigest !== artifact.artifactDigest ||
       inspection.workspaceRevision !== identity.workspaceRevision ||
-      typeof inspection.url !== 'string' ||
-      diagnosticObservationUrl(inspection.url) !== diagnosticObservationUrl(artifact.url)) {
+      !urlDigest) {
     return { outcome: 'inconclusive', reason: 'BROWSER_DIAGNOSTIC_IDENTITY_MISMATCH' };
   }
   const errors = [
@@ -127,6 +136,7 @@ export function createBrowserRepairDiagnosticAdapter({
           artifactDigest: artifact.artifactDigest,
           workspaceRevision: artifact.workspaceRevision,
           url: diagnosticObservationUrl(artifact.url),
+          urlDigest: artifactObservationUrlDigest(artifact.url),
           readyState: observed.readyState ?? 'unknown',
           errorCount: classified.errors?.length ?? 0,
           errors: classified.errors ?? [],
