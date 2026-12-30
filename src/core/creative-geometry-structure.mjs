@@ -474,6 +474,230 @@ function smoothAssemblyPlan(geometry) {
   return { primitives, fusedParts, joins, coreCenter, smoothK: 0.05, resolution: 32 };
 }
 
+function briefUnit(text, salt) {
+  const digest = createHash('sha256').update(String(text ?? '') + ':' + String(salt ?? '')).digest();
+  return digest[0] / 255;
+}
+
+function sweepSeries(count, start, mid, end) {
+  if (count <= 1) return [round3(mid)];
+  return Array.from({ length: count }, (_, index) => {
+    const t = index / (count - 1);
+    const rise = t < 0.5 ? start + (mid - start) * (t / 0.5) : mid + (end - mid) * ((t - 0.5) / 0.5);
+    return round3(rise);
+  });
+}
+
+export function deriveSweepSkeleton(geometry, requirements = '') {
+  const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
+  if (!parts.length) return null;
+  const source = String(requirements || geometry?.structural?.sourceText || geometry?.source || '');
+  const stemPart = parts.find(part => /(?:stem|stalk|trunk)/i.test(part.role));
+  const core = stemPart ?? parts[0];
+  const stacked = parts.length === 2 && parts.every(part => part.branching !== true);
+  const sweeps = [];
+  const fusedParts = [];
+  const joins = [];
+  const fillets = [];
+  const coreCount = 4;
+  const yaw = (briefUnit(source, core.role) - 0.5) * 0.14;
+  const rise = stacked ? 0.34 : 0.46 + briefUnit(source, 'rise') * 0.08;
+  const corePoints = stacked
+    ? [[yaw, -yaw, 0.2], [yaw * 0.4, 0.03, 0.32], [-yaw * 0.5, -0.025, 0.44], [yaw * 0.2, yaw, 0.54]]
+    : stemPart
+      ? [[yaw * 0.2, -yaw * 0.2, 0.1], [yaw * 0.15, 0.02, 0.32], [-yaw * 0.1, -0.015, 0.54], [yaw * 0.08, yaw * 0.1, 0.76]]
+      : [[yaw, -yaw * 0.8, 0.18], [yaw * 0.7, 0.045, 0.2 + rise * 0.32], [-yaw * 0.85, -0.04, 0.2 + rise * 0.66], [yaw * 0.35, yaw * 1.1, 0.2 + rise]];
+  const coreRadii = stacked
+    ? sweepSeries(coreCount, 0.12, 0.21, 0.1)
+    : stemPart
+      ? sweepSeries(coreCount, 0.07, 0.055, 0.035)
+      : sweepSeries(coreCount, 0.1, 0.21, 0.085);
+  sweeps.push({
+    kind: 'sweep',
+    name: core.role,
+    points: corePoints,
+    radii: coreRadii,
+    eccentricities: sweepSeries(coreCount, 1.08, 1.22, 1.1),
+    profiles: sweepSeries(coreCount, 2.05, 2.25, 2.1),
+    twists: sweepSeries(coreCount, 0.04, 0.16, 0.26),
+    smoothK: 0.05
+  });
+  fusedParts.push({
+    name: core.role,
+    semanticId: core.id,
+    points: [corePoints[1]],
+    radii: [coreRadii[1]],
+    size: [round3(coreRadii[1] * 2.4), round3(coreRadii[1] * 2.1), round3(rise)]
+  });
+  if (stacked) {
+    const neck = parts[1];
+    const neckPoints = [
+      [yaw * 0.15, yaw * 0.4, 0.46],
+      [yaw * 0.1, yaw * 0.4, 0.62],
+      [-yaw * 0.15, -yaw * 0.2, 0.72],
+      [yaw * 0.05, yaw * 0.1, 0.82]
+    ];
+    const neckRadii = sweepSeries(4, 0.1, 0.07, 0.045);
+    sweeps.push({
+      kind: 'sweep',
+      name: neck.role,
+      points: neckPoints,
+      radii: neckRadii,
+      eccentricities: sweepSeries(4, 1.04, 1.1, 1.02),
+      profiles: sweepSeries(4, 2.05, 2.2, 2.0),
+      twists: sweepSeries(4, 0.04, 0.08, 0.12),
+      smoothK: 0.04
+    });
+    fusedParts.push({
+      name: neck.role,
+      semanticId: neck.id,
+      points: [neckPoints[2]],
+      radii: [neckRadii[2]],
+      size: [0.16, 0.14, 0.3]
+    });
+    joins.push(neckPoints[0]);
+  } else {
+    for (const part of parts.filter(item => item !== core)) {
+      const count = Math.max(1, part.count ?? 1);
+      for (let index = 0; index < count; index += 1) {
+        const name = instanceName(part.role, index, count);
+        const phase = briefUnit(source, name) * 0.5;
+        const angle = count === 1
+          ? 0.35 + phase
+          : (index / count) * Math.PI * 2 + 0.21 + phase * 0.15;
+        const reach = part.branching ? 0.62 + (index % 2) * 0.12 : 0.5 + (index % 2) * 0.09 + briefUnit(source, name + ':reach') * 0.06;
+        const attach = part.branching
+          ? corePoints[Math.min(corePoints.length - 1, 1 + (index % 3))]
+          : corePoints[1 + (index % 2)];
+        const lift = part.branching ? 0.16 + index * 0.05 : 0.04 + (index % 2) * 0.05;
+        const root = [
+          round3(attach[0] * 0.12),
+          round3(attach[1] * 0.12),
+          round3(attach[2])
+        ];
+        const points = [
+          root,
+          [round3(attach[0] + Math.cos(angle) * reach * 0.36), round3(attach[1] + Math.sin(angle) * reach * 0.3), round3(attach[2] + lift * 0.35)],
+          [round3(attach[0] + Math.cos(angle) * reach * 0.7), round3(attach[1] + Math.sin(angle) * reach * 0.62), round3(attach[2] + lift * 0.8)],
+          [round3(attach[0] + Math.cos(angle) * reach), round3(attach[1] + Math.sin(angle) * reach * 0.9), round3(attach[2] + lift)]
+        ];
+        const thick = part.branching ? 0.068 - (index % 2) * 0.01 : 0.074 + (index % 2) * 0.01;
+        const radii = sweepSeries(4, Math.max(0.135, thick * 1.55), thick * 1.32, thick * 0.42);
+        sweeps.push({
+          kind: 'sweep',
+          name,
+          points,
+          radii,
+          eccentricities: sweepSeries(4, 1.28, 1.62 + (index % 2) * 0.12, 1.18),
+          profiles: sweepSeries(4, 2.08, 2.28, 2.05),
+          twists: sweepSeries(4, 0.05, 0.12 + index * 0.03, 0.22),
+          smoothK: 0.07
+        });
+        fusedParts.push({
+          name,
+          semanticId: part.id,
+          points: [points[2]],
+          radii: [radii[2]],
+          size: [round3(reach), round3(thick * 2.2), round3(thick * 2.4)]
+        });
+        joins.push(points[1] ?? points[0]);
+        const neighbor = radii[1];
+        const fillet = roleFillet(part.role + ' ' + core.role, neighbor);
+        fillets.push({
+          kind: 'capsule',
+          start: [round3(attach[0]), round3(attach[1]), round3(attach[2])],
+          end: points[1],
+          radius: round3(Math.max(neighbor * 0.92, 0.055)),
+          smoothK: fillet
+        });
+      }
+    }
+  }
+  const primitives = [...sweeps, ...fillets];
+  if (primitives.length < 1 || primitives.length > 16) return null;
+  return { sweeps: primitives, fusedParts, joins, coreCenter: corePoints[1], smoothK: 0.05, resolution: 32 };
+}
+
+function compileSweptSkeletonOperations(geometry, selected, lod, requirements = '') {
+  const plan = deriveSweepSkeleton(geometry, requirements);
+  if (!plan) {
+    return Object.freeze({
+      schema: 'nyaninja/construction-operations/v1',
+      status: 'not_run',
+      reason: 'MODEL_AUTHORED_STRUCTURE_REQUIRED',
+      operations: Object.freeze([]),
+      batches: Object.freeze([]),
+      executed: false,
+      verification: 'not_run',
+      qualityPath: 'operator_authoring_required',
+      recipeUsed: false,
+      algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+    });
+  }
+  const operations = [
+    { op: 'reset_scene', args: {} },
+    {
+      op: 'add_sdf_mesh',
+      args: {
+        name: 'Assembly',
+        resolution: plan.resolution,
+        smoothK: plan.smoothK,
+        maxVertices: 10000,
+        primitives: plan.sweeps
+      },
+      method: 'sdf_swept_skeleton',
+      reason: 'VERIFIED_SWEPT_SKELETON_METHOD'
+    },
+    {
+      op: 'run_isolated_script',
+      args: {
+        path: 'assets/application/scripts/retain-fused-assembly.py',
+        inputs: { fusedPartsJson: JSON.stringify(plan.fusedParts), remove: [] },
+        source: [
+          'obj = bpy.data.objects.get("Assembly")',
+          'if obj is None:',
+          '    raise RuntimeError("ASSEMBLY_MISSING")',
+          'obj["fusedParts"] = inputs["fusedPartsJson"]',
+          'result = {"fusedParts": len(inputs["fusedPartsJson"])}'
+        ].join('\n')
+      }
+    },
+    { op: 'shade_smooth', args: { name: 'Assembly' } },
+    ...plan.joins.slice(0, 1).map(center => ({
+      op: 'refine_local',
+      args: { name: 'Assembly', tolerance: 0.018, maxVertices: 11000, center, radius: 0.15 }
+    })),
+    {
+      op: 'deform_region',
+      args: {
+        name: 'Assembly',
+        mode: 'noise',
+        center: plan.coreCenter,
+        radius: 0.26,
+        amount: 0.016,
+        frequency: 5.1,
+        seed: 23
+      }
+    },
+    { op: 'add_camera', args: { name: 'Camera', location: [2.4, -2.4, 1.4], lookAt: [0, 0, 0.42] } },
+    { op: 'add_light', args: { name: 'Key', kind: 'AREA', location: [2.2, -1.6, 2.2], energy: 900 } },
+    { op: 'measure_geometry', args: {} },
+    { op: 'inspect', args: {} }
+  ];
+  return Object.freeze({
+    schema: 'nyaninja/construction-operations/v1',
+    operations: Object.freeze(operations),
+    batches: Object.freeze([Object.freeze(operations)]),
+    status: 'ready',
+    executed: false,
+    verification: 'not_run',
+    qualityPath: 'sdf_swept_skeleton',
+    lod: lod <= 0 ? 2 : lod >= 2 ? 0 : 1,
+    recipeUsed: false,
+    algorithms: Object.freeze(selected.map(item => item.operation).filter(Boolean))
+  });
+}
+
 function compileSmoothTransitionOperations(geometry, selected, lod) {
   const plan = smoothAssemblyPlan(geometry);
   if (!plan) {
@@ -563,6 +787,11 @@ export function compileConstructionOperations({
   const geometry = structure ?? deriveCreativeGeometryStructure(requirements);
   const selected = Array.isArray(algorithms) ? algorithms : [];
   const operations = [{ op: 'reset_scene', args: {} }];
+  const sweptSkeleton = selected.length > 0
+    && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SWEPT_SKELETON_METHOD');
+  if (sweptSkeleton) {
+    return compileSweptSkeletonOperations(geometry, selected, lod, requirements);
+  }
   const smoothTransition = selected.length > 0
     && selected.every(item => item.operation === 'add_sdf_mesh' && item.reason === 'VERIFIED_SMOOTH_TRANSITION_METHOD');
   if (smoothTransition) {

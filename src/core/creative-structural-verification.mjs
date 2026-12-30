@@ -936,11 +936,89 @@ export function measureFormDefinition(observation = null) {
     meanConcavity: Number.isFinite(measured.meanConcavity) ? measured.meanConcavity : null,
     minConcavity: Number.isFinite(measured.minConcavity) ? measured.minConcavity : null,
     curvatureContrast: Number.isFinite(measured.curvatureContrast) ? measured.curvatureContrast : null,
+    curvatureContrastRaw: Number.isFinite(measured.curvatureContrastRaw) ? measured.curvatureContrastRaw : null,
     silhouetteContrast: Number.isFinite(measured.silhouetteContrast) ? measured.silhouetteContrast : null,
+    silhouetteInformation: Number.isFinite(measured.silhouetteInformation) ? measured.silhouetteInformation : null,
+    sectionFidelity: Number.isFinite(measured.sectionFidelity) ? measured.sectionFidelity : null,
+    sectionVariation: Number.isFinite(measured.sectionVariation) ? measured.sectionVariation : null,
+    sectionEccentricityRange: Number.isFinite(measured.sectionEccentricityRange) ? measured.sectionEccentricityRange : null,
+    meanSectionEccentricity: Number.isFinite(measured.meanSectionEccentricity) ? measured.meanSectionEccentricity : null,
+    maxSectionEccentricity: Number.isFinite(measured.maxSectionEccentricity) ? measured.maxSectionEccentricity : null,
+    sectionEccentricities: Object.freeze(measured.sectionEccentricities ?? []),
     asymmetry: Number.isFinite(measured.asymmetry) ? measured.asymmetry : null,
     asymmetric: measured.asymmetric === true,
     vertices: Number.isFinite(measured.vertices) ? measured.vertices : null,
     visualQuality: 'not_run'
+  });
+}
+
+const FUSION_KINDS = new Set(['sphere', 'capsule', 'ellipsoid', 'polyline', 'cylinder', 'box', 'torus']);
+
+export function detectPrimitiveFusionCeiling({
+  observation = null,
+  primitives = [],
+  requirements = ''
+} = {}) {
+  const form = measureFormDefinition(observation);
+  if (form.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', ceiling: false, reason: 'FORM_NOT_MEASURED' });
+  }
+  const kinds = (Array.isArray(primitives) ? primitives : []).map(item => item?.kind).filter(Boolean);
+  const fusionOnly = kinds.length > 0 && kinds.every(kind => FUSION_KINDS.has(kind));
+  const connected = observation?.geometryMeasurements?.connected?.connected === true
+    || observation?.connected?.connected === true;
+  const eccentricities = (form.sectionEccentricities ?? []).map(item => item.eccentricity).filter(Number.isFinite);
+  const appendageEccentricity = eccentricities.length > 1 ? Math.max(...eccentricities.slice(1)) : (eccentricities[0] ?? 1);
+  const circularSections = appendageEccentricity < 1.2
+    || (Number.isFinite(form.meanSectionEccentricity) && form.meanSectionEccentricity < 1.16);
+  const limitedVariety = Number.isFinite(form.curvatureContrast) && form.curvatureContrast < 0.2;
+  const ceiling = fusionOnly && connected && (circularSections || limitedVariety);
+  return Object.freeze({
+    status: 'measured',
+    ceiling,
+    reason: ceiling ? 'PRIMITIVE_FUSION_CEILING' : null,
+    fusionOnly,
+    connected,
+    circularSections,
+    limitedVariety,
+    form,
+    requirements: String(requirements ?? '').slice(0, 160)
+  });
+}
+
+export function compareFormRepresentations({ fused = null, swept = null } = {}) {
+  if (fused?.status !== 'measured' || swept?.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', reason: 'FORM_NOT_MEASURED' });
+  }
+  const silhouetteInformationGain = (swept.silhouetteInformation ?? 0) - (fused.silhouetteInformation ?? 0);
+  const curvatureVarietyGain = (swept.curvatureContrast ?? 0) - (fused.curvatureContrast ?? 0);
+  const eccentricityGain = (swept.sectionFidelity ?? 0) - (fused.sectionFidelity ?? 0);
+  const appendageEccentricity = form => {
+    const arms = (form.sectionEccentricities ?? []).filter(item => item.name !== 'body' && Number.isFinite(item.eccentricity));
+    if (!arms.length) return 1;
+    return arms.reduce((sum, item) => sum + item.eccentricity, 0) / arms.length;
+  };
+  const appendageEccentricityGain = appendageEccentricity(swept) - appendageEccentricity(fused);
+  const silhouetteContrastGain = (swept.silhouetteContrast ?? 0) - (fused.silhouetteContrast ?? 0);
+    const wins = [
+    silhouetteInformationGain > 0,
+    curvatureVarietyGain > 0,
+    eccentricityGain > 0 || appendageEccentricityGain > 0,
+    silhouetteContrastGain > 0
+  ].filter(Boolean).length;
+  const formDefinitionPreserved = silhouetteContrastGain >= 0
+    && (fused.curvatureContrast == null || swept.curvatureContrast == null || swept.curvatureContrast >= fused.curvatureContrast * 0.9)
+    && (fused.meanConcavity == null || swept.meanConcavity == null || swept.meanConcavity >= fused.meanConcavity * 0.82);
+  return Object.freeze({
+    status: wins >= 2 && formDefinitionPreserved ? 'swept_better' : 'fused_not_beaten',
+    wins,
+    formDefinitionPreserved,
+    silhouetteInformationGain: Number(silhouetteInformationGain.toFixed(6)),
+    curvatureVarietyGain: Number(curvatureVarietyGain.toFixed(6)),
+    eccentricityGain: Number(eccentricityGain.toFixed(6)),
+    appendageEccentricityGain: Number(appendageEccentricityGain.toFixed(6)),
+    sectionVariationGain: Number((((swept.sectionVariation ?? 0) - (fused.sectionVariation ?? 0))).toFixed(6)),
+    silhouetteContrastGain: Number(silhouetteContrastGain.toFixed(6))
   });
 }
 
@@ -1050,6 +1128,43 @@ function joinBridge(left, right, neighbor, smoothK) {
     radius: round3(Math.max(0.04, neighbor * 0.82)),
     smoothK: round3(smoothK)
   };
+}
+
+export function measureSweepSurfaceQuality(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions?.surfaceQuality
+    ?? observation?.transitions?.surfaceQuality
+    ?? observation?.surfaceQuality
+    ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', passed: false, reason: 'SURFACE_QUALITY_NOT_MEASURED' });
+  }
+  return Object.freeze({
+    status: 'measured',
+    passed: measured.passed === true,
+    terraceFrequency: Number.isFinite(measured.terraceFrequency) ? measured.terraceFrequency : null,
+    maxDihedral: Number.isFinite(measured.maxDihedral) ? measured.maxDihedral : null,
+    gradientNormMax: Number.isFinite(measured.gradientNormMax) ? measured.gradientNormMax : null,
+    gradientNormP95: Number.isFinite(measured.gradientNormP95) ? measured.gradientNormP95 : null,
+    visualQuality: 'not_run'
+  });
+}
+
+export function measureBranchSeparability(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions?.branchSeparability
+    ?? observation?.transitions?.branchSeparability
+    ?? observation?.branchSeparability
+    ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', separated: false, branchCount: 0, reason: 'BRANCH_SEPARABILITY_NOT_MEASURED' });
+  }
+  return Object.freeze({
+    status: 'measured',
+    separated: measured.separated === true,
+    branchCount: Number.isFinite(measured.branchCount) ? measured.branchCount : 0,
+    silhouetteLobes: Number.isFinite(measured.silhouetteLobes) ? measured.silhouetteLobes : null,
+    claims: Object.freeze(measured.claims ?? []),
+    visualQuality: 'not_run'
+  });
 }
 
 export function measureAssemblyTransitions(observation = null) {

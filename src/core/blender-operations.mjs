@@ -93,7 +93,7 @@ export const BLENDER_OPERATION_HINTS = Object.freeze({
     required: ['name', 'primitives'],
     args: {
       name: 'string',
-      primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii}, each with optional mode union|subtract|intersect and smoothK',
+      primitives: 'array of 1-16 {kind: sphere, center, radius} | {kind: box, center, halfExtents} | {kind: capsule|cylinder, start, end, radius} | {kind: torus, center, majorRadius, minorRadius} | {kind: ellipsoid, center, radii} | {kind: polyline, points, radii} | {kind: sweep, points, radii, eccentricities, profiles, twists}, each with optional mode union|subtract|intersect and smoothK',
       resolution: 'integer 8-48 base samples along the longest axis; raised automatically for thin features. Receipt tradeoff reports resolution, deviation p95, source-to-mesh coverage, vertices, peak memory, meshing time and estimated export size',
       tolerance: 'optional world-space surface deviation that triggers local refinement; 0 disables refinement',
       maxVertices: 'optional integer 64-20000 vertex budget for refinement',

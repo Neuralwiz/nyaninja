@@ -3572,6 +3572,31 @@ def _sdf_primitives(args, default_k=0.08):
             if not isinstance(radii, list) or len(radii) != len(points):
                 fail("BLENDER_SDF_INVALID")
             item.update(points=[point(v) for v in points], radii=[number(v, 0.001, 50.0) for v in radii])
+        elif kind == "sweep":
+            points = _points(spec.get("points"), 2, 24)
+            radii = spec.get("radii")
+            if not isinstance(radii, list) or len(radii) != len(points):
+                fail("BLENDER_SDF_INVALID")
+            def series(name, low, high, default):
+                values = spec.get(name)
+                if values is None:
+                    return [default] * len(points)
+                if not isinstance(values, list) or not values:
+                    fail("BLENDER_SDF_INVALID")
+                if len(values) == 1:
+                    return [number(values[0], low, high)] * len(points)
+                if len(values) != len(points):
+                    fail("BLENDER_SDF_INVALID")
+                return [number(value, low, high) for value in values]
+            item.update(
+                points=[point(v) for v in points],
+                radii=[number(v, 0.001, 50.0) for v in radii],
+                eccentricities=series("eccentricities", 0.35, 3.0, 1.0),
+                profiles=series("profiles", 1.4, 6.0, 2.0),
+                twists=series("twists", -3.2, 3.2, 0.0),
+            )
+            if isinstance(spec.get("name"), str) and spec.get("name"):
+                item["name"] = spec.get("name")[:63]
         else:
             fail("BLENDER_SDF_INVALID")
         cleaned.append(item)
