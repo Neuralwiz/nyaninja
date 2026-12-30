@@ -991,15 +991,19 @@ export function compareFormRepresentations({ fused = null, swept = null } = {}) 
   const curvatureVarietyGain = (swept.curvatureContrast ?? 0) - (fused.curvatureContrast ?? 0);
   const eccentricityGain = (swept.sectionEccentricityRange ?? 0) - (fused.sectionEccentricityRange ?? 0);
   const silhouetteContrastGain = (swept.silhouetteContrast ?? 0) - (fused.silhouetteContrast ?? 0);
-  const wins = [
+    const wins = [
     silhouetteInformationGain > 0,
     curvatureVarietyGain > 0,
     eccentricityGain > 0,
     silhouetteContrastGain > 0
   ].filter(Boolean).length;
+  const formDefinitionPreserved = silhouetteContrastGain >= 0
+    && (fused.curvatureContrast == null || swept.curvatureContrast == null || swept.curvatureContrast >= fused.curvatureContrast * 0.9)
+    && (fused.meanConcavity == null || swept.meanConcavity == null || swept.meanConcavity >= fused.meanConcavity * 0.82);
   return Object.freeze({
-    status: wins >= 2 ? 'swept_better' : 'fused_not_beaten',
+    status: wins >= 2 && formDefinitionPreserved ? 'swept_better' : 'fused_not_beaten',
     wins,
+    formDefinitionPreserved,
     silhouetteInformationGain: Number(silhouetteInformationGain.toFixed(6)),
     curvatureVarietyGain: Number(curvatureVarietyGain.toFixed(6)),
     eccentricityGain: Number(eccentricityGain.toFixed(6)),
@@ -1113,6 +1117,43 @@ function joinBridge(left, right, neighbor, smoothK) {
     radius: round3(Math.max(0.04, neighbor * 0.82)),
     smoothK: round3(smoothK)
   };
+}
+
+export function measureSweepSurfaceQuality(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions?.surfaceQuality
+    ?? observation?.transitions?.surfaceQuality
+    ?? observation?.surfaceQuality
+    ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', passed: false, reason: 'SURFACE_QUALITY_NOT_MEASURED' });
+  }
+  return Object.freeze({
+    status: 'measured',
+    passed: measured.passed === true,
+    terraceFrequency: Number.isFinite(measured.terraceFrequency) ? measured.terraceFrequency : null,
+    maxDihedral: Number.isFinite(measured.maxDihedral) ? measured.maxDihedral : null,
+    gradientNormMax: Number.isFinite(measured.gradientNormMax) ? measured.gradientNormMax : null,
+    gradientNormP95: Number.isFinite(measured.gradientNormP95) ? measured.gradientNormP95 : null,
+    visualQuality: 'not_run'
+  });
+}
+
+export function measureBranchSeparability(observation = null) {
+  const measured = observation?.geometryMeasurements?.transitions?.branchSeparability
+    ?? observation?.transitions?.branchSeparability
+    ?? observation?.branchSeparability
+    ?? null;
+  if (!measured || measured.status !== 'measured') {
+    return Object.freeze({ status: 'not_run', separated: false, branchCount: 0, reason: 'BRANCH_SEPARABILITY_NOT_MEASURED' });
+  }
+  return Object.freeze({
+    status: 'measured',
+    separated: measured.separated === true,
+    branchCount: Number.isFinite(measured.branchCount) ? measured.branchCount : 0,
+    silhouetteLobes: Number.isFinite(measured.silhouetteLobes) ? measured.silhouetteLobes : null,
+    claims: Object.freeze(measured.claims ?? []),
+    visualQuality: 'not_run'
+  });
 }
 
 export function measureAssemblyTransitions(observation = null) {

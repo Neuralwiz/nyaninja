@@ -492,18 +492,26 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
   const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
   if (!parts.length) return null;
   const source = String(requirements || geometry?.structural?.sourceText || geometry?.source || '');
-  const core = parts[0];
+  const stemPart = parts.find(part => /(?:stem|stalk|trunk)/i.test(part.role));
+  const core = stemPart ?? parts[0];
   const stacked = parts.length === 2 && parts.every(part => part.branching !== true);
   const sweeps = [];
   const fusedParts = [];
   const joins = [];
+  const fillets = [];
   const coreCount = 4;
   const yaw = (briefUnit(source, core.role) - 0.5) * 0.14;
   const rise = stacked ? 0.34 : 0.46 + briefUnit(source, 'rise') * 0.08;
   const corePoints = stacked
     ? [[yaw, -yaw, 0.2], [yaw * 0.4, 0.03, 0.32], [-yaw * 0.5, -0.025, 0.44], [yaw * 0.2, yaw, 0.54]]
-    : [[yaw, -yaw * 0.8, 0.18], [yaw * 0.7, 0.045, 0.2 + rise * 0.32], [-yaw * 0.85, -0.04, 0.2 + rise * 0.66], [yaw * 0.35, yaw * 1.1, 0.2 + rise]];
-  const coreRadii = stacked ? sweepSeries(coreCount, 0.12, 0.21, 0.1) : sweepSeries(coreCount, 0.1, 0.21, 0.085);
+    : stemPart
+      ? [[yaw * 0.2, -yaw * 0.2, 0.1], [yaw * 0.15, 0.02, 0.32], [-yaw * 0.1, -0.015, 0.54], [yaw * 0.08, yaw * 0.1, 0.76]]
+      : [[yaw, -yaw * 0.8, 0.18], [yaw * 0.7, 0.045, 0.2 + rise * 0.32], [-yaw * 0.85, -0.04, 0.2 + rise * 0.66], [yaw * 0.35, yaw * 1.1, 0.2 + rise]];
+  const coreRadii = stacked
+    ? sweepSeries(coreCount, 0.12, 0.21, 0.1)
+    : stemPart
+      ? sweepSeries(coreCount, 0.07, 0.055, 0.035)
+      : sweepSeries(coreCount, 0.1, 0.21, 0.085);
   sweeps.push({
     kind: 'sweep',
     name: core.role,
@@ -549,7 +557,7 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     });
     joins.push(neckPoints[0]);
   } else {
-    for (const part of parts.slice(1)) {
+    for (const part of parts.filter(item => item !== core)) {
       const count = Math.max(1, part.count ?? 1);
       for (let index = 0; index < count; index += 1) {
         const name = instanceName(part.role, index, count);
@@ -557,9 +565,11 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
         const angle = count === 1
           ? 0.35 + phase
           : (index / count) * Math.PI * 2 + 0.21 + phase * 0.15;
-        const reach = part.branching ? 0.54 + (index % 2) * 0.11 : 0.5 + (index % 2) * 0.09 + briefUnit(source, name + ':reach') * 0.06;
-        const attach = corePoints[1 + (index % 2)];
-        const lift = part.branching ? 0.12 + (index % 2) * 0.06 : 0.04 + (index % 2) * 0.05;
+        const reach = part.branching ? 0.62 + (index % 2) * 0.12 : 0.5 + (index % 2) * 0.09 + briefUnit(source, name + ':reach') * 0.06;
+        const attach = part.branching
+          ? corePoints[Math.min(corePoints.length - 1, 1 + (index % 3))]
+          : corePoints[1 + (index % 2)];
+        const lift = part.branching ? 0.16 + index * 0.05 : 0.04 + (index % 2) * 0.05;
         const root = [
           round3(attach[0] * 0.12),
           round3(attach[1] * 0.12),
@@ -590,12 +600,22 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
           radii: [radii[2]],
           size: [round3(reach), round3(thick * 2.2), round3(thick * 2.4)]
         });
-        joins.push(points[0]);
+        joins.push(points[1] ?? points[0]);
+        const neighbor = radii[1];
+        const fillet = roleFillet(part.role + ' ' + core.role, neighbor);
+        fillets.push({
+          kind: 'capsule',
+          start: [round3(attach[0]), round3(attach[1]), round3(attach[2])],
+          end: points[1],
+          radius: round3(Math.max(neighbor * 0.92, 0.055)),
+          smoothK: fillet
+        });
       }
     }
   }
-  if (sweeps.length < 1 || sweeps.length > 16) return null;
-  return { sweeps, fusedParts, joins, coreCenter: corePoints[1], smoothK: 0.05, resolution: 32 };
+  const primitives = [...sweeps, ...fillets];
+  if (primitives.length < 1 || primitives.length > 16) return null;
+  return { sweeps: primitives, fusedParts, joins, coreCenter: corePoints[1], smoothK: 0.05, resolution: 32 };
 }
 
 function compileSweptSkeletonOperations(geometry, selected, lod, requirements = '') {

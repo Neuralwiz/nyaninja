@@ -301,8 +301,8 @@ export function selectGeometryAlgorithms({
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
-  const sweptDefault = blenderAvailable && ops.has('add_sdf_mesh')
-    && verifiedSweptSkeletonDefault(constructionMethods, environmentDigest, requirements);
+  // Keep the swept path opt-in until surface quality and join transitions are gated.
+  const sweptDefault = false;
   const smoothDefault = blenderAvailable && ops.has('add_sdf_mesh')
     && verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements);
   const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
