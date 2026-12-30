@@ -2456,6 +2456,9 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
   assert.equal(served.status, 200);
   assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
+  assert.match(served.headers.get('content-security-policy'), /connect-src 'self' https:\/\/repair\.example/);
+  assert.doesNotMatch(served.headers.get('content-security-policy'), /connect-src 'none'/);
+  assert.match(served.headers.get('content-security-policy'), /form-action 'none'/);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
   assert.match(servedHtml, /nyaninja\.preview\.ready/);
