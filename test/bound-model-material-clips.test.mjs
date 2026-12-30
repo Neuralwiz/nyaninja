@@ -29,31 +29,94 @@ function packGlb(doc, bin) {
   return out;
 }
 
-function riggedGlb() {
-  const positions = new Float32Array(24 * 3);
-  const indices = new Uint16Array(36);
+function concatBytes(parts) {
+  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const bin = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    bin.set(new Uint8Array(part.buffer, part.byteOffset, part.byteLength), at);
+    at += part.byteLength;
+  }
+  return bin;
+}
+
+function meshBytes(vertexCount, indexCount) {
+  return { positions: new Float32Array(vertexCount * 3), indices: new Uint16Array(indexCount) };
+}
+
+function riggedGlb({ materials, primitives, unnamedDefaults = false } = {}) {
+  const first = meshBytes(24, 36);
+  const second = meshBytes(12, 18);
   const times = new Float32Array([0, 0.5]);
-  const bin = new Uint8Array(positions.byteLength + indices.byteLength + times.byteLength);
-  bin.set(new Uint8Array(positions.buffer), 0);
-  bin.set(new Uint8Array(indices.buffer), positions.byteLength);
-  bin.set(new Uint8Array(times.buffer), positions.byteLength + indices.byteLength);
+  const translations = new Float32Array([0, 0, 0, 1.5, 0.25, 0]);
+  const useSecond = Array.isArray(primitives) && primitives.length > 1;
+  const parts = [first.positions, first.indices];
+  if (useSecond) parts.push(second.positions, second.indices);
+  parts.push(times, translations);
+  const bin = concatBytes(parts);
+  let offset = 0;
+  const views = [];
+  const pushView = length => {
+    views.push({ buffer: 0, byteOffset: offset, byteLength: length });
+    offset += length;
+  };
+  pushView(first.positions.byteLength);
+  pushView(first.indices.byteLength);
+  if (useSecond) {
+    pushView(second.positions.byteLength);
+    pushView(second.indices.byteLength);
+  }
+  pushView(times.byteLength);
+  pushView(translations.byteLength);
+  const timeView = useSecond ? 4 : 2;
+  const translationView = timeView + 1;
+  const accessors = [
+    { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3' },
+    { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' }
+  ];
+  if (useSecond) {
+    accessors.push(
+      { bufferView: 2, componentType: 5126, count: 12, type: 'VEC3' },
+      { bufferView: 3, componentType: 5123, count: 18, type: 'SCALAR' }
+    );
+  }
+  accessors.push(
+    { bufferView: timeView, componentType: 5126, count: 2, type: 'SCALAR', max: [0.5] },
+    { bufferView: translationView, componentType: 5126, count: 2, type: 'VEC3' }
+  );
+  const defaultMaterials = unnamedDefaults
+    ? [{ pbrMetallicRoughness: { baseColorFactor: [0.3, 0.5, 0.7, 1] } }]
+    : [{ name: 'Hide', pbrMetallicRoughness: { baseColorFactor: [0.2, 0.4, 0.6, 1], metallicFactor: 0.1, roughnessFactor: 0.7 } }];
   return packGlb({
     asset: { version: '2.0' },
     buffers: [{ byteLength: bin.byteLength }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
-      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength },
-      { buffer: 0, byteOffset: positions.byteLength + indices.byteLength, byteLength: times.byteLength }
-    ],
-    accessors: [
-      { bufferView: 0, componentType: 5126, count: 24, type: 'VEC3' },
-      { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' },
-      { bufferView: 2, componentType: 5126, count: 2, type: 'SCALAR', max: [0.5] }
-    ],
-    materials: [{ name: 'Hide', pbrMetallicRoughness: { baseColorFactor: [0.2, 0.4, 0.6, 1], metallicFactor: 0.1, roughnessFactor: 0.7 } }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
-    animations: [{ name: 'Stride', samplers: [{ input: 2, output: 2 }], channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }] }]
+    bufferViews: views,
+    accessors,
+    materials: materials || defaultMaterials,
+    meshes: [{ primitives: primitives || [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    animations: [{
+      name: 'Stride',
+      samplers: [{ input: timeView, output: translationView }],
+      channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }]
+    }]
   }, bin);
+}
+
+function twoMaterialGlb() {
+  return riggedGlb({
+    materials: [
+      { name: 'Hide', pbrMetallicRoughness: { baseColorFactor: [0.2, 0.4, 0.6, 1], metallicFactor: 0.1, roughnessFactor: 0.7 } },
+      { name: 'Shell', pbrMetallicRoughness: { baseColorFactor: [0.8, 0.1, 0.2, 1], metallicFactor: 0.4, roughnessFactor: 0.3 } }
+    ],
+    primitives: [
+      { attributes: { POSITION: 0 }, indices: 1, material: 0 },
+      { attributes: { POSITION: 2 }, indices: 3, material: 1 }
+    ]
+  });
+}
+
+function transformKey(node) {
+  return JSON.stringify([node.position, node.rotation, node.scale, node.matrix, node.skeleton && node.skeleton.boneMatrices]);
 }
 
 async function loadScene(glb) {
@@ -79,7 +142,7 @@ async function loadScene(glb) {
   return { context, scene, sha256, manifest, stop() { const player = scene.children[0] && scene.children[0].animationPlayer; if (player) player.running = false; } };
 }
 
-async function probe(context, glb) {
+async function probe(context, glb, extras = {}) {
   const page = {
     location: new URL(URL_),
     crypto: globalThis.crypto,
@@ -90,7 +153,8 @@ async function probe(context, glb) {
     window: {
       ...context.window,
       __nyaPlaytest: { frames: 2 },
-      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing' }) }
+      __NYANINJA_GAMEPLAY__: { snapshot: () => ({ scene: 'playing' }) },
+      ...extras
     },
     setTimeout
   };
@@ -164,4 +228,120 @@ test('probe fails closed when a bound clip never advances', async () => {
   const boot = await probe(context, glb);
   assert.equal(boot.boundModels.models[0].instantiated, false);
   assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
+});
+
+test('probe observes live node transforms changing for an advancing clip', async () => {
+  const glb = riggedGlb();
+  const loaded = await loadScene(glb);
+  const { context, scene } = loaded;
+  const node = scene.children[0];
+  const before = transformKey(node);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  const after = transformKey(node);
+  const boot = await probe(context, glb);
+  loaded.stop();
+  try {
+    assert.notEqual(before, after);
+    assert.equal(boot.boundModels.models[0].instantiated, true);
+    assert.equal(collectBoundModelRuntimeEvidence({ scenarios: { boot } }).length, 1);
+  } finally {
+    loaded.stop();
+  }
+});
+
+test('probe fails closed when clip time advances but node transforms stay static', async () => {
+  const glb = riggedGlb();
+  const loaded = await loadScene(glb);
+  const { context, scene } = loaded;
+  loaded.stop();
+  const node = scene.children[0];
+  const clips = node.animationPlayer.clips;
+  let time = 0;
+  const timer = setInterval(() => { time += 0.02; }, 10);
+  node.position = [0, 0, 0];
+  node.rotation = [0, 0, 0, 1];
+  node.scale = [1, 1, 1];
+  node.animationPlayer = { bound: true, clips, get time() { return time; }, pose: 0 };
+  const boot = await probe(context, glb);
+  clearInterval(timer);
+  loaded.stop();
+  assert.equal(boot.boundModels.models[0].instantiated, false);
+  assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
+});
+
+test('loader binds each primitive to its own GLB material index', async () => {
+  const glb = twoMaterialGlb();
+  const loaded = await loadScene(glb);
+  const { scene } = loaded;
+  try {
+  loaded.stop();
+  assert.equal(scene.children.length, 2);
+  assert.equal(scene.children[0].material.name, 'Hide');
+  assert.equal(scene.children[1].material.name, 'Shell');
+  assert.equal(scene.children[0].material.metallic, 0.1);
+  assert.equal(scene.children[1].material.metallic, 0.4);
+  } finally {
+    loaded.stop();
+  }
+});
+
+test('probe fails closed when primitive materials are swapped or collapsed', async () => {
+  const glb = twoMaterialGlb();
+  const swapped = await loadScene(glb);
+  try {
+    const first = swapped.scene.children[0].material;
+    swapped.scene.children[0].material = swapped.scene.children[1].material;
+    swapped.scene.children[1].material = first;
+    const swappedBoot = await probe(swapped.context, glb);
+    swapped.stop();
+    assert.equal(swappedBoot.boundModels.models[0].instantiated, false);
+    assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: swappedBoot } }), []);
+  } finally {
+    swapped.stop();
+  }
+
+  const collapsed = await loadScene(glb);
+  try {
+    collapsed.scene.children[1].material = collapsed.scene.children[0].material;
+    const collapsedBoot = await probe(collapsed.context, glb);
+    collapsed.stop();
+    assert.equal(collapsedBoot.boundModels.models[0].instantiated, false);
+    assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot: collapsedBoot } }), []);
+  } finally {
+    collapsed.stop();
+  }
+});
+
+test('unnamed materials with omitted PBR factors instantiate using glTF defaults', async () => {
+  const glb = riggedGlb({ unnamedDefaults: true });
+  const loaded = await loadScene(glb);
+  const { context, scene } = loaded;
+  const material = scene.children[0].material;
+  const boot = await probe(context, glb);
+  loaded.stop();
+  try {
+  assert.equal(material.metallic, 1);
+  assert.equal(material.roughness, 1);
+  assert.equal(typeof material.name, 'string');
+  assert.ok(material.name.length > 0);
+  assert.equal(boot.boundModels.models[0].material.name, material.name);
+  assert.equal(boot.boundModels.models[0].material.metallic, 1);
+  assert.equal(boot.boundModels.models[0].material.roughness, 1);
+  assert.equal(boot.boundModels.models[0].instantiated, true);
+  assert.equal(collectBoundModelRuntimeEvidence({ scenarios: { boot } }).length, 1);
+  } finally {
+    loaded.stop();
+  }
+});
+
+test('probe fails closed when the renderer has not drawn a frame', async () => {
+  const glb = riggedGlb();
+  const loaded = await loadScene(glb);
+  try {
+    const boot = await probe(loaded.context, glb, { renderer: { info: { render: { frame: 0 } } } });
+    assert.equal(boot.boundModels.models[0].instantiated, false);
+    assert.deepEqual(collectBoundModelRuntimeEvidence({ scenarios: { boot } }), []);
+  } finally {
+    loaded.stop();
+  }
 });

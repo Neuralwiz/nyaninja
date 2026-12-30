@@ -204,7 +204,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '        for (var p = 0; p < prims.length; p++) {\n' +
     '          var positions = readPositions(doc, bin, prims[p] && prims[p].attributes && prims[p].attributes.POSITION);\n' +
     '          var indices = readIndices(doc, bin, prims[p] && prims[p].indices);\n' +
-    '          if (positions && positions.length >= 9) meshes.push({ positions: positions, vertexCount: positions.length / 3, indices: indices, indexCount: indices ? indices.length : 0 });\n' +
+    '          if (positions && positions.length >= 9) meshes.push({ positions: positions, vertexCount: positions.length / 3, indices: indices, indexCount: indices ? indices.length : 0, material: Number.isInteger(prims[p] && prims[p].material) ? prims[p].material : null });\n' +
     '        }\n' +
     '      }\n' +
     '      return meshes;\n' +
@@ -227,11 +227,68 @@ export function boundModelRuntimeSource(binding = {}) {
     '      return { doc: doc, bin: bin };\n' +
     '    } catch (e) { return null; }\n' +
     '  }\n' +
+    '  function pbrDigest(color, metallic, roughness) {\n' +
+    '    var text = JSON.stringify([color, metallic, roughness]);\n' +
+    '    var hash = 2166136261;\n' +
+    '    for (var i = 0; i < text.length; i++) { hash ^= text.charCodeAt(i); hash = Math.imul(hash, 16777619); }\n' +
+    '    return (hash >>> 0).toString(16);\n' +
+    '  }\n' +
     '  function glbMaterials(doc) {\n' +
     '    return (Array.isArray(doc && doc.materials) ? doc.materials : []).slice(0, 8).map(function (item, index) {\n' +
     '      var pbr = item && item.pbrMetallicRoughness || {};\n' +
-    '      return { name: typeof item.name === "string" && item.name ? item.name : ("material-" + index), color: Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor.slice(0, 4) : null, metallic: Number.isFinite(pbr.metallicFactor) ? pbr.metallicFactor : null, roughness: Number.isFinite(pbr.roughnessFactor) ? pbr.roughnessFactor : null };\n' +
+    '      var color = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor.slice(0, 4) : [1, 1, 1, 1];\n' +
+    '      var metallic = Number.isFinite(pbr.metallicFactor) ? pbr.metallicFactor : 1;\n' +
+    '      var roughness = Number.isFinite(pbr.roughnessFactor) ? pbr.roughnessFactor : 1;\n' +
+    '      var named = item && typeof item.name === "string" && item.name;\n' +
+    '      return { name: named || ("material-" + index + "-" + pbrDigest(color, metallic, roughness)), color: color, metallic: metallic, roughness: roughness };\n' +
     '    });\n' +
+    '  }\n' +
+    '  function readFloats(doc, bin, index) {\n' +
+    '    var acc = doc && doc.accessors && doc.accessors[index];\n' +
+    '    var view = acc && doc.bufferViews && doc.bufferViews[acc.bufferView];\n' +
+    '    var comps = acc && acc.type === "SCALAR" ? 1 : acc && acc.type === "VEC3" ? 3 : acc && acc.type === "VEC4" ? 4 : 0;\n' +
+    '    if (!acc || !view || !bin || acc.componentType !== 5126 || !comps || !(acc.count > 0)) return null;\n' +
+    '    var start = (view.byteOffset || 0) + (acc.byteOffset || 0);\n' +
+    '    var stride = view.byteStride || comps * 4;\n' +
+    '    if (start < 0 || start + (acc.count - 1) * stride + comps * 4 > (view.byteOffset || 0) + view.byteLength || (view.byteOffset || 0) + view.byteLength > bin.byteLength) return null;\n' +
+    '    var out = new Float32Array(acc.count * comps);\n' +
+    '    var dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);\n' +
+    '    for (var i = 0; i < acc.count; i++) {\n' +
+    '      var at = start + i * stride;\n' +
+    '      for (var c = 0; c < comps; c++) out[i * comps + c] = dv.getFloat32(at + c * 4, true);\n' +
+    '    }\n' +
+    '    return { data: out, comps: comps, count: acc.count };\n' +
+    '  }\n' +
+    '  function sampleTrack(track, time) {\n' +
+    '    if (!track || !track.times || !track.values) return null;\n' +
+    '    var times = track.times.data;\n' +
+    '    var values = track.values.data;\n' +
+    '    var comps = track.values.comps;\n' +
+    '    var last = track.times.count - 1;\n' +
+    '    if (last < 0) return null;\n' +
+    '    if (time <= times[0]) return Array.prototype.slice.call(values, 0, comps);\n' +
+    '    if (time >= times[last]) return Array.prototype.slice.call(values, last * comps, last * comps + comps);\n' +
+    '    var i = 0;\n' +
+    '    while (i < last && times[i + 1] < time) i += 1;\n' +
+    '    var span = times[i + 1] - times[i];\n' +
+    '    var u = span > 0 ? (time - times[i]) / span : 0;\n' +
+    '    var out = [];\n' +
+    '    for (var c = 0; c < comps; c++) out.push(values[i * comps + c] + (values[(i + 1) * comps + c] - values[i * comps + c]) * u);\n' +
+    '    if (comps === 4) {\n' +
+    '      var n = Math.hypot(out[0], out[1], out[2], out[3]) || 1;\n' +
+    '      out = out.map(function (v) { return v / n; });\n' +
+    '    }\n' +
+    '    return out;\n' +
+    '  }\n' +
+    '  function applyClip(node, clip, time) {\n' +
+    '    var tracks = clip && Array.isArray(clip.tracks) ? clip.tracks : [];\n' +
+    '    for (var i = 0; i < tracks.length; i++) {\n' +
+    '      var sample = sampleTrack(tracks[i], time);\n' +
+    '      if (!sample) continue;\n' +
+    '      if (tracks[i].path === "translation") node.position = sample;\n' +
+    '      else if (tracks[i].path === "rotation") node.rotation = sample;\n' +
+    '      else if (tracks[i].path === "scale") node.scale = sample;\n' +
+    '    }\n' +
     '  }\n' +
     '  function clipDuration(doc, bin, clip) {\n' +
     '    var duration = 0;\n' +
@@ -250,14 +307,26 @@ export function boundModelRuntimeSource(binding = {}) {
     '  }\n' +
     '  function glbClips(doc, bin) {\n' +
     '    return (Array.isArray(doc && doc.animations) ? doc.animations : []).slice(0, 16).map(function (clip, index) {\n' +
-    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip) };\n' +
+    '      var tracks = [];\n' +
+    '      var channels = Array.isArray(clip && clip.channels) ? clip.channels : [];\n' +
+    '      var samplers = Array.isArray(clip && clip.samplers) ? clip.samplers : [];\n' +
+    '      for (var c = 0; c < channels.length; c++) {\n' +
+    '        var path = channels[c] && channels[c].target && channels[c].target.path;\n' +
+    '        var sampler = samplers[channels[c] && channels[c].sampler];\n' +
+    '        if (path !== "translation" && path !== "rotation" && path !== "scale") continue;\n' +
+    '        var times = sampler ? readFloats(doc, bin, sampler.input) : null;\n' +
+    '        var values = sampler ? readFloats(doc, bin, sampler.output) : null;\n' +
+    '        if (times && values) tracks.push({ path: path, times: times, values: values });\n' +
+    '      }\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks };\n' +
     '    });\n' +
     '  }\n' +
     '  function bindClipPlayer(node, clips) {\n' +
     '    if (!node || !clips.length) return;\n' +
-    '    var player = { clips: clips, clip: clips[0].name, time: 0, pose: 0, bound: true, running: true };\n' +
-    '    node.animations = clips;\n' +
+    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration }; }), clip: clips[0].name, time: 0, pose: 0, bound: true, running: true };\n' +
+    '    node.animations = player.clips;\n' +
     '    node.animationPlayer = player;\n' +
+    '    applyClip(node, clips[0], 0);\n' +
     '    var last = 0;\n' +
     '    function tick(now) {\n' +
     '      if (!player.running) return;\n' +
@@ -266,6 +335,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '      last = now || 0;\n' +
     '      player.time = clip.duration > 0 ? (player.time + dt) % clip.duration : player.time + dt;\n' +
     '      player.pose = player.time;\n' +
+    '      applyClip(node, clip, player.time);\n' +
     '      if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
     '    }\n' +
     '    if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
@@ -351,8 +421,9 @@ export function boundModelRuntimeSource(binding = {}) {
     '      var node = {\n' +
     '        isMesh: true, type: "Mesh", name: row.gameObjectId, visible: true,\n' +
     '        assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId,\n' +
-    '        material: materials[0] || null,\n' +
-    '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, vertexCount: meshes[i].vertexCount, indexCount: meshes[i].indexCount },\n' +
+    '        material: meshes[i].material == null ? null : (materials[meshes[i].material] || null),\n' +
+    '        position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],\n' +
+    '        userData: { assetId: row.assetId, sha256: row.sha256, gameObjectId: row.gameObjectId, vertexCount: meshes[i].vertexCount, indexCount: meshes[i].indexCount, material: meshes[i].material },\n' +
     '        geometry: { attributes: { position: { count: meshes[i].vertexCount, array: meshes[i].positions } }, index: meshes[i].indices ? { count: meshes[i].indexCount, array: meshes[i].indices } : null },\n' +
     '        children: []\n' +
     '      };\n' +
