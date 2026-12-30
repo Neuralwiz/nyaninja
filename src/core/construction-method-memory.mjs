@@ -85,8 +85,40 @@ function evidenceBody(record) {
     cost: record.cost,
     origin: record.origin,
     storedAt: record.storedAt,
-    distinctObjects: record.distinctObjects
+    distinctObjects: record.distinctObjects,
+    ...(Array.isArray(record.lessons) ? { lessons: record.lessons } : {})
   };
+}
+
+export const SWEPT_SKELETON_LESSONS = Object.freeze([
+  Object.freeze({
+    claim: 'Glance angle and sibling spacing separate improved appendage roots from regressed ones.',
+    status: 'refuted',
+    measurement: 'Showcase glance and sibling distance overlapped across tentacles A-F.'
+  }),
+  Object.freeze({
+    claim: 'Thin shafts lose the root flare before the section clears the parent; a local-normal exit restores the flare.',
+    status: 'supported',
+    measurement: 'After the local-normal exit, every showcase tentacle beat the prior flare, neck and junction.'
+  }),
+  Object.freeze({
+    claim: 'A residual body-to-tentacle crease remains after the local-normal root exit.',
+    status: 'open',
+    measurement: 'Showcase max tentacle junction curvature 0.2498 on tentacleD; grey close-up still shows the crease.'
+  }),
+  Object.freeze({
+    claim: 'The showcase root measurement needs more than the default 180s Blender limit.',
+    status: 'supported',
+    measurement: 'Local showcase build elapsedMs 129796; Laboratory timed out at 180000 and passed with a 300000 limit.'
+  })
+]);
+
+function normalizeLessons(lessons) {
+  return (Array.isArray(lessons) ? lessons : []).slice(0, 8).map(item => ({
+    claim: String(item?.claim ?? '').slice(0, 180),
+    status: ['refuted', 'supported', 'open'].includes(item?.status) ? item.status : 'open',
+    measurement: String(item?.measurement ?? '').slice(0, 180)
+  })).filter(item => item.claim);
 }
 
 function caseDigest(item) {
@@ -142,7 +174,7 @@ function preconditionsFromCases(technique, cases) {
 export function createConstructionMethodRecord({
   methodId, version = '1.0.0', technique, environmentDigest, verifiedCases = [],
   knownFailures = [], quality = null, cost = null, origin = null, storedAt = Date.now(),
-  contract = null
+  contract = null, lessons = []
 } = {}) {
   if (typeof methodId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(methodId)) fail('CONSTRUCTION_METHOD_ID_INVALID');
   if (!/^\d+\.\d+\.\d+$/.test(version)) fail('CONSTRUCTION_METHOD_VERSION_INVALID');
@@ -162,6 +194,7 @@ export function createConstructionMethodRecord({
     },
     preconditions: preconditionsFromCases(technique, cases),
     verifiedCases: cases,
+    lessons: normalizeLessons(lessons),
     knownFailures: (Array.isArray(knownFailures) ? knownFailures : []).slice(0, 8).map(item => ({
       reason: String(item?.reason ?? 'failed').slice(0, 80),
       object: typeof item?.object === 'string' ? item.object.slice(0, 63) : null
@@ -464,6 +497,7 @@ export async function ingestVerifiedConstructionCases(library, rows, { environme
       environmentDigest,
       verifiedCases: merged,
       knownFailures: existing?.knownFailures ?? [],
+      lessons: existing?.lessons ?? [],
       quality: cases.at(-1).quality,
       cost: cases.at(-1).cost,
       origin: origin ?? existing?.origin ?? null

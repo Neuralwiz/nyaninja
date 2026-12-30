@@ -619,13 +619,13 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
   const corePoints = stacked
     ? [[yaw, -yaw, 0.2], [yaw * 0.4, 0.03, 0.32], [-yaw * 0.5, -0.025, 0.44], [yaw * 0.2, yaw, 0.54]]
     : stemPart
-      ? [[yaw * 0.2, -yaw * 0.2, 0.1], [yaw * 0.15, 0.02, 0.32], [-yaw * 0.1, -0.015, 0.54], [yaw * 0.08, yaw * 0.1, 0.76]]
+      ? [[yaw * 0.2, -yaw * 0.2, 0.1], [yaw * 0.15, 0.02, 0.32], [-yaw * 0.1, -0.015, 0.62], [yaw * 0.08, yaw * 0.1, 0.94]]
       : [[yaw, -yaw * 0.8, 0.18], [yaw * 0.7, 0.045, 0.2 + rise * 0.32], [-yaw * 0.85, -0.04, 0.2 + rise * 0.66], [yaw * 0.35, yaw * 1.1, 0.2 + rise]];
   const coreRadii = stacked
     ? sweepSeries(coreCount, 0.12, 0.21, 0.1)
     : stemPart
-      ? sweepSeries(coreCount, 0.07, 0.055, 0.035)
-      : sweepSeries(coreCount, softCore ? 0.16 : 0.1, softCore ? 0.24 : 0.21, softCore ? 0.14 : 0.085);
+      ? sweepSeries(coreCount, 0.09, 0.085, 0.05)
+      : sweepSeries(coreCount, softCore ? 0.19 : 0.1, softCore ? 0.28 : 0.21, softCore ? 0.16 : 0.085);
   sweeps.push({
     kind: 'sweep',
     name: core.role,
@@ -676,7 +676,9 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     for (const part of parts.filter(item => item !== core && item.branching !== true)) {
       const coreTopRadius = coreRadii[coreRadii.length - 1];
       const base = stackTop - coreTopRadius * 0.72;
-      const coverBase = Math.max(0.1, coreTopRadius * 0.78);
+      // Secondary masses stay narrower than the primary radius so the parent
+      // remains the dominant volume and silhouette.
+      const coverBase = Math.min(Math.max(0.07, coreTopRadius * 0.55), coreRadii[1] * 0.32);
       const points = Array.from({ length: 6 }, (_, index) => {
         const t = index / 5;
         const angle = spiral ? t * Math.PI * 2.8 : t * 0.4;
@@ -758,8 +760,8 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
             [round3(tip[0]), round3(tip[1]), round3(tip[2])]
           ];
           const thick = 0.068 - (index % 2) * 0.01;
-          const shaft = thick * 1.32;
-          const tipRadius = thick * 0.42;
+          const shaft = count >= 3 ? Math.min(thick * 1.32, parentRadius * 0.62) : thick * 1.32;
+          const tipRadius = Math.min(thick * 0.42, shaft * 0.45);
           const shaftDir = [points[3][0] - emerge[0], points[3][1] - emerge[1], points[3][2] - emerge[2]];
           const shaftLen = Math.hypot(shaftDir[0], shaftDir[1], shaftDir[2]) || 1;
           const outLen = Math.hypot(outward[0], outward[1], outward[2]) || 1;
@@ -796,8 +798,10 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
         }
         const frame = parentAttachmentFrame(corePoints, coreRadii, attach, [Math.cos(angle), Math.sin(angle), 0.08]);
         const thick = 0.068 - (index % 2) * 0.01;
-        const shaft = spread ? thick * 0.95 : thick * 1.32;
-        const tipRadius = spread ? thick * 0.22 : thick * 0.42;
+        const shaft = stemPart && count >= 3
+          ? Math.min(spread ? thick * 0.95 : thick * 1.32, 0.058)
+          : (spread ? thick * 0.95 : thick * 1.32);
+        const tipRadius = Math.min(spread ? thick * 0.22 : thick * 0.42, shaft * 0.4);
         const exit = frame.radius + Math.max(shaft * 0.85, 0.04);
         const root = offsetPoint(frame.center, frame.normal, frame.radius * 0.42);
         const collar = offsetPoint(frame.center, frame.normal, frame.radius * 0.98);
