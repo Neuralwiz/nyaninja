@@ -5,7 +5,8 @@ import {
   createConstructionMethodLibrary,
   createConstructionMethodRecord,
   ingestVerifiedConstructionCases,
-  situationFromMeasurement
+  situationFromMeasurement,
+  SWEPT_SKELETON_LESSONS
 } from '../src/core/construction-method-memory.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
 import { createDurableObjectProjectMemoryStore, selectProjectMemoryForMission } from '../src/core/project-memory.mjs';
@@ -225,4 +226,80 @@ test('finish guard reuses a verified construction method on an unseen matching d
   const refused = constructionFeedback(tight, goal, tools, { constructionMethods: [record], environmentDigest });
   assert.equal(refused.methodEscalation.reusedMethod, null);
   assert.notEqual(refused.methodEscalation.nextAction, 'local_refine_or_change_params');
+});
+
+
+test('method reuse refuses changed or legacy unbound evidence even when contract identity matches', async () => {
+  const cases = ['Cup', 'Shell'].map(object => ({
+    caseId: object.toLowerCase() + '-verified',
+    object,
+    situation: situationFromMeasurement(measurement({ object, lostFeatures: ['lost_sharp_edges'] })),
+    quality: { coveragePercent: 99, preserved: true },
+    cost: { vertices: 1100, elapsedMs: 1200 }
+  }));
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: cases,
+    quality: { coveragePercent: 99, preserved: true }
+  });
+  const situation = situationFromMeasurement(measurement({ object: 'Other', lostFeatures: ['lost_sharp_edges'] }));
+  const context = { situation, environmentDigest };
+  assert.equal(assessConstructionMethodReuse(record, context).reusable, true);
+
+  const changedCase = structuredClone(record);
+  changedCase.verifiedCases[0].quality.preserved = false;
+  assert.equal(changedCase.identity, record.identity);
+  assert.equal(assessConstructionMethodReuse(changedCase, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const concealedFailure = structuredClone(record);
+  concealedFailure.knownFailures.push({ reason: 'failed', object: 'Other' });
+  assert.equal(assessConstructionMethodReuse(concealedFailure, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const changedQuality = structuredClone(record);
+  changedQuality.quality.coveragePercent = 100;
+  assert.equal(assessConstructionMethodReuse(changedQuality, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const legacy = structuredClone(record);
+  delete legacy.evidenceDigest;
+  assert.equal(assessConstructionMethodReuse(legacy, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'evidence-binding' });
+  await assert.rejects(library.remember(changedCase), /CONSTRUCTION_METHOD_EVIDENCE_UNBOUND/);
+  await assert.rejects(library.remember(legacy), /CONSTRUCTION_METHOD_EVIDENCE_UNBOUND/);
+  await library.remember(record);
+  assert.equal(library.select(situation, { environmentDigest }).reusable, true);
+});
+
+test('Method Memory keeps the swept-root lessons bound to the stored method', async () => {
+  const record = createConstructionMethodRecord({
+    methodId: 'sdf_swept_skeleton',
+    technique: 'change_method',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'showcase', object: 'Assembly', situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 9800, elapsedMs: 129796 } },
+      { caseId: 'trunk', object: 'Trunk', situation: situationFromMeasurement({ object: 'Trunk', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 4200 } }
+    ],
+    lessons: SWEPT_SKELETON_LESSONS,
+    cost: { vertices: 9800, elapsedMs: 129796 }
+  });
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /Glance angle and sibling spacing/.test(item.claim)), true);
+  assert.equal(record.lessons.some(item => item.status === 'supported' && /local-normal exit/.test(item.claim)), true);
+  assert.equal(record.lessons.some(item => item.status === 'open' && /crease/.test(item.claim) && /0\.2498/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => /129796/.test(item.measurement) && /300000/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /regressed root metrics/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /1\.91 to 1\.58/.test(item.measurement) && /0\.161 to 0\.274/.test(item.measurement) && /864s/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /0\.274 to 0\.155/.test(item.measurement) && /1\.777 to 1\.675/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /shell rose 0\.173 to 0\.177/.test(item.measurement)), true);
+  assert.equal(record.cost.elapsedMs, 129796);
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'swept-lessons' });
+  await library.remember(record);
+  assert.equal(library.list()[0].lessons.length, SWEPT_SKELETON_LESSONS.length);
+  const tampered = structuredClone(record);
+  tampered.lessons[0].status = 'supported';
+  assert.equal(assessConstructionMethodReuse(tampered, {
+    situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }),
+    environmentDigest
+  }).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
 });

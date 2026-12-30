@@ -96,7 +96,7 @@ export function createLocalBlenderRunner({
       };
       return { ...cachedObservation };
     },
-    async run(request) {
+    async run(request, { timeoutMs = 180000 } = {}) {
       await mkdir(path.join(root, 'assets/application'), { recursive: true });
       const geomLib = path.join(path.dirname(scriptPath), 'blender_geom_lib.py');
       if (await exists(geomLib)) {
@@ -112,7 +112,7 @@ export function createLocalBlenderRunner({
         '--background', '--factory-startup', '--python-exit-code', '1',
         '--python', scriptPath, '--',
         '--request', requestPath, '--result', resultPath, '--workspace', root
-      ], 180000);
+      ], timeoutMs);
       if (ran.timedOut) return { status: 'unknown', reason: 'BLENDER_TIMEOUT', terminal: ran };
       if (ran.exitCode !== 0) {
         return {

@@ -4307,6 +4307,329 @@ def measure_fused_transitions(obj):
         "surfaceQuality": measure_sweep_surface_quality(obj),
         "branchSeparability": measure_branch_separability(obj),
         "vertices": len(obj.data.vertices),
+        "visualQuality": "not_run",
+        "appendageRoots": measure_appendage_roots(obj),
+        "formHierarchy": measure_form_hierarchy(obj)
+    }
+
+
+def _sdf_source_primitives(obj):
+    raw = obj.get("nyaninjaSdfSource") if obj is not None else None
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    primitives = parsed.get("primitives") if isinstance(parsed, dict) else None
+    return primitives if isinstance(primitives, list) else []
+
+
+def _sdf_vertex_owners(obj, primitives):
+    if np is None or not primitives:
+        return None
+    points = np.asarray([tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices], dtype=float)
+    if len(points) == 0:
+        return None
+    distances = np.stack([np.abs(_sdf_primitive_batch(points, spec)) for spec in primitives], 1)
+    return distances.argmin(1)
+
+
+def _owned_section_radius(world, owners, owner, origin, axis, authored):
+    axis = axis.normalized()
+    band = max(0.016, authored * 0.35)
+    reach = max(0.08, authored * 2.0)
+    radii = []
+    for point, current in zip(world, owners):
+        if int(current) != owner:
+            continue
+        offset = point - origin
+        along = offset.dot(axis)
+        if abs(along) > band:
+            continue
+        radial = (offset - axis * along).length
+        if 0.003 < radial <= reach:
+            radii.append(radial)
+    if len(radii) < 6:
+        return None
+    radii.sort()
+    return radii[int(len(radii) * 0.75)]
+
+
+def _join_neck_radius(world, owners, allowed_owners, start, end, authored):
+    axis = end - start
+    span = axis.length
+    if span < 1e-4:
+        return None
+    direction = axis / span
+    samples = []
+    reach = max(0.08, authored * 2.4)
+    band = max(0.016, authored * 0.4)
+    for step in range(1, 7):
+        origin = start + direction * (span * step / 7.0)
+        radii = []
+        for point, owner in zip(world, owners):
+            if int(owner) not in allowed_owners:
+                continue
+            offset = point - origin
+            along = offset.dot(direction)
+            if abs(along) > band:
+                continue
+            radial = (offset - direction * along).length
+            if 0.003 < radial <= reach:
+                radii.append(radial)
+        if len(radii) >= 6:
+            radii.sort()
+            samples.append(radii[int(len(radii) * 0.75)])
+    return min(samples) if samples else None
+
+
+def _junction_curvature(obj, origin, radius):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    mids = []
+    for edge in bm.edges:
+        if len(edge.link_faces) != 2:
+            continue
+        mid = obj.matrix_world @ ((edge.verts[0].co + edge.verts[1].co) * 0.5)
+        mids.append((mid, edge.link_faces[0].normal.angle(edge.link_faces[1].normal)))
+    bm.free()
+    angles = [angle for mid, angle in mids if (mid - origin).length <= radius]
+    if len(angles) < 4:
+        return None
+    angles.sort()
+    return angles[int(len(angles) * 0.9)]
+
+
+def measure_appendage_roots(obj):
+    """Measure child section radius along arc length after the parent surface.
+
+    Parent volume is excluded by SDF ownership. A usable station must also stay
+    close to the authored child radius, so a mantle or fillet bulge is not read
+    as a root flare. The join corridor records a neck, and junction curvature
+    records a crease where the child leaves the parent.
+    """
+    if obj is None or obj.type != "MESH" or not obj.data.vertices:
+        return {"status": "not_run", "reason": "ROOT_MESH_MISSING", "children": []}
+    primitives = _sdf_source_primitives(obj)
+    sweeps = [(index, spec) for index, spec in enumerate(primitives) if spec.get("kind") == "sweep" and spec.get("name") and isinstance(spec.get("points"), list) and len(spec.get("points")) >= 3]
+    if len(sweeps) < 2:
+        return {"status": "not_run", "reason": "ROOT_SPINES_MISSING", "children": []}
+    owners = _sdf_vertex_owners(obj, primitives)
+    if owners is None:
+        return {"status": "not_run", "reason": "ROOT_OWNERS_MISSING", "children": []}
+    parent_index, parent = sweeps[0]
+    parent_spine = [Vector(point) for point in parent["points"]]
+    parent_radius = max(float(value) for value in (parent.get("radii") or [0.12]))
+    world = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
+    children = []
+    for child_index, spec in sweeps[1:]:
+        sampled = sample_sweep_curve(spec, samples=18)
+        rows = []
+        arc = 0.0
+        previous = sampled[0]["position"]
+        for sample in sampled:
+            position = sample["position"]
+            arc += (position - previous).length
+            previous = position
+            tangent, _, _ = _sweep_frame(sample)
+            parent_dist = min((position - point).length for point in parent_spine)
+            radius = _owned_section_radius(world, owners, child_index, position, tangent, sample["radius"])
+            usable = (
+                parent_dist >= parent_radius * 0.7
+                and radius is not None
+                and radius <= sample["radius"] * 1.45 + 0.02
+            )
+            rows.append({
+                "arc": round(arc, 4),
+                "authored": round(sample["radius"], 4),
+                "measured": None if radius is None else round(radius, 4),
+                "usable": usable,
+                "position": position,
+                "parentDist": parent_dist
+            })
+        usable = [row for row in rows if row["usable"]]
+        if len(usable) < 4:
+            children.append({"name": spec["name"], "status": "not_run", "reason": "ROOT_SECTION_MISSING"})
+            continue
+        root_window = usable[: max(2, len(usable) // 6)]
+        shaft_window = usable[max(1, len(usable) // 3): max(2, (2 * len(usable)) // 3)]
+        root = max(row["measured"] for row in root_window)
+        shaft = sorted(row["measured"] for row in shaft_window)[len(shaft_window) // 2]
+        authored_shaft = sorted(row["authored"] for row in shaft_window)[len(shaft_window) // 2]
+        tip = usable[-1]["measured"]
+        authored_tip = usable[-1]["authored"]
+        first = usable[0]
+        parent_center = parent_spine[min(1, len(parent_spine) - 1)]
+        outward = first["position"] - parent_center
+        if outward.length < 1e-5:
+            outward = Vector((1.0, 0.0, 0.0))
+        outward.normalize()
+        join_start = parent_center + outward * (parent_radius * 0.82)
+        connector_indices = {
+            index for index, primitive in enumerate(primitives)
+            if primitive.get("kind") != "sweep"
+        }
+        neck = _join_neck_radius(
+            world,
+            owners,
+            {child_index, *connector_indices},
+            join_start,
+            first["position"],
+            first["authored"]
+        )
+        if neck is None:
+            children.append({"name": spec["name"], "status": "not_run", "reason": "ROOT_NECK_MISSING"})
+            continue
+        peak = max(range(len(usable)), key=lambda index: usable[index]["measured"] if index <= max(2, len(usable) // 5) else -1.0)
+        steps = 0
+        monotone = 0
+        for left, right in zip(usable[peak:], usable[peak + 1:]):
+            steps += 1
+            if right["measured"] <= left["measured"] * 1.08:
+                monotone += 1
+        taper = 1.0 if steps == 0 else monotone / steps
+        deviations = [abs(row["measured"] - row["authored"]) / max(row["authored"], 1e-4) for row in usable]
+        deviations.append(abs(tip - authored_tip) / max(authored_tip, 1e-4))
+        fidelity = 1.0 / (1.0 + sum(deviations) / len(deviations))
+        sharp = _junction_curvature(obj, first["position"], max(0.07, shaft * 1.5))
+        junction = 1.0 if sharp is None else sharp
+        flare = root / shaft if shaft > 1e-6 else 0.0
+        if authored_shaft > 1e-6 and shaft < authored_shaft * 0.85:
+            flare *= shaft / (authored_shaft * 0.85)
+        neck_ratio = neck / shaft if shaft > 1e-6 else 0.0
+        score = flare + min(neck_ratio, 1.1) + taper + fidelity - junction
+        children.append({
+            "name": spec["name"],
+            "status": "measured",
+            "root": round(root, 4),
+            "shaft": round(shaft, 4),
+            "neck": round(neck, 4),
+            "tip": round(tip, 4),
+            "flareRatio": round(flare, 4),
+            "neckRatio": round(neck_ratio, 4),
+            "taperMonotonic": round(taper, 4),
+            "sectionFidelity": round(fidelity, 4),
+            "junctionCurvature": round(junction, 4),
+            "score": round(score, 4),
+            "profile": [
+                {"arc": row["arc"], "authored": row["authored"], "measured": row["measured"], "usable": row["usable"]}
+                for row in rows
+            ]
+        })
+    measured = [item for item in children if item.get("status") == "measured"]
+    scores = [item["score"] for item in measured]
+    return {
+        "status": "measured" if measured else "not_run",
+        "object": obj.name,
+        "parent": parent.get("name"),
+        "children": children,
+        "minScore": None if not scores else min(scores),
+        "minFlareRatio": None if not measured else min(item["flareRatio"] for item in measured),
+        "minNeckRatio": None if not measured else min(item["neckRatio"] for item in measured),
+        "maxJunctionCurvature": None if not measured else max(item["junctionCurvature"] for item in measured),
+        "visualQuality": "not_run"
+    }
+
+
+def measure_form_hierarchy(obj):
+    """Measure whether one primary mass dominates volume and silhouette.
+
+    Volume is the independent solid of each named sweep, so a fused neighbour
+    cannot hide an oversized appendage. Silhouette share is the occupied
+    projected area of that sweep from front, side and three-quarter views.
+    The result is advisory: it is reported on the measurement receipt and does
+    not block construction or delivery.
+    """
+    advisory = {"advisory": True, "blocksConstruction": False, "blocksDelivery": False}
+    if obj is None or obj.type != "MESH" or not obj.data.vertices:
+        return {"status": "not_run", "reason": "HIERARCHY_MESH_MISSING", **advisory}
+    if np is None:
+        return {"status": "not_run", "reason": "HIERARCHY_SAMPLER_MISSING", **advisory}
+    primitives = _sdf_source_primitives(obj)
+    sweeps = [spec for spec in primitives if spec.get("kind") == "sweep" and spec.get("name")]
+    if len(sweeps) < 2:
+        return {"status": "not_run", "reason": "HIERARCHY_PARTS_MISSING", **advisory}
+    world = np.asarray([tuple(obj.matrix_world @ vertex.co) for vertex in obj.data.vertices], dtype=float)
+    mins = world.min(0) - 0.02
+    maxs = world.max(0) + 0.02
+    steps = 40
+    grid = np.stack(np.meshgrid(
+        np.linspace(mins[0], maxs[0], steps),
+        np.linspace(mins[1], maxs[1], steps),
+        np.linspace(mins[2], maxs[2], steps),
+        indexing="ij"
+    ), -1).reshape(-1, 3)
+    cell = float(np.prod((maxs - mins) / (steps - 1)))
+    volumes = []
+    for spec in sweeps:
+        count = int((np.asarray(_sdf_primitive_batch(grid, spec)) < 0).sum())
+        volumes.append({"name": spec["name"], "volume": round(count * cell, 5), "samples": count})
+    volumes.sort(key=lambda item: item["volume"], reverse=True)
+    primary = volumes[0]
+    if primary["volume"] <= 0:
+        return {"status": "not_run", "reason": "HIERARCHY_VOLUME_MISSING", "parts": volumes, **advisory}
+    secondary = volumes[1:]
+    secondary_volume = sum(item["volume"] for item in secondary)
+    owners = _sdf_vertex_owners(obj, primitives)
+    views = (
+        np.asarray((0.0, -1.0, 0.25)),
+        np.asarray((1.0, 0.0, 0.25)),
+        np.asarray((1.0, -1.0, 0.45))
+    )
+    silhouette = []
+    for view in views:
+        view = view / np.linalg.norm(view)
+        up = np.asarray((0.0, 0.0, 1.0))
+        right = np.cross(view, up)
+        if np.linalg.norm(right) < 1e-6:
+            right = np.asarray((1.0, 0.0, 0.0))
+        right = right / np.linalg.norm(right)
+        up2 = np.cross(right, view)
+        up2 = up2 / np.linalg.norm(up2)
+        projected = np.stack((world @ right, world @ up2), 1)
+        umin, vmin = projected.min(0)
+        umax, vmax = projected.max(0)
+        cells = {}
+        for (u, v), owner in zip(projected, owners):
+            iu = min(63, max(0, int((u - umin) / max(umax - umin, 1e-6) * 63)))
+            iv = min(63, max(0, int((v - vmin) / max(vmax - vmin, 1e-6) * 63)))
+            cells[(iu, iv)] = int(owner)
+        counts = {}
+        for owner in cells.values():
+            name = primitives[owner].get("name") or primitives[owner].get("kind")
+            counts[name] = counts.get(name, 0) + 1
+        total = sum(counts.values()) or 1
+        shares = {name: round(count / total, 4) for name, count in counts.items()}
+        silhouette.append({
+            "primaryShare": shares.get(primary["name"], 0.0),
+            "largestSecondaryShare": max((share for name, share in shares.items() if name != primary["name"]), default=0.0),
+            "shares": shares
+        })
+    min_primary_silhouette = min(item["primaryShare"] for item in silhouette)
+    max_secondary_silhouette = max(item["largestSecondaryShare"] for item in silhouette)
+    largest_secondary_volume = secondary[0]["volume"] if secondary else 0.0
+    passed = (
+        primary["volume"] > largest_secondary_volume
+        and min_primary_silhouette >= max_secondary_silhouette
+    )
+    return {
+        "status": "measured",
+        "object": obj.name,
+        "primary": primary["name"],
+        "primaryVolume": primary["volume"],
+        "secondaryVolume": round(secondary_volume, 5),
+        "secondaryVolumeRatio": round(secondary_volume / primary["volume"], 4),
+        "largestSecondaryVolumeRatio": round(largest_secondary_volume / primary["volume"], 4),
+        "minPrimarySilhouette": round(min_primary_silhouette, 4),
+        "maxSecondarySilhouette": round(max_secondary_silhouette, 4),
+        "parts": volumes,
+        "views": silhouette,
+        "passed": passed,
+        "advisory": True,
+        "blocksConstruction": False,
+        "blocksDelivery": False,
         "visualQuality": "not_run"
     }
 

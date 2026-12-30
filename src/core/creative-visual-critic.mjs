@@ -88,7 +88,8 @@ export function assessCreativeVisualsIndependently({
     });
   }
   if (!isRecord(assessment)) return unavailable(assessmentReason || 'INDEPENDENT_ASSESSOR_UNAVAILABLE');
-  if (typeof assessorId !== 'string' || !assessorId || assessorId === generatorId) {
+  if (typeof assessorId !== 'string' || !assessorId.trim() ||
+      typeof generatorId !== 'string' || !generatorId.trim() || assessorId === generatorId) {
     return Object.freeze({
       schema: CREATIVE_VISUAL_CRITIC_SCHEMA,
       status: 'failed',

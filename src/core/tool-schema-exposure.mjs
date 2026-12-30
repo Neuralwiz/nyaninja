@@ -6,38 +6,20 @@
 
 const FULL_SCHEMA_KEEP = /^(?:capability_acquire|update_plan|chat_asset_|application_|creative_compute_|workspace_|terminal_|project_build|github_|product_source_|laboratory_|mission_)/;
 
+/**
+ * Preserve the complete JSON Schema validation contract. Context reduction may
+ * abbreviate annotations, never drop combinators, array/object constraints or
+ * unknown extension keywords that could affect correct tool invocation.
+ */
 function compactSchema(schema) {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
-    return { type: 'object', additionalProperties: true };
-  }
-  const properties = {};
-  const source = schema.properties && typeof schema.properties === 'object' ? schema.properties : {};
-  for (const [key, rule] of Object.entries(source)) {
-    if (!rule || typeof rule !== 'object') {
-      properties[key] = {};
-      continue;
-    }
-    properties[key] = {
-      ...(rule.type ? { type: rule.type } : {}),
-      ...(Array.isArray(rule.enum) ? { enum: [...rule.enum] } : {}),
-      ...(typeof rule.description === 'string' ? { description: rule.description.slice(0, 80) } : {}),
-      ...(typeof rule.minimum === 'number' ? { minimum: rule.minimum } : {}),
-      ...(typeof rule.maximum === 'number' ? { maximum: rule.maximum } : {}),
-      ...(typeof rule.minLength === 'number' ? { minLength: rule.minLength } : {}),
-      ...(typeof rule.maxLength === 'number' ? { maxLength: rule.maxLength } : {}),
-      ...(typeof rule.pattern === 'string' ? { pattern: rule.pattern } : {}),
-      ...(rule.properties && typeof rule.properties === 'object' ? { properties: compactSchema(rule).properties } : {}),
-      ...(Array.isArray(rule.required) ? { required: rule.required } : {}),
-      ...(rule.items && typeof rule.items === 'object' ? { items: compactSchema(rule.items) } : {}),
-      ...(rule.additionalProperties === false ? { additionalProperties: false } : {})
-    };
-  }
-  return {
-    type: schema.type ?? 'object',
-    ...(Object.keys(properties).length ? { properties } : {}),
-    ...(Array.isArray(schema.required) ? { required: schema.required } : {}),
-    additionalProperties: schema.additionalProperties === false ? false : true
-  };
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(compactSchema);
+  return Object.fromEntries(Object.entries(schema).map(([key, value]) => [
+    key,
+    key === 'description' && typeof value === 'string'
+      ? value.slice(0, 80)
+      : compactSchema(value)
+  ]));
 }
 
 export function exposeToolSchemas(tools = [], {
