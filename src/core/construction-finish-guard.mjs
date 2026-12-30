@@ -591,8 +591,23 @@ export function persistentGeometricDefect(rows = []) {
 }
 
 /** Bounded feedback for the existing Operator loop, not a second planner. */
-export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null, constructionMethods = [], environmentDigest = null } = {}) {
-  if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal)) return null;
+function recordedConstructionTarget(target) {
+  if (!target || typeof target.assetId !== 'string' || !target.assetId ||
+      typeof target.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(target.sha256) ||
+      typeof target.status !== 'string' || !target.status) return null;
+  return Object.freeze({
+    assetId: target.assetId,
+    sha256: target.sha256,
+    gameObjectId: typeof target.gameObjectId === 'string' ? target.gameObjectId : null,
+    status: target.status,
+    artifactDigest: typeof target.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(target.artifactDigest)
+      ? target.artifactDigest : null
+  });
+}
+
+export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null, constructionMethods = [], environmentDigest = null, constructionTarget = null } = {}) {
+  const target = recordedConstructionTarget(constructionTarget);
+  if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !target) return null;
   const state = constructionState(rows);
   const constrained = Number.isFinite(remainingUsd) && remainingUsd <= 1;
   const candidate = state.candidate;
@@ -655,8 +670,19 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
   const laboratory = !candidate && !constrained && (repeatedFailure || methodEscalation || structureRequiresObservation(goal))
     ? ['algorithm_method_reuse', 'algorithm_evaluate'] : [];
   const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
+  const targetHints = target && available.has('chat_asset_revision_brief')
+    ? ['chat_asset_revision_brief', ...hints] : hints;
   return {schema:'nyaninja/construction-feedback/v1',
-    toolHints:hints.filter((name,index) => available.has(name) && hints.indexOf(name) === index),
+    toolHints:targetHints.filter((name,index) => available.has(name) && targetHints.indexOf(name) === index),
+    ...(target ? {
+      constructionTarget: target,
+      observations: [
+        'Playtest recorded ' + target.status + ' for asset ' + target.assetId +
+        ' sha256 ' + target.sha256 +
+        (target.gameObjectId ? ' on ' + target.gameObjectId : '') +
+        (target.artifactDigest ? ' artifact ' + target.artifactDigest : '') + '.'
+      ]
+    } : {}),
     repeatedFailure,
     methodEscalation,
     evolution,

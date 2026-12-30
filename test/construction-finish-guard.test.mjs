@@ -41,6 +41,16 @@ test('construction feedback distinguishes failed transport from stored revision 
   assert.equal(next.lastFailure,null);
   assert.equal(next.visualQuality,'not_verified');
   assert.equal(constructionFeedback([], 'Simulera ett fysikexperiment'),null);
+  const gameTarget = constructionFeedback([], 'Skapa ett actionspel med en bunden bossmodell', ['chat_asset_revision_brief'], {
+    constructionTarget: {
+      assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model',
+      status: 'bound_model_not_instantiated', artifactDigest: 'a'.repeat(64)
+    }
+  });
+  assert.equal(gameTarget.constructionTarget.assetId, 'boss-1');
+  assert.equal(gameTarget.constructionTarget.sha256, 'b'.repeat(64));
+  assert.ok(gameTarget.toolHints.includes('chat_asset_revision_brief'));
+  assert.match(gameTarget.observations[0], /bound_model_not_instantiated/);
 });
 
 test('tool hints respect registered capabilities and repeated failures',()=>{

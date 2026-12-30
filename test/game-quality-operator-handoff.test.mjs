@@ -37,6 +37,26 @@ const build = (ledger, extra = {}) => ({
   }
 });
 
+test('a bound-model playtest defect becomes a construction target for revision', () => {
+  const rows = [write('index.html'), build(ledgerFor('broken'), {
+    assetAudit: {
+      status: 'inconclusive',
+      items: [{
+        assetId: 'boss-1', sha256: 'b'.repeat(64), gameObjectId: 'boss-model',
+        status: 'bound_model_not_instantiated'
+      }]
+    }
+  })];
+  const feedback = gameFeedback(rows, 6, null, CONTRACT);
+  assert.deepEqual(feedback?.constructionTarget, {
+    assetId: 'boss-1',
+    sha256: 'b'.repeat(64),
+    gameObjectId: 'boss-model',
+    status: 'bound_model_not_instantiated',
+    artifactDigest: DIGEST
+  });
+});
+
 test('bound quality decision exposes a non-authorizing Operator tool hint', () => {
   const rows = [write('index.html'), build(ledgerFor('broken'))];
   const feedback = gameFeedback(rows, 6, null, CONTRACT);

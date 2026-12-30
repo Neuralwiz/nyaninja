@@ -1335,16 +1335,30 @@ export function createChatAssetTools({
         expectedAssetSha256: { type: 'string', minLength: 64, maxLength: 64 },
         requirements: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
         observations: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
-        nextChanges: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } }
+        nextChanges: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 500 } },
+        constructionTarget: { type: 'object', additionalProperties: false, properties: {
+          assetId: { type: 'string', minLength: 1, maxLength: 64 },
+          sha256: { type: 'string', minLength: 64, maxLength: 64 },
+          gameObjectId: { type: ['string', 'null'], maxLength: 64 },
+          status: { type: 'string', minLength: 1, maxLength: 80 },
+          artifactDigest: { type: ['string', 'null'], minLength: 64, maxLength: 64 }
+        } }
       }, required: ['assetId','expectedAssetSha256','requirements','observations','nextChanges'], additionalProperties: false },
-      execute: async ({ assetId, expectedAssetSha256, requirements, observations, nextChanges }) => {
+      execute: async ({ assetId, expectedAssetSha256, requirements, observations, nextChanges, constructionTarget = null }) => {
         for (const [items,min] of [[requirements,1],[observations,0],[nextChanges,1]]) {
           if (!Array.isArray(items) || items.length < min || items.length > 24 || items.some(x => typeof x !== 'string' || !x.trim() || x.length > 500)) fail('REVISION_BRIEF_INVALID');
         }
         const asset = await projectCoordinator.getProjectAsset({ projectId, assetId });
         const read = readProjectAssetBytes(projectCoordinator, projectId, bucket);
         if (!asset || asset.contentType !== 'model/gltf-binary' || !read || asset.sha256 !== expectedAssetSha256 || createHash('sha256').update(await read(asset)).digest('hex') !== expectedAssetSha256) fail('REVISION_BRIEF_BASELINE_MISMATCH');
-        const brief = { schema: 'nyaninja-revision-brief/v1', projectId, assetId, baselineSha256: expectedAssetSha256, requirements, observations, nextChanges, assessment: 'operator_authored', improvement: 'not_verified' };
+        const recorded = constructionTarget && constructionTarget.assetId === assetId && constructionTarget.sha256 === expectedAssetSha256 &&
+          typeof constructionTarget.status === 'string' && constructionTarget.status
+          ? ['Playtest recorded ' + constructionTarget.status + ' for asset ' + assetId + ' sha256 ' + expectedAssetSha256 +
+            (constructionTarget.gameObjectId ? ' on ' + constructionTarget.gameObjectId : '') +
+            (constructionTarget.artifactDigest ? ' artifact ' + constructionTarget.artifactDigest : '') + '.']
+          : [];
+        const grounded = [...recorded, ...observations.filter(item => !recorded.includes(item))].slice(0, 24);
+        const brief = { schema: 'nyaninja-revision-brief/v1', projectId, assetId, baselineSha256: expectedAssetSha256, requirements, observations: grounded, nextChanges, assessment: recorded.length ? 'playtest_recorded' : 'operator_authored', improvement: 'not_verified', ...(recorded.length ? { constructionTarget } : {}) };
         const content = JSON.stringify(brief);
         const sha256 = createHash('sha256').update(content).digest('hex');
         const path = 'assets/construction/brief-' + sha256 + '.json';
