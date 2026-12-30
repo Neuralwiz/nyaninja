@@ -202,6 +202,13 @@ function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
   if (!before.length && !after.length) {
     return Object.freeze({ status: 'not_applicable', reason: null, assets: Object.freeze([]) });
   }
+  if (!before.length || !after.length) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_IDENTITY_MISSING',
+      assets: Object.freeze([])
+    });
+  }
   const same = (left, right) => left == null || right == null || left === right;
   if (!same(baseline.projectId, candidate.projectId) ||
       !same(baseline.sceneId, candidate.sceneId) ||

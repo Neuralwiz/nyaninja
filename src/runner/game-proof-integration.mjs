@@ -406,6 +406,78 @@ function kitUsage(path) {
         };
 }
 
+const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const DIGEST = /^[a-f0-9]{64}$/;
+
+function boundModelRowsFromBuild(build) {
+  const sources = [
+    build?.assetAudit?.boundModelEvidence,
+    build?.browserEvidence?.boundModels,
+    build?.claimLedger?.boundModels,
+    build?.boundModels
+  ];
+  for (const rows of sources) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const models = rows.filter(row => row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && DIGEST.test(row.sha256))
+      .slice(0, 64)
+      .map(row => ({
+        assetId: row.assetId, sha256: row.sha256,
+        ...(typeof row.gameObjectId === 'string' ? { gameObjectId: row.gameObjectId } : {})
+      }));
+    if (models.length) return models;
+  }
+  return [];
+}
+
+function boundModelsForObservation({ artifactDigest, revision, build, journal, previous }) {
+  if (build?.artifactManifest?.artifactDigest === artifactDigest || build?.workspaceRevision === revision) {
+    const current = boundModelRowsFromBuild(build);
+    if (current.length) return current;
+  }
+  const rows = [...(Array.isArray(previous) ? previous : []), ...(Array.isArray(journal?.entries) ? journal.entries : [])];
+  for (const row of rows.slice(-32).reverse()) {
+    if (Array.isArray(row?.boundModels) && row.boundModels.length) {
+      const models = boundModelRowsFromBuild({ boundModels: row.boundModels });
+      if (models.length && (row.artifactDigest === artifactDigest || row.revision === revision ||
+          row.input?.evidence?.digests?.artifact === artifactDigest)) return models;
+    }
+    const output = row?.output;
+    if (output?.schema === 'nyaninja/project-build-result/v1' &&
+        (output.artifactManifest?.artifactDigest === artifactDigest || output.workspaceRevision === revision)) {
+      const models = boundModelRowsFromBuild(output);
+      if (models.length) return models;
+    }
+  }
+  return [];
+}
+
+async function assetRevisionLineageFromStore({ coordinator, projectId, assetIds }) {
+  const lineage = [];
+  if (!projectId || typeof coordinator?.getProjectAsset !== 'function' ||
+      typeof coordinator?.getProjectAssetRevision !== 'function') return lineage;
+  for (const assetId of [...new Set(assetIds)].slice(0, 32)) {
+    let current = null;
+    try { current = await coordinator.getProjectAsset({ projectId, assetId }); }
+    catch { current = null; }
+    const version = Number(current?.version);
+    if (!Number.isSafeInteger(version) || version < 1) continue;
+    let previousSha256 = null;
+    for (let next = 1; next <= Math.min(version, 64); next++) {
+      let revision = null;
+      try { revision = await coordinator.getProjectAssetRevision({ projectId, assetId, version: next }); }
+      catch { revision = null; }
+      const sha256 = typeof revision?.sha256 === 'string' && DIGEST.test(revision.sha256) ? revision.sha256
+        : typeof revision?.glbSha256 === 'string' && DIGEST.test(revision.glbSha256) ? revision.glbSha256
+          : null;
+      if (!sha256) continue;
+      lineage.push({ assetId, sha256, previousSha256 });
+      previousSha256 = sha256;
+    }
+  }
+  return lineage;
+}
+
 /** One signed evidence entry per real playtest. Historical entries can be
  * baselines only, never evidence of the current revision. */
 export async function observeGameBuild({ build, contract, fence, journal, coordinator, previous = [],
@@ -446,7 +518,11 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     return {
       schema: ledger.schema, projectId: row.projectId, revision: Number(evidence.subject.id),
       artifactDigest: evidence.digests.artifact, scenarioDigest: evidence.digests.evaluator,
-      status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind}))
+      status: 'observed', claims: evidence.references.map(ref => ({id:ref.id, status:ref.kind})),
+      boundModels: boundModelsForObservation({
+        artifactDigest: evidence.digests.artifact, revision: Number(evidence.subject.id),
+        build, journal, previous
+      })
     };
   };
   const candidate = await read(receipt);
@@ -454,6 +530,7 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
       JSON.stringify(candidate.claims) !== JSON.stringify(claims) ||
       entry.input.evidence.digests.source !== build.planDigest ||
       entry.input.evidence.digests.environment !== observationEnvironmentDigest) return null;
+  candidate.boundModels = boundModelRowsFromBuild(build);
 
   // Prefer the last fully proven control. A regression must not become the
   // new standard just because the next build follows it chronologically.
@@ -466,7 +543,11 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     if (prior.claims.every(c => c.status === 'proven')) { baseline = prior; break; }
     baseline ??= prior;
   }
-  const comparison = baseline ? compareGameplayRealityRuns({ baseline, candidate }) : null;
+  const lineage = baseline ? await assetRevisionLineageFromStore({
+    coordinator, projectId: fence.projectId,
+    assetIds: [...(baseline.boundModels ?? []), ...(candidate.boundModels ?? [])].map(row => row.assetId)
+  }) : [];
+  const comparison = baseline ? compareGameplayRealityRuns({ baseline, candidate, lineage }) : null;
   const regressions = comparison?.regressions.map(row => row.id) ?? [];
   const objectives = contract.objectives;
   const bindings = objectives.map(objective => ({
@@ -493,6 +574,7 @@ export async function observeGameBuild({ build, contract, fence, journal, coordi
     observation: receipt.id, revision, artifactDigest: candidate.artifactDigest,
     scenarioDigest: candidate.scenarioDigest, baselineDigest: baseline?.artifactDigest ?? null,
     baselineRevision: baseline?.revision ?? null, recommendation, regressions,
+    assetComparison: comparison?.assetComparison ?? null,
     improvements: comparison?.improvements.map(row => row.id) ?? [],
     unresolved: comparison?.unresolved.map(row => row.id) ?? [],
     selected: decision.selected, fidelity, promotionAuthorized:false
