@@ -26,6 +26,13 @@ export function normalizeBrowserResumeUrl(value) {
   try {
     const url = new URL(String(value ?? ""));
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    // Signed NyaNinja artifact/preview URLs contain bearer capabilities in the path.
+    // They expire far sooner than this store's mission-resume TTL and must not persist.
+    let path;
+    try { path = decodeURIComponent(url.pathname); }
+    catch { return null; }
+    if (/\\/v1\\/projects\\/[^/]+\\/artifacts\\/[a-f0-9]{64}\\/[^/]+\\//i.test(path) ||
+        /\\/v1\\/projects\\/[^/]+\\/preview-file\\/[^/]+\\//i.test(path)) return null;
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
       if (SECRET_QUERY.test(key)) url.searchParams.delete(key);
