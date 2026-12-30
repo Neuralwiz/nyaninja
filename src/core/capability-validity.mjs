@@ -22,6 +22,12 @@ export function assessAcquiredCapabilityValidity({
       currentRevocationGeneration > (pkg.revocationGeneration ?? 0)) {
     return Object.freeze({ status: 'revoked', applicable: false, reason: 'CAPABILITY_STALE_GENERATION' });
   }
+  // A package bound to an environment cannot be declared applicable when
+  // either the stored or the current environment observation is missing.
+  if ((pkg.environmentDigest != null || environmentGenome != null || previousGenome != null) &&
+      (!environmentGenome || !previousGenome)) {
+    return Object.freeze({ status: 'needs_reverification', applicable: false, reason: 'ENVIRONMENT_IDENTITY_MISSING' });
+  }
   if (environmentGenome && previousGenome) {
     const reuse = inspectEnvironmentReuse(previousGenome, environmentGenome);
     if (reuse.reuse !== true) {
