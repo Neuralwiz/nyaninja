@@ -333,6 +333,165 @@ test('a proven generic movement claim does not cover a registered project requir
   }
 });
 
+test('a submitted claim id cannot shadow a registered requirement or mark it covered', async () => {
+  const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD movement', outcome: 'The player moves with WASD', importance: 1 },
+    { id: 'attack', sourceText: 'Mouse to attack', outcome: 'Mouse attack hits', importance: 0.8 }
+  ] }, ownerGoal);
+  const executeBrowser = async code => {
+    const id = /scenario: "([a-z0-9_-]+)"/.exec(code)?.[1] ?? 'boot';
+    if (id === 'boot') return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: {
+          shadowmove: [{ op: 'key', key: 'KeyD', ms: 450 }],
+          shadowhit: [{ op: 'mouse', target: 'enemy' }, { op: 'wait', ms: 160 }]
+        },
+        claims: [
+          { id: 'move', label: 'Generic movement', intent: 'movement', scenario: 'shadowmove', assertion: { path: 'player.x', op: 'changed' } },
+          { id: 'attack', label: 'Generic attack', intent: 'to attack', scenario: 'shadowhit', assertion: { path: 'combat.hits', op: 'increased' } }
+        ]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10 }, combat: { hits: 0 } } }],
+      shots: [], page: { pageErrors: [] }
+    } };
+    const moved = id === 'shadowmove';
+    return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: id, contract: true,
+      snaps: [
+        { label: 'before', state: { player: { x: 10 }, combat: { hits: 0 } } },
+        { label: 'after', state: { player: { x: moved ? 48 : 10 }, combat: { hits: moved ? 0 : 1 } } }
+      ],
+      shots: [], page: { pageErrors: [] }
+    } };
+  };
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [], ownerGoal, requirementContract
+  });
+  for (const id of ['project:move', 'project:attack']) {
+    const rows = result.ledger.claims.filter(row => row.id === id);
+    assert.equal(rows.length, 1, id + ' must appear once');
+    assert.equal(rows[0].status, 'not_run');
+    assert.equal(rows[0].reason, 'PROJECT_REQUIREMENT_NOT_COVERED');
+    assert.equal(rows[0].intent === 'WASD movement' || rows[0].intent === 'Mouse to attack', true);
+  }
+  assert.equal(result.ledger.requirementCoverage.covered, 0);
+  assert.equal(result.ledger.requirementCoverage.missing, 2);
+  assert.equal(result.ledger.requirementCoverage.status, 'gaps');
+});
+
+test('an exact source-text probe covers the registered row when a colliding claim uses a shorter excerpt', async () => {
+  const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD movement', outcome: 'The player moves with WASD', importance: 1 }
+  ] }, ownerGoal);
+  let calls = 0;
+  const executeBrowser = async () => {
+    calls++;
+    if (calls === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: {
+          shadowmove: [{ op: 'key', key: 'KeyA', ms: 200 }],
+          wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }]
+        },
+        claims: [
+          { id: 'move', label: 'Generic movement', intent: 'movement', scenario: 'shadowmove', assertion: { path: 'player.x', op: 'changed' } },
+          { id: 'wasd', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } }
+        ]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10 } } }], shots: [], page: { pageErrors: [] }
+    } };
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'wasdmove', contract: true,
+      snaps: [{ label: 'before', state: { player: { x: 10 } } }, { label: 'after', state: { player: { x: 48 } } }],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [], ownerGoal, requirementContract });
+  const rows = result.ledger.claims.filter(row => row.id === 'project:move');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'proven');
+  assert.equal(rows[0].intent, 'WASD movement');
+  assert.equal(result.ledger.requirementCoverage.status, 'covered');
+});
+
+test('an exact source-text probe still covers when its submitted id differs from the registered identity', async () => {
+  const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD movement', outcome: 'The player moves with WASD', importance: 1 }
+  ] }, ownerGoal);
+  let calls = 0;
+  const executeBrowser = async () => {
+    calls++;
+    if (calls === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: { wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }] },
+        claims: [{ id: 'wasd', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } }]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10 } } }], shots: [], page: { pageErrors: [] }
+    } };
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'wasdmove', contract: true,
+      snaps: [{ label: 'before', state: { player: { x: 10 } } }, { label: 'after', state: { player: { x: 48 } } }],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [], ownerGoal, requirementContract });
+  const rows = result.ledger.claims.filter(row => row.id === 'project:move');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'proven');
+  assert.equal(rows[0].intent, 'WASD movement');
+  assert.equal(result.ledger.claims.some(row => row.id === 'project:wasd'), false);
+  assert.equal(result.ledger.requirementCoverage.status, 'covered');
+});
+
+test('Swedish registered requirements stay covered when English fixture claims reuse the same ids', async () => {
+  const ownerGoal = 'Skapa ett 2D action RPG-spel i mörk fantasy med WASD-rörelse, musattacker, minst tre olika fiendetyper som jagar spelaren, hälsa, erfarenhet och nivåer, loot, inventarie, minst tre utrustningsföremål, minst tre sammanhängande områden, en boss med flera attackmönster, pausmeny, död och omstart, ljud och riktiga spelassets med animationer.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'move', sourceText: 'WASD-rörelse', outcome: 'Spelaren rör sig med WASD', importance: 1 },
+    { id: 'attack', sourceText: 'musattacker', outcome: 'Musattack träffar', importance: 0.8 }
+  ] }, ownerGoal);
+  const executeBrowser = async code => {
+    const id = /scenario: "([a-z0-9_-]+)"/.exec(code)?.[1] ?? 'boot';
+    if (id === 'boot') return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: {
+          wasdmove: [{ op: 'key', key: 'KeyD', ms: 450 }],
+          mousehit: [{ op: 'arrange', name: 'near_enemy' }, { op: 'mouse', target: 'enemy' }, { op: 'wait', ms: 160 }]
+        },
+        claims: [
+          { id: 'move', label: 'WASD moves the player', intent: 'WASD movement', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
+          { id: 'attack', label: 'Mouse attack hits', intent: 'Mouse to attack', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } },
+          { id: 'wasd', label: 'WASD-rörelse flyttar spelaren', intent: 'WASD-rörelse', scenario: 'wasdmove', assertion: { path: 'player.x', op: 'changed' } },
+          { id: 'mus', label: 'Musattack träffar', intent: 'musattacker', scenario: 'mousehit', assertion: { path: 'combat.hits', op: 'increased' } }
+        ]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 10 }, combat: { hits: 0 } } }],
+      shots: [], page: { pageErrors: [] }
+    } };
+    const moved = id === 'wasdmove';
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: id, contract: true,
+      snaps: [
+        { label: 'before', state: { player: { x: 10 }, combat: { hits: 0 } } },
+        { label: 'after', state: { player: { x: moved ? 48 : 10 }, combat: { hits: moved ? 0 : 1 } } }
+      ],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [], ownerGoal, requirementContract
+  });
+  assert.equal(result.ledger.projectPlanStatus, 'accepted');
+  assert.match(result.ledger.scenarioDigest ?? '', /^[a-f0-9]{64}$/);
+  for (const id of ['project:move', 'project:attack']) {
+    const rows = result.ledger.claims.filter(row => row.id === id);
+    assert.equal(rows.length, 1, id + ' must appear once');
+    assert.equal(rows[0].status, 'proven');
+  }
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:move').intent, 'WASD-rörelse');
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:attack').intent, 'musattacker');
+  assert.equal(result.ledger.requirementCoverage.status, 'covered');
+});
+
 test('a registered requirement is covered only by a project probe whose intent equals its source text', async () => {
   const ownerGoal = 'Make a playable top-down action game. WASD movement. Mouse to attack.';
   const requirementContract = validateGameRequirementContract({ objectives: [

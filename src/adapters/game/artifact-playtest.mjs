@@ -203,6 +203,50 @@ function validateProjectPlanOps(ops, depth = 0, budget = { count: 0, durationMs:
 const frameDigest = shot => (shot?.mediaType === 'image/jpeg' && !screenshotIssue(shot, 1_200_000))
   ? createHash('sha256').update(Buffer.from(shot.data, 'base64')).digest('hex') : null;
 
+const PROJECT_CLAIM_ID = /^[a-z][a-z0-9_-]{1,31}$/;
+
+function uniqueProjectClaimId(preferred, used) {
+  const stem = PROJECT_CLAIM_ID.test(preferred) ? preferred.slice(0, 28) : 'claim';
+  for (let index = 2; index < 100; index += 1) {
+    const candidate = stem + '-' + index;
+    if (PROJECT_CLAIM_ID.test(candidate) && !used.has(candidate)) return candidate;
+  }
+  throw new Error('PROJECT_CLAIM_ID_COLLISION');
+}
+
+function uncoveredRequirementClaim(objective) {
+  return {
+    id: objective.id, label: objective.outcome, intent: objective.sourceText,
+    scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' }
+  };
+}
+
+/** Bind each registered requirement to one row. Submitted ids cannot mint or shadow that row. */
+function bindRegisteredRequirementClaims(objectives, submittedClaims) {
+  const used = new Set(objectives.map(objective => objective.id));
+  const boundSources = new Set();
+  const rows = objectives.map(objective => {
+    const matched = submittedClaims.find(claim => claim.intent === objective.sourceText && !boundSources.has(claim.intent));
+    if (!matched) return uncoveredRequirementClaim(objective);
+    boundSources.add(objective.sourceText);
+    return { ...matched, id: objective.id, label: objective.outcome, intent: objective.sourceText };
+  });
+  for (const claim of submittedClaims) {
+    if (objectives.some(objective => objective.sourceText === claim.intent)) continue;
+    let id = claim.id;
+    if (used.has(id)) id = uniqueProjectClaimId(id, used);
+    used.add(id);
+    rows.push({ ...claim, id });
+  }
+  return rows;
+}
+
+function registeredRequirementCovered(objective, row) {
+  return row?.id === objective.id
+    && row.intent === objective.sourceText
+    && row.scenario !== '__requirement_not_planned__';
+}
+
 /**
  * Run the full playtest against a signed artifact and return the claim ledger plus frames.
  * executeBrowser(code) → { status:'completed', result } | { status:'error', error }
@@ -312,15 +356,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               projectPlan = { scenarios: Object.fromEntries(groundedEntries), claims: groundedClaims };
               const submittedClaims = groundedClaims.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
               if (validatedRequirements) {
-                projectClaims = validatedRequirements.objectives.map(objective => {
-                  const matched = submittedClaims.find(claim => claim.intent === objective.sourceText);
-                  return matched
-                    ? { ...matched, id: objective.id, label: objective.outcome, intent: objective.sourceText }
-                    : { id: objective.id, label: objective.outcome, intent: objective.sourceText,
-                        scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' } };
-                });
-                projectClaims.push(...submittedClaims.filter(claim =>
-                  !validatedRequirements.objectives.some(objective => objective.sourceText === claim.intent)));
+                projectClaims = bindRegisteredRequirementClaims(validatedRequirements.objectives, submittedClaims);
               } else projectClaims = submittedClaims;
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
@@ -370,17 +406,14 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
   }
   if (validatedRequirements && projectClaims.length === 0) {
-    projectClaims = validatedRequirements.objectives.map(objective => ({
-      id: objective.id, label: objective.outcome, intent: objective.sourceText,
-      scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' }
-    }));
+    projectClaims = validatedRequirements.objectives.map(uncoveredRequirementClaim);
   }
   run.requirementContractDigest = validatedRequirements?.digest ?? null;
   run.requirementIds = validatedRequirements?.objectives.map(row => row.id) ?? [];
   run.requirementCount = validatedRequirements?.objectives.length ?? 0;
   run.requirementCoveredCount = validatedRequirements
-    ? validatedRequirements.objectives.filter(objective => projectClaims.some(claim =>
-      claim.id === objective.id && claim.scenario !== '__requirement_not_planned__')).length : 0;
+    ? validatedRequirements.objectives.filter((objective, index) =>
+      registeredRequirementCovered(objective, projectClaims[index])).length : 0;
   run.pageErrors = [...errorSet].slice(0, 12);
   run.renderedVisuals = await inspectRenderedFrames(frames);
   const ledger = evaluateClaimLedger({ claims, projectClaims, run, artifactDigest, inspectedAt: now() });
