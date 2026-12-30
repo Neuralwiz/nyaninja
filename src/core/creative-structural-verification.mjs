@@ -990,6 +990,22 @@ export function compareFormRepresentations({ fused = null, swept = null } = {}) 
   if (fused?.status !== 'measured' || swept?.status !== 'measured') {
     return Object.freeze({ status: 'not_run', reason: 'FORM_NOT_MEASURED' });
   }
+  // Missing measurements are unknown, not zero-valued evidence that a
+  // candidate has improved. Both representations must report the same
+  // quality dimensions before a method is allowed to win.
+  const required = ['silhouetteInformation', 'curvatureContrast', 'silhouetteContrast', 'meanConcavity'];
+  const optional = ['sectionFidelity'];
+  const missing = required.filter(key => !Number.isFinite(fused[key]) || !Number.isFinite(swept[key]));
+  const partial = optional.filter(key => Number.isFinite(fused[key]) !== Number.isFinite(swept[key]));
+  const fusedSections = Array.isArray(fused.sectionEccentricities) && fused.sectionEccentricities.some(row => Number.isFinite(row?.eccentricity));
+  const sweptSections = Array.isArray(swept.sectionEccentricities) && swept.sectionEccentricities.some(row => Number.isFinite(row?.eccentricity));
+  if (missing.length || partial.length || fusedSections !== sweptSections) {
+    return Object.freeze({
+      status: 'not_run',
+      reason: 'FORM_METRICS_NOT_COMPARABLE',
+      missing: Object.freeze([...missing, ...partial, ...(fusedSections !== sweptSections ? ['sectionEccentricities'] : [])])
+    });
+  }
   const silhouetteInformationGain = (swept.silhouetteInformation ?? 0) - (fused.silhouetteInformation ?? 0);
   const curvatureVarietyGain = (swept.curvatureContrast ?? 0) - (fused.curvatureContrast ?? 0);
   const eccentricityGain = (swept.sectionFidelity ?? 0) - (fused.sectionFidelity ?? 0);
