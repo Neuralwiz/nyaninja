@@ -88,11 +88,15 @@ export function evaluateGeometryTradeoffs({ baseline, candidates = [], objective
     }
     return better;
   };
-  const frontier = comparable.filter(row => !comparable.some(other => other.id !== row.id && dominates(other, row)));
+  const baselinePoint = { id: baseline.id, improvements: Object.fromEntries(names.map(name => [name, 0])) };
+  const frontier = comparable.filter(row =>
+    objectives.some(obj => Math.abs(row.improvements[obj.key]) > tolerance) &&
+    !dominates(baselinePoint, row) &&
+    !comparable.some(other => other.id !== row.id && dominates(other, row)));
   // A candidate with any regression is not automatic improvement even if Pareto-optimal.
   const safe = frontier.filter(row => row.dominatesBaseline).sort((a, b) => a.id.localeCompare(b.id));
   const selected = safe.length === 1 ? safe[0].id : null;
-  const status = selected ? 'measured_improvement' : safe.length > 1 ? 'multiple_improvements_requires_review' : frontier.length ? 'tradeoff_requires_review' : 'no_feasible_candidate';
+  const status = selected ? 'measured_improvement' : safe.length > 1 ? 'multiple_improvements_requires_review' : frontier.length ? 'tradeoff_requires_review' : comparable.length ? 'no_improving_candidate' : 'no_feasible_candidate';
   const evidence = { baseline: { id: baseline.id, sceneDigest: baseline.sceneDigest, measurementDigest: baseline.measurementDigest, environmentDigest: baseline.environmentDigest },
     objectives, evaluated, frontier: frontier.map(row => row.id), selected };
   return Object.freeze({
