@@ -5,6 +5,7 @@ import {
   createConstructionMethodLibrary,
   createConstructionMethodRecord,
   ingestVerifiedConstructionCases,
+  verifiedCasesFromReceipts,
   situationFromMeasurement
 } from '../src/core/construction-method-memory.mjs';
 import { constructionFeedback } from '../src/core/construction-finish-guard.mjs';
@@ -269,4 +270,32 @@ test('method reuse refuses changed or legacy unbound evidence even when contract
   await assert.rejects(library.remember(legacy), /CONSTRUCTION_METHOD_EVIDENCE_UNBOUND/);
   await library.remember(record);
   assert.equal(library.select(situation, { environmentDigest }).reusable, true);
+});
+
+
+test('construction learning cannot join failure and repair across different runs', () => {
+  const failed = { ...invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 99, vertices: 400, maxVertices: 6000 }), runId: 'run-before', missionId: 'mission-a' };
+  const repaired = { ...invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 800, maxVertices: 6000, op: 'refine_local' }), runId: 'run-after', missionId: 'mission-a' };
+  assert.deepEqual(verifiedCasesFromReceipts([failed, repaired]), []);
+  assert.deepEqual(verifiedCasesFromReceipts([failed, { ...repaired, runId: null }]), []);
+  const valid = verifiedCasesFromReceipts([failed, { ...repaired, runId: 'run-before' }]);
+  assert.equal(valid.length, 1);
+  assert.equal(valid[0].technique, 'local_refine');
+});
+
+test('construction learning requires a real matching repair operation, not a read-only observation', () => {
+  const failed = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 99, vertices: 400, maxVertices: 6000 });
+  const inspected = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 400, maxVertices: 6000, op: 'inspect' });
+  assert.deepEqual(verifiedCasesFromReceipts([failed, inspected]), []);
+  const malformed = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 100, vertices: 800, maxVertices: 6000, op: 'refine_local' });
+  malformed.input.operations[0].op = 'inspect';
+  assert.deepEqual(verifiedCasesFromReceipts([failed, malformed]), []);
+});
+
+test('a below-threshold coverage report cannot count as independently preserved quality', () => {
+  const failed = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: ['lost_sharp_edges'], coveragePercent: 100, vertices: 400, maxVertices: 6000 });
+  const lowCoverage = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 80, vertices: 800, maxVertices: 6000, op: 'refine_local' });
+  assert.deepEqual(verifiedCasesFromReceipts([failed, lowCoverage]), []);
+  const goodCoverage = invokeReceipt({ object: 'Creature', resolution: 24, lostFeatures: [], coveragePercent: 98, vertices: 800, maxVertices: 6000, op: 'refine_local' });
+  assert.equal(verifiedCasesFromReceipts([failed, goodCoverage]).length, 1);
 });
