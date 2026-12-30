@@ -18,7 +18,7 @@ test('game asset demand covers hero, distinct enemies, boss, materials and inter
   const demand = deriveGameAssetDemand(brief);
   const roles = demand.map(item => item.role);
   assert.ok(roles.includes('hero'));
-  assert.ok(roles.includes('tileset'));
+  assert.ok(roles.includes('environment') || roles.includes('tileset'));
   assert.ok(roles.includes('enemy-skeleton'));
   assert.ok(roles.includes('enemy-cultist'));
   assert.ok(roles.includes('boss'));
@@ -26,10 +26,34 @@ test('game asset demand covers hero, distinct enemies, boss, materials and inter
   assert.ok(roles.includes('interactable'));
   assert.ok(roles.includes('vfx'));
   assert.ok(roles.includes('ui'));
+  assert.equal(roles.includes('enemy-brute'), false);
+  assert.equal(roles.includes('landmark'), false);
   assert.equal(new Set(demand.map(item => item.silhouette)).size > 3, true);
   assert.ok(demand.every(item => Array.isArray(item.artSpec?.canvas) && item.artSpec.pivot));
   assert.equal(demand.find(item => item.role === 'hero').artSpec.pivot, 'bottom-center');
   assert.equal(demand.find(item => item.role === 'boss').artSpec.canvas[0] > demand.find(item => item.role === 'hero').artSpec.canvas[0], true);
+});
+
+test('different briefs produce structurally different asset demand without genre fallbacks', () => {
+  const puzzle = deriveGameAssetDemand('Create a crate-pushing puzzle game in quiet stone chambers with undo.');
+  const racer = deriveGameAssetDemand('Create a top-down time-trial racing game with gates and a lap clock.');
+  const combat = deriveGameAssetDemand('Create a combat game with unnamed monsters and a locked gate.');
+  const puzzleRoles = puzzle.map(item => item.role);
+  const racerRoles = racer.map(item => item.role);
+  const combatRoles = combat.map(item => item.role);
+  assert.equal(puzzleRoles.includes('boss'), false);
+  assert.equal(puzzleRoles.includes('enemy'), false);
+  assert.equal(puzzleRoles.includes('enemy-skeleton'), false);
+  assert.equal(puzzleRoles.includes('vfx'), false);
+  assert.ok(racerRoles.includes('tileset'));
+  assert.equal(racerRoles.includes('environment'), false);
+  assert.equal(racerRoles.includes('boss'), false);
+  assert.ok(combatRoles.includes('enemy'));
+  assert.equal(combatRoles.includes('enemy-skirmisher'), false);
+  assert.equal(combatRoles.includes('enemy-brute'), false);
+  assert.ok(combatRoles.includes('interactable'));
+  assert.notDeepEqual(puzzleRoles, racerRoles);
+  assert.notDeepEqual(puzzleRoles, combatRoles);
 });
 
 test('game asset plan is deterministic and returns a generate_set batch without claiming use', () => {
