@@ -269,52 +269,63 @@ function publicReusedMethod(record, decision) {
   });
 }
 
-function reusedConstructionMethod(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return null;
-  const situations = [
-    situationFromMeasurement({ hardTransition: true, object: 'assembly' }),
-    situationFromMeasurement({ disconnected: true, object: 'assembly' }),
-    situationFromMeasurement({ primitiveFusionCeiling: true, object: 'assembly' })
-  ];
-  for (const record of constructionMethods) {
-    for (const situation of situations) {
-      const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-      const published = publicReusedMethod(record, decision);
-      if (published) return published;
-    }
-  }
-  return null;
-}
+const METHOD_OPERATION = Object.freeze({
+  sdf_fuse_disconnected: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_FUSED_CONSTRUCTION_METHOD' }),
+  sdf_smooth_transition: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_SMOOTH_TRANSITION_METHOD' })
+});
 
-function verifiedFusedDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ disconnected: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.technique === 'change_method';
+function partSituation(part, geometryPart, supplied) {
+  const measured = supplied && typeof supplied === 'object' ? supplied : {};
+  return situationFromMeasurement({
+    ...measured,
+    object: part.name,
+    thinWall: measured.thinWall === true || (part.modifiers ?? []).includes('thin') || (geometryPart?.modifiers ?? []).includes('thin')
   });
 }
 
-function verifiedSweptSkeletonDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ primitiveFusionCeiling: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.methodId === 'sdf_swept_skeleton' && record.technique === 'change_method';
+function decidePartOperation({
+  baseline,
+  constructionMethods,
+  environmentDigest,
+  situation,
+  blenderAvailable,
+  ops
+}) {
+  const assessments = (Array.isArray(constructionMethods) ? constructionMethods : []).map(record => {
+    const verdict = assessConstructionMethodReuse(record, { situation, environmentDigest });
+    return { record, verdict };
+  });
+  const deciding = assessments.find(({ record, verdict }) => {
+    const mapped = METHOD_OPERATION[record.methodId];
+    return verdict.reusable === true
+      && record.technique === 'change_method'
+      && mapped
+      && blenderAvailable
+      && ops.has(mapped.operation)
+      && mapped.operation !== baseline;
+  }) ?? null;
+  const mapped = deciding ? METHOD_OPERATION[deciding.record.methodId] : null;
+  const operation = mapped?.operation ?? baseline;
+  const changed = Boolean(mapped) && operation !== baseline;
+  const applicability = deciding
+    ? Object.freeze({ reusable: true, reason: deciding.verdict.reason ?? null })
+    : Object.freeze({
+      reusable: false,
+      reason: assessments.find(item => item.verdict.reusable !== true)?.verdict.reason ?? 'CONSTRUCTION_METHOD_NOT_APPLIED'
+    });
+  return Object.freeze({
+    operation,
+    reason: changed ? mapped.reason : 'STRUCTURAL_PART_FORM',
+    methodId: changed ? deciding.record.methodId : null,
+    applicability,
+    reusedMethod: changed ? publicReusedMethod(deciding.record, deciding.verdict) : null
   });
 }
 
-function verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ hardTransition: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.methodId === 'sdf_smooth_transition' && record.technique === 'change_method';
-  });
+function publishedReusedMethod(parts) {
+  const cited = parts.map(part => part.reusedMethod).filter(Boolean);
+  if (!cited.length) return null;
+  return cited.every(item => item.identity === cited[0].identity) ? cited[0] : null;
 }
 
 export function selectGeometryAlgorithms({
@@ -323,28 +334,35 @@ export function selectGeometryAlgorithms({
   blenderOperations = BLENDER_BRIDGE_OPS,
   graphCompilerAvailable = true,
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  partSituations = null
 } = {}) {
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
-  // Keep the swept path opt-in until surface quality and join transitions are gated.
-  const sweptDefault = false;
-  const smoothDefault = blenderAvailable && ops.has('add_sdf_mesh')
-    && verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements);
-  const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
-    && verifiedFusedDefault(constructionMethods, environmentDigest, requirements);
   const selected = structural.parts.map(part => {
-    const operation = sweptDefault || smoothDefault || fusedDefault
-      ? 'add_sdf_mesh'
-      : partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
+    const geometryPart = geometry.parts.find(item => item.id === part.id || item.role === part.name);
+    const baseline = partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart });
+    const situation = partSituation(part, geometryPart, partSituations?.[part.name] ?? partSituations?.[part.id] ?? null);
+    const decision = decidePartOperation({
+      baseline,
+      constructionMethods,
+      environmentDigest,
+      situation,
+      blenderAvailable,
+      ops
+    });
     return Object.freeze({
       part: part.name,
       count: part.count,
-      operation,
-      alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
-      reason: sweptDefault ? 'VERIFIED_SWEPT_SKELETON_METHOD' : smoothDefault ? 'VERIFIED_SMOOTH_TRANSITION_METHOD' : fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
+      operation: decision.operation,
+      alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== decision.operation) : []),
+      reason: decision.reason,
+      methodId: decision.methodId,
+      applicability: decision.applicability,
+      reusedMethod: decision.reusedMethod,
+      situation
     });
   }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission
@@ -498,7 +516,8 @@ export function selectCreativeConstructionMethod({
   priorCandidateValid = false,
   algorithmSteps = [],
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  partSituations = null
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
@@ -527,7 +546,8 @@ export function selectCreativeConstructionMethod({
     blenderOperations,
     graphCompilerAvailable,
     constructionMethods,
-    environmentDigest
+    environmentDigest,
+    partSituations
   });
   const composition = planCreativeConstructionComposition({
     requirements: text,
@@ -554,7 +574,7 @@ export function selectCreativeConstructionMethod({
     structure,
     composition,
     geometryAlgorithms,
-    reusedMethod: reusedConstructionMethod(constructionMethods, environmentDigest, text),
+    reusedMethod: publishedReusedMethod(geometryAlgorithms.parts),
     candidateMethods: candidates,
     selectedProvider: null,
     unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),

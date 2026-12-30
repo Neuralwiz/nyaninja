@@ -18,7 +18,7 @@ import {
 } from '../src/core/construction-method-memory.mjs';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
-import { selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
+import { selectCreativeConstructionMethod, selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
 
 const { RepairCoordinator } = await import('../src/runner/repair-coordinator.mjs');
 
@@ -132,7 +132,107 @@ async function laterMission({ memoryOn, record = null, projectId, project = null
   }
 }
 
-test('a later Studio chat mission receives the reused method identity and selected operation', async () => {
+function sweptRecord(environmentDigest) {
+  return createConstructionMethodRecord({
+    methodId: 'sdf_swept_skeleton',
+    technique: 'change_method',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'showcase', object: 'Assembly', situation: situationFromMeasurement({ object: 'Assembly', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 9800 } },
+      { caseId: 'trunk', object: 'Trunk', situation: situationFromMeasurement({ object: 'Trunk', primitiveFusionCeiling: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 4200 } }
+    ],
+    quality: { coveragePercent: 100, preserved: true }
+  });
+}
+
+test('a stored method is not published when it does not change any part operation', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const record = sweptRecord(environmentDigest);
+  const selected = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [record],
+    environmentDigest
+  });
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.reason === 'STRUCTURAL_PART_FORM'), true);
+  assert.equal(selected.reusedMethod, null);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => (part.reusedMethod ?? null) === null), true);
+});
+
+function smoothRecord(environmentDigest) {
+  return createConstructionMethodRecord({
+    methodId: 'sdf_smooth_transition',
+    technique: 'change_method',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'join-a', object: 'JoinA', situation: situationFromMeasurement({ object: 'JoinA', hardTransition: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1600 } },
+      { caseId: 'join-b', object: 'JoinB', situation: situationFromMeasurement({ object: 'JoinB', hardTransition: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1700 } }
+    ],
+    quality: { coveragePercent: 100, preserved: true }
+  });
+}
+
+test('a matching method changes the part operation and is cited on that decision', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const record = fusedRecord(environmentDigest);
+  const selected = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [record],
+    environmentDigest,
+    partSituations: {
+      hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+      stilt: situationFromMeasurement({ object: 'stilt', disconnected: true })
+    }
+  });
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.methodId === record.methodId), true);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.reusedMethod?.identity === record.identity), true);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.applicability?.reusable === true), true);
+  assert.equal(selected.reusedMethod?.identity, record.identity);
+});
+
+test('a stored method that does not match the part situation is not cited', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const record = fusedRecord(environmentDigest);
+  const selected = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [record],
+    environmentDigest
+  });
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.reusedMethod == null), true);
+  assert.equal(selected.reusedMethod, null);
+});
+
+test('two stored methods each cite only the part whose operation they decided', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const fused = fusedRecord(environmentDigest);
+  const smooth = smoothRecord(environmentDigest);
+  const selected = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [fused, smooth],
+    environmentDigest,
+    partSituations: {
+      hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+      stilt: situationFromMeasurement({ object: 'stilt', hardTransition: true })
+    }
+  });
+  const hull = selected.geometryAlgorithms.parts.find(part => part.part === 'hull');
+  const stilt = selected.geometryAlgorithms.parts.find(part => part.part === 'stilt');
+  assert.equal(hull.operation, 'add_sdf_mesh');
+  assert.equal(hull.reusedMethod?.identity, fused.identity);
+  assert.equal(hull.methodId, fused.methodId);
+  assert.equal(stilt.operation, 'add_sdf_mesh');
+  assert.equal(stilt.reusedMethod?.identity, smooth.identity);
+  assert.equal(stilt.methodId, smooth.methodId);
+  assert.equal(selected.reusedMethod, null);
+});
+
+test('a later Studio chat mission does not cite a stored method that left every operation unchanged', async () => {
   const environmentDigest = algorithmEnvironmentDigest();
   const record = fusedRecord(environmentDigest);
   const off = await laterMission({ memoryOn: false, projectId: 'd1'.repeat(16) });
@@ -140,13 +240,12 @@ test('a later Studio chat mission receives the reused method identity and select
   assert.equal(off.receipt?.status, 'ok', off.stream);
   assert.equal(on.receipt?.status, 'ok', on.stream);
   assert.equal(off.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
-  assert.equal(on.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
-  assert.equal(on.receipt.output.construction.reusedMethod?.identity, record.identity);
+  assert.equal(on.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
+  assert.equal(on.receipt.output.construction.reusedMethod, null);
   const seen = JSON.parse(on.modelOutput);
-  assert.equal(seen.construction.parts.every(part => part.operation === 'add_sdf_mesh'), true);
-  assert.equal(seen.construction.reusedMethod?.identity, record.identity);
+  assert.equal(seen.construction.parts.every(part => part.operation === 'add_primitive'), true);
+  assert.equal(seen.construction.reusedMethod, null);
   assert.equal(JSON.stringify(seen).includes('Body'), false);
-    assert.equal(JSON.stringify(on.receipt.output.construction.reusedMethod).includes('mesh'), false);
 });
 
 test('wrong applicability, environment mismatch, and expired validity do not reuse a method', async () => {
@@ -226,6 +325,18 @@ test('verified structural receipts admit a durable method that a later mission c
   assert.equal(stored.verifiedCases.length, 2);
   assert.equal(JSON.stringify(stored).includes('mesh'), false);
   const later = await laterMission({ memoryOn: false, projectId, project });
-  assert.equal(later.receipt.output.construction.reusedMethod.identity, stored.identity);
-  assert.equal(later.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
+  assert.equal(later.receipt.output.construction.reusedMethod, null);
+  assert.equal(later.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
+  const applied = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [stored],
+    environmentDigest,
+    partSituations: {
+      hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+      stilt: situationFromMeasurement({ object: 'stilt', disconnected: true })
+    }
+  });
+  assert.equal(applied.reusedMethod?.identity, stored.identity);
+  assert.equal(applied.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
 });

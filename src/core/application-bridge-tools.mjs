@@ -698,7 +698,8 @@ export function createApplicationBridgeTools({
             needs: construction.feasibility?.needs ?? null,
             reusedMethod: construction.reusedMethod ?? null,
             parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({
-              part: item.part, count: item.count, operation: item.operation ?? null, reason: item.reason ?? null
+              part: item.part, count: item.count, operation: item.operation ?? null, reason: item.reason ?? null,
+              methodId: item.methodId ?? null, applicability: item.applicability ?? null, reusedMethod: item.reusedMethod ?? null
             }))
           },
           operations: blenderOperationSignatures(requested).join('\n'),
@@ -1045,7 +1046,7 @@ export function createApplicationBridgeTools({
             if (base.status !== 'ok') return base;
             baseObservation = base.result.observation;
             if (rollbackOnRegression === true) {
-              baseVerification = await structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation)).structuralVerification;
+              baseVerification = (await structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation))).structuralVerification;
             }
             if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
               return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
@@ -1129,7 +1130,7 @@ export function createApplicationBridgeTools({
             const scriptReceipt = receipts.find(item => item.op === 'run_isolated_script') ?? null;
             const observation = receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation;
             const extras = measurementExtras(trial, observation);
-            const verification = await structuralFeedback(observation, missionRequirements, extras).structuralVerification;
+            const verification = (await structuralFeedback(observation, missionRequirements, extras)).structuralVerification;
             const renders = receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
             const visual = renders.length ? await observeCreativeVisuals({ renders, sceneDigest: observation.sceneDigest, objects: observation.objects, readBytes }) : null;
             const metrics = measureCandidate(plan.metrics, { receipts, observation, geometry: extras.geometryMeasurements, verification, visual });
@@ -1231,7 +1232,7 @@ export function createApplicationBridgeTools({
           }
           const baseExtras = measurementExtras(base, baseObservation);
           const baseVerification = rollbackOnRegression === true
-            ? await structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
+            ? (await structuralFeedback(baseObservation, missionRequirements, baseExtras)).structuralVerification
             : null;
           const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
           const previousSettings = previousVisual?.renderConfig ?? {};
@@ -1282,7 +1283,7 @@ export function createApplicationBridgeTools({
           const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
           const revision = rollbackOnRegression === true ? compareStructuralRevisions({
             before: baseVerification,
-            after: await structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification,
+            after: (await structuralFeedback(trialObservation, missionRequirements, trialExtras)).structuralVerification,
             beforeObservation: baseObservation,
             afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
             targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
