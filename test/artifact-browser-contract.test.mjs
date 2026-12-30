@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { buildArtifactPreviewUrl, buildPlayableArtifactEvent, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
+import { Buffer } from 'node:buffer';
+import { buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
   const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
@@ -24,7 +25,10 @@ test('compiled-artifact Browser Run binds the captured screenshot bytes to a dig
 
 test('Browser Run summary keeps observed asset paths and drops signed artifact tokens', () => {
   const digest = 'd'.repeat(64);
-  const token = 'capability.' + 's'.repeat(43);
+  const token = Buffer.from(JSON.stringify({
+    v: 1, projectId: 'a'.repeat(32), executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
   const page = 'https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/' + token + '/dist/index.html?access_token=query-secret';
   const glb = 'https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/' + token + '/dist/public/assets/models/hero-1.glb?token=query-secret';
   const summary = summarizeBuildArtifactBrowserRun({
@@ -50,6 +54,49 @@ test('Browser Run summary keeps observed asset paths and drops signed artifact t
   assert.equal(serialized.includes(token), false);
   assert.equal(serialized.includes('query-secret'), false);
   assert.equal(serialized.includes('access_token'), false);
+});
+
+test('artifact URL redaction removes only a real capability token and strips query secrets', () => {
+  const digest = 'd'.repeat(64);
+  const projectId = 'a'.repeat(32);
+  const token = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
+  const signed = 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + token + '/dist/index.html?access_token=query-secret';
+  const unsigned = 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html?access_token=query-secret';
+  const other = 'https://studio.example/assets/hero.png?token=query-secret';
+  assert.equal(redactArtifactObservationUrl(signed), 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(redactArtifactObservationUrl(unsigned), 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(redactArtifactObservationUrl(other), 'https://studio.example/assets/hero.png');
+  assert.equal(JSON.stringify([
+    redactArtifactObservationUrl(signed),
+    redactArtifactObservationUrl(unsigned),
+    redactArtifactObservationUrl(other)
+  ]).includes(token), false);
+});
+
+test('repair diagnostic observation keeps the redacted Browser Run URL', () => {
+  const digest = 'd'.repeat(64);
+  const projectId = 'a'.repeat(32);
+  const token = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
+  const page = 'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + token + '/dist/index.html';
+  const observation = {
+    ...summarizeBuildArtifactBrowserRun({
+      status: 'completed',
+      result: {
+        type: 'build_artifact_browser_run',
+        inspection: { url: page, readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [] },
+        screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+      }
+    }, digest),
+    workspaceRevision: 3
+  };
+  assert.equal(observation.url, 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(JSON.stringify(observation).includes(token), false);
 });
 
 test('missing or malformed screenshots never receive a screenshot digest', () => {

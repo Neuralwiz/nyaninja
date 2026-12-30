@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBrowserRepairDiagnosticAdapter } from '../src/adapters/browser/repair-diagnostics.mjs';
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const artifact = { artifactDigest: sha('artifact'), workspaceRevision: 7, url: 'https://preview.example/artifact?token=bound' };
@@ -37,6 +38,28 @@ test('Browser Run adapter reproduces errors only for the exact artifact and revi
   assert.equal(inspected.signal.aborted, false);
   assert.equal(adapter.diagnosticAdapter.enforcesDeadline, true);
   assert.match(adapter.diagnosticAdapter.sha256, /^[a-f0-9]{64}$/);
+});
+
+test('diagnostic evidence binds a signed artifact URL without returning its capability token', async () => {
+  const digest = sha('signed-artifact');
+  const projectId = 'a'.repeat(32);
+  const token = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId: 'exec-' + 'e'.repeat(64),
+    artifactDigest: digest, expiresAt: Date.now() + 60_000
+  })).toString('base64url') + '.' + 's'.repeat(43);
+  const signed = { artifactDigest: digest, workspaceRevision: 7, url: 'https://preview.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + token + '/dist/index.html' };
+  const adapter = createBrowserRepairDiagnosticAdapter({
+    getArtifact: () => signed,
+    inspectArtifact: async () => ({
+      status: 'inspected', artifactDigest: digest, workspaceRevision: 7,
+      url: 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html',
+      readyState: 'complete', screenshotCaptured: true, pageErrors: [], consoleErrors: [],
+      resourceErrors: [], failedImages: []
+    })
+  });
+  const result = await adapter.diagnose({ ...input, identity: { ...identity, artifactDigest: digest } });
+  assert.equal(result.outcome, 'refutes_hypothesis');
+  assert.equal(JSON.stringify(result).includes(token), false);
 });
 
 test('a clean inspection refutes the browser-failure hypothesis but does not claim product tests passed', async () => {

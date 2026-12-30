@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { buildArtifactCapabilityPayload } from './project-preview-http.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
@@ -9,7 +10,9 @@ export function redactArtifactObservationUrl(value) {
   try { url = new URL(value, 'https://nyaninja.invalid'); }
   catch { return null; }
   const parts = url.pathname.split('/');
-  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' && parts.length >= 7 && parts[6]) {
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' &&
+      /^[a-f0-9]{64}$/.test(parts[5] ?? '') && parts.length >= 7 &&
+      buildArtifactCapabilityPayload(parts[6], parts[3], parts[5])) {
     return parts.slice(1, 6).concat(parts.slice(7)).join('/') || null;
   }
   const path = url.pathname.replace(/^\/+/, '');
