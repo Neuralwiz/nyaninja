@@ -229,23 +229,44 @@ export function assessConstructionMethodReuse(record, {
   });
 }
 
+// A failed construction and its successful repair must belong to the same
+// identified run/mission/project. An absent identifier is not equal to a
+// present one; older single-batch receipts without IDs remain comparable.
+function receiptScope(row) {
+  return {
+    projectId: row?.projectId ?? row?.input?.projectId ?? null,
+    missionId: row?.missionId ?? null,
+    runId: row?.runId ?? null
+  };
+}
+
+function sameReceiptScope(left, right) {
+  return ['projectId', 'missionId', 'runId'].every(key => left?.[key] === right?.[key]);
+}
+
+function successfulConstructionReceipt(row) {
+  return row?.kind === 'tool' && row.name === 'application_invoke' && row.status === 'ok' &&
+    (row.output?.status == null || row.output.status === 'ok');
+}
+
 function measuredSamples(rows) {
   const samples = [];
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
-    if (row.output?.status && row.output.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const operations = Array.isArray(row.input?.operations) ? row.input.operations : [];
     const results = Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
     for (const item of results) {
       const output = item?.output ?? {};
       if (typeof output.name !== 'string' || !output.name) continue;
-      const requested = operations.find(operation => operation?.args?.name === output.name) ?? operations.find(operation => operation?.op === item.op);
+      const requested = operations.find(operation => operation?.op === item.op && operation?.args?.name === output.name);
+      if (!requested) continue;
       const lostFeatures = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures : [];
       const coveragePercent = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
       if (coveragePercent == null && !lostFeatures.length && output.featureReport?.preserved !== false) continue;
       samples.push({
         op: item.op,
         object: output.name,
+        scope: receiptScope(row),
         situation: situationFromMeasurement({
           object: output.name,
           lostFeatures,
@@ -259,7 +280,8 @@ function measuredSamples(rows) {
         }),
         quality: {
           coveragePercent,
-          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0
+          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 &&
+            (coveragePercent == null || coveragePercent >= 95)
         },
         cost: {
           vertices: Number.isFinite(output.vertices) ? output.vertices : null,
@@ -345,7 +367,9 @@ export function verifiedCasesFromReceipts(rows = []) {
   const pending = new Map();
   const cases = [];
   for (const sample of measuredSamples(rows)) {
-    const current = pending.get(sample.object);
+    const previous = pending.get(sample.object);
+    const current = previous && sameReceiptScope(previous.defect.scope, sample.scope) ? previous : null;
+    if (previous && !current) pending.delete(sample.object);
     if (sample.situation.defectClass !== 'none' && sample.situation.preserved !== true) {
       pending.set(sample.object, { defect: sample, technique: sample.op === 'refine_local' ? 'local_refine' : current?.technique ?? null });
       continue;
@@ -355,7 +379,8 @@ export function verifiedCasesFromReceipts(rows = []) {
     } else if ((sample.op === 'add_sdf_mesh' || sample.op === 'edit_sdf_mesh') && current) {
       pending.set(sample.object, { ...current, technique: current.technique ?? 'change_params' });
     }
-    if (sample.quality.preserved === true && current?.defect) {
+    if (sample.quality.preserved === true && current?.defect &&
+        ['refine_local', 'edit_sdf_mesh', 'add_sdf_mesh'].includes(sample.op)) {
       const technique = sample.op === 'refine_local' || current.technique === 'local_refine' ? 'local_refine'
         : current.technique ?? 'change_params';
       cases.push({
