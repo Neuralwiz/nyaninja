@@ -270,6 +270,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '    if (time >= times[last]) return Array.prototype.slice.call(values, last * comps, last * comps + comps);\n' +
     '    var i = 0;\n' +
     '    while (i < last && times[i + 1] < time) i += 1;\n' +
+    '    if (track.interpolation === "STEP") return Array.prototype.slice.call(values, i * comps, i * comps + comps);\n' +
     '    var span = times[i + 1] - times[i];\n' +
     '    var u = span > 0 ? (time - times[i]) / span : 0;\n' +
     '    var out = [];\n' +
@@ -309,6 +310,7 @@ export function boundModelRuntimeSource(binding = {}) {
     '  function glbClips(doc, bin) {\n' +
     '    return (Array.isArray(doc && doc.animations) ? doc.animations : []).slice(0, 16).map(function (clip, index) {\n' +
     '      var tracks = [];\n' +
+    '      var unsupported = false;\n' +
     '      var channels = Array.isArray(clip && clip.channels) ? clip.channels : [];\n' +
     '      var samplers = Array.isArray(clip && clip.samplers) ? clip.samplers : [];\n' +
     '      for (var c = 0; c < channels.length; c++) {\n' +
@@ -316,16 +318,23 @@ export function boundModelRuntimeSource(binding = {}) {
     '        var node = channels[c] && channels[c].target && channels[c].target.node;\n' +
     '        var sampler = samplers[channels[c] && channels[c].sampler];\n' +
     '        if (path !== "translation" && path !== "rotation" && path !== "scale") continue;\n' +
+    '        var interpolation = sampler && sampler.interpolation || "LINEAR";\n' +
     '        var times = sampler ? readFloats(doc, bin, sampler.input) : null;\n' +
     '        var values = sampler ? readFloats(doc, bin, sampler.output) : null;\n' +
-    '        if (times && values && Number.isInteger(node) && node >= 0) tracks.push({ path: path, node: node, times: times, values: values });\n' +
+    '        // CUBICSPLINE stores in-tangent/value/out-tangent triples per keyframe.\n' +
+    '        // Treating those triples as linear keyframes silently animates the wrong poses.\n' +
+    '        if (interpolation !== "LINEAR" && interpolation !== "STEP") { unsupported = true; continue; }\n' +
+    '        if (!times || !values || times.comps !== 1 || values.comps !== (path === "rotation" ? 4 : 3) ||\n' +
+    '            values.count !== times.count || !Number.isInteger(node) || node < 0) { unsupported = true; continue; }\n' +
+    '        tracks.push({ path: path, node: node, times: times, values: values, interpolation: interpolation });\n' +
     '      }\n' +
-    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks };\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks, unsupported: unsupported };\n' +
     '    });\n' +
     '  }\n' +
     '  function bindClipPlayer(hosts, clips, objects) {\n' +
     '    if (!hosts || !hosts.length || !clips.length) return;\n' +
-    '    var bound = clips.every(function (clip) { return (clip.tracks || []).every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
+    '    var bound = clips.every(function (clip) { return clip.unsupported !== true && (clip.tracks || []).length > 0 &&\n' +
+    '      clip.tracks.every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
     '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true };\n' +
     '    for (var h = 0; h < hosts.length; h++) {\n' +
     '      hosts[h].animations = player.clips;\n' +
