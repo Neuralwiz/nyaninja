@@ -55,7 +55,7 @@ export function inspectRenderReuse(record, expected, artifact = null) {
   }
   // Dimensions are part of render identity. Older records without dimensions
   // must not satisfy a request for a specific resolution.
-  if (record.width !== identity.width || record.height !== identity.height) {
+  if ((record.width ?? null) !== identity.width || (record.height ?? null) !== identity.height) {
     return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_DIMENSIONS_CHANGED' });
   }
   // An existing identity digest, when present, must match the complete request.
