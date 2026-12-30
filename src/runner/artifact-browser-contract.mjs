@@ -294,6 +294,10 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     canvases: Array.isArray(inspection.canvases) ? inspection.canvases.slice(0, 8) : [],
     imageCount: Number.isSafeInteger(inspection.imageCount) ? inspection.imageCount : 0,
     failedImages: Array.isArray(inspection.failedImages) ? inspection.failedImages.slice(0, 12) : [],
+    resourceCount: Number.isSafeInteger(inspection.resourceCount) ? inspection.resourceCount : 0,
+    assetResources: Array.isArray(inspection.assetResources)
+      ? inspection.assetResources.filter(value => typeof value === 'string' && value.length > 0 && value.length <= 4096).slice(0, 100)
+      : [],
     semantics: inspection.semantics && typeof inspection.semantics === 'object' ? {
       h1Count: Number.isSafeInteger(inspection.semantics.h1Count) ? inspection.semantics.h1Count : 0,
       headingCount: Number.isSafeInteger(inspection.semantics.headingCount) ? inspection.semantics.headingCount : 0,

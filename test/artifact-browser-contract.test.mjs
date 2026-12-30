@@ -22,6 +22,23 @@ test('compiled-artifact Browser Run binds the captured screenshot bytes to a dig
   assert.equal(summary.screenshotDigest.length, 64);
 });
 
+test('Browser Run summary keeps observed asset resource URLs for the asset audit', () => {
+  const glb = 'https://studio.example/v1/projects/p/artifacts/d/t/dist/public/assets/models/hero-1.glb';
+  const summary = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
+        resourceCount: 3, assetResources: [glb, 12, '']
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+    }
+  }, 'd'.repeat(64));
+  assert.deepEqual(summary.assetResources, [glb]);
+  assert.equal(summary.resourceCount, 3);
+});
+
 test('missing or malformed screenshots never receive a screenshot digest', () => {
   const summary = summarizeBuildArtifactBrowserRun({
     status: 'completed',
