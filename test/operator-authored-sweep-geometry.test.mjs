@@ -126,4 +126,12 @@ test('explicit geometry participates in native method selection but method memor
     JSON.stringify(selectedMethod.composition.executableOperations));
   assert.equal(selectedMethod.composition.executableOperations.verification, 'not_run');
   assert.equal(selectedMethod.composition.executableOperations.recipeUsed, false);
+  const rejected = selectCreativeConstructionMethod({
+    requirements, blenderAvailable: true,
+    blenderOperations: ['add_sdf_mesh', 'add_tube', 'add_primitive'],
+    authoredSkeleton: { ...matching, sweeps: matching.sweeps.slice(0, -1) }
+  });
+  assert.equal(rejected.method, null);
+  assert.equal(rejected.status, 'not_run');
+  assert.equal(rejected.reason, 'AUTHORED_SWEEP_PART_COVERAGE_INCOMPLETE');
 });
