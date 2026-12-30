@@ -548,9 +548,15 @@ export function deriveStructuralRequirements(requirements = '') {
   const text = split.text;
   const body = structuralBody(text);
   const prefix = body === text ? '' : text.slice(0, text.length - body.length);
+  const bodyParts = extractPartsFromText(body);
+  // A name before the colon is the assembly. When the body already names the
+  // meshes, that assembly name is not itself a required part.
+  const prefixParts = bodyParts.length > 0
+    ? []
+    : extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source)));
   const extractedRaw = [
-    ...extractPartsFromText(prefix).filter((part, _index, rows) => part.countMode === 'exact' || (rows.at(-1) === part && /\b(?:a|an|the|en|ett)\b/.test(part.source))),
-    ...extractPartsFromText(body)
+    ...prefixParts,
+    ...bodyParts
   ].filter((part, index, rows) => rows.findIndex(item => item.name === part.name) === index);
   const extracted = extractedRaw.filter(part => !extractedRaw.some(other =>
     other.name !== part.name && other.name.length >= part.name.length + 1 &&
