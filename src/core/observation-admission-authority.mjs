@@ -3,7 +3,7 @@
  * A persisted admission identity is recoverable evidence, never a permanent
  * grant to create Missions, commit plans, claim tasks, or mutate externally.
  */
-import { parseStewardshipPolicy, stewardMayAdmitMissions } from '../policy/stewardship-policy.mjs';
+import { parseStewardshipPolicy, stewardMayAdmitMissions, stewardMayMutate } from '../policy/stewardship-policy.mjs';
 import { findingStillPresent } from './repository-deterministic-analysis.mjs';
 
 export const OBSERVATION_AUTHORITY_SCHEMA = 'nyaninja/observation-admission-authority/v1';
@@ -59,6 +59,9 @@ export function evaluateObservationAdmissionAuthority({
   }
   if (!stewardMayAdmitMissions(resolved)) {
     return deny('STEWARDSHIP_ADMISSION_DISABLED');
+  }
+  if (mutation === true && !stewardMayMutate(resolved)) {
+    return deny('STEWARDSHIP_MUTATION_DISABLED');
   }
   if (budgetAvailable !== true) {
     return deny('BUDGET_RESERVATION_UNAVAILABLE');
