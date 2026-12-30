@@ -56,6 +56,38 @@ test('different briefs produce structurally different asset demand without genre
   assert.notDeepEqual(puzzleRoles, combatRoles);
 });
 
+test('registered requirements can add evidenced roles and missing contracts stay incomplete', () => {
+  const vague = 'Create an original playable game in quiet stone chambers.';
+  const briefOnly = deriveGameAssetDemand(vague).map(item => item.role);
+  assert.equal(briefOnly.includes('interactable'), false);
+  const contract = {
+    schema: 'nyaninja/game-requirement-contract/v1',
+    digest: 'd'.repeat(64),
+    intent: vague,
+    gameDesign: {
+      genre: 'emergent', certainty: 'open', readiness: 'ready',
+      coreLoop: 'push crates onto marked tiles and open the locked gate',
+      visualDirection: 'quiet stone chambers',
+      constraints: ['undo is always available'],
+      forbiddenPatterns: [], blockingQuestion: null
+    },
+    objectives: [
+      { id: 'gate', sourceText: 'locked gate', outcome: 'the locked gate opens after the chamber is solved', importance: 1 }
+    ]
+  };
+  const fromContract = deriveGameAssetDemand(vague, { requirementContract: contract }).map(item => item.role);
+  assert.ok(fromContract.includes('interactable'));
+  assert.equal(fromContract.includes('boss'), false);
+  const incomplete = buildGameAssetPlan({ brief: vague, gameId: 'stone-chambers', artDirection, styleBible });
+  assert.equal(incomplete.completeness.status, 'incomplete');
+  assert.ok(incomplete.completeness.missing.includes('requirement_contract_missing'));
+  const complete = buildGameAssetPlan({
+    brief: vague, gameId: 'stone-chambers', artDirection, styleBible, requirementContract: contract
+  });
+  assert.equal(complete.completeness.status, 'complete');
+  assert.equal(complete.completeness.requirementDigest, contract.digest);
+});
+
 test('game asset plan is deterministic and returns a generate_set batch without claiming use', () => {
   const first = buildGameAssetPlan({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
   const second = buildGameAssetPlan({ brief, gameId: 'ashen-crypt', artDirection, styleBible });
