@@ -53,6 +53,15 @@ export function inspectRenderReuse(record, expected, artifact = null) {
   if (record.environmentDigest !== identity.environmentDigest || record.implementationId !== identity.implementationId) {
     return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ENVIRONMENT_CHANGED' });
   }
+  // Dimensions are part of render identity. Older records without dimensions
+  // must not satisfy a request for a specific resolution.
+  if (record.width !== identity.width || record.height !== identity.height) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_DIMENSIONS_CHANGED' });
+  }
+  // An existing identity digest, when present, must match the complete request.
+  if (record.digest != null && record.digest !== identity.digest) {
+    return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_IDENTITY_CHANGED' });
+  }
   if (!SHA256.test(record.artifactSha256 ?? '') || !Number.isSafeInteger(record.artifactSize) || record.artifactSize < 1) {
     return Object.freeze({ reuse: false, reason: 'RENDER_REUSE_ARTIFACT_UNVERIFIED' });
   }
