@@ -579,6 +579,109 @@ export function validateAuthoredSweepSkeleton(geometry, authored) {
   });
 }
 
+function appendageRootFlare(parentRadius, shaftRadius, glance) {
+  const flare = Math.min(parentRadius * 0.92, shaftRadius * (1.42 + 0.1 * glance));
+  return round3(Math.max(shaftRadius * 1.3, flare));
+}
+
+function flaredAppendageRadii(count, flare, shaft, tip, holdThrough = 2) {
+  if (count <= 3) return [round3(flare), round3(flare), round3(tip)];
+  // Hold the flare through emergence, then taper. Holding it farther along the
+  // limb made the shaft window read the root, and dropping it at the collar
+  // hid the flare on thin limbs.
+  const hold = Math.min(holdThrough, count - 2);
+  return Array.from({ length: count }, (_, index) => {
+    if (index <= hold) return round3(flare);
+    if (index === hold + 1) return round3(flare * 0.9);
+    const start = hold + 2;
+    const t = (index - start) / Math.max(1, count - 1 - start);
+    const radius = t < 0.45
+      ? shaft + (shaft * 0.92 - shaft) * (t / 0.45)
+      : shaft * 0.92 + (tip - shaft * 0.92) * ((t - 0.45) / 0.55);
+    return round3(radius);
+  });
+}
+
+function offsetPoint(origin, direction, distance) {
+  const length = Math.hypot(direction[0], direction[1], direction[2]) || 1;
+  return [
+    round3(origin[0] + direction[0] / length * distance),
+    round3(origin[1] + direction[1] / length * distance),
+    round3(origin[2] + direction[2] / length * distance)
+  ];
+}
+
+function normalize3(vector) {
+  const length = Math.hypot(vector[0], vector[1], vector[2]) || 1;
+  return [vector[0] / length, vector[1] / length, vector[2] / length];
+}
+
+function mixDirection(from, to, amount) {
+  return normalize3([
+    from[0] + (to[0] - from[0]) * amount,
+    from[1] + (to[1] - from[1]) * amount,
+    from[2] + (to[2] - from[2]) * amount
+  ]);
+}
+
+function nearestSpineSample(points, radii, target) {
+  let best = {
+    distance: Infinity,
+    point: points[0],
+    radius: radii[0],
+    tangent: [0, 0, 1]
+  };
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index];
+    const end = points[index + 1];
+    const span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
+    const span2 = span[0] * span[0] + span[1] * span[1] + span[2] * span[2] || 1e-12;
+    const offset = [target[0] - start[0], target[1] - start[1], target[2] - start[2]];
+    const t = Math.max(0, Math.min(1, (offset[0] * span[0] + offset[1] * span[1] + offset[2] * span[2]) / span2));
+    const point = [start[0] + span[0] * t, start[1] + span[1] * t, start[2] + span[2] * t];
+    const distance = Math.hypot(target[0] - point[0], target[1] - point[1], target[2] - point[2]);
+    if (distance < best.distance) {
+      const length = Math.hypot(span[0], span[1], span[2]) || 1;
+      const nextRadius = radii[Math.min(index + 1, radii.length - 1)];
+      best = {
+        distance,
+        point,
+        radius: radii[index] + (nextRadius - radii[index]) * t,
+        tangent: [span[0] / length, span[1] / length, span[2] / length]
+      };
+    }
+  }
+  return best;
+}
+
+function parentAttachmentFrame(points, radii, attach, fallback) {
+  const sample = nearestSpineSample(points, radii, attach);
+  const radial = [attach[0] - sample.point[0], attach[1] - sample.point[1], attach[2] - sample.point[2]];
+  const along = radial[0] * sample.tangent[0] + radial[1] * sample.tangent[1] + radial[2] * sample.tangent[2];
+  let normal = [
+    radial[0] - sample.tangent[0] * along,
+    radial[1] - sample.tangent[1] * along,
+    radial[2] - sample.tangent[2] * along
+  ];
+  if (Math.hypot(normal[0], normal[1], normal[2]) < 1e-4) {
+    const side = fallback[0] * sample.tangent[0] + fallback[1] * sample.tangent[1] + fallback[2] * sample.tangent[2];
+    normal = [
+      fallback[0] - sample.tangent[0] * side,
+      fallback[1] - sample.tangent[1] * side,
+      fallback[2] - sample.tangent[2] * side
+    ];
+  }
+  if (Math.hypot(normal[0], normal[1], normal[2]) < 1e-4) normal = [1, 0, 0];
+  return { center: sample.point, radius: sample.radius, normal: normalize3(normal) };
+}
+
+function boundFlareBySibling(flare, shaft, siblingDistance) {
+  if (!(siblingDistance > 0)) return flare;
+  const room = siblingDistance * 0.5;
+  if (room >= flare) return flare;
+  return round3(Math.max(shaft * 1.3, Math.min(flare, room)));
+}
+
 export function deriveSweepSkeleton(geometry, requirements = '') {
   const parts = Array.isArray(geometry?.parts) ? geometry.parts : [];
   if (!parts.length) return null;
@@ -701,6 +804,7 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
     }
     for (const part of parts.filter(item => item !== core && item.branching === true)) {
       const count = Math.max(1, part.count ?? 1);
+      const limbs = [];
       for (let index = 0; index < count; index += 1) {
         const name = instanceName(part.role, index, count);
         const phase = briefUnit(source, name) * 0.5;
@@ -717,15 +821,101 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
           ]
           : corePoints[Math.min(corePoints.length - 1, 1 + (index % 3))];
         const lift = spread ? (index % 2 === 0 ? 0.16 : -0.04) + index * 0.02 : 0.16 + index * 0.05;
-        const root = spread
-          ? [round3(attach[0]), round3(attach[1]), round3(attach[2])]
-          : [round3(attach[0] * 0.12), round3(attach[1] * 0.12), round3(attach[2])];
+        if (!spread) {
+          // Spine attachments sit near the parent cap. A local-normal flare there
+          // cut a sharp rim on the body arms, so those limbs keep the buried
+          // center start that already cleared the surface-quality gate.
+          const parentCenter = corePoints[1];
+          const parentRadius = coreRadii[1];
+          const rawOutward = [attach[0] - parentCenter[0], attach[1] - parentCenter[1], attach[2] - parentCenter[2]];
+          const outward = Math.hypot(rawOutward[0], rawOutward[1], rawOutward[2]) < 1e-4
+            ? [Math.cos(angle), Math.sin(angle), 0.08]
+            : rawOutward;
+          const root = offsetPoint(parentCenter, outward, parentRadius * 0.4);
+          const collar = offsetPoint(parentCenter, outward, parentRadius * 0.92);
+          const emerge = offsetPoint(parentCenter, outward, parentRadius * 1.18);
+          const tip = [attach[0] + Math.cos(angle) * reach, attach[1] + Math.sin(angle) * reach * 0.9, attach[2] + lift];
+          const points = [
+            root,
+            collar,
+            emerge,
+            [round3(attach[0] + Math.cos(angle) * reach * 0.36), round3(attach[1] + Math.sin(angle) * reach * 0.3), round3(attach[2] + lift * 0.35)],
+            [round3(attach[0] + Math.cos(angle) * reach * 0.7), round3(attach[1] + Math.sin(angle) * reach * 0.62), round3(attach[2] + lift * 0.8)],
+            [round3(tip[0]), round3(tip[1]), round3(tip[2])]
+          ];
+          const thick = 0.068 - (index % 2) * 0.01;
+          const shaft = thick * 1.32;
+          const tipRadius = thick * 0.42;
+          const shaftDir = [points[3][0] - emerge[0], points[3][1] - emerge[1], points[3][2] - emerge[2]];
+          const shaftLen = Math.hypot(shaftDir[0], shaftDir[1], shaftDir[2]) || 1;
+          const outLen = Math.hypot(outward[0], outward[1], outward[2]) || 1;
+          const alignment = Math.abs((shaftDir[0] * outward[0] + shaftDir[1] * outward[1] + shaftDir[2] * outward[2]) / (shaftLen * outLen));
+          const flare = appendageRootFlare(parentRadius, shaft, 1 - alignment);
+          const radii = flaredAppendageRadii(points.length, flare, shaft, tipRadius, 1);
+          sweeps.push({
+            kind: 'sweep',
+            name,
+            points,
+            radii,
+            eccentricities: sweepSeries(points.length, 1.08, 1.62 + (index % 2) * 0.12, 1.18),
+            profiles: sweepSeries(points.length, 2.04, 2.28, 2.05),
+            twists: sweepSeries(points.length, 0.05, 0.12 + index * 0.03, 0.22),
+            smoothK: 0.11
+          });
+          fusedParts.push({
+            name,
+            semanticId: part.id,
+            points: [points[Math.min(4, points.length - 1)]],
+            radii: [radii[Math.min(4, radii.length - 1)]],
+            size: [round3(reach), round3(thick * 2.2), round3(thick * 2.4)]
+          });
+          joins.push(collar);
+          const fillet = roleFillet(part.role + ' ' + core.role, flare);
+          fillets.push({
+            kind: 'capsule',
+            start: collar,
+            end: emerge,
+            radius: round3(Math.max(shaft * 0.92, 0.04)),
+            smoothK: round3(Math.max(fillet, 0.08))
+          });
+          continue;
+        }
+        const frame = parentAttachmentFrame(corePoints, coreRadii, attach, [Math.cos(angle), Math.sin(angle), 0.08]);
+        const thick = 0.068 - (index % 2) * 0.01;
+        const shaft = spread ? thick * 0.95 : thick * 1.32;
+        const tipRadius = spread ? thick * 0.22 : thick * 0.42;
+        const exit = frame.radius + Math.max(shaft * 0.85, 0.04);
+        const root = offsetPoint(frame.center, frame.normal, frame.radius * 0.42);
+        const collar = offsetPoint(frame.center, frame.normal, frame.radius * 0.98);
+        const emerge = offsetPoint(frame.center, frame.normal, exit);
         const bend = curled ? 0.28 + (index % 3) * 0.06 : 0;
         const side = index % 2 === 0 ? 1 : -1;
         const tip = [attach[0] + Math.cos(angle) * reach, attach[1] + Math.sin(angle) * reach * 0.9, attach[2] + lift];
+        const reachPoint = [
+          round3(attach[0] + Math.cos(angle) * reach * 0.36),
+          round3(attach[1] + Math.sin(angle) * reach * 0.3),
+          round3(attach[2] + lift * 0.35)
+        ];
+        const shaftDir = normalize3([
+          reachPoint[0] - emerge[0],
+          reachPoint[1] - emerge[1],
+          reachPoint[2] - emerge[2]
+        ]);
+        const alignment = Math.abs(
+          shaftDir[0] * frame.normal[0] + shaftDir[1] * frame.normal[1] + shaftDir[2] * frame.normal[2]
+        );
+        const turnDir = mixDirection(frame.normal, shaftDir, 0.55);
+        const turn = offsetPoint(
+          emerge,
+          turnDir,
+          frame.radius < 0.12 ? Math.max(shaft * 0.7, 0.035) : Math.max(shaft * 1.35, 0.06)
+        );
         const points = [
           root,
-          [round3(attach[0] + Math.cos(angle) * reach * 0.36), round3(attach[1] + Math.sin(angle) * reach * 0.3), round3(attach[2] + lift * 0.35)],
+          collar,
+          emerge,
+          ...(turn ? [turn] : []),
+          reachPoint,
           [round3(attach[0] + Math.cos(angle) * reach * 0.7), round3(attach[1] + Math.sin(angle) * reach * 0.62), round3(attach[2] + lift * 0.8)],
           [round3(tip[0]), round3(tip[1]), round3(tip[2])]
         ];
@@ -735,38 +925,60 @@ export function deriveSweepSkeleton(geometry, requirements = '') {
             [round3(tip[0] + Math.cos(angle + 2.05) * bend * 1.35), round3(tip[1] + Math.sin(angle + 2.05) * bend * 1.2 * side), round3(tip[2] - 0.14 - (index % 2) * 0.04)]
           );
         }
-        const thick = 0.068 - (index % 2) * 0.01;
-        const radii = spread
-          ? sweepSeries(points.length, thick * 1.15, thick * 0.95, thick * 0.22)
-          : sweepSeries(points.length, Math.max(0.135, thick * 1.55), thick * 1.32, thick * 0.42);
+        limbs.push({
+          name,
+          part,
+          index,
+          reach,
+          thick,
+          shaft,
+          tipRadius,
+          frame,
+          root,
+          collar,
+          emerge,
+          turn,
+          points,
+          flare: appendageRootFlare(frame.radius, shaft, 1 - alignment)
+        });
+      }
+      for (const limb of limbs) {
+        let siblingDistance = Infinity;
+        for (const other of limbs) {
+          if (other === limb) continue;
+          siblingDistance = Math.min(siblingDistance, Math.hypot(
+            limb.emerge[0] - other.emerge[0],
+            limb.emerge[1] - other.emerge[1],
+            limb.emerge[2] - other.emerge[2]
+          ));
+        }
+        const flare = boundFlareBySibling(limb.flare, limb.shaft, siblingDistance);
+        const radii = flaredAppendageRadii(limb.points.length, flare, limb.shaft, limb.tipRadius);
         sweeps.push({
           kind: 'sweep',
-          name,
-          points,
+          name: limb.name,
+          points: limb.points,
           radii,
-          eccentricities: sweepSeries(points.length, 1.28, 1.62 + (index % 2) * 0.12, 1.18),
-          profiles: sweepSeries(points.length, 2.08, 2.28, 2.05),
-          twists: sweepSeries(points.length, 0.05, 0.12 + index * 0.03, curled ? 0.55 : 0.22),
-          smoothK: 0.07
+          eccentricities: sweepSeries(limb.points.length, 1.08, 1.62 + (limb.index % 2) * 0.12, 1.18),
+          profiles: sweepSeries(limb.points.length, 2.04, 2.28, 2.05),
+          twists: sweepSeries(limb.points.length, 0.05, 0.12 + limb.index * 0.03, curled ? 0.55 : 0.22),
+          smoothK: 0.11
         });
         fusedParts.push({
-          name,
-          semanticId: part.id,
-          points: [points[2]],
-          radii: [radii[2]],
-          size: [round3(reach), round3(thick * 2.2), round3(thick * 2.4)]
+          name: limb.name,
+          semanticId: limb.part.id,
+          points: [limb.points[Math.min(limb.points.length - 2, limb.points.length > 7 ? 5 : 4)]],
+          radii: [radii[Math.min(radii.length - 2, radii.length > 7 ? 5 : 4)]],
+          size: [round3(limb.reach), round3(limb.thick * 2.2), round3(limb.thick * 2.4)]
         });
-        joins.push(points[1] ?? points[0]);
-        const neighbor = radii[1];
-        const fillet = roleFillet(part.role + ' ' + core.role, neighbor);
+        joins.push(limb.collar);
+        const fillet = roleFillet(limb.part.role + ' ' + core.role, flare);
         fillets.push({
           kind: 'capsule',
-          start: spread
-            ? [round3(corePoints[1][0]), round3(corePoints[1][1]), round3(corePoints[1][2])]
-            : [round3(attach[0]), round3(attach[1]), round3(attach[2])],
-          end: points[1],
-          radius: round3(Math.max(neighbor * (spread ? 1.15 : 0.92), spread ? 0.06 : 0.055)),
-          smoothK: fillet
+          start: limb.collar,
+          end: limb.turn,
+          radius: round3(Math.max(limb.shaft * 1.15, flare * 0.82, 0.055)),
+          smoothK: round3(Math.max(fillet, 0.08))
         });
       }
     }
