@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Fail closed when a Laboratory image's observed tools do not match the
- * versions production is pinned to run. Missing Godot is allowed only when
- * the identity file is also absent. A partial install is a mismatch.
+ * versions production is pinned to run. After the Godot image pin, Godot
+ * 4.7 and /etc/nyaninja-godot-identity.json are required. Missing Godot or
+ * a partial install is incompatible.
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -21,16 +22,9 @@ export function evaluateLaboratoryToolCompat(observation = {}) {
     fail('LABORATORY_BLENDER_VERSION_MISMATCH');
   }
   const godotPresent = observation.godotPresent === true;
-  const identityPresent = observation.identity != null;
-  if (godotPresent !== identityPresent) fail('LABORATORY_GODOT_IDENTITY_PARTIAL');
-  if (!godotPresent) {
-    return Object.freeze({
-      status: 'compatible',
-      blenderVersion: EXPECTED_BLENDER_VERSION,
-      godot: 'absent',
-      productionGodotRequired: false
-    });
-  }
+  const identityPresent = observation.identityPresent === true || observation.identity != null;
+  if (!godotPresent && !identityPresent) fail('LABORATORY_GODOT_MISSING');
+  if (godotPresent !== identityPresent) fail('LABORATORY_GODOT_PARTIAL_INSTALL');
   const identity = observation.identity;
   if (identity?.schema !== 'nyaninja/laboratory-godot-identity/v1') fail('LABORATORY_GODOT_IDENTITY_INVALID');
   if (String(observation.godotVersion ?? '').trim() !== EXPECTED_GODOT_VERSION) fail('LABORATORY_GODOT_VERSION_MISMATCH');
