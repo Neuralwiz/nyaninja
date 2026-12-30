@@ -119,30 +119,29 @@ const ROLE_DNA = Object.freeze({
   }
 });
 
-function enemySubjects(brief) {
+function namedEnemySubjects(brief) {
   const text = String(brief || '');
   const named = [];
   const add = (id, label) => { if (!named.some(item => item.id === id)) named.push({ id, label }); };
-  if (has(text, /skelett|skeleton|benrang/i)) add('skeleton', 'skeleton warrior');
+  if (has(text, /skelett|skeleton|benrang/i)) add('skeleton', 'skeleton');
   if (has(text, /kultist|cultist|ockult/i)) add('cultist', 'cultist');
-  if (has(text, /odjur|beast|varg|wolf|brute/i)) add('brute', 'brute beast');
+  if (has(text, /odjur|beast|varg|wolf/i)) add('beast', 'beast');
   if (has(text, /ande|wraith|spöke|ghost|specter/i)) add('wraith', 'wraith');
   if (has(text, /demon|djävul/i)) add('demon', 'demon');
-  if (named.length === 0) {
-    add('skirmisher', 'fast skirmisher enemy');
-    add('brute', 'heavy brute enemy');
-  } else if (named.length === 1) {
-    add('brute', 'heavy supporting enemy');
-  }
-  return named.slice(0, 3);
+  return named.slice(0, 4);
+}
+
+function briefSubject(brief, fallback) {
+  const text = String(brief || '').replace(/\s+/g, ' ').trim();
+  return text.length >= 12 ? text.slice(0, 160) : fallback;
 }
 
 export function deriveGameAssetDemand(brief) {
   const text = String(brief || '').replace(/\s+/g, ' ').trim();
   if (text.length < 12) throw new Error('GAME_ASSET_PLAN_BRIEF_INVALID');
-  const arpg = has(text, /diablo|arpg|action[-\s]?rpg|isometr|dungeon|krypta|crypt|borg|castle|ruin/i);
-  const combat = arpg || has(text, /fiende|enemy|monster|boss|strid|combat|attack|svärd|sword|loot/i);
-  const topDown = arpg || has(text, /top[-\s]?down|isometr|ovanifrån|dungeon|krypta/i);
+  const playable = has(text, /spel|game|playable|hero|hjälte|protagonist|player|spelare/i);
+  const combat = has(text, /fiende|fiender|enemy|enemies|monster|boss|strid|combat|attack|svärd|sword|loot/i);
+  const topDown = has(text, /top[-\s]?down|isometr|ovanifrån|tile(?:set)?|rutnät|grid/i);
   const roles = [];
   const add = (role, extras = {}) => {
     const dna = ROLE_DNA[role] || ROLE_DNA.environment;
@@ -156,31 +155,38 @@ export function deriveGameAssetDemand(brief) {
       prompt: extras.prompt || dna.prompt
     });
   };
-  add('hero', { subject: 'playable hero' });
-  if (topDown) add('tileset', { subject: 'playfield floor' });
-  else add('environment', { subject: 'playfield background' });
-  if (combat) {
-    for (const enemy of enemySubjects(text)) {
+  if (playable || combat) add('hero', { subject: briefSubject(text, 'playable protagonist') });
+  if (topDown) add('tileset', { subject: 'playfield floor for: ' + briefSubject(text, 'this game') });
+  else add('environment', { subject: 'playfield for: ' + briefSubject(text, 'this game') });
+  const namedEnemies = namedEnemySubjects(text);
+  if (namedEnemies.length) {
+    for (const enemy of namedEnemies) {
       add('enemy', {
         role: 'enemy-' + enemy.id,
         subject: enemy.label,
         prompt: ROLE_DNA.enemy.prompt + ' Subject: ' + enemy.label + '.'
       });
     }
-    add('vfx', { subject: 'hit or ability effect' });
+  } else if (combat) {
+    add('enemy', {
+      role: 'enemy',
+      subject: briefSubject(text, 'distinct enemy from this brief'),
+      prompt: ROLE_DNA.enemy.prompt + ' Derive the enemy from this brief only: ' + briefSubject(text, 'this game') + '.'
+    });
   }
-  if (arpg || has(text, /boss/i)) add('boss', { subject: 'signature boss' });
-  if (combat && has(text, /vapen|weapon|svärd|sword|yxa|axe|båge|bow|stav|staff/i)) {
-    add('weapon', { subject: 'primary weapon' });
+  if (combat) add('vfx', { subject: 'gameplay effect for: ' + briefSubject(text, 'this game') });
+  if (has(text, /boss/i)) add('boss', { subject: 'boss from: ' + briefSubject(text, 'this game') });
+  if (has(text, /vapen|weapon|svärd|sword|yxa|axe|båge|bow|stav|staff/i)) {
+    add('weapon', { subject: 'primary implement from: ' + briefSubject(text, 'this game') });
   }
-  if (arpg || has(text, /landmark|altare|altar|tron|throne/i)) add('landmark', { subject: 'world landmark' });
-  if (arpg || has(text, /loot|pickup|byte|skatt|treasure|nyckel|key|sigill|seal/i)) {
-    add('pickup', { subject: 'collectible pickup' });
+  if (has(text, /landmark|altare|altar|tron|throne/i)) add('landmark', { subject: 'landmark from: ' + briefSubject(text, 'this game') });
+  if (has(text, /loot|pickup|byte|skatt|treasure|nyckel|key|sigill|seal/i)) {
+    add('pickup', { subject: 'collectible from: ' + briefSubject(text, 'this game') });
   }
-  if (arpg || has(text, /port|gate|dörr|door|kista|chest|spak|lever/i)) {
-    add('interactable', { subject: 'world interactable' });
+  if (has(text, /port|gate|dörr|door|kista|chest|spak|lever|lås|lock/i)) {
+    add('interactable', { subject: 'interactable from: ' + briefSubject(text, 'this game') });
   }
-  add('ui', { subject: 'hud emblem' });
+  add('ui', { subject: 'interface emblem for: ' + briefSubject(text, 'this game') });
   return roles;
 }
 
@@ -338,7 +344,7 @@ export function createGameAssetPlanTool({ projectCoordinator, projectId, getRunB
   return {
     name: 'game_asset_plan',
     idempotency: 'per_call',
-    description: 'Plan the real visual roles this game brief needs: hero, enemies, boss, materials, landmarks, pickups, interactables, VFX and UI. Reads the existing project asset inventory, locked art bible when present, and remaining budget. Reuses only exact matching asset IDs, roles, bindings and hashes. Leftover art from another game stays unmatched. Returns the exact game_asset_generate_set batch. It does not generate images, spend budget, create a second asset store, or claim that assets were loaded or used.',
+    description: 'Plan the visual roles this exact game brief needs. Derive subjects from the brief itself; do not add genre fallback enemies, bosses, landmarks or world templates. Reads the existing project asset inventory, locked art bible when present, and remaining budget. Reuses only exact matching asset IDs, roles, bindings and hashes. Leftover art from another game stays unmatched. Returns the exact game_asset_generate_set batch. It does not generate images, spend budget, create a second asset store, or claim that assets were loaded or used.',
     risk: 'read',
     version: '1.0.0',
     capabilities: ['workspace.read'],
