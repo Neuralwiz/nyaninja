@@ -206,3 +206,44 @@ test('showcase tentacles author a root flare from the parent attachment', () => 
     assert.equal(Math.max(tentacle.radii[0], tentacle.radii[1]) / shaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, shaft }));
   }
 });
+
+
+test('sibling-owned vertices cannot inflate measured child neck or fill missing evidence', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-neck-owners-'));
+  const scriptPath = path.join(workspace, 'verify.py');
+  const resultPath = path.join(workspace, 'neck.json');
+  await writeFile(scriptPath, `
+import json
+import math
+import sys
+sys.path.insert(0, ${JSON.stringify(path.join(repoRoot, 'src/core'))})
+from mathutils import Vector
+import blender_geom_lib as geom
+
+start = Vector((0.0, 0.0, 0.0))
+end = Vector((1.0, 0.0, 0.0))
+child = []
+sibling = []
+for step in range(1, 7):
+    x = step / 7.0
+    for ring in range(12):
+        angle = ring * math.tau / 12
+        child.append(Vector((x, 0.04 * math.cos(angle), 0.04 * math.sin(angle))))
+        sibling.append(Vector((x, 0.13 * math.cos(angle), 0.13 * math.sin(angle))))
+
+baseline = geom._join_neck_radius(child, [1] * len(child), 0, 1, start, end, 0.08)
+mixed = geom._join_neck_radius(child + sibling, [1] * len(child) + [2] * len(sibling), 0, 1, start, end, 0.08)
+missing = geom._join_neck_radius(sibling, [2] * len(sibling), 0, 1, start, end, 0.08)
+with open(${JSON.stringify(resultPath)}, 'w') as handle:
+    json.dump({'baseline': baseline, 'mixed': mixed, 'missing': missing}, handle)
+`);
+  try {
+    await runBlender(scriptPath);
+    const measured = JSON.parse(await readFile(resultPath, 'utf8'));
+    assert.equal(Number.isFinite(measured.baseline), true, JSON.stringify(measured));
+    assert.ok(Math.abs(measured.baseline - measured.mixed) < 1e-8, JSON.stringify(measured));
+    assert.equal(measured.missing, null, JSON.stringify(measured));
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
