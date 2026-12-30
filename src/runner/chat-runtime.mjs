@@ -4758,7 +4758,15 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       registry.register(createGameAssetPlanTool({
         projectCoordinator, projectId,
-        getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN })
+        getRunBudget: () => ({ generationCallsThisRun: gameAssetGenerationCalls, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }),
+        getRequirementContract: async () => {
+          if (gameRequirementContract) return gameRequirementContract;
+          if (typeof projectCoordinator?.getMission === 'function' && missionId) {
+            const mission = await projectCoordinator.getMission({ projectId, missionId }).catch(() => null);
+            return mission?.requirementContract ?? null;
+          }
+          return null;
+        }
       }));
       registry.register({
         name: 'game_asset_list',
