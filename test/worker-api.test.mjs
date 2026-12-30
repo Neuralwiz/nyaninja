@@ -19,6 +19,44 @@ const calls = [];
 const projectAccessKey = 'b'.repeat(64);
 const previewProjectId = 'c'.repeat(32);
 const journalRows = new Map(), idempotencyRows = new Map(), checkpointRows = new Map();
+function artifactConnectSources(csp) {
+  const directive = String(csp ?? '').split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
+  return directive ? directive.slice('connect-src '.length).split(/\s+/).filter(Boolean) : [];
+}
+function artifactConnectAllows(csp, pageUrl, targetUrl) {
+  const sources = artifactConnectSources(csp);
+  if (sources.length === 1 && sources[0] === "'none'") return false;
+  const page = new URL(pageUrl);
+  const target = new URL(targetUrl, page);
+  return sources.some(source => {
+    if (source === "'none'") return false;
+    if (source === "'self'") return target.origin === page.origin;
+    let allowed;
+    try { allowed = new URL(source); } catch { return false; }
+    if (allowed.origin !== target.origin) return false;
+    if (!allowed.pathname || allowed.pathname === '/') return true;
+    if (allowed.pathname.endsWith('/')) return target.pathname.startsWith(allowed.pathname);
+    return target.pathname === allowed.pathname || target.pathname.startsWith(allowed.pathname + '/');
+  });
+}
+function assertArtifactConnectPolicy(csp, pageUrl) {
+  const page = new URL(pageUrl);
+  const basePath = page.pathname.slice(0, page.pathname.lastIndexOf('/') + 1);
+  const sources = artifactConnectSources(csp);
+  assert.deepEqual(sources, [page.origin + basePath]);
+  assert.equal(sources.includes("'self'"), false);
+  assert.equal(sources.includes(page.origin), false);
+  assert.equal(sources.includes(page.origin + '/'), false);
+  assert.match(csp, /form-action 'none'/);
+  assert.equal(artifactConnectAllows(csp, pageUrl, new URL('assets/bound-models.json', page).href), true);
+  assert.equal(artifactConnectAllows(csp, pageUrl, new URL('public/assets/models/hero-1.glb', page).href), true);
+  assert.equal(artifactConnectAllows(csp, pageUrl, new URL('assets/models/hero-1.glb', page).href), true);
+  assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + '/api/chat'), false);
+  assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + '/api/projects/' + 'd'.repeat(32) + '/assets'), false);
+  assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + '/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/other-token/dist/assets/bound-models.json'), false);
+  assert.equal(artifactConnectAllows(csp, pageUrl, page.origin + page.pathname.replace(/\/artifacts\/[a-f0-9]{64}\//, '/artifacts/' + 'c'.repeat(64) + '/').replace(/\/dist\/index\.html$/, '/dist/assets/bound-models.json')), false);
+  assert.equal(artifactConnectAllows(csp, pageUrl, 'https://evil.example/assets/bound-models.json'), false);
+}
 const stub = {
   async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
   async issueProjectPreviewCapability({ projectId, projectKey }) { calls.push(['issueProjectPreviewCapability', projectId]); return projectKey === projectAccessKey ? { token: 'a'.repeat(43), expiresAt: Date.now() + 900_000 } : null; },
@@ -2438,12 +2476,15 @@ test('compiled artifact route validates its short-lived signature and serves onl
         return {
           async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, executionNamespaceId: requestedNamespace, token }) {
             assert.equal(artifactDigest, manifest.artifactDigest);
-            assert.equal(path, 'dist/index.html');
             assert.equal(requestedProject, projectId);
             assert.equal(requestedNamespace, executionNamespaceId);
             const [tokenPayload, tokenSignature] = token.split('.');
             const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(tokenPayload).digest('base64url');
             if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+            if (path === 'dist/public/assets/models/hero-1.glb' || path === 'dist/assets/models/hero-1.glb') {
+              return { file: { path, mediaType: 'model/gltf-binary' }, bytes: new TextEncoder().encode('glTF') };
+            }
+            assert.equal(path, 'dist/index.html');
             return {
               file: { path, mediaType: 'text/html; charset=utf-8' },
               bytes: new TextEncoder().encode('<html><head></head><body>built app<script src="/assets/app.js"></script></body></html>')
@@ -2456,9 +2497,7 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
   assert.equal(served.status, 200);
   assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
-  assert.match(served.headers.get('content-security-policy'), /connect-src 'self' https:\/\/repair\.example/);
-  assert.doesNotMatch(served.headers.get('content-security-policy'), /connect-src 'none'/);
-  assert.match(served.headers.get('content-security-policy'), /form-action 'none'/);
+  assertArtifactConnectPolicy(served.headers.get('content-security-policy'), preview.url);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
   assert.match(servedHtml, /nyaninja\.preview\.ready/);
@@ -2472,6 +2511,16 @@ test('compiled artifact route validates its short-lived signature and serves onl
   tampered.pathname = parts.join('/');
   const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
   assert.equal(denied.status, 401);
+
+  const token = new URL(preview.url).pathname.split('/')[6];
+  const glbUrl = preview.url.replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
+  const servedGlb = await handleRepairControlRequest(new Request(glbUrl), artifactEnv);
+  assert.equal(servedGlb.status, 200);
+  const missingToken = glbUrl.replace('/' + token + '/', '/');
+  const missing = await handleRepairControlRequest(new Request(missingToken), artifactEnv);
+  assert.equal(missing.status, 401);
+  const missingBody = await missing.json();
+  assert.equal(missingBody.error, 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
 });
 
 
