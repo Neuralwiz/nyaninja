@@ -112,9 +112,9 @@ export const SWEPT_SKELETON_LESSONS = Object.freeze([
     measurement: 'Local showcase build elapsedMs 129796; Laboratory timed out at 180000 and passed with a 300000 limit.'
   }),
   Object.freeze({
-    claim: 'Form hierarchy can enlarge the primary mass without moving showcase root metrics away from current main.',
+    claim: 'A fixed primary-scale change can improve hierarchy without a measured root trade-off.',
     status: 'refuted',
-    measurement: 'Vs 11351fb4: A flare 1.7775 to 1.6101, B junction 0.2195 to 0.2442, C junction 0.1417 to 0.1503. Repair attempts missed hierarchy or regressed another limb.'
+    measurement: 'On 11351fb4 the scale change raised hierarchy and regressed root metrics. The optimizer must recover the baseline when a mandatory metric regresses.'
   })
 ]);
 

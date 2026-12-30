@@ -288,7 +288,7 @@ test('Method Memory keeps the swept-root lessons bound to the stored method', as
   assert.equal(record.lessons.some(item => item.status === 'supported' && /local-normal exit/.test(item.claim)), true);
   assert.equal(record.lessons.some(item => item.status === 'open' && /crease/.test(item.claim) && /0\.2498/.test(item.measurement)), true);
   assert.equal(record.lessons.some(item => /129796/.test(item.measurement) && /300000/.test(item.measurement)), true);
-  assert.equal(record.lessons.some(item => item.status === 'refuted' && /0\.2195 to 0\.2442/.test(item.measurement)), true);
+  assert.equal(record.lessons.some(item => item.status === 'refuted' && /recover the baseline/.test(item.measurement)), true);
   assert.equal(record.cost.elapsedMs, 129796);
   const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'swept-lessons' });
   await library.remember(record);
