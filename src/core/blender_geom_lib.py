@@ -4387,14 +4387,14 @@ def _junction_curvature(obj, origin, radius):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.normal_update()
-    angles = []
+    mids = []
     for edge in bm.edges:
         if len(edge.link_faces) != 2:
             continue
         mid = obj.matrix_world @ ((edge.verts[0].co + edge.verts[1].co) * 0.5)
-        if (mid - origin).length <= radius:
-            angles.append(edge.link_faces[0].normal.angle(edge.link_faces[1].normal))
+        mids.append((mid, edge.link_faces[0].normal.angle(edge.link_faces[1].normal)))
     bm.free()
+    angles = [angle for mid, angle in mids if (mid - origin).length <= radius]
     if len(angles) < 4:
         return None
     angles.sort()

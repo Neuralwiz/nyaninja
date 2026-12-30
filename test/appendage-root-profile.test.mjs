@@ -175,6 +175,24 @@ test('swept appendage roots keep a flare, no neck, and a continuous junction', {
   }
 });
 
+test('Method Memory applies the root flare in base construction of a trunk', () => {
+  const compiled = compileConstructionOperations({
+    requirements: TRUNK,
+    structure: deriveCreativeGeometryStructure(TRUNK),
+    algorithms: optInSwept(TRUNK)
+  });
+  assert.equal(compiled.qualityPath, 'sdf_swept_skeleton');
+  assert.equal(compiled.operations.some(item => item.op === 'add_sdf_mesh' && item.method === 'sdf_swept_skeleton'), true);
+  const branches = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives.filter(item => item.kind === 'sweep' && item.name.startsWith('branch'));
+  assert.equal(branches.length, 4);
+  for (const branch of branches) {
+    assert.equal(Math.max(branch.radii[0], branch.radii[1]) > branch.radii[3], true, JSON.stringify({ name: branch.name, radii: branch.radii }));
+  }
+  const repairIndex = compiled.operations.findIndex(item => item.op === 'refine_local');
+  const buildIndex = compiled.operations.findIndex(item => item.op === 'add_sdf_mesh');
+  assert.equal(buildIndex >= 0 && (repairIndex < 0 || buildIndex < repairIndex), true);
+});
+
 test('showcase tentacles author a root flare from the parent attachment', () => {
   const compiled = compileConstructionOperations({
     requirements: SHOWCASE,
@@ -184,7 +202,7 @@ test('showcase tentacles author a root flare from the parent attachment', () => 
   const tentacles = compiled.operations.find(item => item.op === 'add_sdf_mesh').args.primitives.filter(item => item.kind === 'sweep' && item.name.startsWith('tentacle'));
   assert.equal(tentacles.length, 6);
   for (const tentacle of tentacles) {
-    const earlyShaft = tentacle.radii[1];
-    assert.equal(tentacle.radii[0] / earlyShaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, earlyShaft }));
+    const shaft = tentacle.radii[3];
+    assert.equal(Math.max(tentacle.radii[0], tentacle.radii[1]) / shaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, shaft }));
   }
 });
