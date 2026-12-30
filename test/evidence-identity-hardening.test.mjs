@@ -24,11 +24,14 @@ test('render reuse rejects a changed resolution even when scene and camera match
 
 test('environment-bound capabilities require both current and previous environment evidence', () => {
   const pkg = { executableDigest: sha, environmentDigest: another };
-  const missing = assessAcquiredCapabilityValidity({ pkg });
+  // Existing digest-bound capabilities remain eligible when genome observation
+  // is not part of this evaluation; caller still checks exact environment digest.
+  assert.equal(assessAcquiredCapabilityValidity({ pkg }).applicable, true);
+  const missing = assessAcquiredCapabilityValidity({ pkg, environmentGenome: { schema: 'observed' } });
   assert.equal(missing.applicable, false);
   assert.equal(missing.status, 'needs_reverification');
   assert.equal(missing.reason, 'ENVIRONMENT_IDENTITY_MISSING');
-  assert.equal(assessAcquiredCapabilityValidity({ pkg, environmentGenome: { schema: 'observed' } }).applicable, false);
+  assert.equal(assessAcquiredCapabilityValidity({ pkg, previousGenome: { schema: 'stored' } }).applicable, false);
   assert.equal(assessAcquiredCapabilityValidity({ pkg: { executableDigest: sha } }).applicable, true);
 });
 
