@@ -24,10 +24,33 @@ export function nextApplicationMissionStep(receipts = [], options = {}) {
   for (const step of APPLICATION_MISSION_CHAIN) {
     if (step.tool === 'application_invoke') {
       const invokes = (Array.isArray(receipts) ? receipts : []).filter(row => row?.name === 'application_invoke' && row.status === 'ok');
-      if (step.id === 'construct' && invokes.length === 0) return step;
-      if (step.id === 'render' && !invokes.some(row => Array.isArray(row.output?.renders) && row.output.renders.length)) return step;
-      if (step.id === 'revise' && invokes.length < 2) return step;
-      if (step.id === 'export' && !invokes.some(row => row.output?.glb?.sha256)) return step;
+      // Legacy hints must not mistake a successful inspect/save/read for
+      // construction, nor two successful calls for an independently measured
+      // revision. New missions should use the effect-driven path below.
+      const constructed = invokes.some(row =>
+        /^[a-f0-9]{64}$/.test(row.output?.sceneDigest ?? '') &&
+        /^[a-f0-9]{64}$/.test(row.output?.blendSha256 ?? '') &&
+        Array.isArray(row.output?.observation?.objects) && row.output.observation.objects.length > 0 &&
+        Array.isArray(row.output?.operationResults) &&
+        row.output.operationResults.some(item =>
+          typeof item?.op === 'string' &&
+          !['inspect', 'measure_geometry', 'sample_motion', 'analyze_topology',
+            'save_blend', 'render_views', 'export_glb', 'open_blend'].includes(item.op)));
+      const revised = invokes.some(row => {
+        const revision = row.output?.structuralRevision;
+        return revision?.status === 'improved' && revision.improved === true &&
+          /^[a-f0-9]{64}$/.test(revision.beforeSceneDigest ?? '') &&
+          /^[a-f0-9]{64}$/.test(revision.afterSceneDigest ?? '') &&
+          revision.beforeSceneDigest !== revision.afterSceneDigest &&
+          revision.afterSceneDigest === row.output?.sceneDigest;
+      });
+      if (step.id === 'construct' && !constructed) return step;
+      if (step.id === 'render' && !invokes.some(row =>
+        /^[a-f0-9]{64}$/.test(row.output?.sceneDigest ?? '') &&
+        Array.isArray(row.output?.renders) && row.output.renders.length > 0 &&
+        row.output.renders.every(render => /^[a-f0-9]{64}$/.test(render?.sha256 ?? '') && render?.view))) return step;
+      if (step.id === 'revise' && !revised) return step;
+      if (step.id === 'export' && !invokes.some(row => /^[a-f0-9]{64}$/.test(row.output?.glb?.sha256 ?? ''))) return step;
       continue;
     }
     if (step.tool === 'application_visual_observe') {
