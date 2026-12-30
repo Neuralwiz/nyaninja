@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+
+// Real 8x8 RGBA PNG: a placeholder string must never satisfy screenshot evidence.
+const VALID_SCREENSHOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGNQSFjwHx9mGBkKAKhzh8GuOT/fAAAAAElFTkSuQmCC';
 import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
-  const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
+  const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: VALID_SCREENSHOT_PNG };
   const summary = summarizeBuildArtifactBrowserRun({
     status: 'completed',
     result: {
@@ -19,7 +22,7 @@ test('compiled-artifact Browser Run binds the captured screenshot bytes to a dig
   assert.equal(summary.status, 'inspected');
   assert.equal(summary.screenshotCaptured, true);
   assert.equal(summary.screenshotDigest,
-    createHash('sha256').update('image/png:aGVsbG8=').digest('hex'));
+    createHash('sha256').update('image/png:' + VALID_SCREENSHOT_PNG).digest('hex'));
   assert.equal(summary.screenshotDigest.length, 64);
 });
 
@@ -40,7 +43,7 @@ test('Browser Run summary keeps observed asset paths and drops signed artifact t
         resourceErrors: [glb], failedImages: [glb],
         resourceCount: 3, assetResources: [glb, 12, '']
       },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: VALID_SCREENSHOT_PNG }
     }
   }, digest, Date.now(), page);
   const relative = 'v1/projects/' + 'a'.repeat(32) + '/artifacts/' + digest + '/dist/public/assets/models/hero-1.glb';
@@ -83,7 +86,7 @@ test('artifact URL redaction removes the capability slot by route position', () 
         readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
         assetResources: ['https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/' + slot + '/dist/public/assets/models/hero-1.glb']
       },
-      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: VALID_SCREENSHOT_PNG }
     }
   }, digest));
   const serialized = JSON.stringify({ redacted, summaries });
@@ -109,13 +112,35 @@ test('repair diagnostic observation keeps the redacted Browser Run URL', () => {
       result: {
         type: 'build_artifact_browser_run',
         inspection: { url: page, readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [] },
-        screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+        screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: VALID_SCREENSHOT_PNG }
       }
     }, digest),
     workspaceRevision: 3
   };
   assert.equal(observation.url, 'v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
   assert.equal(JSON.stringify(observation).includes(token), false);
+});
+
+test('invalid Base64, fake media signatures and tiny data cannot certify a Browser Run', () => {
+  const cases = [
+    { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' },
+    { type: 'browser_screenshot', mediaType: 'image/png', data: 'not-base64' },
+    { type: 'browser_screenshot', mediaType: 'image/jpeg', data: VALID_SCREENSHOT_PNG },
+    { type: 'browser_screenshot', mediaType: 'image/png', data: VALID_SCREENSHOT_PNG.slice(0, 40) }
+  ];
+  for (const screenshot of cases) {
+    const summary = summarizeBuildArtifactBrowserRun({
+      status: 'completed',
+      result: {
+        type: 'build_artifact_browser_run',
+        inspection: { readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [] },
+        screenshot
+      }
+    }, 'd'.repeat(64));
+    assert.equal(summary.status, 'inconclusive');
+    assert.equal(summary.screenshotCaptured, false);
+    assert.equal(summary.screenshotDigest, null);
+  }
 });
 
 test('missing or malformed screenshots never receive a screenshot digest', () => {
