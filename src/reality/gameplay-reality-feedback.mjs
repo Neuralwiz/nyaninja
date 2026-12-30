@@ -156,17 +156,127 @@ export function buildGameplayRealityFeedback({
 }
 
 
+const ASSET_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+
+function boundModelRows(ledger) {
+  return (Array.isArray(ledger?.boundModels) ? ledger.boundModels : [])
+    .filter(row => row && typeof row.assetId === 'string' && ASSET_ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && DIGEST.test(row.sha256));
+}
+
+function lineageDigest(row) {
+  return typeof row?.sha256 === 'string' && DIGEST.test(row.sha256) ? row.sha256
+    : typeof row?.glbSha256 === 'string' && DIGEST.test(row.glbSha256) ? row.glbSha256
+      : null;
+}
+
+function lineagePrevious(row) {
+  return typeof row?.previousSha256 === 'string' && DIGEST.test(row.previousSha256) ? row.previousSha256
+    : typeof row?.parentSha256 === 'string' && DIGEST.test(row.parentSha256) ? row.parentSha256
+      : null;
+}
+
+/** Walk recorded revisions from the candidate digest back to the baseline digest. */
+export function assetRevisionLineageLinks({ assetId, baselineSha256, candidateSha256, lineage = [] } = {}) {
+  if (typeof assetId !== 'string' || !ASSET_ID.test(assetId) ||
+      !DIGEST.test(baselineSha256 ?? '') || !DIGEST.test(candidateSha256 ?? '')) return false;
+  if (baselineSha256 === candidateSha256) return true;
+  const previous = new Map();
+  for (const row of Array.isArray(lineage) ? lineage : []) {
+    if (row?.assetId !== assetId) continue;
+    const digest = lineageDigest(row);
+    const parent = lineagePrevious(row);
+    if (digest && parent) previous.set(digest, parent);
+  }
+  const seen = new Set();
+  for (let digest = candidateSha256; digest && !seen.has(digest); digest = previous.get(digest)) {
+    if (digest === baselineSha256) return true;
+    seen.add(digest);
+  }
+  return false;
+}
+
+function compareBoundModelIdentity({ baseline, candidate, lineage = [] } = {}) {
+  const before = boundModelRows(baseline);
+  const after = boundModelRows(candidate);
+  if (!before.length && !after.length) {
+    return Object.freeze({ status: 'not_applicable', reason: null, assets: Object.freeze([]) });
+  }
+  const same = (left, right) => left == null || right == null || left === right;
+  if (!same(baseline.projectId, candidate.projectId) ||
+      !same(baseline.sceneId, candidate.sceneId) ||
+      !same(baseline.scenarioDigest, candidate.scenarioDigest) ||
+      !same(baseline.environmentDigest, candidate.environmentDigest)) {
+    return Object.freeze({
+      status: 'unknown',
+      reason: 'ASSET_COMPARISON_CONTEXT_MISMATCH',
+      assets: Object.freeze([])
+    });
+  }
+  const assets = [];
+  for (const prior of before) {
+    const next = after.find(row => row.assetId === prior.assetId);
+    const record = {
+      assetId: prior.assetId,
+      baselineSha256: prior.sha256,
+      candidateSha256: next?.sha256 ?? null
+    };
+    if (!next) {
+      assets.push({ ...record, status: 'unknown', reason: 'ASSET_IDENTITY_MISSING' });
+      continue;
+    }
+    const linked = assetRevisionLineageLinks({
+      assetId: prior.assetId,
+      baselineSha256: prior.sha256,
+      candidateSha256: next.sha256,
+      lineage
+    });
+    assets.push({
+      ...record,
+      status: linked ? 'comparable' : 'unknown',
+      reason: linked ? null : 'ASSET_LINEAGE_UNVERIFIED'
+    });
+  }
+  const unknown = assets.find(row => row.status === 'unknown');
+  return Object.freeze({
+    status: unknown ? 'unknown' : 'comparable',
+    reason: unknown?.reason ?? null,
+    assets: Object.freeze(assets)
+  });
+}
+
 /**
  * Compare two immutable playtest ledgers from the same claim/scenario contract.
  * This is the Reality Loop's baseline-versus-candidate gate for gameplay:
  * it detects regressions and improvements but never promotes or deploys a build.
+ * Bound-model identity is the logical asset id plus a verified revision lineage.
+ * Exact digests are recorded on both sides; an unlinked digest stays unknown.
  */
-export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
+export function compareGameplayRealityRuns({ baseline, candidate, lineage = [] } = {}) {
   const validLedger = ledger => isRecord(ledger) &&
     ledger.schema === 'nyaninja/game-claim-ledger/v1' &&
     DIGEST.test(ledger.artifactDigest ?? '') && Array.isArray(ledger.claims);
   if (!validLedger(baseline) || !validLedger(candidate)) fail('GAMEPLAY_COMPARISON_LEDGER_INVALID');
   if (baseline.artifactDigest === candidate.artifactDigest) fail('GAMEPLAY_COMPARISON_ARTIFACTS_IDENTICAL');
+  const assetComparison = compareBoundModelIdentity({ baseline, candidate, lineage });
+  if (assetComparison.status === 'unknown') {
+    return Object.freeze({
+      schema: 'nyaninja/gameplay-reality-comparison/v1',
+      status: 'unknown',
+      candidateDisposition: 'more_evidence_required',
+      baselineArtifactDigest: baseline.artifactDigest,
+      candidateArtifactDigest: candidate.artifactDigest,
+      assetComparison,
+      summary: { total: 0, improved: 0, regressed: 0, unresolved: 0, unchanged: 0 },
+      regressions: Object.freeze([]),
+      improvements: Object.freeze([]),
+      unresolved: Object.freeze([]),
+      rows: Object.freeze([]),
+      recommendation: 'collect_evidence',
+      promotion: 'not_performed',
+      caveat: 'An unrelated or unlinked asset digest is not a comparable revision. Exact digests are recorded as evidence only.'
+    });
+  }
 
   const index = ledger => {
     const map = new Map();
@@ -226,6 +336,7 @@ export function compareGameplayRealityRuns({ baseline, candidate } = {}) {
         : 'eligible_for_review',
     baselineArtifactDigest: baseline.artifactDigest,
     candidateArtifactDigest: candidate.artifactDigest,
+    assetComparison,
     summary: {
       total: rows.length,
       improved: improvements.length,
