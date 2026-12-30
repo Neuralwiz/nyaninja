@@ -5,6 +5,8 @@
  */
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+// Measurement-only optimization helpers; final visual acceptance remains independent.
+export { evaluateGeometryTradeoffs, estimateGeometrySensitivity } from './geometry-tradeoff-evaluation.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
