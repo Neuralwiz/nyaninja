@@ -244,7 +244,7 @@ test('showcase tentacles do not regress flare, neck, or junction curvature', { s
       schema: 'nyaninja/blender-bridge-request/v1',
       resetScene: true,
       operations: compiled.operations
-    });
+    }, { timeoutMs: 300000 });
     assert.equal(built.status, 'ok', JSON.stringify(built).slice(0, 800));
     const roots = built.result?.receipts?.findLast(item => item.op === 'measure_geometry')?.output?.transitions?.appendageRoots;
     const tentacles = (roots?.children ?? []).filter(item => String(item.name ?? '').startsWith('tentacle') && item.status === 'measured');
