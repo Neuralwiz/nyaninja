@@ -53,6 +53,11 @@ test('authored 3D geometry is preserved instead of replaced by a radial creature
   const op = compiled.operations.find(item => item.op === 'add_sdf_mesh');
   assert.equal(op.args.resolution, 48);
   assert.equal(op.args.maxVertices, 14000);
+  const identityReceipt = compiled.operations.find(item => item.op === 'run_isolated_script');
+  assert.ok(identityReceipt, 'semantic part metadata must survive the Blender build');
+  const bound = JSON.parse(identityReceipt.args.inputs.fusedPartsJson);
+  assert.deepEqual(bound.map(item => item.semanticId), ['body', 'limb', 'limb']);
+  assert.ok(identityReceipt.args.source.includes('\n'), 'Blender script uses actual line breaks');
   assert.deepEqual(op.args.primitives.map(s => s.points), authored.sweeps.map(s => s.points));
   assert.deepEqual(op.args.primitives.map(s => s.radii), authored.sweeps.map(s => s.radii));
   assert.equal(compiled.operations.some(item => item.op === 'deform_region' || item.op === 'refine_local' || item.op === 'add_camera'), false);
