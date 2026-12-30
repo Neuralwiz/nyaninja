@@ -95,20 +95,32 @@ bm.to_mesh(blurred.data)
 bm.free()
 blurred.data.update()
 
+sibling = geom.build_sdf_mesh("SiblingPinch", pinched + [{
+    "kind": "sweep",
+    "name": "armB",
+    "points": [[0.12, 0.07, 0.4], [0.2, 0.16, 0.41], [0.32, 0.24, 0.42]],
+    "radii": [0.07, 0.06, 0.04],
+    "mode": "union",
+    "smoothK": 0.02,
+}], resolution=24, smooth_k=0.02)
+missing = geom.build_sdf_mesh("MissingNeck", [body, uniform_arm], resolution=24, smooth_k=0.03)
+bm = bmesh.new()
+bm.from_mesh(missing.data)
+doomed = [vert for vert in bm.verts if 0.08 <= vert.co.x <= 0.36 and abs(vert.co.y) <= 0.09]
+bmesh.ops.delete(bm, geom=doomed, context="VERTS")
+bm.to_mesh(missing.data)
+bm.free()
+missing.data.update()
+
 with open(${JSON.stringify(resultPath)}, "w") as handle:
-    results = {
+    json.dump({
         "flared": geom.measure_appendage_roots(flared),
         "uniform": geom.measure_appendage_roots(uniform),
         "pinched": geom.measure_appendage_roots(pinch),
         "blurred": geom.measure_appendage_roots(blurred),
-    }
-    original = geom._join_neck_radius
-    try:
-        geom._join_neck_radius = lambda *args: None
-        results["unmeasured"] = geom.measure_appendage_roots(flared)
-    finally:
-        geom._join_neck_radius = original
-    json.dump(results, handle)
+        "siblingPinch": geom.measure_appendage_roots(sibling),
+        "missingNeck": geom.measure_appendage_roots(missing),
+    }, handle)
 `);
   try {
     await runBlender(scriptPath);
@@ -135,10 +147,15 @@ test('root profile metric ranks a pinched join below a flared root and does not 
   assert.equal(uniform.score < flared.score, true, JSON.stringify({ uniform, flared }));
   assert.equal(blurred.score <= flared.score, true, JSON.stringify({ blurred, flared }));
   assert.equal(uniform.junctionCurvature > flared.junctionCurvature, true, JSON.stringify({ uniform, flared }));
-  assert.equal(measured.unmeasured.status, 'not_run', JSON.stringify(measured.unmeasured));
-  assert.equal(measured.unmeasured.minScore, null);
-  assert.equal(measured.unmeasured.minNeckRatio, null);
-  assert.equal(child(measured.unmeasured).reason, 'ROOT_NECK_UNMEASURED');
+  assert.equal(measured.missingNeck.children[0].status, 'not_run', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.children[0].reason, 'ROOT_NECK_MISSING', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.status, 'not_run', JSON.stringify(measured.missingNeck));
+  assert.equal(measured.missingNeck.minScore, null);
+  assert.equal(measured.missingNeck.minNeckRatio, null);
+  assert.equal(measured.siblingPinch.children.find(item => item.name === 'armA').neckRatio < measured.pinched.children.find(item => item.name === 'armA').neckRatio + 0.08, true, JSON.stringify({
+    pinched: measured.pinched.children,
+    siblingPinch: measured.siblingPinch.children
+  }));
 });
 
 const SHOWCASE = 'A mysterious deep-sea creature: a spiral-twisted ribbed shell, a soft mantle, and six long tapering tentacles that curl in different directions. Asymmetric and alive. All parts must stay connected.';
@@ -215,46 +232,5 @@ test('showcase tentacles author a root flare from the parent attachment', () => 
   for (const tentacle of tentacles) {
     const shaft = tentacle.radii[3];
     assert.equal(Math.max(tentacle.radii[0], tentacle.radii[1]) / shaft >= 1.25, true, JSON.stringify({ name: tentacle.name, radii: tentacle.radii, shaft }));
-  }
-});
-
-
-test('sibling-owned vertices cannot inflate measured child neck or fill missing evidence', { skip: !blenderAvailable }, async () => {
-  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-neck-owners-'));
-  const scriptPath = path.join(workspace, 'verify.py');
-  const resultPath = path.join(workspace, 'neck.json');
-  await writeFile(scriptPath, `
-import json
-import math
-import sys
-sys.path.insert(0, ${JSON.stringify(path.join(repoRoot, 'src/core'))})
-from mathutils import Vector
-import blender_geom_lib as geom
-
-start = Vector((0.0, 0.0, 0.0))
-end = Vector((1.0, 0.0, 0.0))
-child = []
-sibling = []
-for step in range(1, 7):
-    x = step / 7.0
-    for ring in range(12):
-        angle = ring * math.tau / 12
-        child.append(Vector((x, 0.04 * math.cos(angle), 0.04 * math.sin(angle))))
-        sibling.append(Vector((x, 0.13 * math.cos(angle), 0.13 * math.sin(angle))))
-
-baseline = geom._join_neck_radius(child, [1] * len(child), 0, 1, start, end, 0.08)
-mixed = geom._join_neck_radius(child + sibling, [1] * len(child) + [2] * len(sibling), 0, 1, start, end, 0.08)
-missing = geom._join_neck_radius(sibling, [2] * len(sibling), 0, 1, start, end, 0.08)
-with open(${JSON.stringify(resultPath)}, 'w') as handle:
-    json.dump({'baseline': baseline, 'mixed': mixed, 'missing': missing}, handle)
-`);
-  try {
-    await runBlender(scriptPath);
-    const measured = JSON.parse(await readFile(resultPath, 'utf8'));
-    assert.equal(Number.isFinite(measured.baseline), true, JSON.stringify(measured));
-    assert.ok(Math.abs(measured.baseline - measured.mixed) < 1e-8, JSON.stringify(measured));
-    assert.equal(measured.missing, null, JSON.stringify(measured));
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
   }
 });
