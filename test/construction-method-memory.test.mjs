@@ -226,3 +226,47 @@ test('finish guard reuses a verified construction method on an unseen matching d
   assert.equal(refused.methodEscalation.reusedMethod, null);
   assert.notEqual(refused.methodEscalation.nextAction, 'local_refine_or_change_params');
 });
+
+
+test('method reuse refuses changed or legacy unbound evidence even when contract identity matches', async () => {
+  const cases = ['Cup', 'Shell'].map(object => ({
+    caseId: object.toLowerCase() + '-verified',
+    object,
+    situation: situationFromMeasurement(measurement({ object, lostFeatures: ['lost_sharp_edges'] })),
+    quality: { coveragePercent: 99, preserved: true },
+    cost: { vertices: 1100, elapsedMs: 1200 }
+  }));
+  const record = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: cases,
+    quality: { coveragePercent: 99, preserved: true }
+  });
+  const situation = situationFromMeasurement(measurement({ object: 'Other', lostFeatures: ['lost_sharp_edges'] }));
+  const context = { situation, environmentDigest };
+  assert.equal(assessConstructionMethodReuse(record, context).reusable, true);
+
+  const changedCase = structuredClone(record);
+  changedCase.verifiedCases[0].quality.preserved = false;
+  assert.equal(changedCase.identity, record.identity);
+  assert.equal(assessConstructionMethodReuse(changedCase, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const concealedFailure = structuredClone(record);
+  concealedFailure.knownFailures.push({ reason: 'failed', object: 'Other' });
+  assert.equal(assessConstructionMethodReuse(concealedFailure, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const changedQuality = structuredClone(record);
+  changedQuality.quality.coveragePercent = 100;
+  assert.equal(assessConstructionMethodReuse(changedQuality, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const legacy = structuredClone(record);
+  delete legacy.evidenceDigest;
+  assert.equal(assessConstructionMethodReuse(legacy, context).reason, 'CONSTRUCTION_METHOD_EVIDENCE_UNBOUND');
+
+  const library = createConstructionMethodLibrary({ projectMemoryStore: memory(), projectId: 'evidence-binding' });
+  await assert.rejects(library.remember(changedCase), /CONSTRUCTION_METHOD_EVIDENCE_UNBOUND/);
+  await assert.rejects(library.remember(legacy), /CONSTRUCTION_METHOD_EVIDENCE_UNBOUND/);
+  await library.remember(record);
+  assert.equal(library.select(situation, { environmentDigest }).reusable, true);
+});
