@@ -31,6 +31,59 @@ test("resume URLs keep the verified page and drop credentials or secret query ke
   assert.equal(normalizeBrowserResumeUrl("about:blank"), null);
 });
 
+test("signed artifact and preview-file capabilities never enter durable browser resume URLs", async () => {
+  const digest = "d".repeat(64);
+  const token = "eyJwcm9qZWN0Ijoic2VjcmV0In0.signature";
+  const signedArtifact = "https://studio.example/v1/projects/" + projectId +
+    "/artifacts/" + digest + "/" + token + "/dist/index.html";
+  const previewFile = "https://studio.example/v1/projects/" + projectId +
+    "/preview-file/" + "a".repeat(43) + "/index.html";
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace(/\/dist\/index\.html$/, "")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace(/\/index\.html$/, "")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%61rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%2561rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%252561rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%2561RTIFACTS/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%2570review-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%252570review-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/v1/", "/v1//")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "//artifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "//preview-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/dist/index.html", "/dist/./index.html")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/dist/index.html", "/dist/../dist/index.html")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/artifacts%2F")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replaceAll("/", "\\")), null);
+  assert.equal(browserResumeUrlFromPayload({ snapshot: { url: signedArtifact } }), null);
+  assert.equal(browserResumeUrlFromPayload({
+    snapshot: { url: signedArtifact.replace("/artifacts/", "/%2561rtifacts/") }
+  }), null);
+
+  const { store, rows } = harness();
+  await assert.rejects(() => store.set({ url: signedArtifact, missionFence: fence() }),
+    /BROWSER_RESUME_URL_INVALID/);
+  assert.equal(rows.size, 0);
+  assert.equal(normalizeBrowserResumeUrl("https://example.com/my-project/docs"), "https://example.com/my-project/docs");
+
+  const planted = harness();
+  await planted.store.set({ url: "https://example.com/app", missionFence: fence() });
+  const storedKey = [...planted.rows.keys()][0];
+  planted.rows.set(storedKey, { ...planted.rows.get(storedKey), url: signedArtifact });
+  assert.equal(await planted.store.get({ missionFence: fence() }), null);
+  assert.equal(planted.rows.size, 0);
+
+  const encoded = harness();
+  await encoded.store.set({ url: "https://example.com/app", missionFence: fence() });
+  const encodedKey = [...encoded.rows.keys()][0];
+  encoded.rows.set(encodedKey, {
+    ...encoded.rows.get(encodedKey),
+    url: signedArtifact.replace("/artifacts/", "/%2561rtifacts/")
+  });
+  assert.equal(await encoded.store.get({ missionFence: fence() }), null);
+  assert.equal(encoded.rows.size, 0);
+});
+
 test("resume URL extraction keeps the post-action page from browser_act payloads", () => {
   assert.equal(browserResumeUrlFromPayload({ snapshot: { url: "https://apple.com/" } }), "https://apple.com/");
   assert.equal(browserResumeUrlFromPayload({ url: "https://apple.com/iphone/" }), "https://apple.com/iphone/");

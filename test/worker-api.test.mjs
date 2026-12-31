@@ -2521,6 +2521,33 @@ test('compiled artifact route validates its short-lived signature and serves onl
   assert.equal(missing.status, 401);
   const missingBody = await missing.json();
   assert.equal(missingBody.error, 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+
+  for (const pathname of [
+    new URL(preview.url).pathname.replace('/v1/', '/v1//'),
+    new URL(preview.url).pathname.replace('/artifacts/', '//artifacts/'),
+    new URL(preview.url).pathname.replace('/artifacts/', '/artifacts%2F'),
+    '/v1/projects/' + projectId + '//preview-file/' + 'a'.repeat(43) + '/index.html'
+  ]) {
+    const rejected = await handleRepairControlRequest(new Request('https://repair.example' + pathname), artifactEnv);
+    assert.equal(rejected.status, 404);
+  }
+
+  // WHATWG Request/URL parsers rewrite %2e%2e before the handler sees pathname.
+  // Production stacks can still deliver the raw encoded path, so reject it on
+  // the raw request URL rather than the already-normalized pathname.
+  for (const rawPath of [
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%2e%2e/index.html'),
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%2E%2E/index.html'),
+    new URL(preview.url).pathname.replace('/dist/index.html', '/dist/%252e%252e/index.html'),
+    '/v1/projects/' + projectId + '/preview-file/' + 'a'.repeat(43) + '/dist/%2e%2e/index.html'
+  ]) {
+    const rejected = await handleRepairControlRequest({
+      url: 'https://repair.example' + rawPath,
+      method: 'GET',
+      headers: new Headers()
+    }, artifactEnv);
+    assert.equal(rejected.status, 404, rawPath);
+  }
 });
 
 
