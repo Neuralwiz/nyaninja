@@ -104,14 +104,17 @@ async function readWorkspaceText(projectCoordinator, path) {
   if (typeof projectCoordinator?.readWorkspaceFile !== 'function') return null;
   let offset = 0;
   let content = '';
-  let sha256 = null;
+  let identity = null;
   for (;;) {
     const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
-    if (!file || typeof file.content !== 'string') return content.length ? content : null;
-    if (sha256 && file.sha256 !== sha256) return null;
-    sha256 = file.sha256;
+    // A partial read is not a complete artifact, even if its prefix parses.
+    if (!file || typeof file.content !== 'string') return null;
+    if (offset > 0 && (!identity || file.sha256 !== identity)) return null;
+    identity = file.sha256;
     content += file.content;
     if (file.nextOffset == null) return content;
+    if (!Number.isSafeInteger(file.nextOffset) || file.nextOffset <= offset ||
+        !file.content.length || !/^[a-f0-9]{64}$/.test(identity ?? '')) return null;
     offset = file.nextOffset;
   }
 }
@@ -268,14 +271,42 @@ function boundVisualObservation(record) {
   return record;
 }
 
-async function workspaceHasBlend(projectCoordinator) {
-  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
+async function workspaceHasBlend(projectCoordinator, expected = null, pending = null) {
+  // During discovery, false means absent. A damaged or unreadable scene
+  // must stop auto-initialization. Receipt checks remain strictly boolean.
+  const unverified = expected === null ? null : false;
+  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return unverified;
   const files = await projectCoordinator.listWorkspaceFiles();
-  return Array.isArray(files) && files.some(file => {
-    const relative = typeof file?.path === 'string'
-      ? (file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path) : null;
-    return relative === BLEND_PATH || relative === 'assets/application/persist/blend-manifest.json';
-  });
+  if (!Array.isArray(files)) return unverified;
+  const byPath = new Map(files.filter(file => typeof file?.path === 'string').map(file => [
+    file.path.replace(/^\/workspace\//, ''), file
+  ]));
+  const manifestPath = 'assets/application/persist/blend-manifest.json';
+  if (pending === null && !byPath.has(manifestPath)) return expected === null && byPath.has(BLEND_PATH);
+  // A published manifest is usable only if every referenced payload exists
+  // with the expected content identity. Never fall back to a stale raw scene.
+  const content = pending ?? await readWorkspaceText(projectCoordinator, manifestPath);
+  if (!content || (pending === null && sha256(content) !== byPath.get(manifestPath)?.sha256)) return unverified;
+  if (expected && sha256(content) !== expected.persist?.manifestSha256) return unverified;
+  let manifest;
+  try { manifest = JSON.parse(content); } catch { return unverified; }
+  if (manifest?.schema !== 'nyaninja/application-blend-persist/v1' ||
+      manifest.blendPath !== (expected?.path ?? BLEND_PATH) ||
+      !/^[a-f0-9]{64}$/.test(manifest.blendSha256 ?? '') ||
+      !Array.isArray(manifest.chunks) || !manifest.chunks.length) return unverified;
+  if (expected && (manifest.blendSha256 !== expected.sha256 || manifest.chunks.length !== expected.persist?.chunkCount)) return unverified;
+  const seen = new Set();
+  for (const chunk of manifest.chunks) {
+    if (typeof chunk?.path !== 'string' ||
+        !/^assets\/application\/persist\/chunk-(?:[a-f0-9]{64}-)?\d+\.txt$/.test(chunk.path) ||
+        seen.has(chunk.path) ||
+        !/^[a-f0-9]{64}$/.test(chunk.sha256 ?? '') ||
+        byPath.get(chunk.path)?.sha256 !== chunk.sha256) return unverified;
+    if (pending !== null && chunk.path !==
+        'assets/application/persist/chunk-' + manifest.blendSha256 + '-' + String(seen.size).padStart(3, '0') + '.txt') return unverified;
+    seen.add(chunk.path);
+  }
+  return true;
 }
 
 async function workspaceFileSha256(projectCoordinator, relativePath, localBlender) {
@@ -343,13 +374,25 @@ async function pruneExperimentCandidateFiles(projectCoordinator, localBlender, k
 }
 const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
 
-async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true) {
+async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true, savedScene = null) {
   if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return { rejected: [] };
   const isolated = isolateApplicationWorkspaceFiles(result.workspaceFiles);
   const prior = new Map((snapshot?.files ?? []).map(file => [file.path, file]));
-  for (const file of isolated.files) {
+  // Publish payloads before their manifests. A manifest is a commit marker,
+  // not proof that its referenced chunks have already reached the coordinator.
+  const isManifest = file => /(?:^|[/.\-])manifest\.json$/.test(file.path);
+  const ordered = isolated.files.filter(file => !isManifest(file)).concat(isolated.files.filter(isManifest));
+  for (const file of ordered) {
     if (!file || typeof file.path !== 'string' || typeof file.content !== 'string' || !allow(file.path)) continue;
     const previous = prior.get(file.path);
+    // Only the requested save can advance the shared scene pointer. Never
+    // rewrite an older generation, even if the terminal returns a full snapshot.
+    if (file.path === 'assets/application/persist/blend-manifest.json') {
+      if (!savedScene || !(await workspaceHasBlend(projectCoordinator, savedScene, file.content))) continue;
+    } else if (file.path.startsWith('assets/application/persist/chunk-')) {
+      if (!savedScene || !file.path.startsWith('assets/application/persist/chunk-' + savedScene.sha256 + '-') ||
+          (previous && previous.sha256 !== sha256(file.content))) continue;
+    }
     if (previous?.sha256 === file.sha256) continue;
     await projectCoordinator.writeWorkspaceFile({
       path: file.path,
@@ -558,6 +601,13 @@ export function createApplicationBridgeTools({
     };
   };
 
+  const discoverSavedScene = async () => {
+    if (typeof localBlender?.blendExists === 'function') return localBlender.blendExists();
+    // Standalone local runners can operate without a remote workspace.
+    if (!projectCoordinator && typeof localBlender?.run === 'function') return false;
+    return workspaceHasBlend(projectCoordinator);
+  };
+
   const observeComputer = async () => {
     if (typeof localBlender?.observe === 'function') return localBlender.observe();
     if (!executionAgent?.observeComputer) throw new Error('APPLICATION_COMPUTER_UNAVAILABLE');
@@ -565,7 +615,7 @@ export function createApplicationBridgeTools({
   };
 
   // persistence 'trial' keeps only trial renders; 'commit' persists only a successful run.
-  const runBlender = async (request, persistence = 'all') => {
+  const runBlender = async (request, persistence = 'all', operationContext = {}) => {
     if (typeof localBlender?.run === 'function') return localBlender.run(request);
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     const requestId = typeof request?.requestId === 'string' && request.requestId ? request.requestId : createHash('sha256').update(JSON.stringify(request) + ':' + Date.now() + ':' + Math.random()).digest('hex').slice(0, 32);
@@ -584,17 +634,6 @@ export function createApplicationBridgeTools({
       session: false,
       capturePaths: ['/workspace/' + RESULT_PATH]
     }, snapshot, Array.isArray(binaryAssets) ? binaryAssets : [], fence());
-    if (persistence === 'trial') {
-      const render = request.operations.find(item => item.op === 'render_views');
-      const candidateDir = render?.args?.output?.startsWith(CANDIDATE_RENDER_ROOT) ? render.args.output + '/' : null;
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file =>
-        file.startsWith('assets/application/candidates/rollback-trial.blend') ||
-        file.startsWith('assets/application/candidates/experiment-') ||
-        (Boolean(render) &&
-          (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
-    } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
-    }
     if (result?.timedOut === true || result?.exitCode === 124) {
       return {
         status: 'unknown',
@@ -621,7 +660,53 @@ export function createApplicationBridgeTools({
         reconcile: reconcileUnknownApplicationOutcome({ started: true, terminalResult: result })
       };
     }
-    return { status: 'ok', result: parsed, terminal: result };
+    // Only a successful result bound to this exact request may publish workspace files.
+    if (persistence === 'trial') {
+      const render = request.operations.find(item => item.op === 'render_views');
+      const candidateDir = render?.args?.output?.startsWith(CANDIDATE_RENDER_ROOT) ? render.args.output + '/' : null;
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), file =>
+        file.startsWith('assets/application/candidates/rollback-trial.blend') ||
+        file.startsWith('assets/application/candidates/experiment-') ||
+        (Boolean(render) &&
+          (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
+    } else {
+      const save = request.operations?.findLast(item => item.op === 'save_blend');
+      const receipt = Array.isArray(parsed.receipts) ? parsed.receipts.findLast(item => item?.op === 'save_blend') : null;
+      const savedScene = receipt?.status === 'ok' ? receipt.output : null;
+      if ((save || receipt) && (!save || savedScene?.path !== (save.args?.path || BLEND_PATH) ||
+          !/^[a-f0-9]{64}$/.test(savedScene?.sha256 ?? '') || !savedScene?.persist)) {
+        return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
+      }
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), undefined, savedScene);
+      if (savedScene && !(await workspaceHasBlend(projectCoordinator, savedScene))) {
+        return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
+      }
+    }
+    // Optional diagnostic evidence must not turn a published scene into a failed tool.
+    // Only the final agent-bound bridge stage gets a receipt; probes and trials do not.
+    let executionReceipt = null;
+    let executionReceiptStatus = 'not_requested';
+    if (typeof operationContext.operationId === 'string' && typeof operationContext.executionId === 'string') {
+      try {
+        const receipt = {
+          schema: 'nyaninja/blender-execution-receipt/v1',
+          requestId, requestSha256,
+          operationId: operationContext.operationId,
+          executionId: operationContext.executionId,
+          resultSha256: sha256(JSON.stringify(parsed)),
+          sceneDigest: parsed.observation?.sceneDigest ?? null,
+          persistence,
+          workspaceRevision: await currentWorkspaceRevision(projectCoordinator)
+        };
+        const receiptPath = 'assets/application/execution-receipts/' + sha256(operationContext.operationId + ':' + operationContext.executionId) + '.json';
+        await writeJson(projectCoordinator, receiptPath, receipt, fence());
+        executionReceipt = { ...receipt, path: receiptPath };
+        executionReceiptStatus = 'recorded';
+      } catch {
+        executionReceiptStatus = 'unavailable';
+      }
+    }
+    return { status: 'ok', result: parsed, terminal: result, executionReceipt, executionReceiptStatus };
   };
 
   const packageGlb = async glb => {
@@ -661,16 +746,17 @@ export function createApplicationBridgeTools({
       timeoutSeconds: 60,
       session: false
     }, snapshot, Array.isArray(binaryAssets) ? binaryAssets : [], fence());
-    await persistWorkspaceFiles(projectCoordinator, snapshot, packed, fence());
-    if (packed?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PACKAGE_FAILED' };
+    if (packed?.timedOut === true || packed?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PACKAGE_FAILED' };
+    let manifest;
     try {
       const line = String(packed.stdout ?? '').trim().split('\n').filter(Boolean).at(-1);
-      const manifest = JSON.parse(line);
+      manifest = JSON.parse(line);
       if (manifest?.glbSha256 !== glb.sha256) return { status: 'failed', reason: 'GLB_PACKAGE_HASH_MISMATCH' };
-      return { status: 'packaged', ...manifest };
     } catch {
       return { status: 'failed', reason: 'GLB_PACKAGE_UNBOUND' };
     }
+    await persistWorkspaceFiles(projectCoordinator, snapshot, packed, fence());
+    return { ...manifest, status: 'packaged' };
   };
 
   return [
@@ -697,24 +783,9 @@ export function createApplicationBridgeTools({
         const methods = typeof listConstructionMethods === 'function'
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
-        let measuredScene = await currentMeasuredIfBound();
-        if (!measuredScene && blender?.available === true) {
-          const shouldResume = typeof localBlender?.blendExists === 'function'
-            ? await localBlender.blendExists()
-            : await workspaceHasBlend(projectCoordinator);
-          if (shouldResume) {
-            const ran = await runBlender({
-              schema: 'nyaninja/blender-bridge-request/v1',
-              resumeBlend: BLEND_PATH,
-              operations: [{ op: 'measure_geometry', args: {} }, { op: 'inspect', args: {} }]
-            });
-            if (ran.status === 'ok' && ran.result?.observation) {
-              const extras = measurementExtras(ran, ran.result.observation);
-              measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
-              await rememberMeasured(measuredScene, null);
-            }
-          }
-        }
+        // Discovery is read-only. Reuse bound measurements, but never launch
+        // Blender or publish workspace files to obtain missing scene evidence.
+        const measuredScene = await currentMeasuredIfBound();
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
@@ -758,7 +829,7 @@ export function createApplicationBridgeTools({
           },
           operations: blenderOperationSignatures(requested).join('\n'),
           ...(requested ? {} : {
-            operationDetails: 'Call application_discover with operations:[names] for argument details.',
+            operationDetails: 'Call application_discover with operations:[names] only for missing argument details. Use application_observe for fresh scene evidence.',
             geomHelpers: (catalog.geomLib?.primitives ?? []).map(item => 'geom.' + item.name + ': ' + item.use).join('\n'),
             libraries: (output.libraries ?? []).map(item => item.name + ':' + item.status)
           })
@@ -779,7 +850,8 @@ export function createApplicationBridgeTools({
       },
       execute: async ({ resumeBlend } = {}) => {
         const shouldResume = resumeBlend ||
-          (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+          await discoverSavedScene();
+        if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         if (!shouldResume) {
           return {
             status: 'not_initialized', reason: 'BLENDER_SCENE_NOT_PERSISTED',
@@ -910,7 +982,7 @@ export function createApplicationBridgeTools({
         additionalProperties: false
       },
       normalizeArguments: normalizeBlenderInvokeArguments,
-      execute: async (rawInput) => {
+      execute: async (rawInput, operationContext = {}) => {
         const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
         const {
           applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression, rollbackOnVisualRegression, changeScope, experiment
@@ -1070,7 +1142,8 @@ export function createApplicationBridgeTools({
           resumeBlend = BLEND_PATH;
         }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
-          (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+          await discoverSavedScene();
+        if (autoResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         let expectedCommitSceneDigest = null;
         let expectedCommitContentDigest = null;
         let acceptedVisualRevision = null;
@@ -1426,7 +1499,7 @@ export function createApplicationBridgeTools({
           ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {}),
           ...(expectedCommitContentDigest ? { expectedCommitContentDigest } : {}),
           ...(acceptedScope ? { changeScope } : {})
-        }, guarded || experimentReport ? 'commit' : 'all');
+        }, guarded || experimentReport ? 'commit' : 'all', operationContext);
         if (ran.status !== 'ok') return ran;
         for (const item of authoredScripts) {
           if (typeof item.args?.source === 'string' && item.args.source && typeof item.args?.path === 'string') {
@@ -1449,7 +1522,7 @@ export function createApplicationBridgeTools({
             return { status: 'failed', reason: 'CANDIDATE_IDENTITY_MISMATCH', importedSha256: imported.sha256, expectedCandidateSha256 };
           }
         }
-        const blend = ran.result.receipts.find(item => item.op === 'save_blend')?.output ?? null;
+        const blend = ran.result.receipts.findLast(item => item.op === 'save_blend')?.output ?? null;
         const glb = ran.result.receipts.findLast(item => item.op === 'export_glb' && item.status === 'ok')?.output ?? null;
         const boundGlbSha256 = isolateVerification === true ? imported.sha256 :
           (/^[a-f0-9]{64}$/.test(glb?.sha256 ?? '') &&
@@ -1537,6 +1610,7 @@ export function createApplicationBridgeTools({
             next: 'chat_asset_import_engine_manifest'
           } : null,
           constructionSummary: constructionSummary(observation, structural),
+          bridgeExecutionEvidence: { status: ran.executionReceiptStatus ?? 'not_requested', receipt: ran.executionReceipt ?? null, scope: 'bridge_stage_only' },
           applicationState: state,
           environment,
           mission: missionBinding(),
@@ -1660,8 +1734,8 @@ export function createApplicationBridgeTools({
           ? await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() })
           : [];
         const invoked = await (async () => {
-          const shouldResume = typeof localBlender?.blendExists === 'function'
-            ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
+          const shouldResume = await discoverSavedScene();
+          if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
           const ran = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1',
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),
