@@ -259,3 +259,25 @@ test('product hints respect interrupted recovery and do not fall back to blocked
   assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], tools), ['chat_asset_render_preview']);
   assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], ['chat_asset_import_render']), []);
 });
+
+test('Operator can invoke the manifest verifier without an export receipt but not without a hash', async () => {
+  for (const validHash of [true, false]) {
+    let calls = 0, turn = 0;
+    const registry = new ToolRegistry().register({
+      name: 'chat_asset_import_engine_manifest', description: 'verify and import manifest', risk: 'write',
+      inputSchema: { type: 'object', properties: { manifestPath: { type: 'string' }, manifestSha256: { type: 'string' } }, required: ['manifestPath', 'manifestSha256'] },
+      execute: async () => { calls++; return candidate.output; }
+    });
+    const result = await runAgent({
+      runId: 'manifest-recovery-' + validHash, goal: 'Import existing model', registry,
+      authorizeTool: async () => ({ allowed: true }),
+      answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+      policy: runPolicy({ maxSteps: 3, maxToolCalls: 4 }),
+      model: { complete: async () => ++turn === 1
+        ? { kind: 'tool_calls', calls: [{ id: 'import-1', name: 'chat_asset_import_engine_manifest', arguments: { manifestPath: 'export.json', manifestSha256: validHash ? 'a'.repeat(64) : 'invalid' } }] }
+        : { kind: 'final', text: 'Import attempt completed.' } }
+    });
+    assert.equal(calls, validHash ? 1 : 0);
+    if (!validHash) assert.ok(result.receipts.some(row => row.name === 'chat_asset_import_engine_manifest' && row.status === 'blocked'));
+  }
+});
