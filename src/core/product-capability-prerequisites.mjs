@@ -307,7 +307,9 @@ export function resolveCapabilityPrerequisites({
       classification = 'invalid_artifact_identity';
     }
   }
-  const nextProducer = availableProducers.find(name => name !== failedProducer) ?? availableProducers[0] ?? null;
+  const nextProducer = ['resource_exhaustion', 'cyclic_prerequisite', 'interrupted_execution'].includes(classification)
+    ? null
+    : availableProducers.find(name => name !== failedProducer) ?? availableProducers[0] ?? null;
   return Object.freeze({
     schema: PRODUCT_CAPABILITY_PREREQUISITE_SCHEMA,
     mapped: true,
