@@ -64,6 +64,20 @@ test('different result digests are never collapsed into the same verifier retry'
     'different artifacts require an explicit scope transition, not implicit replacement');
 });
 
+test('a later passing patch check cannot hide an earlier mandatory failed check', () => {
+  const patch = 'b'.repeat(64);
+  const latest = latestIndependentVerification([
+    { id: 'save', kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+      output: { status: 'saved', sha256: patch } },
+    { id: 'security-failed', kind: 'verification', name: 'independent.security', status: 'failed',
+      output: { status: 'failed', patchSha256: patch, resultDigest: patch } },
+    { id: 'lab-passed', kind: 'tool', name: 'mission_laboratory_verify', status: 'ok',
+      output: { verification: 'passed', patchSha256: patch } }
+  ]);
+  assert.equal(latest.status, 'failed');
+  assert.equal(latest.receiptId, 'security-failed');
+});
+
 test('unbound historical checks cannot be consolidated merely because the verifier and digest match', () => {
   const first = verification('first', 'independent.regression', 'failed');
   const second = verification('second', 'independent.regression', 'passed');

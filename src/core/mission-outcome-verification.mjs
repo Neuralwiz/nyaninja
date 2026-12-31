@@ -20,6 +20,11 @@ function clipId(value, max = 128) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 }
 
+function clipRevision(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return String(value);
+  return clipId(value, 64);
+}
+
 function savedPatchDigest(entries) {
   const rows = Array.isArray(entries) ? entries : [];
   for (let index = rows.length - 1; index >= 0; index--) {
@@ -57,7 +62,7 @@ function independentVerification(entry) {
       projectId: clipId(entry.projectId, 120),
       missionId: clipId(entry.missionId),
       planDigest: digestOrNull(entry.input?.planDigest ?? entry.output?.planDigest),
-      revision: clipId(entry.output?.commitSha ?? entry.input?.revision, 64)
+      revision: clipRevision(entry.output?.commitSha ?? entry.input?.revision ?? entry.output?.revision)
     };
   }
   if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
@@ -79,7 +84,7 @@ function independentVerification(entry) {
     projectId: clipId(entry.projectId, 120),
     missionId: clipId(entry.missionId),
     planDigest: digestOrNull(entry.input?.planDigest),
-    revision: clipId(entry.output?.commitSha ?? entry.input?.revision, 64)
+    revision: clipRevision(entry.output?.commitSha ?? entry.input?.revision ?? entry.output?.revision)
   };
 }
 
@@ -130,28 +135,45 @@ export function latestIndependentVerification(entries, ancestors = new Set()) {
   const patchSha256 = savedPatchDigest(entries);
   if (patchSha256) {
     const rows = Array.isArray(entries) ? entries : [];
-    for (let index = rows.length - 1; index >= 0; index--) {
-      const entry = rows[index];
+    const latestByCheck = new Map();
+    for (const entry of rows) {
       const bound = boundPatchDigest(entry);
       if (bound !== patchSha256) continue;
       if (entry?.kind === 'verification') {
         const statuses = [entry.status, entry.output?.status].filter(value => value != null);
-        if (statuses.includes('failed')) {
-          return { status: 'failed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
-        }
-        if (statuses.length && statuses.every(value => value === 'passed')) {
-          return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
-        }
+        const status = statuses.includes('failed') ? 'failed'
+          : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
+        latestByCheck.set('verification:' + (entry.name ?? entry.id ?? 'unbound'), {
+          status, receiptId: entry.id ?? null
+        });
+        continue;
       }
       if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
-          entry.output?.verification?.independent === true &&
-          ['accepted', 'passed'].includes(entry.output.verification.status)) {
-        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+          entry.output?.verification?.independent === true) {
+        const labStatus = entry.output.verification.status;
+        latestByCheck.set('tool:laboratory_verify', {
+          status: ['accepted', 'passed'].includes(labStatus) ? 'passed'
+            : labStatus === 'failed' ? 'failed' : 'not_run',
+          receiptId: entry.id ?? null
+        });
+        continue;
       }
-      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
-          entry.status === 'ok' && entry.output?.verification === 'passed') {
-        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' && entry.status === 'ok') {
+        latestByCheck.set('tool:mission_laboratory_verify', {
+          status: entry.output?.verification === 'passed' ? 'passed'
+            : entry.output?.verification === 'failed' ? 'failed' : 'not_run',
+          receiptId: entry.id ?? null
+        });
       }
+    }
+    const checks = [...latestByCheck.values()];
+    const failed = checks.find(row => row.status === 'failed');
+    if (failed) {
+      return { status: 'failed', resultDigest: patchSha256, receiptId: failed.receiptId, tasks: collected };
+    }
+    const passed = checks.filter(row => row.status === 'passed');
+    if (passed.length && passed.length === checks.length) {
+      return { status: 'passed', resultDigest: patchSha256, receiptId: passed.at(-1).receiptId, tasks: collected };
     }
     return { status: 'not_run', resultDigest: null, receiptId: null, tasks: collected, reason: 'PATCH_VERIFIER_RECEIPT_MISSING' };
   }
@@ -189,21 +211,29 @@ function toolEvidence(entries) {
  * Find the digest of the delivered result. A verifier digest is never used as
  * a substitute for a missing delivered-result digest.
  */
+function verifiedPatchDigest(receipts) {
+  const patchSha256 = savedPatchDigest(receipts);
+  if (!patchSha256) return null;
+  const verification = latestIndependentVerification(receipts);
+  return verification.status === 'passed' && verification.resultDigest === patchSha256 ? patchSha256 : null;
+}
+
 export function findDeliveredResultDigest(receipts, explicit = null) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const composite = findCompositeDeliveryReceipt(rows);
-  if (composite?.digest &&
-      (composite.entry.status == null || composite.entry.status === 'passed') &&
-      composite.entry.output?.status === 'passed') {
-    return composite.digest;
-  }
-  if (RESULT_DIGEST.test(explicit ?? '')) return explicit;
+  const savedPatch = savedPatchDigest(rows);
+  const verifiedPatch = verifiedPatchDigest(rows);
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
+    if (entry.kind === 'tool' && entry.name === 'product_source_save_patch') continue;
     const output = entry.output && typeof entry.output === 'object' ? entry.output : {};
     const candidate = digestOrNull(output.deliveryDigest) ?? digestOrNull(output.deliveredResultDigest);
-    if (candidate) return candidate;
+    if (candidate && !(savedPatch && candidate === savedPatch && !verifiedPatch)) return candidate;
+    if (entry.kind === 'mission' && entry.name === 'studio.artifact_presented' &&
+        digestOrNull(output.artifactDigest ?? output.deliveryDigest)) {
+      return output.artifactDigest ?? output.deliveryDigest;
+    }
     if (entry.kind === 'tool' && entry.name === 'project_build' &&
         ['ok', 'passed', 'completed'].includes(entry.status) &&
         digestOrNull(output.artifactDigest) &&
@@ -214,6 +244,20 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         digestOrNull(output.chatAsset?.sha256 ?? output.sha256)) {
       return output.chatAsset?.sha256 ?? output.sha256;
     }
+    if (entry.kind === 'tool' && entry.name === 'mission_laboratory_export' &&
+        entry.status === 'ok' && verifiedPatch &&
+        digestOrNull(output.sha256 ?? output.patchSha256) === verifiedPatch) {
+      return verifiedPatch;
+    }
+  }
+  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest &&
+      !(savedPatch && explicit === savedPatch && !verifiedPatch)) {
+    return explicit;
+  }
+  if (composite?.manifest?.finalArtifactDigest &&
+      RESULT_DIGEST.test(composite.manifest.finalArtifactDigest) &&
+      composite.manifest.finalArtifactDigest !== composite.digest) {
+    return composite.manifest.finalArtifactDigest;
   }
   // A single shared task result digest can identify the delivered result.
   // Distinct task digests are not collapsed into the last verifier digest.
@@ -250,21 +294,25 @@ function scopeConflicts(rows, { projectId, missionId, planDigest, revision, ance
     if (projectId && row.projectId && row.projectId !== projectId) conflicts.push('project');
     if (missionId && row.missionId && row.missionId !== missionId) conflicts.push('mission');
     if (planDigest && row.planDigest && row.planDigest !== planDigest && !ancestors.has(row.planDigest)) conflicts.push('plan');
-    if (revision && row.revision && row.revision !== revision) conflicts.push('revision');
+    if (revision && row.revision && row.revision !== clipRevision(revision)) conflicts.push('revision');
   }
   return [...new Set(conflicts)];
 }
 
-function missingScopeIdentities(rows, { projectId, missionId, planDigest, committedDelivery } = {}) {
+function missingScopeIdentities(rows, { projectId, missionId, planDigest, revision, committedDelivery } = {}) {
   if (!committedDelivery) return [];
   const missing = [];
   if (!clipId(projectId, 120)) missing.push('project');
   if (!clipId(missionId)) missing.push('mission');
   if (!digestOrNull(planDigest)) missing.push('plan');
+  if (clipRevision(revision) && rows.some(row => !row.revision)) missing.push('revision');
+  if (clipRevision(revision) && rows.length === 0) missing.push('revision');
+  if (revision != null && revision !== '' && !clipRevision(revision)) missing.push('revision');
   for (const row of rows) {
     if (!row.projectId) missing.push('project');
     if (!row.missionId) missing.push('mission');
     if (!row.planDigest) missing.push('plan');
+    if (clipRevision(revision) && !row.revision) missing.push('revision');
   }
   return [...new Set(missing)];
 }
@@ -276,7 +324,8 @@ function compositeDeliveryBound({
   if (!composite?.manifest || !composite.digest) return false;
   if (composite.entry.status === 'failed' || composite.entry.output?.status !== 'passed') return false;
   if (digestCompositeDeliveryManifest(composite.manifest) !== composite.digest) return false;
-  if (composite.digest !== deliveredDigest &&
+  if (!RESULT_DIGEST.test(composite.manifest.finalArtifactDigest ?? '') ||
+      composite.manifest.finalArtifactDigest === composite.digest ||
       composite.manifest.finalArtifactDigest !== deliveredDigest) return false;
   if (projectId && composite.manifest.projectId !== projectId) return false;
   if (missionId && composite.manifest.missionId !== missionId) return false;
@@ -332,9 +381,15 @@ export function composeMissionOutcomeVerification({
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
-  const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision, ancestors });
-  const missingScope = missingScopeIdentities(taskRows, {
-    projectId, missionId, planDigest, committedDelivery: committedDelivery && taskRows.length > 0
+  const identityRows = committedDelivery
+    ? [...taskRows, ...(verification.tasks ?? []).filter(row => row.kind === 'verification' && row.status === 'passed')]
+    : taskRows;
+  const conflicts = scopeConflicts(verification.tasks ?? [], {
+    projectId, missionId, planDigest, revision: clipRevision(revision), ancestors
+  });
+  const missingScope = missingScopeIdentities(identityRows, {
+    projectId, missionId, planDigest, revision,
+    committedDelivery: committedDelivery && (identityRows.length > 0 || Boolean(clipRevision(revision)))
   });
   const incompleteRequiredTasks = Array.isArray(requiredTaskIds) && requiredTaskIds.length > 0 &&
     requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));
@@ -351,7 +406,7 @@ export function composeMissionOutcomeVerification({
       taskRows.every(row => row.resultDigest === deliveredDigest))
   );
   const compositeReceipt = findCompositeDeliveryReceipt(receipts);
-  const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
+  const deliveryBound = committedDelivery ? compositeBound : (compositeReceipt ? compositeBound : singleDigestBound);
 
   let outcomeVerification = 'not_run';
   if (chainFailed || conflicts.length) outcomeVerification = chainFailed ? 'failed' : 'not_run';
@@ -368,7 +423,7 @@ export function composeMissionOutcomeVerification({
     projectId: clipId(projectId, 120),
     missionId: clipId(missionId),
     planDigest: digestOrNull(planDigest),
-    revision: clipId(revision, 64)
+    revision: clipRevision(revision)
   };
   return Object.freeze({
     schema: MISSION_OUTCOME_VERIFICATION_SCHEMA,

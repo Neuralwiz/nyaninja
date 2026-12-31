@@ -25,7 +25,8 @@ export function requirementProofFinishGuard(control) {
   }
   if (control.recommendation === 'no_requirement_work_remaining' &&
       control.reason === 'ALL_REQUIREMENTS_VERIFIED' &&
-      control.summary?.remaining === 0) {
+      control.summary?.remaining === 0 &&
+      control.journalIntegrity === 'verified') {
     return null;
   }
   const recommendation = typeof control.recommendation === 'string' ? control.recommendation : 'register_requirements';

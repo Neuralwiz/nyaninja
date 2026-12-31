@@ -169,6 +169,7 @@ import {
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
+import { journalPhysicalArtifactDigest, studioArtifactPresentationReceipt } from '../core/composite-delivery-manifest.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -1866,7 +1867,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           expectedSha256: previous?.sha256 ?? null,
           missionRunFence: currentMissionRunFence()
         });
-        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
+        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, artifactDigest: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
       }
     });
   }
@@ -2223,6 +2224,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               status: accepted ? 'ok' : rejected,
               contractDigest: evaluated?.contractDigest ?? null,
               evaluation: evaluated,
+              artifactDigest: source.patchSha256,
+              patchSha256: source.patchSha256,
               verification: {
                 status: accepted ? 'accepted' : rejected,
                 independent: true,
@@ -5769,6 +5772,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let laboratoryChatDispatch = null;
   let laboratoryIdentity = {};
   let missionExecutionReady = false;
+  let commanderBridge = null;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
   let missionRepairVerifier = null;
@@ -6331,7 +6335,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
-      const commanderBridge = createCommanderMissionBridge({
+      commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
         registry,
@@ -7467,6 +7471,39 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         receipts: result.receipts ?? []
       })
     };
+  }
+  if (runtime?.journal && typeof runtime.journal.append === 'function' &&
+      ['completed', 'completed_with_caveat'].includes(result?.status)) {
+    const physicalDigest = journalPhysicalArtifactDigest(runtime.journal.entries);
+    const presentationRevision = workspaceSnapshot?.revision ?? result.workspaceRevision ?? null;
+    const presentation = studioArtifactPresentationReceipt({
+      artifactDigest: physicalDigest,
+      revision: presentationRevision,
+      projectId: typeof body.projectId === 'string' ? body.projectId : null,
+      missionId,
+      planDigest
+    });
+    const independentlyVerified = physicalDigest && runtime.journal.entries.some(entry =>
+      entry?.kind === 'verification' && entry.name !== 'independent.composite_delivery' &&
+      (entry.output?.artifactDigest === physicalDigest || entry.output?.resultDigest === physicalDigest) &&
+      [entry.status, entry.output?.status].filter(value => value != null).every(value => value === 'passed'));
+    if (presentation && independentlyVerified &&
+        !runtime.journal.entries.some(entry => entry?.name === 'studio.artifact_presented' &&
+          entry.output?.artifactDigest === physicalDigest)) {
+      const saved = await runtime.journal.append(presentation);
+      result = { ...result, receipts: [...(result.receipts ?? []), saved] };
+    }
+    if (commanderBridge && missionId && independentlyVerified) {
+      try {
+        await commanderBridge.settleVerifiedDelivery({
+          projectId: typeof body.projectId === 'string' ? body.projectId : projectId,
+          missionId
+        });
+        result = { ...result, receipts: runtime.journal.entries };
+      } catch {
+        // Missing delivery evidence stays not_run; outcome verification remains authoritative.
+      }
+    }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,

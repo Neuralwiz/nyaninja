@@ -138,10 +138,10 @@ const extendedWave = extendPlan([
   }
 ]);
 
-function completedState(resultDigest) {
+function completedState(resultDigest, artifactDigest = resultDigest) {
   return {
     status: 'completed',
-    result: { sha256: resultDigest },
+    result: { sha256: artifactDigest, artifactDigest },
     resultDigest,
     verification: { status: 'passed', evaluatorDigest: 'e'.repeat(64) }
   };
@@ -150,15 +150,16 @@ function completedState(resultDigest) {
 test('plan extension keeps required-task receipts from the previous plan digest', () => {
   const apiDigest = 'a'.repeat(64);
   const uiDigest = 'b'.repeat(64);
+  const sharedArtifact = 'f'.repeat(64);
   const previous = composeCompositeDeliveryManifest({
     compiledPlan: firstWave,
-    taskStates: { 'write-api': completedState(apiDigest) }
+    taskStates: { 'write-api': completedState(apiDigest, sharedArtifact) }
   });
   const current = composeCompositeDeliveryManifest({
     compiledPlan: extendedWave,
     taskStates: {
-      'write-api': completedState(apiDigest),
-      'write-ui': completedState(uiDigest)
+      'write-api': completedState(apiDigest, sharedArtifact),
+      'write-ui': completedState(uiDigest, sharedArtifact)
     }
   });
   assert.equal(previous.ok, true);
@@ -172,10 +173,11 @@ test('plan extension keeps required-task receipts from the previous plan digest'
     },
     {
       kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+      projectId: 'project-extend', missionId: 'mission-extend',
       input: { planDigest: firstWave.planDigest, requiredTaskIds: previous.manifest.requiredTaskIds },
       output: {
         status: 'passed', resultDigest: previous.manifest.digest,
-        deliveryDigest: previous.manifest.digest, manifest: previous.manifest
+        deliveryDigest: previous.manifest.finalArtifactDigest, manifest: previous.manifest
       }
     },
     {
@@ -185,11 +187,16 @@ test('plan extension keeps required-task receipts from the previous plan digest'
       output: { verification: 'passed', resultDigest: uiDigest }
     },
     {
+      kind: 'tool', name: 'project_build', status: 'ok',
+      output: { status: 'passed', artifactDigest: sharedArtifact, deliveryDigest: sharedArtifact }
+    },
+    {
       kind: 'verification', name: 'independent.composite_delivery', status: 'passed',
+      projectId: 'project-extend', missionId: 'mission-extend',
       input: { planDigest: extendedWave.planDigest, requiredTaskIds: current.manifest.requiredTaskIds },
       output: {
         status: 'passed', resultDigest: current.manifest.digest,
-        deliveryDigest: current.manifest.digest, manifest: current.manifest
+        deliveryDigest: current.manifest.finalArtifactDigest, manifest: current.manifest
       }
     }
   ];
@@ -212,7 +219,95 @@ test('plan extension keeps required-task receipts from the previous plan digest'
   assert.equal(outcome.scopeConflicts.includes('plan'), false);
   assert.equal(outcome.compositeDelivery, true);
   assert.equal(outcome.outcomeVerification, 'passed');
-  assert.equal(outcome.resultDigest, current.manifest.digest);
+  assert.equal(outcome.resultDigest, sharedArtifact);
+  assert.notEqual(outcome.resultDigest, current.manifest.digest);
+});
+
+test('missing revision identity cannot pass committed delivery when revision is required', () => {
+  const digest = 'a'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    receipts: [
+      {
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        projectId: 'project-repair', missionId: 'mission-repair',
+        input: { taskId: 'write-api', planDigest: 'c'.repeat(64) },
+        output: { verification: 'passed', resultDigest: digest }
+      },
+      {
+        kind: 'tool', name: 'project_build', status: 'ok',
+        output: { status: 'passed', artifactDigest: digest, deliveryDigest: digest }
+      }
+    ],
+    executionStatus: 'completed',
+    committedDelivery: true,
+    chainIntegrity: 'verified',
+    projectId: 'project-repair',
+    missionId: 'mission-repair',
+    planDigest: 'c'.repeat(64),
+    requiredTaskIds: ['write-api'],
+    revision: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    resultDigest: digest
+  });
+  assert.notEqual(outcome.outcomeVerification, 'passed');
+  assert.ok(outcome.missingScopeIdentities.includes('revision'));
+});
+
+test('an integer workspace revision is required identity, not a silent match', () => {
+  const digest = 'a'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    receipts: [
+      {
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        projectId: 'project-repair', missionId: 'mission-repair',
+        input: { taskId: 'write-api', planDigest: 'c'.repeat(64) },
+        output: { verification: 'passed', resultDigest: digest }
+      }
+    ],
+    executionStatus: 'completed',
+    committedDelivery: true,
+    chainIntegrity: 'verified',
+    projectId: 'project-repair',
+    missionId: 'mission-repair',
+    planDigest: 'c'.repeat(64),
+    requiredTaskIds: ['write-api'],
+    revision: 7,
+    resultDigest: digest
+  });
+  assert.equal(outcome.scope.revision, '7');
+  assert.notEqual(outcome.outcomeVerification, 'passed');
+  assert.ok(outcome.missingScopeIdentities.includes('revision'));
+});
+
+test('one passing patch check cannot hide another mandatory failed check', () => {
+  const patch = 'b'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    executionStatus: 'completed',
+    receipts: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok', output: { status: 'saved', sha256: patch } },
+      { kind: 'tool', name: 'mission_laboratory_verify', status: 'ok',
+        output: { verification: 'failed', patchSha256: patch } },
+      { kind: 'verification', name: 'independent.patch', status: 'passed',
+        output: { status: 'passed', resultDigest: patch, patchSha256: patch } }
+    ]
+  });
+  assert.equal(outcome.independentVerification, 'failed');
+  assert.notEqual(outcome.outcomeVerification, 'passed');
+});
+
+test('an old verifier receipt cannot verify a changed saved patch', () => {
+  const oldPatch = 'a'.repeat(64);
+  const newPatch = 'b'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    executionStatus: 'completed',
+    receipts: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok', output: { status: 'saved', sha256: oldPatch } },
+      { kind: 'tool', name: 'mission_laboratory_verify', status: 'ok',
+        output: { verification: 'passed', patchSha256: oldPatch } },
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok', output: { status: 'saved', sha256: newPatch } }
+    ]
+  });
+  assert.equal(outcome.independentVerification, 'not_run');
+  assert.equal(outcome.resultDigest, null);
 });
 
 test('a superseded plan cannot verify the current committed plan', () => {
