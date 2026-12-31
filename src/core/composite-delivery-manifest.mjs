@@ -237,9 +237,14 @@ export function evaluateCompositeDeliveryManifest(manifest, {
         state.resultDigest !== recorded.resultDigest) {
       return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_RESULT_UNBOUND', taskId: task.id };
     }
-    if (revision && clipId(state.result?.commitSha ?? state.revision, 64) &&
-        clipId(state.result?.commitSha ?? state.revision, 64) !== revision) {
-      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id };
+    if (revision) {
+      const taskRevision = clipId(state.result?.commitSha ?? state.revision, 64);
+      if (!taskRevision) {
+        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING', taskId: task.id };
+      }
+      if (taskRevision !== revision) {
+        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id };
+      }
     }
     if (!requirementEvidencePresent(journalEntries, {
       projectId: compiledPlan.projectId,

@@ -221,6 +221,35 @@ test('plan extension keeps required-task receipts from the previous plan digest'
   assert.notEqual(outcome.resultDigest, current.manifest.digest);
 });
 
+test('missing revision identity cannot pass committed delivery when revision is required', () => {
+  const digest = 'a'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    receipts: [
+      {
+        kind: 'mission', name: 'mission.task_completed', status: 'completed',
+        projectId: 'project-repair', missionId: 'mission-repair',
+        input: { taskId: 'write-api', planDigest: 'c'.repeat(64) },
+        output: { verification: 'passed', resultDigest: digest }
+      },
+      {
+        kind: 'tool', name: 'project_build', status: 'ok',
+        output: { status: 'passed', artifactDigest: digest, deliveryDigest: digest }
+      }
+    ],
+    executionStatus: 'completed',
+    committedDelivery: true,
+    chainIntegrity: 'verified',
+    projectId: 'project-repair',
+    missionId: 'mission-repair',
+    planDigest: 'c'.repeat(64),
+    requiredTaskIds: ['write-api'],
+    revision: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef',
+    resultDigest: digest
+  });
+  assert.notEqual(outcome.outcomeVerification, 'passed');
+  assert.ok(outcome.missingScopeIdentities.includes('revision'));
+});
+
 test('a superseded plan cannot verify the current committed plan', () => {
   const apiDigest = 'a'.repeat(64);
   const previous = composeCompositeDeliveryManifest({

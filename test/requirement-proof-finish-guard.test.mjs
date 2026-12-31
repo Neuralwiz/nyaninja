@@ -27,8 +27,14 @@ test('only fully verified remaining-zero proof clears the finish guard', () => {
   assert.equal(requirementProofFinishGuard({
     recommendation: 'no_requirement_work_remaining',
     reason: 'ALL_REQUIREMENTS_VERIFIED',
-    summary: { remaining: 0 }
+    summary: { remaining: 0 },
+    journalIntegrity: 'verified'
   }), null);
+  assert.ok(requirementProofFinishGuard({
+    recommendation: 'no_requirement_work_remaining',
+    reason: 'ALL_REQUIREMENTS_VERIFIED',
+    summary: { remaining: 0 }
+  }));
   assert.ok(requirementProofFinishGuard({
     recommendation: 'no_requirement_work_remaining',
     reason: 'ALL_REQUIREMENTS_VERIFIED',

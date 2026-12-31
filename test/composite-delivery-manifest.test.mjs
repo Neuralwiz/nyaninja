@@ -272,6 +272,43 @@ test('incomplete required task set cannot pass composite evaluation', () => {
   assert.equal(composed.reason, 'COMPOSITE_DELIVERY_REQUIRED_TASK_INCOMPLETE');
 });
 
+test('missing revision identity cannot pass composite delivery when revision is required', async () => {
+  const journal = new RunJournal({
+    runId: 'run-composite-revision', projectId: 'project-composite', missionId: 'mission-composite'
+  });
+  for (const [taskId, requirementId, evaluator, resultDigest] of [
+    ['write-api', 'api', 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', 'd'.repeat(64), '2'.repeat(64)]
+  ]) {
+    await journal.append({
+      kind: 'evidence', name: 'requirement', status: 'passed',
+      input: {
+        evidence: {
+          schema: 'nyaninja/evidence/v1', evidenceId: 'ev_rev_' + taskId,
+          runId: 'run-composite-revision', projectId: 'project-composite', missionId: 'mission-composite',
+          status: 'passed', kind: 'test', subject: { type: 'requirement', id: requirementId },
+          digests: { source: requirementContract.sourceDigest, artifact: sharedArtifact, evaluator },
+          references: [
+            { kind: 'mission_plan', id: twoTaskPlan.planDigest, digest: twoTaskPlan.planDigest },
+            { kind: 'mission_task', id: taskId, digest: resultDigest }
+          ]
+        }
+      },
+      output: { status: 'passed' }
+    });
+  }
+  await appendRunnableAndDelivery(journal, sharedArtifact);
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING');
+});
+
 test('verified subtasks alone are not a working final product or its physical identity', async () => {
   const journal = new RunJournal({
     runId: 'run-composite-gap', projectId: 'project-composite', missionId: 'mission-composite'

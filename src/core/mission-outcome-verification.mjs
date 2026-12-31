@@ -130,28 +130,45 @@ export function latestIndependentVerification(entries, ancestors = new Set()) {
   const patchSha256 = savedPatchDigest(entries);
   if (patchSha256) {
     const rows = Array.isArray(entries) ? entries : [];
-    for (let index = rows.length - 1; index >= 0; index--) {
-      const entry = rows[index];
+    const latestByCheck = new Map();
+    for (const entry of rows) {
       const bound = boundPatchDigest(entry);
       if (bound !== patchSha256) continue;
       if (entry?.kind === 'verification') {
         const statuses = [entry.status, entry.output?.status].filter(value => value != null);
-        if (statuses.includes('failed')) {
-          return { status: 'failed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
-        }
-        if (statuses.length && statuses.every(value => value === 'passed')) {
-          return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
-        }
+        const status = statuses.includes('failed') ? 'failed'
+          : statuses.length && statuses.every(value => value === 'passed') ? 'passed' : 'not_run';
+        latestByCheck.set('verification:' + (entry.name ?? entry.id ?? 'unbound'), {
+          status, receiptId: entry.id ?? null
+        });
+        continue;
       }
       if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
-          entry.output?.verification?.independent === true &&
-          ['accepted', 'passed'].includes(entry.output.verification.status)) {
-        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+          entry.output?.verification?.independent === true) {
+        const labStatus = entry.output.verification.status;
+        latestByCheck.set('tool:laboratory_verify', {
+          status: ['accepted', 'passed'].includes(labStatus) ? 'passed'
+            : labStatus === 'failed' ? 'failed' : 'not_run',
+          receiptId: entry.id ?? null
+        });
+        continue;
       }
-      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
-          entry.status === 'ok' && entry.output?.verification === 'passed') {
-        return { status: 'passed', resultDigest: bound, receiptId: entry.id ?? null, tasks: collected };
+      if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' && entry.status === 'ok') {
+        latestByCheck.set('tool:mission_laboratory_verify', {
+          status: entry.output?.verification === 'passed' ? 'passed'
+            : entry.output?.verification === 'failed' ? 'failed' : 'not_run',
+          receiptId: entry.id ?? null
+        });
       }
+    }
+    const checks = [...latestByCheck.values()];
+    const failed = checks.find(row => row.status === 'failed');
+    if (failed) {
+      return { status: 'failed', resultDigest: patchSha256, receiptId: failed.receiptId, tasks: collected };
+    }
+    const passed = checks.filter(row => row.status === 'passed');
+    if (passed.length && passed.length === checks.length) {
+      return { status: 'passed', resultDigest: patchSha256, receiptId: passed.at(-1).receiptId, tasks: collected };
     }
     return { status: 'not_run', resultDigest: null, receiptId: null, tasks: collected, reason: 'PATCH_VERIFIER_RECEIPT_MISSING' };
   }
@@ -250,16 +267,19 @@ function scopeConflicts(rows, { projectId, missionId, planDigest, revision, ance
   return [...new Set(conflicts)];
 }
 
-function missingScopeIdentities(rows, { projectId, missionId, planDigest, committedDelivery } = {}) {
+function missingScopeIdentities(rows, { projectId, missionId, planDigest, revision, committedDelivery } = {}) {
   if (!committedDelivery) return [];
   const missing = [];
   if (!clipId(projectId, 120)) missing.push('project');
   if (!clipId(missionId)) missing.push('mission');
   if (!digestOrNull(planDigest)) missing.push('plan');
+  if (clipId(revision, 64) && rows.some(row => !row.revision)) missing.push('revision');
+  if (clipId(revision, 64) && rows.length === 0) missing.push('revision');
   for (const row of rows) {
     if (!row.projectId) missing.push('project');
     if (!row.missionId) missing.push('mission');
     if (!row.planDigest) missing.push('plan');
+    if (clipId(revision, 64) && !row.revision) missing.push('revision');
   }
   return [...new Set(missing)];
 }
@@ -330,7 +350,8 @@ export function composeMissionOutcomeVerification({
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
   const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision, ancestors });
   const missingScope = missingScopeIdentities(taskRows, {
-    projectId, missionId, planDigest, committedDelivery: committedDelivery && taskRows.length > 0
+    projectId, missionId, planDigest, revision,
+    committedDelivery: committedDelivery && (taskRows.length > 0 || Boolean(clipId(revision, 64)))
   });
   const incompleteRequiredTasks = Array.isArray(requiredTaskIds) && requiredTaskIds.length > 0 &&
     requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));

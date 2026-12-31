@@ -7039,20 +7039,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         laboratoryIdentity = laboratoryIdentityFromReceipts(rows, ownerGoal || policyMessage);
         const engineeringNudge = await finishEngineeringStep(rows, context?.workspaceRevision, () => projectCoordinator.getWorkspaceSnapshot());
         if (engineeringNudge) return engineeringNudge;
-        const substantialRepair = missionExecutionReady && projectCoordinator && missionId &&
-          (engineering === true ||
-            isRepositoryEngineeringRequest(policyMessage) || isRepositoryEngineeringRequest(ownerGoal) ||
-            isEngineeringRepairRequest(policyMessage) || isEngineeringRepairRequest(ownerGoal) ||
-            isWorkspaceMissionWorkRequest(policyMessage) || isWorkspaceMissionWorkRequest(ownerGoal));
-        if (!substantialRepair) return null;
+      }
+      const committedMissionFinish = missionExecutionReady && projectCoordinator && missionId;
+      if (committedMissionFinish) {
         try {
-          return requirementProofFinishGuard(await readMissionRequirementControl({
+          const requirementNudge = requirementProofFinishGuard(await readMissionRequirementControl({
             coordinator: projectCoordinator, projectId, missionId
           }));
+          if (requirementNudge) return requirementNudge;
         } catch {
           return requirementProofFinishGuard(null);
         }
       }
+      if (engineering) return null;
       if (executionAgent && projectCoordinator) {
         return createProjectFinishGuard({
           goal: gameGoal,
