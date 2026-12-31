@@ -622,7 +622,19 @@ export function createApplicationBridgeTools({
     } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
       await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
     }
-    return { status: 'ok', result: parsed, terminal: result };
+    // Persist a bounded request-bound execution receipt only after publication.
+    // This proves the bridge stage, not completion of the outer application tool.
+    const executionReceipt = {
+      schema: 'nyaninja/blender-execution-receipt/v1',
+      requestId, requestSha256,
+      resultSha256: sha256(JSON.stringify(parsed)),
+      sceneDigest: parsed.observation?.sceneDigest ?? null,
+      persistence,
+      workspaceRevision: await currentWorkspaceRevision(projectCoordinator)
+    };
+    const executionReceiptPath = 'assets/application/execution-receipts/' + sha256(requestId) + '.json';
+    await writeJson(projectCoordinator, executionReceiptPath, executionReceipt, fence());
+    return { status: 'ok', result: parsed, terminal: result, executionReceipt: { ...executionReceipt, path: executionReceiptPath } };
   };
 
   const packageGlb = async glb => {
