@@ -281,3 +281,25 @@ test('Operator can invoke the manifest verifier without an export receipt but no
     if (!validHash) assert.ok(result.receipts.some(row => row.name === 'chat_asset_import_engine_manifest' && row.status === 'blocked'));
   }
 });
+
+test('Operator explains interrupted execution without recommending blind retries', async () => {
+  let turn = 0, calls = 0, feedback = '';
+  const registry = new ToolRegistry().register({
+    name: 'chat_asset_render_evidence', description: 'verify views', risk: 'read',
+    execute: async () => { calls++; return {}; }
+  });
+  await runAgent({
+    runId: 'interrupted-recovery-feedback', goal: 'Verify model', registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    priorMissionReceipts: [candidate, inspect, { kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown' }],
+    policy: runPolicy({ maxSteps: 3, maxToolCalls: 4 }),
+    model: { complete: async request => {
+      if (++turn === 1) return { kind: 'tool_calls', calls: [{ id: 'verify-1', name: 'chat_asset_render_evidence', arguments: {} }] };
+      feedback = JSON.stringify(request);
+      return { kind: 'final', text: 'Reconciliation required.' };
+    } }
+  });
+  assert.equal(calls, 0);
+  assert.match(feedback, /Reconcile its persisted effects and exact artifact identity/);
+});
