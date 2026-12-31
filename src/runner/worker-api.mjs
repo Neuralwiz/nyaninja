@@ -6,6 +6,7 @@ import { executeCommittedMissionWithoutChat, settleContinuationLease } from './m
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 export { chatAnswerPolicy };
 import { CHAT_BODY_LIMIT, chatModelConfigured } from './chat-http-handler.mjs';
+import { recordOwnerChatStartFailure } from './chat-start-diagnostics.mjs';
 import {
   assertRoleCredentialSeparation,
   coordinator,
@@ -140,7 +141,23 @@ function livePauseReason(snapshot) {
   if (snapshot.status) return 'LIVE_RUN_ENDED';
   return snapshot.recorded === true ? 'LIVE_RUN_PAUSED' : 'LIVE_RUN_NOT_FOUND';
 }
+function cloneChatRequest(request) {
+  try { return typeof request?.clone === 'function' ? request.clone() : request; }
+  catch { return request; }
+}
 async function routeChat(request, env) {
+  const diagnosticRequest = cloneChatRequest(request);
+  try {
+    const chat = await dispatchChat(request, env);
+    if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);
+    return chat;
+  } catch (error) {
+    const chat = errorResponse(error);
+    await recordOwnerChatStartFailure(diagnosticRequest, env, chat, error);
+    return chat;
+  }
+}
+async function dispatchChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
@@ -1051,6 +1068,14 @@ export async function handleRepairControlRequest(request, env) {
       }
     }
 
+    if (parts.length === 4 && parts[3] === 'chat-start-diagnostics' && request.method === 'GET') {
+      if (request.headers.get('x-nyaninja-agent-grant')) return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const diagnostics = typeof access.project.listChatStartDiagnostics === 'function'
+        ? await access.project.listChatStartDiagnostics() : [];
+      return response(200, { ok: true, diagnostics: Array.isArray(diagnostics) ? diagnostics.slice(-50) : [] });
+    }
     if (parts.length === 4 && parts[3] === 'missions' && request.method === 'GET') {
       const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;

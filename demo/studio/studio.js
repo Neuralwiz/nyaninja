@@ -1127,6 +1127,13 @@ function applyMissionBudget(budget){
  if(Number.isSafeInteger(budget.remainingMicroUsd))progress.remainingUsd=budget.remainingMicroUsd/1e6;
  renderProgressPanel();
 }
+function displayedRemainingUsd(snapshotRemaining=progress.remainingUsd,budgetUsd=progress.budgetUsd,costUsd=progress.costUsd,reservedUsd=progress.reservedUsd){
+ const spent=(Number.isFinite(costUsd)?costUsd:0)+(Number.isFinite(reservedUsd)?reservedUsd:0);
+ const fromBudget=Number.isFinite(budgetUsd)?budgetUsd-spent:null;
+ if(!Number.isFinite(snapshotRemaining)&&!Number.isFinite(fromBudget))return null;
+ const remaining=Number.isFinite(snapshotRemaining)?Math.min(snapshotRemaining,Number.isFinite(fromBudget)?fromBudget:snapshotRemaining):fromBudget;
+ return Math.max(0,remaining);
+}
 function selectedAuthorizeMissionCostUsd(){
  const value=Number($("#missionBudgetSelect")?.value);
  return value===5?5:null;
@@ -1145,7 +1152,7 @@ function renderProgressPanel(){
  $("#progressLiveSection").hidden=!hasLive;
  if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
  else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
- const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Uppdragsbudget "+(Number.isFinite(progress.budgetUsd)?"$"+progress.budgetUsd.toFixed(2):"Okänt"),"förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,progress.uncertainUsd>0?"osäkert $"+progress.uncertainUsd.toFixed(4):null,"kvar "+(Number.isFinite(progress.remainingUsd)?"$"+progress.remainingUsd.toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Uppdragsbudget "+(Number.isFinite(progress.budgetUsd)?"$"+progress.budgetUsd.toFixed(2):"Okänt"),"förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,progress.uncertainUsd>0?"osäkert $"+progress.uncertainUsd.toFixed(4):null,"kvar "+(Number.isFinite(displayedRemainingUsd())?"$"+displayedRemainingUsd().toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -2446,7 +2453,17 @@ function chatHttpFailureCopy(code){
   LIVE_RUN_PAUSED:"Körningen pausades. Öppna uppdraget igen och fortsätt själv om du vill.",
   LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar. Ingenting startas om automatiskt.",
   LIVE_RUN_ENDED:"Körningen är avslutad. Hämta resultatet från uppdragshistoriken.",
-  LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt."
+  LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt.",
+  CHAT_MISSION_COST_AUTHORIZE_INVALID:"Uppdragsbudgeten måste vara ett belopp upp till $5.",
+  CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED:"Bara du som ägare kan höja uppdragsbudgeten.",
+  CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE:"Uppdragsbudgeten kunde inte sparas just nu. Försök igen om en liten stund.",
+  MISSION_COST_AUTHORIZE_AFTER_SPEND:"Uppdragsbudgeten kan bara höjas innan uppdraget har börjat förbruka.",
+  MISSION_COST_AUTHORIZE_CAPPED:"Den här uppdragsbudgeten är redan sänkt och kan inte höjas igen.",
+  MISSION_COST_AUTHORIZE_LOCKED:"Uppdragsbudgeten är redan satt för det här uppdraget.",
+  MISSION_COST_AUTHORIZE_PROJECT_MISMATCH:"Uppdragsbudgeten hör till ett annat projekt.",
+  MISSION_COST_AUTHORIZE_BELOW_CURRENT:"Den valda uppdragsbudgeten är lägre än den budget som redan gäller.",
+  MISSION_COST_AUTHORIZE_MAX_EXCEEDED:"Uppdragsbudgeten kan vara högst $5.",
+  CHAT_MESSAGE_INVALID:"Meddelandet är tomt eller längre än 4000 tecken. Korta texten och skicka igen."
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
@@ -2483,7 +2500,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":"CHAT_REQUEST_FAILED");
-  const failure=new Error(detail.message||chatHttpFailureCopy(code)||code);
+  const failure=new Error((detail.message||chatHttpFailureCopy(code)||code)+(code?" ("+code+")":""));
   failure.code=code;failure.status=detail.status||null;throw failure;
  }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -4207,6 +4224,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
  if(resolvingGame)return;
+ if(message.length>4000){toast("Meddelandet är "+message.length+" tecken. Högst 4000 tecken kan skickas. Texten finns kvar.");return;}
  const namedGame=!pendingHandoff&&namedGameContinuation(message);
  if(namedGame&&!await verifyNamedGame(namedGame,message,resumedDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;

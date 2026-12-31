@@ -51,12 +51,28 @@ export function redactArtifactObservationUrl(value) {
   return url.origin === 'https://nyaninja.invalid' ? path : url.origin + url.pathname;
 }
 
+function cookieNamesOnly(cookieHeader) {
+  if (typeof cookieHeader !== 'string' || !cookieHeader.trim()) return [];
+  const names = [];
+  for (const part of cookieHeader.split(';')) {
+    const index = part.indexOf('=');
+    const name = (index < 0 ? part : part.slice(0, index)).trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
 export function redactArtifactLoggedRequest(input) {
   const source = typeof input === 'string' ? { url: input } : (input && typeof input === 'object' ? input : {});
   const url = typeof source.url === 'string' ? redactArtifactObservationUrl(source.url) : null;
-  const cookie = typeof source.cookie === 'string' ? redactRuntimeSecrets(source.cookie) : null;
+  const cookieNames = cookieNamesOnly(source.cookie);
   const body = typeof source.body === 'string' ? redactRuntimeSecrets(source.body) : null;
-  return { url, cookie, body };
+  return {
+    url,
+    cookiePresent: cookieNames.length > 0,
+    cookieNames,
+    body
+  };
 }
 
 export function logRedactedArtifactRequest(request) {

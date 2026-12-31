@@ -614,4 +614,41 @@ test('Studio lets the owner authorize up to five dollars on a new mission and sh
   assert.match(stream, /authorizeMissionCostUsd/);
   const continuation = source.slice(source.indexOf('async function continueOwnerRun('), source.indexOf('async function continueOwnerRun(') + 1800);
   assert.doesNotMatch(continuation, /authorizeMissionCostUsd/);
+  for (const code of [
+    'CHAT_MISSION_COST_AUTHORIZE_INVALID',
+    'CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED',
+    'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE',
+    'MISSION_COST_AUTHORIZE_AFTER_SPEND',
+    'MISSION_COST_AUTHORIZE_CAPPED',
+    'MISSION_COST_AUTHORIZE_LOCKED',
+    'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+    'MISSION_COST_AUTHORIZE_BELOW_CURRENT',
+    'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+  ]) {
+    assert.match(source, new RegExp(code + ':"[^"]+"'));
+  }
+  assert.match(source, /CHAT_MESSAGE_INVALID:"[^"]+"/);
+  const guard = source.indexOf('if(message.length>4000)');
+  assert.equal(guard > 0, true);
+  assert.equal(guard < source.indexOf('if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;'), true);
+  assert.equal(guard < source.indexOf('nameCurrentProject(message);const firstMessage'), true);
+  assert.equal(guard < source.indexOf('clearAttachment();input.value="";fitComposer();'), true);
+  assert.match(source, /Högst 4000 tecken kan skickas/);
+});
+
+test('Studio remaining budget never exceeds the snapshot or budget minus displayed spend', () => {
+  const start = source.indexOf('function displayedRemainingUsd(');
+  const end = source.indexOf('function selectedAuthorizeMissionCostUsd(');
+  assert.equal(start > 0 && end > start, true);
+  const displayedRemainingUsd = new Function(source.slice(start, end) + '; return displayedRemainingUsd;')();
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0), 4.75);
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0.1), 4.65);
+  assert.equal(displayedRemainingUsd(4.5, 5, 0.25, 0), 4.5);
+  assert.equal(displayedRemainingUsd(5, 5, 6, 0), 0);
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0) <= 5 - 0.25, true);
+  assert.match(source, /"kvar "\+\(Number\.isFinite\(displayedRemainingUsd\(\)\)/);
+  const report = source.slice(source.indexOf('function reportCost('), source.indexOf('const STREAM_STALL_MS'));
+  assert.match(report, /progress\.costUsd=payload\.runCostUsd/);
+  assert.match(report, /progress\.costUsd=Math\.round\(\(progress\.costUsd\+costUsd\)\*10000\)\/10000/);
+  assert.match(report, /applyMissionBudget\(payload\.missionBudget\)/);
 });
