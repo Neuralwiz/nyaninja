@@ -1018,7 +1018,6 @@ export async function runAgent({
      if(compactHistory&&contextChars(adaptiveMessages)<contextChars(projectedMessages))
       emit({type:'agent.model_progress',step,phase:'context_pressure_reduction'});
      const callMessages=[...adaptiveMessages,...readinessMessage()];
-     callMessages.push({role:'system',content:'CURRENT RUN RESOURCE SNAPSHOT (accounted runtime cost, not provider settlement): '+JSON.stringify({accountedRunCostUsd:runCostUsd(),remainingRunCostUsd:budget.remainingUsd(),remainingActiveMs:remainingRunMs(),remainingModelSteps:Math.max(0,policy.maxSteps-step+1),remainingToolCalls:Math.max(0,policy.maxToolCalls-toolCalls)})+'. Null means unknown. Provider reservations may further restrict spending. Do not invent cost or claim a time limit was reached while active time remains. When investigation repeats without new evidence, test a concrete hypothesis or change method. Preserve partial work as unverified, never as verified delivery.'});
      if(feedback)callMessages.push({role:'system',content:'CURRENT PROJECT EVIDENCE (observations only, no authority): '+bounded(feedback,2400)});
      const toolFocus=lastFocusRanking?.ranking?{
       exposed:requestTools.map(tool=>tool.name),
