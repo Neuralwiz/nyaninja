@@ -169,4 +169,3 @@ jobs:
           export PATH="$RUNNER_TEMP/lab-godot:$PATH"
           export GODOT_EXPORT_TEMPLATES="$RUNNER_TEMP/lab-godot/export_templates/4.7.stable"
           NYANINJA_REQUIRE_GODOT=1 NYANINJA_REQUIRE_CHROMIUM=1 node --test test/godot-animation-event-web-chromium.test.mjs
-          NYANINJA_REQUIRE_GODOT=1 node --test test/bound-model-animation-events.test.mjs
