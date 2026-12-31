@@ -320,27 +320,66 @@ export function boundModelRuntimeSource(binding = {}) {
     '        var values = sampler ? readFloats(doc, bin, sampler.output) : null;\n' +
     '        if (times && values && Number.isInteger(node) && node >= 0) tracks.push({ path: path, node: node, times: times, values: values });\n' +
     '      }\n' +
-    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks };\n' +
+    '      var extras = clip && clip.extras && typeof clip.extras === "object" ? clip.extras : {};\n' +
+    '      var events = [];\n' +
+    '      var rawEvents = Array.isArray(extras.events) ? extras.events : [];\n' +
+    '      for (var e = 0; e < rawEvents.length && events.length < 32; e++) {\n' +
+    '        var item = rawEvents[e];\n' +
+    '        if (!item || typeof item.name !== "string" || !item.name || !Number.isFinite(item.time) || item.time < 0) continue;\n' +
+    '        events.push({ name: item.name.slice(0, 32), time: item.time });\n' +
+    '      }\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks, events: events };\n' +
     '    });\n' +
+    '  }\n' +
+    '  function applyAnimationEvent(hosts, event) {\n' +
+    '    var name = event && event.name;\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      var host = hosts[h];\n' +
+    '      if (!host) continue;\n' +
+    '      if (!Array.isArray(host.firedAnimationEvents)) host.firedAnimationEvents = [];\n' +
+    '      host.firedAnimationEvents.push({ name: name, time: event.time });\n' +
+    '      if (host.firedAnimationEvents.length > 32) host.firedAnimationEvents.shift();\n' +
+    '      host.lastAnimationEvent = name;\n' +
+    '      if (name === "hit" || name === "attack" || name === "strike") host.hitboxActive = true;\n' +
+    '      if (name === "sfx" || name === "hit" || name === "attack") host.pendingSfx = name === "hit" || name === "attack" ? "hit" : name;\n' +
+    '      if (name === "vfx" || name === "hit" || name === "attack") host.pendingVfx = name === "hit" || name === "attack" ? "hit" : name;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function fireClipEvents(hosts, clip, previous, now, duration) {\n' +
+    '    var events = clip && Array.isArray(clip.events) ? clip.events : [];\n' +
+    '    for (var i = 0; i < events.length; i++) {\n' +
+    '      var event = events[i];\n' +
+    '      var crossed = duration > 0 && now < previous ? (event.time > previous || event.time <= now) : (event.time > previous && event.time <= now);\n' +
+    '      if (previous === 0 && event.time === 0 && now === 0) crossed = true;\n' +
+    '      if (crossed) applyAnimationEvent(hosts, event);\n' +
+    '    }\n' +
     '  }\n' +
     '  function bindClipPlayer(hosts, clips, objects) {\n' +
     '    if (!hosts || !hosts.length || !clips.length) return;\n' +
     '    var bound = clips.every(function (clip) { return (clip.tracks || []).every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
-    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true };\n' +
+    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration, events: clip.events || [] }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true };\n' +
     '    for (var h = 0; h < hosts.length; h++) {\n' +
     '      hosts[h].animations = player.clips;\n' +
     '      hosts[h].animationPlayer = player;\n' +
+    '      hosts[h].hitboxActive = false;\n' +
+    '      hosts[h].firedAnimationEvents = [];\n' +
     '    }\n' +
     '    applyClip(objects, clips[0], 0);\n' +
+    '    fireClipEvents(hosts, clips[0], -1, 0, clips[0].duration);\n' +
     '    var last = 0;\n' +
     '    function tick(now) {\n' +
     '      if (!player.running) return;\n' +
     '      var clip = clips.find(function (item) { return item.name === player.clip; }) || clips[0];\n' +
     '      var dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;\n' +
     '      last = now || 0;\n' +
+    '      var previous = player.time;\n' +
     '      player.time = clip.duration > 0 ? (player.time + dt) % clip.duration : player.time + dt;\n' +
     '      player.pose = player.time;\n' +
     '      applyClip(objects, clip, player.time);\n' +
+    '      fireClipEvents(hosts, clip, previous, player.time, clip.duration);\n' +
+    '      if (player.time < previous) {\n' +
+    '        for (var h = 0; h < hosts.length; h++) if (hosts[h]) hosts[h].hitboxActive = false;\n' +
+    '      }\n' +
     '      if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
     '    }\n' +
     '    if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
