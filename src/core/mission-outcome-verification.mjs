@@ -223,16 +223,17 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
   const composite = findCompositeDeliveryReceipt(rows);
   const savedPatch = savedPatchDigest(rows);
   const verifiedPatch = verifiedPatchDigest(rows);
-  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest &&
-      !(savedPatch && explicit === savedPatch && !verifiedPatch)) {
-    return explicit;
-  }
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
+    if (entry.kind === 'tool' && entry.name === 'product_source_save_patch') continue;
     const output = entry.output && typeof entry.output === 'object' ? entry.output : {};
     const candidate = digestOrNull(output.deliveryDigest) ?? digestOrNull(output.deliveredResultDigest);
     if (candidate && !(savedPatch && candidate === savedPatch && !verifiedPatch)) return candidate;
+    if (entry.kind === 'mission' && entry.name === 'studio.artifact_presented' &&
+        digestOrNull(output.artifactDigest ?? output.deliveryDigest)) {
+      return output.artifactDigest ?? output.deliveryDigest;
+    }
     if (entry.kind === 'tool' && entry.name === 'project_build' &&
         ['ok', 'passed', 'completed'].includes(entry.status) &&
         digestOrNull(output.artifactDigest) &&
@@ -248,10 +249,10 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         digestOrNull(output.sha256 ?? output.patchSha256) === verifiedPatch) {
       return verifiedPatch;
     }
-    if (entry.kind === 'tool' && entry.name === 'product_source_save_patch' &&
-        entry.status === 'ok' && verifiedPatch && output.sha256 === verifiedPatch) {
-      return verifiedPatch;
-    }
+  }
+  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest &&
+      !(savedPatch && explicit === savedPatch && !verifiedPatch)) {
+    return explicit;
   }
   if (composite?.manifest?.finalArtifactDigest &&
       RESULT_DIGEST.test(composite.manifest.finalArtifactDigest) &&

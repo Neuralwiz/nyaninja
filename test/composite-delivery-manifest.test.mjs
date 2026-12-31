@@ -60,10 +60,11 @@ const requirementContract = {
   digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
 };
 
-function taskState(resultDigest, artifactDigest, evaluatorDigest) {
+function taskState(resultDigest, artifactDigest, evaluatorDigest, revision = 'workspace') {
   return {
     status: 'completed',
-    result: { artifactDigest, sha256: artifactDigest },
+    revision,
+    result: { artifactDigest, sha256: artifactDigest, ...(revision ? { commitSha: revision } : {}) },
     resultDigest,
     verification: { status: 'passed', evaluatorDigest }
   };
@@ -114,7 +115,7 @@ async function appendRunnableAndDelivery(journal, artifactDigest) {
         digests: { artifact: artifactDigest, evaluator: 'e'.repeat(64), source: requirementContract.sourceDigest }
       }
     },
-    output: { status: 'passed', artifactDigest }
+    output: { status: 'passed', artifactDigest, revision: 'workspace' }
   });
   await journal.append({
     kind: 'verification',
@@ -127,7 +128,7 @@ async function appendRunnableAndDelivery(journal, artifactDigest) {
     kind: 'tool',
     name: 'project_build',
     status: 'ok',
-    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest }
+    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest, revision: 'workspace' }
   });
 }
 
@@ -172,7 +173,8 @@ test('requirement evidence and independent composite verification allow whole-de
     compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
   });
   const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
-    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract, journalEntries: journal.entries
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: 'workspace'
   });
   assert.equal(evaluated.status, 'passed');
   assert.equal(evaluated.stages.executed, 'passed');
@@ -270,8 +272,15 @@ test('missing scope, chain, required tasks, stale revision and requirement evide
   });
   assert.equal(stale.outcomeVerification, 'not_run');
   assert.ok(stale.scopeConflicts.includes('revision'));
-  const missingRevision = evaluateCompositeDeliveryManifest(composed.manifest, {
-    compiledPlan: twoTaskPlan, taskStates, requirementContract,
+  const unboundTaskStates = {
+    'write-api': taskState('1'.repeat(64), 'a'.repeat(64), 'c'.repeat(64), null),
+    'write-ui': taskState('2'.repeat(64), 'b'.repeat(64), 'd'.repeat(64), null)
+  };
+  const unboundComposed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: unboundTaskStates, requirementContract
+  });
+  const missingRevision = evaluateCompositeDeliveryManifest(unboundComposed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: unboundTaskStates, requirementContract,
     revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   });
   assert.equal(missingRevision.status, 'not_run');
@@ -314,11 +323,15 @@ test('missing revision identity cannot pass composite delivery when revision is 
     });
   }
   await appendRunnableAndDelivery(journal, sharedArtifact);
+  const unboundStates = {
+    'write-api': taskState('1'.repeat(64), sharedArtifact, 'c'.repeat(64), null),
+    'write-ui': taskState('2'.repeat(64), sharedArtifact, 'd'.repeat(64), null)
+  };
   const composed = composeCompositeDeliveryManifest({
-    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
+    compiledPlan: twoTaskPlan, taskStates: unboundStates, requirementContract
   });
   const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
-    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    compiledPlan: twoTaskPlan, taskStates: unboundStates, requirementContract,
     journalEntries: journal.entries, revision: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
   });
   assert.notEqual(evaluated.status, 'passed');
@@ -512,26 +525,27 @@ test('synthesized snapshot-reread receipts are not runnable proof, independent v
 test('Studio save plus independent laboratory_verify binds the verified patch digest', () => {
   const patch = 'b'.repeat(64);
   const labStates = {
-    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64)),
-    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64))
+    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64), 'abc123'),
+    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64), 'abc123')
   };
   const composed = composeCompositeDeliveryManifest({
     compiledPlan: twoTaskPlan, taskStates: labStates, finalArtifactDigest: patch
   });
   const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
-    compiledPlan: twoTaskPlan, taskStates: labStates,
+    compiledPlan: twoTaskPlan, taskStates: labStates, revision: 'abc123',
     journalEntries: [
       { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
-        output: { status: 'saved', sha256: patch, artifactDigest: patch, deliveryDigest: patch } },
+        output: { status: 'saved', sha256: patch, artifactDigest: patch, commitSha: 'abc123' } },
       { kind: 'tool', name: 'laboratory_verify', status: 'ok',
         output: {
-          status: 'ok', artifactDigest: patch, patchSha256: patch,
-          verification: { status: 'accepted', independent: true, patchSha256: patch }
+          status: 'ok', artifactDigest: patch, patchSha256: patch, commitSha: 'abc123',
+          verification: { status: 'accepted', independent: true, patchSha256: patch, commitSha: 'abc123' }
         } }
     ]
   });
-  assert.equal(evaluated.status, 'passed');
-  assert.equal(evaluated.finalArtifactDigest, patch);
+  assert.notEqual(evaluated.status, 'passed');
+  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
+  assert.equal(composed.manifest.finalArtifactDigest, patch);
 });
 
 test('saved patch without independent verification is not the delivered result', () => {
@@ -546,6 +560,117 @@ test('saved patch without independent verification is not the delivered result',
   assert.equal(outcome.independentVerification, 'not_run');
   assert.equal(outcome.resultDigest, null);
   assert.equal(outcome.deliveredResultDigest, null);
+});
+
+test('empty or conflicting revision identity cannot pass a fully evidenced journal', async () => {
+  const journal = new RunJournal({
+    runId: 'run-revision-contract', projectId: 'project-composite', missionId: 'mission-composite'
+  });
+  for (const [taskId, requirementId, evaluator, resultDigest] of [
+    ['write-api', 'api', 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', 'd'.repeat(64), '2'.repeat(64)]
+  ]) {
+    await journal.append({
+      kind: 'evidence', name: 'requirement', status: 'passed',
+      input: {
+        evidence: {
+          schema: 'nyaninja/evidence/v1', evidenceId: 'ev_revreq_' + taskId,
+          runId: 'run-revision-contract', projectId: 'project-composite', missionId: 'mission-composite',
+          status: 'passed', kind: 'test', subject: { type: 'requirement', id: requirementId },
+          digests: { source: requirementContract.sourceDigest, artifact: sharedArtifact, evaluator },
+          references: [
+            { kind: 'mission_plan', id: twoTaskPlan.planDigest, digest: twoTaskPlan.planDigest },
+            { kind: 'mission_task', id: taskId, digest: resultDigest }
+          ]
+        }
+      },
+      output: { status: 'passed' }
+    });
+  }
+  await appendRunnableAndDelivery(journal, sharedArtifact);
+  const boundStates = {
+    'write-api': { ...integratedTaskStates['write-api'], revision: 'rev-a', result: { ...integratedTaskStates['write-api'].result, commitSha: 'rev-a' } },
+    'write-ui': { ...integratedTaskStates['write-ui'], revision: 'rev-b', result: { ...integratedTaskStates['write-ui'].result, commitSha: 'rev-b' } }
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
+  });
+  const emptyRevision = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revision: ''
+  });
+  assert.notEqual(emptyRevision.status, 'passed');
+  assert.equal(emptyRevision.reason, 'COMPOSITE_DELIVERY_REVISION_CONFLICT');
+  const unboundStates = {
+    'write-api': taskState('1'.repeat(64), sharedArtifact, 'c'.repeat(64), null),
+    'write-ui': taskState('2'.repeat(64), sharedArtifact, 'd'.repeat(64), null)
+  };
+  const unbound = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: unboundStates, requirementContract
+  });
+  const missingRevision = evaluateCompositeDeliveryManifest(unbound.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: unboundStates, requirementContract,
+    journalEntries: journal.entries, revision: null
+  });
+  assert.notEqual(missingRevision.status, 'passed');
+  assert.equal(missingRevision.reason, 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING');
+  const conflicted = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: boundStates, requirementContract
+  });
+  const conflictEval = evaluateCompositeDeliveryManifest(conflicted.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: boundStates, requirementContract,
+    journalEntries: journal.entries
+  });
+  assert.notEqual(conflictEval.status, 'passed');
+  assert.equal(conflictEval.reason, 'COMPOSITE_DELIVERY_REVISION_CONFLICT');
+  const skipped = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract,
+    journalEntries: journal.entries, revisionApplicability: 'not_applicable'
+  });
+  assert.equal(skipped.status, 'passed');
+});
+
+test('a verified saved patch is not Studio delivery', () => {
+  const patch = 'b'.repeat(64);
+  const labStates = {
+    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64), 'abc123'),
+    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64), 'abc123')
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: labStates, finalArtifactDigest: patch
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates, revision: 'abc123',
+    journalEntries: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+        output: { status: 'saved', sha256: patch, artifactDigest: patch, deliveryDigest: patch, commitSha: 'abc123' } },
+      { kind: 'tool', name: 'laboratory_verify', status: 'ok',
+        output: {
+          status: 'ok', artifactDigest: patch, patchSha256: patch, commitSha: 'abc123',
+          verification: { status: 'accepted', independent: true, patchSha256: patch, commitSha: 'abc123' }
+        } }
+    ]
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
+  assert.equal(evaluated.stages.independentVerification, 'passed');
+  assert.equal(evaluated.stages.delivery, 'not_run');
+  const presented = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates, revision: 'abc123',
+    journalEntries: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+        output: { status: 'saved', sha256: patch, artifactDigest: patch, commitSha: 'abc123' } },
+      { kind: 'tool', name: 'laboratory_verify', status: 'ok',
+        output: {
+          status: 'ok', artifactDigest: patch, patchSha256: patch, commitSha: 'abc123',
+          verification: { status: 'accepted', independent: true, patchSha256: patch, commitSha: 'abc123' }
+        } },
+      { kind: 'mission', name: 'studio.artifact_presented', status: 'completed',
+        output: { status: 'presented', artifactDigest: patch, deliveryDigest: patch, revision: 'abc123' } }
+    ]
+  });
+  assert.equal(presented.status, 'passed');
+  assert.equal(presented.stages.delivery, 'passed');
 });
 
 test('laboratory verify and Studio export bind the same physical patch digest', async () => {
@@ -575,15 +700,15 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
     });
   }
   const labStates = {
-    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64)),
-    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64))
+    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64), 'abc123'),
+    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64), 'abc123')
   };
   const composed = composeCompositeDeliveryManifest({
     compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract, finalArtifactDigest: patch
   });
   const unverified = evaluateCompositeDeliveryManifest(composed.manifest, {
     compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
-    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64), revision: 'abc123'
   });
   assert.notEqual(unverified.status, 'passed');
   assert.equal(unverified.stages.executed, 'passed');
@@ -591,11 +716,11 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
 
   await journal.append({
     kind: 'tool', name: 'mission_laboratory_verify', status: 'ok',
-    output: { verification: 'passed', patchSha256: patch }
+    output: { verification: 'passed', patchSha256: patch, commitSha: 'abc123', revision: 'abc123' }
   });
   const verifiedOnly = evaluateCompositeDeliveryManifest(composed.manifest, {
     compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
-    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64), revision: 'abc123'
   });
   assert.equal(verifiedOnly.status, 'not_run');
   assert.equal(verifiedOnly.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
@@ -604,11 +729,11 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
 
   await journal.append({
     kind: 'tool', name: 'mission_laboratory_export', status: 'ok',
-    output: { status: 'exported', sha256: patch }
+    output: { status: 'exported', sha256: patch, commitSha: 'abc123', revision: 'abc123' }
   });
   const delivered = evaluateCompositeDeliveryManifest(composed.manifest, {
     compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
-    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64), revision: 'abc123'
   });
   assert.equal(delivered.status, 'passed');
   assert.equal(delivered.finalArtifactDigest, patch);

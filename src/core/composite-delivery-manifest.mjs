@@ -45,7 +45,8 @@ const DELIVERY_TOOL_NAMES = new Set([
 const SYNTHESIZED_VERIFIERS = new Set(['workspace_snapshot_reread']);
 const PHYSICAL_ARTIFACT_TOOLS = new Set([
   'product_source_save_patch', 'mission_laboratory_export', 'mission_laboratory_verify',
-  'laboratory_verify', 'project_build'
+  'laboratory_verify', 'project_build', 'workspace_read_file', 'workspace_write_file',
+  'workspace_apply_edits', 'workspace_edit_file'
 ]);
 
 function outputRecord(entry) {
@@ -148,15 +149,87 @@ function journalHasRunnableArtifact(journalEntries, artifactDigest) {
 function entryRevision(entry) {
   const output = outputRecord(entry);
   const evidence = entry?.input?.evidence && typeof entry.input.evidence === 'object' ? entry.input.evidence : {};
-  return clipId(
-    output.commitSha ?? output.revision ?? entry?.input?.revision ?? entry?.input?.commitSha ?? evidence.revision,
-    64
+  return clipRevision(
+    output.commitSha ?? output.revision ?? output.verification?.commitSha ??
+    entry?.input?.revision ?? entry?.input?.commitSha ?? evidence.revision
   );
+}
+
+function taskRevision(state) {
+  return clipRevision(
+    state?.result?.commitSha ?? state?.revision ?? state?.result?.revision ?? state?.result?.workspaceRevision
+  );
+}
+
+export function resolveCompositeDeliveryRevision({
+  revision = null,
+  revisionApplicability = 'required',
+  taskStates = null,
+  compiledPlan = null
+} = {}) {
+  if (revisionApplicability === 'not_applicable') {
+    return { status: 'ok', applicability: 'not_applicable', revision: null };
+  }
+  if (revision === '') {
+    return {
+      status: 'needs_reverification',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_CONFLICT'
+    };
+  }
+  const taskIds = Array.isArray(compiledPlan?.tasks) ? compiledPlan.tasks.map(task => task.id) : Object.keys(taskStates ?? {});
+  const revisions = taskIds.map(taskId => taskRevision(taskStates?.[taskId]));
+  const present = revisions.filter(Boolean);
+  const unique = [...new Set(present)];
+  if (unique.length > 1) {
+    return {
+      status: 'needs_reverification',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_CONFLICT'
+    };
+  }
+  const requested = clipRevision(revision);
+  if (revision != null && revision !== '' && !requested) {
+    return {
+      status: 'not_run',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING'
+    };
+  }
+  if (requested && unique.length === 1 && requested !== unique[0]) {
+    return {
+      status: 'needs_reverification',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_CONFLICT'
+    };
+  }
+  if (revisions.length > 0 && present.length !== revisions.length) {
+    return {
+      status: 'not_run',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING'
+    };
+  }
+  const resolved = requested ?? unique[0] ?? null;
+  if (!resolved) {
+    return {
+      status: 'not_run',
+      applicability: 'required',
+      revision: null,
+      reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING'
+    };
+  }
+  return { status: 'ok', applicability: 'required', revision: resolved };
 }
 
 function journalHasIndependentArtifactVerification(journalEntries, artifactDigest, revision = null) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
-  const requiredRevision = clipId(revision, 64);
+  const requiredRevision = clipRevision(revision);
   return entries.some(entry => {
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
     if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
@@ -178,20 +251,24 @@ function journalHasIndependentArtifactVerification(journalEntries, artifactDiges
   });
 }
 
-function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
+function journalHasDeliveredArtifact(journalEntries, artifactDigest, revision = null) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  const requiredRevision = clipRevision(revision);
   return entries.some(entry => {
     if (entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME) return false;
+    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch') return false;
     const output = outputRecord(entry);
     const delivered = firstDigest([
       output.deliveryDigest, output.deliveredResultDigest, output.artifactDigest, output.sha256,
       output.patchSha256, output.chatAsset?.sha256, output.delivery?.artifactDigest
     ]);
     if (delivered !== artifactDigest) return false;
+    if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
     if (entry?.name === 'mission.artifact_delivered') return false;
-    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
-        entry.status === 'ok' && output.status === 'saved') {
-      return journalHasIndependentArtifactVerification(journalEntries, artifactDigest);
+    if (entry?.kind === 'mission' && entry.name === 'studio.artifact_presented' &&
+        ['completed', 'ok', 'presented'].includes(entry.status ?? output.status) &&
+        ['presented', 'delivered'].includes(output.status)) {
+      return true;
     }
     if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) return true;
@@ -202,6 +279,30 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
     }
     return false;
   });
+}
+
+export function studioArtifactPresentationReceipt({
+  artifactDigest, revision, projectId = null, missionId = null, planDigest = null
+} = {}) {
+  if (!DIGEST.test(artifactDigest ?? '') || !clipRevision(revision)) return null;
+  return {
+    kind: 'mission',
+    name: 'studio.artifact_presented',
+    status: 'completed',
+    ...(projectId ? { projectId } : {}),
+    ...(missionId ? { missionId } : {}),
+    input: {
+      artifactDigest,
+      revision: clipRevision(revision),
+      ...(planDigest ? { planDigest } : {})
+    },
+    output: {
+      status: 'presented',
+      artifactDigest,
+      deliveryDigest: artifactDigest,
+      revision: clipRevision(revision)
+    }
+  };
 }
 
 export function composeCompositeDeliveryManifest({
@@ -288,6 +389,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   missionId = null,
   planDigest = null,
   revision = null,
+  revisionApplicability = 'required',
   currentSnapshotDigest = null
 } = {}) {
   if (!isRecord(manifest) || manifest.schema !== COMPOSITE_DELIVERY_MANIFEST_SCHEMA) {
@@ -333,6 +435,17 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_STATES_MISSING' };
   }
   const stages = summarizeSubtaskStages(compiledPlan, taskStates);
+  const revisionContract = resolveCompositeDeliveryRevision({
+    revision, revisionApplicability, taskStates, compiledPlan
+  });
+  if (revisionContract.status !== 'ok') {
+    return {
+      status: revisionContract.status,
+      reason: revisionContract.reason,
+      stages
+    };
+  }
+  const boundRevision = revisionContract.revision;
   for (const task of compiledPlan.tasks) {
     const recorded = manifest.tasks.find(row => row.taskId === task.id);
     const state = taskStates[task.id];
@@ -348,14 +461,13 @@ export function evaluateCompositeDeliveryManifest(manifest, {
         status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_RESULT_UNBOUND', taskId: task.id, stages
       };
     }
-    if (revision) {
-      const requiredRevision = clipRevision(revision);
-      const taskRevision = clipRevision(state.result?.commitSha ?? state.revision);
-      if (!requiredRevision || !taskRevision) {
-        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING', taskId: task.id };
+    if (boundRevision) {
+      const currentTaskRevision = taskRevision(state);
+      if (!currentTaskRevision) {
+        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING', taskId: task.id, stages };
       }
-      if (taskRevision !== requiredRevision) {
-        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id };
+      if (currentTaskRevision !== boundRevision) {
+        return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id, stages };
       }
     }
     if (!requirementEvidencePresent(journalEntries, {
@@ -414,7 +526,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     };
   }
   stages.runnable = 'passed';
-  if (!journalHasIndependentArtifactVerification(journalEntries, manifest.finalArtifactDigest, revision)) {
+  if (!journalHasIndependentArtifactVerification(journalEntries, manifest.finalArtifactDigest, boundRevision)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_VERIFICATION_MISSING',
@@ -422,7 +534,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     };
   }
   stages.independentVerification = 'passed';
-  if (!journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
+  if (!journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest, boundRevision)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED',
