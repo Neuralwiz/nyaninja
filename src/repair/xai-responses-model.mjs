@@ -24,13 +24,24 @@ function streamFailure(event) {
   }
   return error;
 }
-async function readResponseStream(response, onEvent, signal = null) {
+async function readResponseStream(response, onEvent, signal, onTerminalFailure) {
+  function checkFailure(event) {
+    if (event?.type === 'error') throw streamFailure(event);
+    if (event?.type !== 'response.failed' && event?.type !== 'response.incomplete') return;
+    // Only the terminal response can attest cost. Never use a progress frame.
+    onTerminalFailure(event.response?.usage ?? event.usage);
+    if (event.type === 'response.failed') throw streamFailure(event);
+    const error = new Error('XAI_RESPONSE_INCOMPLETE');
+    error.code = 'XAI_RESPONSE_INCOMPLETE';
+    error.retryable = false;
+    throw error;
+  }
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', finalResponse = null, reasoningAnnounced = false;
   const stats = { frames: 0, firstFrameMs: null, firstTextDeltaMs: null, types: {} }, startedAt = Date.now();
   try {
-    while (true) {
+    stream: while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -51,16 +62,18 @@ async function readResponseStream(response, onEvent, signal = null) {
           reasoningAnnounced = true;
           onEvent?.({ type: 'model_progress', phase: 'reasoning' });
         }
-        else if (event.type === 'response.completed') finalResponse = event.response ?? event;
-        else if (event.type === 'response.incomplete') {
-          const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = false; throw error;
-        }
-        else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
+        else if (event.type === 'response.completed') {
+          finalResponse = event.response ?? event;
+          // Completion is authoritative even when the transport never closes cleanly.
+          void reader.cancel().catch(() => {});
+          break stream;
+        } else checkFailure(event);
       }
     }
     buffer += decoder.decode();
-    if (buffer.trim()) {
+    if (!finalResponse && buffer.trim()) {
       const event = parseSseFrame(buffer);
+      checkFailure(event);
       if (event?.type === 'response.completed') finalResponse = event.response ?? event;
     }
   } catch (error) {
@@ -464,11 +477,18 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         }
         throw providerError(response, payload);
       }
-      let result;
+      let result, terminalCost;
       try {
-        result = await readResponseStream(response, onEvent, signal);
+        result = await readResponseStream(response, onEvent, signal, usage => {
+          const measured = modelCallCost({ model: requestModel, usage });
+          if (measured.costSource === 'provider') terminalCost = Math.round(measured.costUsd * 1_000_000);
+        });
       } catch (error) {
-        await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
+        if (Number.isSafeInteger(terminalCost) && terminalCost >= 0) {
+          await settleCall(reservationId, terminalCost, 'provider', 'failed');
+        } else {
+          await settleCall(reservationId, reservedMicroUsd, 'conservative_estimate', 'unknown');
+        }
         throw error;
       }
       const baseTelemetry = modelTelemetry(result, requestModel);
