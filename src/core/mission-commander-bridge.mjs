@@ -987,8 +987,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           requirementContract: mission.requirementContract ?? null,
           projectId, missionId, completeMission: false
         });
-        // Composite delivery gates only the Mission done transition. A finished
-        // task graph stays finished so continuation can run remaining committed steps.
+        // Task states may stay completed. The mission-level outcome stays unknown
+        // until composite delivery passes, so continuation is not rewritten as blocked.
         if (!settled.ok) deliveryReason = settled.reason ?? 'COMPOSITE_DELIVERY_NOT_PASSED';
         else deliveryDigest = settled.deliveryDigest;
       }
@@ -1042,7 +1042,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
         ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
         ...(deliveryDigest ? { deliveryDigest } : {}),
-        ...(deliveryReason ? { reason: deliveryReason, deliveryStatus: 'not_passed' } : {}) };
+        ...(deliveryReason ? { status: 'outcome_unknown', reason: deliveryReason, deliveryStatus: 'not_passed' } : {}) };
     },
 
     async settleVerifiedDelivery({ projectId, missionId, taskStates = null, compiledPlan = null } = {}) {
