@@ -172,7 +172,8 @@
   font-family: var(--font-mono);
 }
 .asset-card-path { color: var(--text-2); }
-.asset-card-actions { margin-left: auto; }
+.asset-card-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.asset-card-actions .asset-delete:hover, .asset-card-actions .asset-delete:focus-visible { color: var(--bad); }
 .asset-library-footnote {
   padding: var(--space-3) var(--asset-gutter);
   border-top: 1px solid var(--line-1);
