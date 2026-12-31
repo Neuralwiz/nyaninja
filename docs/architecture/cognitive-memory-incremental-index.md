@@ -62,7 +62,7 @@ Parked code, not a completed Phase 2:
 
 - `src/core/incremental-memory-index.mjs` — derived index core
 - `src/core/incremental-context.mjs` — segment reuse and minimal assembly helpers
-- Project memory `list()` reads the derived index when generation matches
+- Project memory writes maintain the derived index; `list()` still returns authoritative records so the external contract stays intact
 - `renderProjectMemoryRecords()`, `buildProjectMemoryContext()`, `missionBrief()`, `compactOutboundHistory()` call the reuse helpers
 - `test/incremental-memory-index.test.mjs`
 

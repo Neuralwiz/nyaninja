@@ -324,7 +324,8 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
     return rows;
   };
   const all = projectId => listPrefix(prefix + 'record:')
-    .map(([, record]) => record).filter(record => record?.projectId === projectId);
+    .map(([, record]) => record)
+    .filter(record => record?.schema === 'nyaninja/project-memory/v1' && record.projectId === projectId);
   const currentGeneration = () => {
     const value = storage.kv.get(generationKey);
     return Number.isSafeInteger(value) ? value : 0;
@@ -370,15 +371,6 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
     else if (index.checkpoint().generation === 0) index.rebuildFromSources([]);
     storage.kv.put(indexGenerationKey, generation);
   };
-  const indexedRecords = projectId => {
-    const generation = currentGeneration();
-    if (storage.kv.get(indexGenerationKey) !== generation || index.checkpoint().generation === 0) {
-      syncIndex(projectId);
-    }
-    return index.snapshot().entries
-      .filter(entry => entry.memoryType === 'project' && entry.payload?.projectId === projectId && entry.status !== 'tombstoned')
-      .map(entry => entry.payload);
-  };
   const load = (projectId, id) => {
     if (!PROJECT_ID.test(projectId || '') || !RECORD_ID.test(id || '')) fail('PROJECT_MEMORY_ID_INVALID');
     const record = storage.kv.get(recordKey(id));
@@ -408,7 +400,10 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
   return Object.freeze({
     async list({ projectId, includeArchived = false } = {}) {
       if (!PROJECT_ID.test(projectId || '')) fail('PROJECT_MEMORY_ID_INVALID');
-      return clone(sortRecords(indexedRecords(projectId).filter(record => includeArchived || record.status === 'active')));
+      // Authoritative records remain the list source. The derived index is
+      // updated on writes and rebuilt from these records when generations differ.
+      if (storage.kv.get(indexGenerationKey) !== currentGeneration()) syncIndex(projectId);
+      return clone(sortRecords(all(projectId).filter(record => includeArchived || record.status === 'active')));
     },
 
     /** Remember something new. An identical active record is refreshed instead of duplicated. */

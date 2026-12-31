@@ -206,7 +206,9 @@ test('a revoked method stays revoked when its revocation note is removed', async
       await later.revoke(record.identity);
       if (legacy) {
         for (const [key, row] of rows) {
-          if (row.source.missionId === 'mission-a') rows.set(key, { ...row, metadata: { ...row.metadata, lifecycle: 'stored' } });
+          if (row?.schema === 'nyaninja/project-memory/v1' && row.source?.missionId === 'mission-a') {
+            rows.set(key, { ...row, metadata: { ...row.metadata, lifecycle: 'stored' } });
+          }
         }
       }
       const note = (await store.list({ projectId })).find(row => row.source.missionId === 'mission-b');
