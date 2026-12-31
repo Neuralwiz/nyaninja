@@ -7084,7 +7084,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       if (!base && !current && !construction && !creative) return null;
       if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}), ...(creative ? { creative } : {}) };
+      // The Operator loop ranks tools from top-level feedback.toolHints.
+      // Nested construction hints stay observational unless they are lifted here.
+      const toolHints = [...new Set([
+        ...(construction?.evidenceBoundNext?.tool ? [construction.evidenceBoundNext.tool] : []),
+        ...(Array.isArray(construction?.toolHints) ? construction.toolHints : []),
+        ...(Array.isArray(rest.toolHints) ? rest.toolHints : [])
+      ])];
+      return {
+        ...rest,
+        ...(current ? { observation: current } : {}),
+        ...(construction ? { construction } : {}),
+        ...(creative ? { creative } : {}),
+        ...(toolHints.length ? { toolHints } : {})
+      };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
