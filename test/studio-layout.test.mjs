@@ -374,7 +374,9 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 
 test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
   assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*if\(!\/\^\[a-f0-9\]\{32\}\$\/\.test\(projectId\|\|""\)\)return;\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
-  assert.match(html, /if\(!target\)return;\s*if\(target\.includes\("\/v1\/projects\/"\)&&!target\.includes\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/"\)\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /if\(artifactUrl!==null&&!target\)return;\s*if\(!target&&!hasRevision\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /launchIsolatedPreview/);
+  assert.match(html, /url\.origin!==allowed/);
   assert.match(html, /previewProjectId=projectId/);
   assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active","browser-live"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
@@ -651,7 +653,7 @@ test("Preview inspection is represented as an owner-visible Mission turn and can
 
 
 test("The project WebView is directly interactive and supports common login flows without same-origin access", () => {
-  assert.match(markup, /sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"/);
+  assert.match(markup, /sandbox="allow-scripts allow-modals allow-downloads"/);
   assert.match(markup, /allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen/);
   assert.ok(cssSource.includes(".project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }"));
   assert.match(appScript, /function setPreviewExpanded\(expanded\)/);

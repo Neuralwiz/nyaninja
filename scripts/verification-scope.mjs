@@ -87,6 +87,8 @@ const BROWSER_GAME = [
   /^src\/adapters\/game\/playwright-canvas-capture\.mjs$/,
   /^src\/adapters\/game\/playwright-engine-xray\.mjs$/,
   /^src\/adapters\/game\/artifact-playtest\.mjs$/,
+  /^src\/runner\/project-preview-http\.mjs$/,
+  /^test\/artifact-egress-chromium\.test\.mjs$/,
   /^test\/gameplay-contract\.test\.mjs$/,
   /^src\/reality\/runtime-/,
   /^src\/reality\/engine-xray\.mjs$/,
