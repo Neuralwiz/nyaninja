@@ -1185,12 +1185,13 @@ export async function runAgent({
    },startedAt:modelStartedAt});
    // A timed-out model step has not yielded a tool dispatch. Persist the current
    // conversation and plan before advertising a resumable pause.
-   if(!cancelled&&failureCode==='MODEL_TIMEOUT'&&checkpointStore&&!checkpoints.disabled()&&mission&&openSteps(mission).length){
+   if(!cancelled&&['MODEL_TIMEOUT','COST_CEILING_EXCEEDED'].includes(failureCode)&&checkpointStore&&!checkpoints.disabled()&&mission&&openSteps(mission).length){
     const failure=await persistContinuation(step-1);
     if(failure)return failure;
     if(!checkpoints.disabled()&&checkpoints.version()>0){
-     emit({type:'agent.model_failed',step,reason:failureCode});
-     return {status:'blocked',reason:failureCode,receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),checkpointSaved:true};
+     const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:modelError.reservationReason??null,requestedMicroUsd:modelError.requestedMicroUsd??null,remainingMicroUsd:modelError.budget?.remainingMicroUsd??null}:null;
+     emit({type:budgetDetails?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,...(budgetDetails?{budgetDetails}:{})});
+     return {status:'blocked',reason:failureCode,...(budgetDetails?{budgetDetails}:{}),receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),checkpointSaved:true};
     }
    }
    const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
