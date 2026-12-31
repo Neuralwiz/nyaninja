@@ -292,6 +292,7 @@ def scene_domains(only=None):
         column("geometry", mesh.edges, "vertices", 2, "i")
         column("geometry", mesh.loops, "vertex_index", 1, "i")
         column("geometry", mesh.polygons, "loop_start", 1, "i")
+        column("geometry", mesh.polygons, "loop_total", 1, "i")
         if mesh.shape_keys:
             for shape in mesh.shape_keys.key_blocks:
                 add("geometry", shape.name, shape.value)
@@ -339,6 +340,8 @@ def measured_mesh_identity(obj):
         (mesh.vertices, "co", 3, "f"),
         (mesh.edges, "vertices", 2, "i"),
         (mesh.loops, "vertex_index", 1, "i"),
+        (mesh.polygons, "loop_start", 1, "i"),
+        (mesh.polygons, "loop_total", 1, "i"),
     ):
         data = array(dtype, [0]) * (len(collection) * width)
         if data:
