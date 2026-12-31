@@ -52,7 +52,8 @@ export const SOURCE_INSPECT_DENIED_TOOLS = Object.freeze([
 export const SOURCE_INSPECT_WORKSPACE_READ_TOOLS = Object.freeze([
   'workspace_read_file',
   'workspace_search',
-  'workspace_list_files'
+  'workspace_list_files',
+  'mission_read_diagnostics'
 ]);
 
 export function composeSourceInspectAllowlist({
