@@ -6968,7 +6968,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   try {
     result = askClarification
       ? {
-        status: 'completed_with_caveat',
+        status: 'awaiting_input',
         reason: 'CLARIFICATION_REQUIRED',
         answer: clarificationAnswer,
         receipts: [],
