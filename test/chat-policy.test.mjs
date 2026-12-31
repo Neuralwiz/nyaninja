@@ -317,3 +317,11 @@ test('construction delivery stays on the full catalog when the prompt also says 
   assert.equal(composeAdaptiveResourcePlan({ message: prompt }).promptScope, 'full');
   assert.equal(composeAdaptiveResourcePlan({ message: 'Läs src/core/agent-loop.mjs' }).toolScope, 'full');
 });
+
+test('paid stream has an idle timeout and cannot exceed its host deadline', () => {
+  const policy = chatAgentPolicy({message: 'Build a 3D model in Blender', remainingHostMs: 900000});
+  assert.equal(policy.modelTimeoutMs, 885000);
+  assert.equal(policy.modelIdleTimeoutMs, 75000);
+  assert.equal(policy.maxModelTimeoutRetries, 0);
+  assert.equal(chatAgentPolicy({message:'Explain DNS', remainingHostMs: 20000}).modelTimeoutMs, 5000);
+});
