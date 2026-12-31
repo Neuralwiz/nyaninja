@@ -1,8 +1,8 @@
 # Cognitive Memory incremental index — parked wrap-up
 
-Status: parked — resume later  
-Inspected baseline: `main` `367e4bde0438b157b08e3c04f0df8cf2769e275f`  
-Date: 2026-12-31  
+Status: parked — resume later
+Inspected baseline: `main` `367e4bde0438b157b08e3c04f0df8cf2769e275f`
+Date: 2026-12-31
 This document records Phase 1 findings and the partial Phase 2 slice. It is not a production claim.
 
 The Cognitive Memory and Continuity Engine keeps one authoritative path: journals, project records, Mission events, workspace files, method metadata and the operational self-model. Any index must stay a derived, rebuildable representation of those sources.
