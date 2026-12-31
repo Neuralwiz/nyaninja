@@ -422,6 +422,74 @@ test('a matching workspace snapshot with an empty journal is not runnable proof,
   assert.notEqual(evaluated.stages.delivery, 'passed');
 });
 
+test('synthesized snapshot-reread receipts are not runnable proof, independent verification, or delivery', () => {
+  const snapshot = 'e'.repeat(64);
+  const snapshotStates = {
+    'write-api': taskState('1'.repeat(64), snapshot, 'c'.repeat(64)),
+    'write-ui': taskState('2'.repeat(64), snapshot, 'd'.repeat(64))
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: snapshotStates, finalArtifactDigest: snapshot
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: snapshotStates,
+    currentSnapshotDigest: snapshot,
+    journalEntries: [
+      {
+        kind: 'evidence', name: 'runnable', status: 'passed',
+        input: {
+          evidence: {
+            status: 'passed', kind: 'runtime',
+            subject: { type: 'artifact', id: 'workspace-snapshot' },
+            digests: { artifact: snapshot }
+          }
+        },
+        output: { status: 'passed', artifactDigest: snapshot, revision: '1' }
+      },
+      {
+        kind: 'verification', name: 'independent.artifact', status: 'passed',
+        output: {
+          status: 'passed', resultDigest: snapshot, artifactDigest: snapshot,
+          revision: '1', verifier: 'workspace_snapshot_reread'
+        }
+      },
+      {
+        kind: 'mission', name: 'mission.artifact_delivered', status: 'completed',
+        output: { status: 'delivered', deliveryDigest: snapshot, artifactDigest: snapshot, revision: '1' }
+      }
+    ]
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.notEqual(evaluated.stages.runnable, 'passed');
+  assert.notEqual(evaluated.stages.independentVerification, 'passed');
+  assert.notEqual(evaluated.stages.delivery, 'passed');
+});
+
+test('Studio save plus independent laboratory_verify binds the verified patch digest', () => {
+  const patch = 'b'.repeat(64);
+  const labStates = {
+    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64)),
+    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64))
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: labStates, finalArtifactDigest: patch
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates,
+    journalEntries: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+        output: { status: 'saved', sha256: patch, artifactDigest: patch, deliveryDigest: patch } },
+      { kind: 'tool', name: 'laboratory_verify', status: 'ok',
+        output: {
+          status: 'ok', artifactDigest: patch, patchSha256: patch,
+          verification: { status: 'accepted', independent: true, patchSha256: patch }
+        } }
+    ]
+  });
+  assert.equal(evaluated.status, 'passed');
+  assert.equal(evaluated.finalArtifactDigest, patch);
+});
+
 test('saved patch without independent verification is not the delivered result', () => {
   const patch = 'b'.repeat(64);
   const outcome = composeMissionOutcomeVerification({
@@ -466,10 +534,6 @@ test('laboratory verify and Studio export bind the same physical patch digest', 
     'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64)),
     'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64))
   };
-  await journal.append({
-    kind: 'tool', name: 'product_source_save_patch', status: 'ok',
-    output: { status: 'saved', sha256: patch }
-  });
   const composed = composeCompositeDeliveryManifest({
     compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract, finalArtifactDigest: patch
   });

@@ -1850,7 +1850,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           expectedSha256: previous?.sha256 ?? null,
           missionRunFence: currentMissionRunFence()
         });
-        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
+        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, artifactDigest: saved.sha256, deliveryDigest: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
       }
     });
   }
@@ -2207,6 +2207,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               status: accepted ? 'ok' : rejected,
               contractDigest: evaluated?.contractDigest ?? null,
               evaluation: evaluated,
+              artifactDigest: source.patchSha256,
+              patchSha256: source.patchSha256,
               verification: {
                 status: accepted ? 'accepted' : rejected,
                 independent: true,
