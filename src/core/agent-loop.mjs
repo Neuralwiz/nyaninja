@@ -2083,7 +2083,13 @@ export async function runAgent({
      emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
      return {status:'awaiting_input',pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id,decision:output.decision??null},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:deliveredReceipts(),journal};
     }
-    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
+    try {
+     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
+    } catch (error) {
+     // Execution returned successfully; persistence failure is not proof of rollback.
+     if(tool.risk!=='read') throw Object.assign(new Error('TOOL_EFFECT_UNKNOWN',{cause:error}),{sideEffect:'unknown'});
+     throw error;
+    }
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     if(tool.name==='capability_acquire'){
      const acquiredName=typeof output?.name==='string'?output.name:call.arguments?.requiredName;
