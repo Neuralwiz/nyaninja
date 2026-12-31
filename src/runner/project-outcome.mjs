@@ -216,7 +216,8 @@ export function summarizeProjectOutcome(receipts, goal = '', { workspaceRevision
       reason: 'PROJECT_ARTIFACT_EVIDENCE_MISMATCH', gameplayStatus: 'not_run' };
   }
   const builtRevision = build.artifactManifest.workspaceRevision ?? build.workspaceRevision;
-  if (rows.slice(buildIndex + 1).some(projectMutation) ||
+  if (!Number.isSafeInteger(builtRevision) || builtRevision < 0 ||
+      rows.slice(buildIndex + 1).some(projectMutation) ||
       (workspaceRevision !== undefined && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision !== builtRevision)) ||
       (build.workspaceRevision != null && build.workspaceRevision !== builtRevision) ||
       (assetInventoryDigest !== undefined && (!/^[a-f0-9]{64}$/.test(assetInventoryDigest ?? '') ||

@@ -4032,7 +4032,7 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available',url:'https://repair.example/v1/projects/'+previewProjectId+'/artifacts/'+digest+'/capability/dist/index.html'},browserStatus:'inspected',
     browserEvidence:{status:'inspected',artifactDigest:digest},
-    artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
+    artifactManifest:{workspaceRevision: 7, artifactDigest:digest},assetAudit:{status:'not_applicable'}};
   const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
   assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
   assert.equal(summarizeProjectOutcome([receipt],'Create a standalone Canvas RPG').gameRequired,true);
@@ -4113,7 +4113,7 @@ test('non-game project builds do not require a gameplay probe, but still require
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
     artifactPreview:{status:'available'},browserStatus:'inspected',
     browserEvidence:{status:'inspected',artifactDigest:'f'.repeat(64)},
-    artifactManifest:{artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
+    artifactManifest:{workspaceRevision: 7, artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
   const outcome=summarizeProjectOutcome([{kind:'tool',name:'project_build',status:'ok',output}],
     'Build a simple static website');
   assert.equal(outcome.status,'passed');
@@ -4164,7 +4164,7 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
   const build = { schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
     workspaceIntegrityStatus: 'verified', artifactStatus: 'captured', artifactPreview: { status: 'available' },
     browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
-    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
+    artifactManifest: { workspaceRevision: 7, artifactDigest: digest }, assetAudit: { status: 'not_applicable' } };
   const receipt = { kind: 'tool', name: 'project_build', status: 'ok', output: build };
   const exploration = { kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok', output: {
     schema: 'nyaninja/artifact-exploration/v1', status: 'passed', verification: 'passed', verdict: 'exploration_only', artifactDigest: digest } };
@@ -4638,7 +4638,7 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
     schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
     artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
     browserStatus: 'inspected', browserEvidence: { status: 'inspected', artifactDigest: digest },
-    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
+    artifactManifest: { workspaceRevision: 7, artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
   const goal = 'Skapa ett action-RPG med attacker, loot och en boss';
   const ok = summarize([build(ledger('ok'))], goal);
   assert.equal(ok.status, 'passed');
