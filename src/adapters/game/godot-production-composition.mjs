@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { detectProjectEngine, selectProjectRuntimeTarget } from './project-engine-detection.mjs';
 import { runGodotWebPipeline } from './godot-web-pipeline.mjs';
+import { inspectGodotResourceGraph } from './godot-resource-graph.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const BUILD_ATTEMPT = /^[a-z][a-z0-9._/-]{1,119}$/;
@@ -48,7 +49,7 @@ const GODOT_TOOLCHAIN_PROBE_SCRIPT = [
 
 export const GODOT_TOOLCHAIN_PROBE_COMMAND = "python3 - <<'PY'\n" + GODOT_TOOLCHAIN_PROBE_SCRIPT + "\nPY";
 
-function blockedReceipt({ reason, readiness, runtimeSelection, observation = null, pipeline = null }) {
+function blockedReceipt({ reason, readiness, runtimeSelection, observation = null, pipeline = null, resourceGraph = null }) {
   return Object.freeze({
     schema: 'nyaninja/project-build-result/v1',
     mode: 'engine_adapter',
@@ -63,6 +64,7 @@ function blockedReceipt({ reason, readiness, runtimeSelection, observation = nul
     engineReadiness: readiness,
     runtimeSelection,
     toolchainObservation: observation,
+    ...(resourceGraph ? { resourceGraph } : {}),
     ...(pipeline ? { pipeline } : {})
   });
 }
@@ -152,6 +154,9 @@ export async function runGodotProductionBuild({
   emit = () => {}
 } = {}) {
   const detected = detectProjectEngine(files);
+  const resourceGraph = detected.engine === 'godot'
+    ? inspectGodotResourceGraph({ files }) : null;
+  const block = options => blockedReceipt({ ...options, resourceGraph });
   const observationBase = {
     schema: 'nyaninja/godot-production-readiness/v1',
     engine: 'godot',
@@ -161,9 +166,30 @@ export async function runGodotProductionBuild({
     gameplayStatus: 'not_run'
   };
 
+  if (resourceGraph?.status === 'failed') {
+    // Definitively unsafe/ambiguous references in the supplied project source
+    // must not reach an expensive or externally observable engine command.
+    // Unresolved references on partial snapshots stay inconclusive, never
+    // asserted missing: the engine import remains the authoritative check.
+    const reason = resourceGraph.reason ?? 'GODOT_RESOURCE_GRAPH_INVALID';
+    const runtimeSelection = selectProjectRuntimeTarget({ files, requirementContract, candidates: [] });
+    return block({
+      reason,
+      readiness: { ...observationBase, status: 'blocked', reason },
+      runtimeSelection
+    });
+  }
+  if (resourceGraph) emit({
+    type: 'build.godot_resource_graph_observed',
+    status: resourceGraph.status,
+    referenceCount: resourceGraph.referenceCount,
+    unresolvedCount: resourceGraph.unresolvedCount,
+    uidReferences: resourceGraph.uidReferences
+  });
+
   if (detected.engine !== 'godot') {
     const runtimeSelection = selectProjectRuntimeTarget({ files, requirementContract, candidates: [] });
-    return blockedReceipt({
+    return block({
       reason: 'GODOT_PROJECT_NOT_DECLARED',
       readiness: { ...observationBase, status: 'blocked', reason: 'GODOT_PROJECT_NOT_DECLARED' },
       runtimeSelection
@@ -172,7 +198,7 @@ export async function runGodotProductionBuild({
 
   if (detected.reason === 'GODOT_EXPORT_PRESETS_MISSING') {
     const runtimeSelection = selectProjectRuntimeTarget({ files, requirementContract, candidates: [] });
-    return blockedReceipt({
+    return block({
       reason: 'GODOT_EXPORT_PRESETS_MISSING',
       readiness: { ...observationBase, status: 'blocked', reason: 'GODOT_EXPORT_PRESETS_MISSING' },
       runtimeSelection
@@ -181,7 +207,7 @@ export async function runGodotProductionBuild({
 
   if (typeof executeProbe !== 'function') {
     const runtimeSelection = selectProjectRuntimeTarget({ files, requirementContract, candidates: [] });
-    return blockedReceipt({
+    return block({
       reason: 'GODOT_LABORATORY_EXECUTION_UNAVAILABLE',
       readiness: { ...observationBase, status: 'blocked', reason: 'GODOT_LABORATORY_EXECUTION_UNAVAILABLE' },
       runtimeSelection
@@ -212,7 +238,7 @@ export async function runGodotProductionBuild({
     const reason = observation?.reason ||
       (probeResult?.exitCode === 2 ? 'GODOT_HEADLESS_NOT_INSTALLED' : 'GODOT_TOOLCHAIN_OBSERVATION_INVALID');
     const runtimeSelection = selectProjectRuntimeTarget({ files, requirementContract, candidates: [] });
-    return blockedReceipt({
+    return block({
       reason,
       readiness: { ...observationBase, status: 'blocked', reason },
       runtimeSelection,
@@ -231,7 +257,7 @@ export async function runGodotProductionBuild({
     const reason = runtimeSelection.reason === 'RUNTIME_CANDIDATES_UNAVAILABLE'
       ? 'GODOT_CONFORMANCE_RECEIPT_MISSING'
       : (runtimeSelection.reason || 'GODOT_RUNTIME_SELECTION_UNVERIFIED');
-    return blockedReceipt({
+    return block({
       reason,
       readiness: { ...observationBase, status: 'blocked', reason },
       runtimeSelection,
@@ -242,7 +268,7 @@ export async function runGodotProductionBuild({
   const missing = missingBoundaries(pipelineBoundaries);
   if (missing.length) {
     const reason = 'GODOT_PRODUCTION_BOUNDARIES_UNAVAILABLE';
-    return blockedReceipt({
+    return block({
       reason,
       readiness: {
         ...observationBase,
@@ -257,7 +283,7 @@ export async function runGodotProductionBuild({
 
   if (!SHA256.test(sourceRevision ?? '') || !BUILD_ATTEMPT.test(buildAttemptId ?? '')) {
     const reason = 'GODOT_ARTIFACT_BINDING_INVALID';
-    return blockedReceipt({
+    return block({
       reason,
       readiness: { ...observationBase, status: 'blocked', reason },
       runtimeSelection,
@@ -270,7 +296,7 @@ export async function runGodotProductionBuild({
       toolchain.binarySha256 !== observation.binarySha256 ||
       toolchain.exportTemplateSha256 !== observation.exportTemplateSha256) {
     const reason = 'GODOT_TOOLCHAIN_OBSERVATION_MISMATCH';
-    return blockedReceipt({
+    return block({
       reason,
       readiness: { ...observationBase, status: 'blocked', reason },
       runtimeSelection,
@@ -302,7 +328,7 @@ export async function runGodotProductionBuild({
   });
 
   if (pipeline.status !== 'playtest_completed') {
-    return blockedReceipt({
+    return block({
       reason: pipeline.reason || 'GODOT_PIPELINE_NOT_PLAYABLE',
       readiness: {
         ...observationBase,
@@ -343,6 +369,7 @@ export async function runGodotProductionBuild({
     },
     runtimeSelection,
     toolchainObservation: observation,
+    resourceGraph,
     pipeline
   });
 }
