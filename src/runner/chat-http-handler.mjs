@@ -448,6 +448,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
                 : ['blocked', 'awaiting_approval', 'awaiting_input'].includes(event.status) ? 'warning' : 'working';
               send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Körningen misslyckades · det som gjordes finns kvar'
                 : event.status === 'cancelled' ? 'Körningen avbröts · det som gjordes finns kvar'
+                : event.status === 'blocked' ? 'Körningen stoppades · det som gjordes finns kvar'
                 : 'Körningen är sparad' });
             }
             else if (event.type === 'repair.model_completed') send('status', {

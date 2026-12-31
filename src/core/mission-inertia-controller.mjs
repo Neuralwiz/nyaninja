@@ -31,6 +31,11 @@ export function createMissionInertiaController(state = null, config = {}) {
     safeId(item.tool) && safeId(item.failure, 64) && Number.isSafeInteger(item.untilMs) && item.untilMs > 0
   ).slice(-cfg.maxFrozen).map(item => [item.key, { ...item }]));
   const scopeOf = value => typeof value === 'string' && value.length > 0 && value.length <= 240 ? value : '';
+  // A bounded, checkpointed sequence of executed non-progress transitions.
+  const recent = (compatible && Array.isArray(state.recent) ? state.recent : [])
+    .filter(entry => isRecord(entry) && typeof entry.scope === 'string' &&
+      entry.scope.length <= 240 && /^[a-f0-9]{64}$/.test(entry.key ?? '') &&
+      Number.isSafeInteger(entry.tsMs) && entry.tsMs > 0).slice(-16);
   const actionKeyFor = (tool, actionFingerprint) => tool + ':' + actionFingerprint;
   const keyFor = (tool, actionFingerprint, failure, scope = '') =>
     actionKeyFor(tool, actionFingerprint) + ':' + failure + (scope ? ':' + scope : '');
@@ -60,6 +65,17 @@ export function createMissionInertiaController(state = null, config = {}) {
       const fingerprint = /^[a-f0-9]{64}$/.test(item.fingerprint ?? '')
         ? item.fingerprint : sha256('nyaninja:mission-inertia-failure:v1:' + key);
       const priorFreeze = frozen.get(key);
+      const madeProgress = item.transition === 'RESOLVED' || item.transition === 'PROGRESSED';
+      if (madeProgress) {
+        for (let i = recent.length - 1; i >= 0; i--) if (recent[i].scope === scope) recent.splice(i, 1);
+      } else if (scope) {
+        recent.push({ scope, key: sha256(key), tsMs: nowMs });
+        while (recent.length > 16) recent.shift();
+      }
+      const sequence = recent.filter(entry => entry.scope === scope &&
+        nowMs >= entry.tsMs && nowMs - entry.tsMs <= cfg.windowMs).slice(-4).map(entry => entry.key);
+      const oscillation = Boolean(scope && sequence.length === 4 &&
+        sequence[0] === sequence[2] && sequence[1] === sequence[3] && sequence[0] !== sequence[1]);
       if (item.transition === 'RESOLVED') {
         // A successful recheck closes the entire failure streak for this
         // exact action, including earlier codes and expired freezes.
@@ -91,10 +107,10 @@ export function createMissionInertiaController(state = null, config = {}) {
         decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'freeze_and_isolate', directive: 'HOLD_AND_ESCALATE', allowed: false,
           frozenUntilMs: untilMs, reason: 'inertia_reached_freeze_threshold' });
-      } else if (inertia >= cfg.deepThreshold || item.transition === 'SHIFTED') {
+      } else if (inertia >= cfg.deepThreshold || item.transition === 'SHIFTED' || oscillation) {
         decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'dig_deeper_same_root', directive: 'ALTERNATIVE_PROBE', allowed: true,
-          frozenUntilMs: null, reason: 'inertia_requires_a_distinct_probe' });
+          frozenUntilMs: null, reason: oscillation ? 'oscillation_requires_a_distinct_probe' : 'inertia_requires_a_distinct_probe' });
       } else {
         decisions.push({ tool: item.tool, failure, fingerprint, actionFingerprint, strategyId: key, inertia,
           posture: 'probe_once', directive: 'TRY_PATCH', allowed: true,
@@ -123,7 +139,7 @@ export function createMissionInertiaController(state = null, config = {}) {
       return Boolean(item && nowMs < item.untilMs);
     },
     snapshot() {
-      return { schema: MISSION_INERTIA_SCHEMA, history: history.map(item => ({ ...item })), frozen: [...frozen.values()].map(item => ({ ...item })) };
+      return { schema: MISSION_INERTIA_SCHEMA, history: history.map(item => ({ ...item })), recent: recent.map(item => ({ ...item })), frozen: [...frozen.values()].map(item => ({ ...item })) };
     }
   });
 }
