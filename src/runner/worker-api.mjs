@@ -142,6 +142,18 @@ function livePauseReason(snapshot) {
   return snapshot.recorded === true ? 'LIVE_RUN_PAUSED' : 'LIVE_RUN_NOT_FOUND';
 }
 async function routeChat(request, env) {
+  const diagnosticRequest = request.clone();
+  try {
+    const chat = await dispatchChat(request, env);
+    if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);
+    return chat;
+  } catch (error) {
+    const chat = errorResponse(error);
+    await recordOwnerChatStartFailure(diagnosticRequest, env, chat, error);
+    return chat;
+  }
+}
+async function dispatchChat(request, env) {
   if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
@@ -507,18 +519,7 @@ export async function handleRepairControlRequest(request, env) {
     if (url.pathname === '/api/github/webhook') {
       return await handleGitHubWebhookRequest(request, env);
     }
-    if (url.pathname === '/api/chat') {
-      const diagnosticRequest = request.clone();
-      try {
-        const chat = await routeChat(request, env);
-        if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);
-        return chat;
-      } catch (error) {
-        const chat = errorResponse(error);
-        await recordOwnerChatStartFailure(diagnosticRequest, env, chat, error);
-        return chat;
-      }
-    }
+    if (url.pathname === '/api/chat') return await routeChat(request, env);
     if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
     if (url.pathname === '/mcp') return await handleDelegatedMcp(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
