@@ -2504,15 +2504,24 @@ test('compiled artifact route validates its short-lived signature and serves onl
       }
     }
   };
-  const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  const exchanged = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  assert.equal(exchanged.status, 302);
+  const cleanUrl = new URL(exchanged.headers.get('location'), preview.url).href;
+  assert.equal(cleanUrl.includes(new URL(preview.url).pathname.split('/')[6]), false);
+  const cookie = exchanged.headers.get('set-cookie') ?? '';
+  assert.match(cookie, /HttpOnly/);
+  assert.match(cookie, /Secure/);
+  assert.match(cookie, /SameSite=None/);
+  const served = await handleRepairControlRequest(new Request(cleanUrl, { headers: { cookie: cookie.split(';')[0] } }), artifactEnv);
   assert.equal(served.status, 200);
   assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
-  assertArtifactConnectPolicy(served.headers.get('content-security-policy'), preview.url);
+  assertArtifactConnectPolicy(served.headers.get('content-security-policy'), cleanUrl);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
   assert.match(servedHtml, /nyaninja\.preview\.ready/);
   assert.match(servedHtml, /artifact: true/);
-  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
+  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/dist/assets/app\\.js'));
+  assert.equal(servedHtml.includes(new URL(preview.url).pathname.split('/')[6]), false);
   assert.equal(lookedUp, executionNamespaceId);
 
   const tampered = new URL(preview.url);

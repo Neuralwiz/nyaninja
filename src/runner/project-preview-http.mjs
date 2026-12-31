@@ -40,6 +40,35 @@ function artifactNamespaceFromToken(token, projectId, artifactDigest) {
   return payload.executionNamespaceId;
 }
 
+export function isArtifactCapabilityToken(value) {
+  return typeof value === 'string' && value.length >= 20 && value.length <= 1200 &&
+    /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+}
+
+export function artifactCapabilityCookieName(artifactDigest) {
+  return 'nyaninja_artifact_' + artifactDigest;
+}
+
+export function readArtifactCapabilityCookie(request, artifactDigest) {
+  const header = request?.headers?.get?.('cookie');
+  if (typeof header !== 'string' || !/^[a-f0-9]{64}$/.test(artifactDigest)) return null;
+  const name = artifactCapabilityCookieName(artifactDigest);
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() !== name) continue;
+    const value = part.slice(index + 1).trim();
+    return isArtifactCapabilityToken(value) ? value : null;
+  }
+  return null;
+}
+
+function artifactCapabilityCookie(projectId, artifactDigest, token) {
+  return artifactCapabilityCookieName(artifactDigest) + '=' + token +
+    '; Path=/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' + artifactDigest +
+    '/; Max-Age=900; HttpOnly; Secure; SameSite=None';
+}
+
 
 
 
@@ -142,7 +171,7 @@ export async function serveProjectPreviewFile(projectId, encodedPath, request, e
 }
 
 
-export async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath, env, request) {
+export async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath, env, request, { exchange = false } = {}) {
   if (!/^[a-f0-9]{64}$/.test(artifactDigest) || !artifactPath ||
       artifactPath.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) {
     return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
@@ -175,8 +204,21 @@ export async function serveBuildArtifact(projectId, artifactDigest, token, artif
     ...(request ? previewCorsHeaders(request) : {})
   };
   const artifactBasePath = '/v1/projects/' + encodeURIComponent(projectId) +
-    '/artifacts/' + artifactDigest + '/' + token + '/' +
+    '/artifacts/' + artifactDigest + '/' +
     artifactPath.slice(0, artifactPath.lastIndexOf('/') + 1);
+  if (exchange && (result.file.mediaType === 'text/html; charset=utf-8' || artifactPath.endsWith('.html'))) {
+    const cleanPath = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' + artifactDigest + '/' +
+      artifactPath.split('/').map(encodeURIComponent).join('/');
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: cleanPath,
+        'set-cookie': artifactCapabilityCookie(projectId, artifactDigest, token),
+        'cache-control': 'private, no-store, no-transform',
+        'referrer-policy': 'no-referrer'
+      }
+    });
+  }
   if (result.file.mediaType === 'text/html; charset=utf-8' ||
       result.file.mediaType === 'text/css; charset=utf-8') {
     let textContent;
@@ -242,7 +284,7 @@ export async function serveBuildArtifact(projectId, artifactDigest, token, artif
       const artifactConnectSrc = artifactOrigin && artifactBasePath.endsWith('/')
         ? artifactOrigin + artifactBasePath
         : "'none'";
-      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src data: blob: " + artifactConnectSrc + "; font-src 'self' data: " + artifactOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + artifactOrigin + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
+      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src data: blob: " + artifactConnectSrc + "; font-src 'self' data: " + artifactConnectSrc + " https://fonts.gstatic.com; media-src data: blob: " + artifactConnectSrc + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
     } else {
       textContent = textContent
         .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
@@ -377,7 +419,7 @@ export async function serveProjectPreview(projectId, request, env) {
       'cache-control': 'no-store, no-cache, must-revalidate, no-transform',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; img-src 'self' data: blob: https: " + previewOrigin + "; font-src 'self' data: " + previewOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + previewOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + previewOrigin + "; object-src 'none'; frame-ancestors 'self'"
+      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + previewOrigin + " " + previewCdnCspSources() + "; img-src 'self' data: blob: " + previewOrigin + "; font-src 'self' data: " + previewOrigin + " https://fonts.gstatic.com; media-src 'self' data: blob: " + previewOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + previewOrigin + "; object-src 'none'; frame-ancestors 'self'"
     }
   });
 }

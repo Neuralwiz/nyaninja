@@ -651,7 +651,7 @@ test("Preview inspection is represented as an owner-visible Mission turn and can
 
 
 test("The project WebView is directly interactive and supports common login flows without same-origin access", () => {
-  assert.match(markup, /sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"/);
+  assert.match(markup, /sandbox="allow-scripts allow-modals allow-downloads"/);
   assert.match(markup, /allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen/);
   assert.ok(cssSource.includes(".project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }"));
   assert.match(appScript, /function setPreviewExpanded\(expanded\)/);

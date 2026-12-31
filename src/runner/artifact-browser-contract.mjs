@@ -3,6 +3,15 @@ import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
+export function artifactPathWithoutCapability(pathname) {
+  const parts = String(pathname ?? '').split('/');
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' &&
+      /^[a-f0-9]{64}$/.test(parts[5] ?? '') && typeof parts[6] === 'string' && parts[6].includes('.')) {
+    return parts.slice(0, 6).concat(parts.slice(7)).join('/');
+  }
+  return String(pathname ?? '');
+}
+
 export function artifactObservationUrlDigest(value) {
   if (typeof value !== 'string' || !value || value.length > 4096) return null;
   try {
@@ -68,6 +77,11 @@ export function buildArtifactPreviewUrl(requestUrl, {
     return null;
   }
   const url = new URL(requestUrl);
+  if (typeof capability?.artifactOrigin === 'string' && capability.artifactOrigin) {
+    const artifactOrigin = new URL(capability.artifactOrigin);
+    url.protocol = artifactOrigin.protocol;
+    url.host = artifactOrigin.host;
+  }
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
     manifest.artifactDigest + '/' + capability.token + '/' +
     entrypoint.split('/').map(encodeURIComponent).join('/');
@@ -291,7 +305,8 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_UNVERIFIABLE', observedUrl: null };
     }
-    if (expected.origin !== observed.origin || expected.pathname !== observed.pathname) {
+    if (expected.origin !== observed.origin ||
+        artifactPathWithoutCapability(expected.pathname) !== artifactPathWithoutCapability(observed.pathname)) {
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_MISMATCH',
         observedUrl: redactArtifactObservationUrl(observed.origin + observed.pathname) };

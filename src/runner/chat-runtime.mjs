@@ -3280,7 +3280,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           ? buildArtifactPreviewUrl(requestUrl, {
             projectId: requestedProjectId,
             manifest: artifactCapture.manifest,
-            capability: artifactCapability
+            capability: {
+              ...artifactCapability,
+              artifactOrigin: typeof env.ARTIFACT_PUBLIC_ORIGIN === 'string' ? env.ARTIFACT_PUBLIC_ORIGIN : null
+            }
           })
           : null;
         activeGameArtifact = artifactPreview ? { url: artifactPreview.url, artifactDigest: artifactCapture.manifest.artifactDigest, expiresAt: artifactPreview.expiresAt, workspaceRevision: snapshot.revision, workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown' } : null;

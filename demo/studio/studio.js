@@ -108,7 +108,7 @@ function projectArtifactUrl(artifactUrl,digest=null){
   try{
    const url=new URL(artifactUrl,location.origin);
    const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
-   if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password&&
+   if((url.origin===location.origin||url.protocol==="https:"||url.hostname==="localhost"||url.hostname==="127.0.0.1")&&url.pathname.startsWith(prefix)&&!url.username&&!url.password&&
       (digest===null||(/^[a-f0-9]{64}$/.test(digest)&&url.pathname.startsWith(prefix+digest+"/"))))return url.href;
   }catch{}
  }
@@ -125,7 +125,7 @@ function showProjectPreview(revision,artifactUrl=null){
  if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  if(!target)return;
  if(target.includes("/v1/projects/")&&!target.includes("/v1/projects/"+encodeURIComponent(projectId)+"/"))return;
- studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");restoreProjectPreviewSandbox();
+ studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");restoreProjectPreviewSandbox(target);
  const keepPlayChat=previewBelongsToCurrentProject()&&$("#studio").classList.contains("play-chat-open");
  const revisionKey=hasRevision?revision:null;
  const frame=$("#projectPreviewFrame");
@@ -137,11 +137,16 @@ function showProjectPreview(revision,artifactUrl=null){
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
  frame.src=target;
 }
-const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-forms allow-modals allow-popups allow-downloads";
-function restoreProjectPreviewSandbox(){
+const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-modals allow-downloads";
+function restoreProjectPreviewSandbox(target=null){
  liveKeyboard.close();
  const frame=$("#projectPreviewFrame");
- if(frame)frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX);
+ if(!frame)return;
+ let sandbox=PROJECT_PREVIEW_SANDBOX;
+ try{
+  if(target&&new URL(target,location.origin).origin!==location.origin)sandbox+=" allow-same-origin";
+ }catch{}
+ frame.setAttribute("sandbox",sandbox);
 }
 // Cloudflare's tab view is a cross-origin canvas, not an editable DOM field.
 // Use only the page-scoped connection from this handoff. Never send the draft

@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { createServer } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
+import { createServer as createHttpsServer, request as tlsRequest } from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +12,7 @@ async function loadChromium() {
   try {
     return (await import('playwright')).chromium;
   } catch (error) {
-    if (process.env.NYANINJA_REQUIRE_CHROMIUM === '1') throw error;
+    if (process.env.NYANINJA_REQUIRE_CHROMIUM === '1' || process.env.CI === 'true') throw error;
     return null;
   }
 }
@@ -73,20 +72,22 @@ test('Chromium blocks generated-game egress outside the signed artifact path', {
     res.end(png);
   });
   const egressPort = await listen(egress);
-  const app = createServer(async (req, res) => {
-    const response = await handleRepairControlRequest(new Request('http://127.0.0.1:' + app.address().port + req.url), env);
+  const app = createHttpsServer(tls, async (req, res) => {
+    const response = await handleRepairControlRequest(new Request('https://' + req.headers.host + req.url, {
+      headers: req.headers.cookie ? { cookie: req.headers.cookie } : {}
+    }), env);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   });
   const appPort = await listen(app);
-  const origin = 'http://127.0.0.1:' + appPort;
+  const origin = 'https://127.0.0.1:' + appPort;
   const preview = buildArtifactPreviewUrl(origin + '/api/chat', {
     projectId,
     manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
     capability: { token, expiresAt }
   });
   const external = 'https://127.0.0.1:' + egressPort + '/pixel.png';
-  const glb = preview.url.replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
+  const glb = preview.url.replace('/' + token + '/', '/').replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
   const forged = preview.url.replace('/' + token + '/', '/forged-token/');
 
   const browser = await chromium.launch({
@@ -95,8 +96,26 @@ test('Chromium blocks generated-game egress outside the signed artifact path', {
   });
   try {
     const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    let csp = '';
+    page.on('response', response => {
+      if (response.url() === page.url() || response.request().resourceType() === 'document') {
+        csp = response.headers()['content-security-policy'] ?? csp;
+      }
+    });
     const served = await page.goto(preview.url, { waitUntil: 'load' });
-    const csp = served.headers()['content-security-policy'] ?? '';
+    assert.equal(page.url().includes(token), false);
+    const exposed = await page.evaluate(() => ({
+      location: location.href,
+      documentUrl: document.URL,
+      baseURI: document.baseURI,
+      resources: [...document.scripts, ...document.querySelectorAll('link'), ...document.images].map(node => node.src || node.href),
+      performance: performance.getEntries().map(entry => entry.name),
+      referrer: document.referrer,
+      cookie: document.cookie
+    }));
+    assert.equal(JSON.stringify(exposed).includes(token), false);
+    assert.equal(exposed.cookie.includes('nyaninja_artifact_'), false);
+    assert.equal(served?.status(), 200);
     assert.match(csp, /img-src data: blob: /);
     assert.equal(csp.includes('img-src \'self\''), false);
     assert.equal(/\bhttps:(?!\/)/.test(csp.split('img-src')[1].split(';')[0]), false);
@@ -179,26 +198,53 @@ test('Chromium blocks generated-game egress outside the signed artifact path', {
     assert.equal(['websocket:blocked', 'websocket:timeout'].includes(observed.channels.find(item => item.startsWith('websocket:'))), true);
     assert.equal(observed.script, 'blocked');
     assert.equal(observed.style, 'blocked');
-    assert.equal(observed.href.startsWith(preview.url), true);
-    assert.equal(hits.some(item => item.includes('/pixel.png') || item.includes('evil.') || item.includes('steal')), false, hits.join(','));
-    assert.equal(served.headers()['set-cookie'] ?? null, null);
+    assert.equal(observed.href.includes(token), false);
+    assert.equal(hits.some(item => item.includes('/pixel.png') || item.includes('evil.') || item.includes('steal') || item.includes(token)), false, hits.join(','));
 
-    const denied = await fetch(forged);
-    assert.equal(denied.status, 401);
-    const missing = await fetch(glb.replace('/' + token + '/', '/'));
-    assert.equal(missing.status, 401);
+    const statusOf = url => new Promise((resolve, reject) => {
+      const request = tlsRequest(url, { rejectUnauthorized: false }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    assert.equal(await statusOf(forged), 401);
+    assert.equal(await statusOf(glb), 401);
+    assert.equal(await statusOf(origin + '/api/chat'), 405);
+    assert.equal(await statusOf(origin + '/v1/projects/' + projectId + '/missions'), 401);
+    assert.equal(await statusOf(glb.replace(artifactDigest, 'c'.repeat(64))), 401);
 
     const navigated = [];
     page.on('request', request => {
       if (request.url().startsWith('https://example.com/nav')) navigated.push(request.headers().referer ?? null);
     });
-    await page.evaluate(() => { location.href = 'https://example.com/nav'; });
+    await page.evaluate(() => {
+      const visible = [location.href, document.URL, document.baseURI, document.referrer, ...performance.getEntries().map(entry => entry.name)].join('\n');
+      location.href = 'https://example.com/nav?cap=' + encodeURIComponent(visible);
+    });
     await page.waitForTimeout(500);
-    assert.equal(page.url(), 'https://example.com/nav');
-    assert.deepEqual(navigated, [null]);
+    assert.equal(navigated.some(item => String(item).includes(token)), false);
+    assert.equal(page.url().includes(token), false);
 
-    const parent = await browser.newPage();
+    const parent = await browser.newPage({ ignoreHTTPSErrors: true });
     await parent.setContent('<iframe id="game" sandbox="allow-scripts" src="' + preview.url + '"></iframe>');
+    const studio = await browser.newPage({ ignoreHTTPSErrors: true });
+    const artifactPreview = preview.url.replace('https://127.0.0.1:', 'https://localhost:');
+    await studio.goto(origin + '/studio-host', { waitUntil: 'load' }).catch(() => null);
+    await studio.setContent('<iframe sandbox="allow-scripts allow-same-origin" src="' + artifactPreview + '"></iframe>');
+    await studio.waitForTimeout(500);
+    const artifactFrame = studio.frames().find(item => item !== studio.mainFrame());
+    assert.ok(artifactFrame);
+    const isolated = await artifactFrame.evaluate(() => ({
+      href: location.href,
+      base: document.baseURI,
+      cookie: (() => { try { return document.cookie; } catch (error) { return 'blocked'; } })(),
+      parent: (() => { try { return parent.location.href; } catch (error) { return 'blocked'; } })()
+    }));
+    assert.equal(JSON.stringify(isolated).includes(token), false);
+    assert.equal(isolated.parent, 'blocked');
+    await studio.close();
     const frame = parent.frames().find(item => item !== parent.mainFrame());
     assert.ok(frame);
     const sandboxed = await frame.evaluate(() => {

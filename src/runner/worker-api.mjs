@@ -72,6 +72,8 @@ import {
   executionAgentForProject,
   executionNamespaceFor,
   readCompleteWorkspaceText,
+  isArtifactCapabilityToken,
+  readArtifactCapabilityCookie,
   serveBuildArtifact,
   serveProjectPreview,
   serveProjectPreviewFile
@@ -800,11 +802,15 @@ export async function handleRepairControlRequest(request, env) {
         sandbox: result
       });
     }
-    if (parts.length >= 7 && parts[3] === 'artifacts' && request.method === 'GET') {
+    if (parts[3] === 'artifacts' && request.method === 'GET' && parts.length >= 6) {
+      const digest = parts[4];
+      const signed = isArtifactCapabilityToken(parts[5]) && parts.length >= 7;
       let artifactPath;
-      try { artifactPath = parts.slice(6).map(part => decodeURIComponent(part)).join('/'); }
-      catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
-      return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env, request);
+      try {
+        artifactPath = parts.slice(signed ? 6 : 5).map(part => decodeURIComponent(part)).join('/');
+      } catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
+      const token = signed ? parts[5] : readArtifactCapabilityCookie(request, digest);
+      return await serveBuildArtifact(projectId, digest, token, artifactPath, env, request, { exchange: signed });
     }
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
     if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
