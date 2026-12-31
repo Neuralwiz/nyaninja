@@ -202,12 +202,107 @@ test('measured gaps mark only the parts they touch', () => {
       { name: 'StiltB', type: 'MESH', semanticId: 'stilt', vertices: 40, meshIdentity: 'c'.repeat(64), worldBounds: { min: [0.24, 0.08, 0.02], max: [0.32, 0.16, 0.22], size: [0.08, 0.08, 0.2] } }
     ],
     geometryMeasurements: {
-      connected: { status: 'measured', connected: false, gaps: [{ a: 'Hull', b: 'StiltA', distance: 0.21 }] }
+      connected: { status: 'measured', connected: false, gaps: [
+        { a: 'Hull', b: 'StiltA', distance: 0.21 },
+        { a: 'StiltA', b: 'StiltB', distance: 0.4 }
+      ] },
+      pairs: [
+        { kind: 'non_penetration', a: 'Hull', b: 'StiltA', distance: 0.21, penetrating: false },
+        { kind: 'non_penetration', a: 'Hull', b: 'StiltB', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'StiltA', b: 'StiltB', distance: 0.4, penetrating: false }
+      ]
     }
   };
   const situations = partSituationsFromMeasuredObservation(HULL, observation);
-  assert.equal(situations.hull.disconnected, true);
+  assert.equal(situations.hull.disconnected, false);
   assert.equal(situations.stilt.disconnected, true);
+  assert.equal(situations.assembly?.scope, 'assembly');
+});
+
+const CREATURE = 'Build a creature with a head, body, two arms and two legs. All parts must stay connected.';
+
+function mesh(name, semanticId, identity, min, max) {
+  return {
+    name, type: 'MESH', semanticId, vertices: 40, meshIdentity: identity.repeat(64),
+    worldBounds: { min, max, size: max.map((value, axis) => value - min[axis]) }
+  };
+}
+
+test('a disconnected arm does not mark head, body or legs disconnected', () => {
+  const observation = {
+    sceneDigest: 'd'.repeat(64),
+    objects: [
+      mesh('Head', 'head', 'a', [-0.1, -0.1, 0.6], [0.1, 0.1, 0.8]),
+      mesh('Body', 'body', 'b', [-0.2, -0.15, 0.2], [0.2, 0.15, 0.6]),
+      mesh('ArmL', 'arm', 'c', [-0.55, -0.05, 0.35], [-0.35, 0.05, 0.5]),
+      mesh('ArmR', 'arm', 'd', [0.2, -0.05, 0.35], [0.4, 0.05, 0.5]),
+      mesh('LegL', 'leg', 'e', [-0.15, -0.05, 0.0], [-0.05, 0.05, 0.2]),
+      mesh('LegR', 'leg', 'f', [0.05, -0.05, 0.0], [0.15, 0.05, 0.2])
+    ],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: false, gaps: [{ a: 'Body', b: 'ArmL', distance: 0.18 }] },
+      pairs: [
+        { kind: 'non_penetration', a: 'Head', b: 'Body', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'ArmR', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'LegL', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'LegR', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'ArmL', distance: 0.18, penetrating: false }
+      ]
+    }
+  };
+  const situations = partSituationsFromMeasuredObservation(CREATURE, observation);
+  assert.equal(situations.head.disconnected, false);
+  assert.equal(situations.body.disconnected, false);
+  assert.equal(situations.leg.disconnected, false);
+  assert.equal(situations.arm.disconnected, true);
+  assert.equal(situations.assembly?.disconnected, true);
+  assert.equal(situations.assembly?.scope, 'assembly');
+  const environmentDigest = algorithmEnvironmentDigest();
+  const selected = selectCreativeConstructionMethod({
+    requirements: CREATURE,
+    blenderAvailable: true,
+    constructionMethods: [fusedRecord(environmentDigest)],
+    environmentDigest,
+    partSituations: situations
+  });
+  const byPart = Object.fromEntries(selected.geometryAlgorithms.parts.map(part => [part.part, part]));
+  assert.equal(byPart.head.operation === 'add_sdf_mesh', false);
+  assert.equal(byPart.body.operation === 'add_sdf_mesh', false);
+  assert.equal(byPart.leg.operation === 'add_sdf_mesh', false);
+  assert.equal(byPart.arm.operation, 'add_sdf_mesh');
+  assert.equal(byPart.arm.reusedMethod?.identity, fusedRecord(environmentDigest).identity);
+});
+
+test('assembly-only disconnected evidence stays at assembly level', () => {
+  const observation = {
+    sceneDigest: 'd'.repeat(64),
+    objects: [
+      mesh('Head', 'head', 'a', [-0.1, -0.1, 0.6], [0.1, 0.1, 0.8]),
+      mesh('Body', 'body', 'b', [-0.2, -0.15, 0.2], [0.2, 0.15, 0.6]),
+      mesh('ArmL', 'arm', 'c', [-0.55, -0.05, 0.35], [-0.35, 0.05, 0.5]),
+      mesh('LegL', 'leg', 'e', [-0.15, -0.05, 0.0], [-0.05, 0.05, 0.2])
+    ],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: false, gaps: [] }
+    }
+  };
+  const situations = partSituationsFromMeasuredObservation(CREATURE, observation);
+  assert.equal(situations.head.disconnected, false);
+  assert.equal(situations.body.disconnected, false);
+  assert.equal(situations.arm.disconnected, false);
+  assert.equal(situations.leg.disconnected, false);
+  assert.equal(situations.assembly?.disconnected, true);
+  assert.equal(situations.assembly?.scope, 'assembly');
+  const environmentDigest = algorithmEnvironmentDigest();
+  const selected = selectCreativeConstructionMethod({
+    requirements: CREATURE,
+    blenderAvailable: true,
+    constructionMethods: [fusedRecord(environmentDigest)],
+    environmentDigest,
+    partSituations: situations
+  });
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.operation !== 'add_sdf_mesh' || part.part === 'assembly'), true);
+  assert.equal(selected.reusedMethod, null);
 });
 
 test('assembly disconnected without part gaps does not mark every part disconnected', () => {
@@ -224,6 +319,61 @@ test('assembly disconnected without part gaps does not mark every part disconnec
   const situations = partSituationsFromMeasuredObservation(HULL, observation);
   assert.equal(situations.hull.disconnected, false);
   assert.equal(situations.stilt.disconnected, false);
+});
+
+test('A/B/C/D method reuse changes only applicable measured decisions', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const relevant = fusedRecord(environmentDigest);
+  const irrelevant = createConstructionMethodRecord({
+    methodId: 'local_refine_sampling',
+    technique: 'local_refine',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'cup-1', object: 'Cup', situation: situationFromMeasurement({ object: 'Cup', lostFeatures: ['lost_sharp_edges'], coveragePercent: 100 }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1440 } },
+      { caseId: 'shell-1', object: 'Shell', situation: situationFromMeasurement({ object: 'Shell', lostFeatures: ['lost_sharp_edges'], coveragePercent: 99 }), quality: { coveragePercent: 99, preserved: true }, cost: { vertices: 2309 } }
+    ],
+    quality: { coveragePercent: 99, preserved: true }
+  });
+  const incompatible = fusedRecord('f'.repeat(64));
+  const observation = {
+    sceneDigest: 'd'.repeat(64),
+    objects: [
+      mesh('Head', 'head', 'a', [-0.1, -0.1, 0.6], [0.1, 0.1, 0.8]),
+      mesh('Body', 'body', 'b', [-0.2, -0.15, 0.2], [0.2, 0.15, 0.6]),
+      mesh('ArmL', 'arm', 'c', [-0.55, -0.05, 0.35], [-0.35, 0.05, 0.5]),
+      mesh('ArmR', 'arm', 'd', [0.2, -0.05, 0.35], [0.4, 0.05, 0.5]),
+      mesh('LegL', 'leg', 'e', [-0.15, -0.05, 0.0], [-0.05, 0.05, 0.2]),
+      mesh('LegR', 'leg', 'f', [0.05, -0.05, 0.0], [0.15, 0.05, 0.2])
+    ],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: false, gaps: [{ a: 'Body', b: 'ArmL', distance: 0.18 }] },
+      pairs: [
+        { kind: 'non_penetration', a: 'Head', b: 'Body', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'ArmR', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'LegL', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'LegR', distance: 0, penetrating: false },
+        { kind: 'non_penetration', a: 'Body', b: 'ArmL', distance: 0.18, penetrating: false }
+      ]
+    }
+  };
+  const situations = partSituationsFromMeasuredObservation(CREATURE, observation);
+  const arms = {
+    A: selectCreativeConstructionMethod({ requirements: CREATURE, blenderAvailable: true, constructionMethods: [], environmentDigest, partSituations: situations }),
+    B: selectCreativeConstructionMethod({ requirements: CREATURE, blenderAvailable: true, constructionMethods: [relevant], environmentDigest, partSituations: situations }),
+    C: selectCreativeConstructionMethod({ requirements: CREATURE, blenderAvailable: true, constructionMethods: [irrelevant], environmentDigest, partSituations: situations }),
+    D: selectCreativeConstructionMethod({ requirements: CREATURE, blenderAvailable: true, constructionMethods: [incompatible], environmentDigest, partSituations: situations })
+  };
+  const ops = selected => Object.fromEntries(selected.geometryAlgorithms.parts.map(part => [part.part, part.operation]));
+  assert.equal(ops(arms.A).arm === 'add_sdf_mesh', false);
+  assert.equal(ops(arms.B).arm, 'add_sdf_mesh');
+  assert.equal(ops(arms.B).head === 'add_sdf_mesh', false);
+  assert.equal(ops(arms.B).body === 'add_sdf_mesh', false);
+  assert.equal(ops(arms.B).leg === 'add_sdf_mesh', false);
+  assert.equal(arms.B.reusedMethod?.identity, relevant.identity);
+  assert.deepEqual(ops(arms.C), ops(arms.A));
+  assert.equal(arms.C.reusedMethod, null);
+  assert.deepEqual(ops(arms.D), ops(arms.A));
+  assert.equal(arms.D.reusedMethod, null);
 });
 
 test('a change_method record is reusable without a hardcoded method name', () => {
@@ -489,9 +639,10 @@ test('a later Studio mission retrieves a stored method after measuring the real 
   const first = run.discovers[0]?.output?.construction;
   const measured = run.discovers[1]?.output?.construction;
   assert.equal(first?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_primitive'), true, JSON.stringify(run.rows.filter(row => row.kind === 'tool').map(row => ({ name: row.name, status: row.status, reason: row.output?.reason ?? null }))));
-  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_sdf_mesh'), true, JSON.stringify(measured));
+  assert.equal(measured?.geometryAlgorithms?.parts?.some(part => part.operation === 'add_sdf_mesh'), true, JSON.stringify(measured));
+  assert.equal(measured?.geometryAlgorithms?.parts?.filter(part => part.situation?.disconnected === true).every(part => part.operation === 'add_sdf_mesh'), true, JSON.stringify(measured));
   assert.equal(measured?.reusedMethod?.identity, record.identity);
-  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.methodId === record.methodId && part.applicability?.reusable === true), true);
+  assert.equal(measured?.geometryAlgorithms?.parts?.filter(part => part.operation === 'add_sdf_mesh').every(part => part.methodId === record.methodId && part.applicability?.reusable === true), true);
   assert.equal(run.invokes.length >= 2, true, JSON.stringify(run.invokes.map(row => ({ status: row.status, out: row.output?.status ?? null, reason: row.output?.reason ?? row.output?.failureCode ?? null, digest: row.output?.sceneDigest ?? row.output?.constructionSummary?.sceneDigest ?? null }))));
   assert.equal(run.invokes[1]?.input?.operations?.some(item => item.op === 'add_sdf_mesh'), true);
   const verified = run.invokes[1]?.output?.structuralVerification ?? run.observes.at(-1)?.output?.structuralVerification;
@@ -575,15 +726,15 @@ test('verified structural receipts admit a durable method that a later mission c
   const failed = object => ({
     kind: 'tool', name: 'application_invoke', status: 'ok',
     output: {
-      structuralVerification: { status: 'failed', unsatisfied: [{ kind: 'connected' }], bindings: [{ objects: [object] }] },
+      structuralVerification: { status: 'failed', unsatisfied: [{ kind: 'connected' }], bindings: [{ part: object, objects: [object] }] },
       geometryMeasurements: { connected: { connected: false } }
     }
   });
   const fused = object => ({
     kind: 'tool', name: 'application_invoke', status: 'ok',
-    input: { operations: [{ op: 'add_sdf_mesh', args: { name: 'Assembly' } }] },
+    input: { operations: [{ op: 'add_sdf_mesh', args: { name: object } }] },
     output: {
-      structuralVerification: { status: 'passed' },
+      structuralVerification: { status: 'passed', bindings: [{ part: object, objects: [object] }] },
       geometryMeasurements: { connected: { connected: true } },
       sceneDigest: sha256(object)
     }
@@ -599,6 +750,6 @@ test('verified structural receipts admit a durable method that a later mission c
   const later = await measuredLaterMission({ record: stored, projectId });
   const measured = later.discovers[1]?.output?.construction;
   assert.equal(measured?.reusedMethod?.identity, stored.identity);
-  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_sdf_mesh'), true);
+  assert.equal(measured?.geometryAlgorithms?.parts?.some(part => part.operation === 'add_sdf_mesh'), true);
   assert.equal(later.invokes[1]?.output?.structuralVerification?.status, 'passed');
 });

@@ -288,9 +288,69 @@ function methodReuseReason(record) {
   return 'VERIFIED_CONSTRUCTION_METHOD';
 }
 
-function gapTouchesPart(gap, names) {
-  return names.has(gap?.a) || names.has(gap?.b) || names.has(gap?.object) ||
-    names.has(gap?.left) || names.has(gap?.right) || names.has(gap?.from) || names.has(gap?.to);
+function pairKey(left, right) {
+  return [String(left ?? ''), String(right ?? '')].sort().join('\0');
+}
+
+function meshNames(observation) {
+  return (Array.isArray(observation?.objects) ? observation.objects : [])
+    .filter(item => item?.type === 'MESH' && typeof item.name === 'string' && item.name)
+    .map(item => item.name);
+}
+
+function measuredContactComponents(observation) {
+  const exported = observation?.geometryMeasurements?.connected?.components;
+  if (Array.isArray(exported) && exported.length) {
+    return exported
+      .map(component => (Array.isArray(component) ? component : component?.objects ?? [])
+        .filter(name => typeof name === 'string' && name))
+      .filter(component => component.length);
+  }
+  const names = meshNames(observation);
+  if (!names.length) return null;
+  const pairs = Array.isArray(observation?.geometryMeasurements?.pairs)
+    ? observation.geometryMeasurements.pairs.filter(item => item?.kind === 'non_penetration' && item.a && item.b)
+    : [];
+  if (!pairs.length) return null;
+  const gaps = new Set((Array.isArray(observation?.geometryMeasurements?.connected?.gaps)
+    ? observation.geometryMeasurements.connected.gaps : [])
+    .filter(gap => gap?.a && gap?.b)
+    .map(gap => pairKey(gap.a, gap.b)));
+  const adjacency = new Map(names.map(name => [name, new Set()]));
+  for (const pair of pairs) {
+    if (!adjacency.has(pair.a) || !adjacency.has(pair.b)) continue;
+    const touching = pair.penetrating === true || pair.touching === true || pair.distance === 0 ||
+      (gaps.size > 0 && Number.isFinite(pair.distance) && !gaps.has(pairKey(pair.a, pair.b)));
+    if (!touching) continue;
+    adjacency.get(pair.a).add(pair.b);
+    adjacency.get(pair.b).add(pair.a);
+  }
+  const seen = new Set();
+  const components = [];
+  for (const name of names) {
+    if (seen.has(name)) continue;
+    const stack = [name];
+    const component = [];
+    while (stack.length) {
+      const current = stack.pop();
+      if (seen.has(current)) continue;
+      seen.add(current);
+      component.push(current);
+      for (const next of adjacency.get(current) ?? []) stack.push(next);
+    }
+    components.push(component.sort());
+  }
+  return components;
+}
+
+function mainContactComponent(components, bindings) {
+  if (!Array.isArray(components) || !components.length) return null;
+  const bound = new Set((bindings ?? []).flatMap(item => item.objects ?? []));
+  return [...components].sort((left, right) => {
+    const leftBound = left.filter(name => bound.has(name)).length;
+    const rightBound = right.filter(name => bound.has(name)).length;
+    return rightBound - leftBound || right.length - left.length || left[0].localeCompare(right[0]);
+  })[0];
 }
 
 export function partSituationsFromMeasuredObservation(requirements, observation) {
@@ -298,23 +358,34 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
   const verification = verifyStructuralRequirements({ requirements, observation });
   if (!Array.isArray(verification?.bindings) || verification.bindings.length === 0) return null;
   const connected = observation.geometryMeasurements?.connected;
-  const gaps = Array.isArray(connected?.gaps) ? connected.gaps : [];
-  const measuredGaps = gaps.filter(gap => gap && (gap.a || gap.b || gap.object || gap.left || gap.right));
   const hardTransitions = Array.isArray(observation.geometryMeasurements?.transitions?.hardTransitions)
     ? observation.geometryMeasurements.transitions.hardTransitions
     : [];
+  const components = measuredContactComponents(observation);
+  const main = mainContactComponent(components, verification.bindings);
+  const fragmented = Array.isArray(components) && components.length > 1;
+  const uniqueMain = fragmented && Array.isArray(main) && main.length > 1;
   const situations = {};
   for (const binding of verification.bindings) {
-    const names = new Set(Array.isArray(binding.objects) ? binding.objects : []);
-    if (!names.size) continue;
-    // Assembly-wide disconnected without per-part gap evidence is incomplete.
-    // Do not copy that assembly flag onto every bound part.
-    const disconnected = connected?.status === 'measured' && connected.connected === false &&
-      measuredGaps.some(gap => gapTouchesPart(gap, names));
+    const names = Array.isArray(binding.objects) ? binding.objects : [];
+    if (!names.length) continue;
+    // Localize only from measured contact components. A gap names both ends,
+    // so the still-attached body must not inherit the floating part's defect.
+    // A fully fragmented assembly has no attached core, so every bound part
+    // stays disconnected instead of picking a part by name order.
+    const disconnected = uniqueMain
+      ? names.some(name => !main.includes(name))
+      : fragmented;
     situations[binding.part] = situationFromMeasurement({
-      object: binding.objects[0],
+      object: names[0],
       disconnected,
-      hardTransition: hardTransitions.some(item => names.has(item?.object) || names.has(item?.name) || names.has(item?.a) || names.has(item?.b))
+      hardTransition: hardTransitions.some(item => names.includes(item?.object) || names.includes(item?.name) || names.includes(item?.a) || names.includes(item?.b))
+    });
+  }
+  if (connected?.status === 'measured' && connected.connected === false) {
+    situations.assembly = Object.freeze({
+      ...situationFromMeasurement({ object: 'assembly', disconnected: true }),
+      scope: 'assembly'
     });
   }
   return Object.keys(situations).length ? situations : null;

@@ -386,6 +386,37 @@ export function createApplicationBridgeTools({
   // Per-run cache of the latest measured scene; only reused when the resumed
   // .blend baseline has the same scene digest.
   let lastMeasured = null;
+  const measuredIdentity = observation => Object.freeze({
+    sceneDigest: typeof observation?.sceneDigest === 'string' ? observation.sceneDigest : null,
+    meshIdentities: Object.freeze((observation?.objects ?? [])
+      .map(item => item?.meshIdentity)
+      .filter(value => typeof value === 'string' && value)
+      .sort())
+  });
+  const rememberMeasured = async (observation, verification = null) => {
+    let blendSha256 = null;
+    if (typeof localBlender?.readBytes === 'function') {
+      const bytes = await localBlender.readBytes(BLEND_PATH);
+      if (bytes) blendSha256 = sha256(bytes);
+    }
+    lastMeasured = {
+      observation,
+      verification,
+      identity: Object.freeze({ ...measuredIdentity(observation), blendSha256 })
+    };
+  };
+  const currentMeasuredIfBound = async () => {
+    const observation = lastMeasured?.observation;
+    if (!observation?.geometryMeasurements) return null;
+    const identity = lastMeasured.identity ?? measuredIdentity(observation);
+    if (!/^[a-f0-9]{64}$/.test(identity.sceneDigest ?? '')) return null;
+    if (typeof localBlender?.readBytes !== 'function') return null;
+    const bytes = await localBlender.readBytes(BLEND_PATH);
+    const blendSha256 = bytes ? sha256(bytes) : null;
+    if (!blendSha256 || blendSha256 !== identity.blendSha256) return null;
+    if (observation.sceneDigest !== identity.sceneDigest) return null;
+    return observation;
+  };
   const missionBinding = () => {
     const current = fence();
     return current ? {
@@ -663,10 +694,8 @@ export function createApplicationBridgeTools({
         const methods = typeof listConstructionMethods === 'function'
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
-        let measuredScene = null;
-        if (lastMeasured?.observation?.geometryMeasurements) {
-          measuredScene = lastMeasured.observation;
-        } else if (blender?.available === true) {
+        let measuredScene = await currentMeasuredIfBound();
+        if (!measuredScene && blender?.available === true) {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists()
             : await workspaceHasBlend(projectCoordinator);
@@ -679,7 +708,7 @@ export function createApplicationBridgeTools({
             if (ran.status === 'ok' && ran.result?.observation) {
               const extras = measurementExtras(ran, ran.result.observation);
               measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
-              lastMeasured = { observation: measuredScene, verification: null };
+              await rememberMeasured(measuredScene, null);
             }
           }
         }
@@ -793,7 +822,7 @@ export function createApplicationBridgeTools({
         });
         const extras = measurementExtras(ran, observation, { glbSha256, workspaceRevision });
         const structural = await structuralFeedback(observation, missionRequirements, extras);
-        lastMeasured = { observation: { ...observation, geometryMeasurements: extras.geometryMeasurements }, verification: structural.structuralVerification };
+        await rememberMeasured({ ...observation, geometryMeasurements: extras.geometryMeasurements }, structural.structuralVerification);
         return {
           status: 'observed',
           applicationState: state,
@@ -1224,7 +1253,7 @@ export function createApplicationBridgeTools({
             { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
           expectedCommitContentDigest = selected.contentDigest;
           expectedSceneDigest = baseObservation?.sceneDigest ?? undefined;
-          if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+          if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
           if (changeScope != null) acceptedScope = selected.changeScope;
           await pruneExperimentCandidateFiles(projectCoordinator, localBlender, selected.candidateBlend ?? null, fence());
         }
@@ -1339,7 +1368,7 @@ export function createApplicationBridgeTools({
             const restoreVerified = previousVisual
               ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
               : null;
-            if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+            if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
             if (typeof localBlender?.workspace === 'string') {
               for (const item of requestOps.filter(op => op.op === 'run_isolated_script' && typeof op.args?.path === 'string')) {
                 try { await unlink(path.join(localBlender.workspace, item.args.path)); } catch { /* already absent */ }
@@ -1365,7 +1394,7 @@ export function createApplicationBridgeTools({
           acceptedVisualRevision = visualRevision;
           acceptedScope = scopeReport;
           trialScriptReceipts = trial.result.receipts.filter(item => item.op === 'run_isolated_script');
-          if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+          if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
           const saves = requestOps.filter(item => item.op === 'save_blend');
@@ -1482,7 +1511,7 @@ export function createApplicationBridgeTools({
               artifactSha256: boundGlbSha256 ?? blend?.sha256 ?? null
             });
           }
-          if (blend) lastMeasured = { observation: { ...observation, geometryMeasurements: extras.geometryMeasurements }, verification: structural.structuralVerification };
+          if (blend) await rememberMeasured({ ...observation, geometryMeasurements: extras.geometryMeasurements }, structural.structuralVerification);
         }
         const operationResults = [...trialScriptReceipts, ...ran.result.receipts]
           .filter(item => BLENDER_REPORTED_OPS.includes(item.op))
