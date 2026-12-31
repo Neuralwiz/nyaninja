@@ -171,7 +171,7 @@ export function statusFor(code) {
   if (code === 'REPAIR_CONTROL_INTERNAL_ERROR' || code === 'RUNNER_CAS_RETRY_EXHAUSTED') return 500;
   if (code === 'RUNNER_JOB_NOT_FOUND' || code === 'MISSION_NOT_FOUND') return 404;
   if (code.startsWith('RUNNER_') || code.startsWith('MISSION_') ||
-      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('PROJECT_ASSET_') || code.startsWith('CREATIVE_STUDIO_') || code.startsWith('REPAIR_CONTROL_')) return 400;
+      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('PROJECT_ASSET_') || code.startsWith('PROJECT_PREVIEW_READ_') || code.startsWith('CREATIVE_STUDIO_') || code.startsWith('REPAIR_CONTROL_')) return 400;
   return 500;
 }
 
