@@ -86,7 +86,8 @@ test('owner progress for a mission without a committed plan is readable', async 
 test('Studio does not restore a failed mission as Redo', () => {
   const source = readFileSync(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
   assert.equal(source.includes('if(verdict.state!=="waiting")setOperatorState("Redo","success")'), false);
-  assert.match(source, /verdict\.state==="error"\)setOperatorState\("Stoppat","error"\)/);
+  assert.match(source, /\["failed","blocked"\]\.includes\(lastAssistant\._savedStatus\)\)setOperatorState\("Stoppat","error"\)/);
+  assert.match(source, /else setOperatorState\("Redo","success"\)/);
   const handler = readFileSync(new URL('../src/runner/chat-http-handler.mjs', import.meta.url), 'utf8');
   assert.match(handler, /Körningen stoppades/);
 });

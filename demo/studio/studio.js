@@ -3527,8 +3527,7 @@ async function restoreChatSession({showError=false}={}){
     },{game:lastAssistant._turn.game});
     finishTurn(lastAssistant,verdict);
     if(verdict.state==="waiting")setOperatorState("Väntar på dig","warning");
-    else if(verdict.state==="error")setOperatorState("Stoppat","error");
-    else if(verdict.state==="warning")setOperatorState(verdict.text||"Klart med förbehåll","warning");
+    else if(verdict.state==="error"||["failed","blocked"].includes(lastAssistant._savedStatus))setOperatorState("Stoppat","error");
     else setOperatorState("Redo","success");
    }else restoreChatTerminal(lastAssistant,activity);
   }
