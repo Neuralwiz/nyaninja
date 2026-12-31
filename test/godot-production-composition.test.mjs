@@ -147,3 +147,25 @@ test('production project_build calls the Godot composition path', async () => {
   assert.doesNotMatch(source, /publishArtifact:\s*(?:async\s*)?\(/);
   assert.doesNotMatch(source, /GODOT_PRODUCTION_TOOLCHAIN_NOT_CONFIGURED/);
 });
+
+test('workspace source identity fails closed for missing bytes, invalid hashes and duplicates', () => {
+  assert.throws(() => workspaceDigestFromFiles([{ path: 'assets/boss.glb' }]),
+    /GODOT_WORKSPACE_FILE_DIGEST_MISSING/);
+  assert.throws(() => workspaceDigestFromFiles([{ path: 'assets/boss.glb', sha256: 'bad' }]),
+    /GODOT_WORKSPACE_FILE_DIGEST_INVALID/);
+  assert.throws(() => workspaceDigestFromFiles([
+    { path: 'scenes/room.tscn', content: 'a' },
+    { path: 'scenes/room.tscn', content: 'b' }
+  ]), /GODOT_WORKSPACE_DUPLICATE_FILE/);
+  assert.throws(() => workspaceDigestFromFiles([{ path: '../escape.gd', content: 'a' }]),
+    /GODOT_WORKSPACE_INVENTORY_INVALID/);
+  assert.equal(workspaceDigestFromFiles([
+    { path: 'scenes/room.tscn', content: 'scene contents' },
+    { path: 'assets/boss.glb', sha256: 'b'.repeat(64) }
+  ]), workspaceDigestFromFiles([
+    { path: 'assets/boss.glb', sha256: 'b'.repeat(64) },
+    { path: 'scenes/room.tscn', content: 'scene contents' }
+  ]));
+  assert.notEqual(workspaceDigestFromFiles([{ path: 'scene.gd', content: 'one' }]),
+    workspaceDigestFromFiles([{ path: 'scene.gd', content: 'two' }]));
+});
