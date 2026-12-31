@@ -188,6 +188,20 @@ test('computer observe reports capacity, disk, jobs and toolchain without proces
     const numpy = result.toolchain.find(tool => tool.name === 'numpy');
     assert.ok(numpy);
     assert.equal(numpy.path, result.toolchain.find(tool => tool.name === 'python3').path);
+    assert.ok(result.toolchain.some(tool => tool.name === 'godot'));
+    assert.ok(result.toolchain.some(tool => tool.name === 'blender'));
+    assert.ok(result.toolchain.some(tool => tool.name === 'blenderPython'));
+    assert.ok(result.toolchain.some(tool => tool.name === 'mujocoPython'));
+    const blender = result.toolchain.find(tool => tool.name === 'blender');
+    if (blender?.available) assert.match(String(blender.version), /^Blender /);
+    assert.equal(result.toolchain.length <= 12, true);
+    if (result.cpuQuota != null) assert.equal(typeof result.cpuQuota, 'string');
+    const mujocoPython = result.toolchain.find(tool => tool.name === 'mujocoPython');
+    const mujoco = result.toolchain.find(tool => tool.name === 'mujoco');
+    if (mujocoPython?.available && mujoco?.available) {
+      assert.match(String(mujocoPython.version), /^Python /);
+      assert.notEqual(mujocoPython.version, mujoco.version);
+    }
     assert.equal(typeof result.os, 'string');
     assert.equal(typeof result.arch, 'string');
     assert.equal(result.toolchainReused, false);

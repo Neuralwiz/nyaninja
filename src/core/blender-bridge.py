@@ -16,6 +16,7 @@ import base64
 import hashlib
 import json
 import math
+import struct
 import resource
 import os
 import shutil
@@ -982,12 +983,26 @@ def op_add_action(args):
             bone.keyframe_insert(data_path="location", frame=frame)
         start = frame if start is None else min(start, frame)
         end = frame if end is None else max(end, frame)
+    events = args.get("events")
+    stored_events = []
+    if events is not None:
+        if not isinstance(events, list) or len(events) > 32:
+            fail("BLENDER_ACTION_EVENTS_INVALID")
+        for item in events:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"]:
+                fail("BLENDER_ACTION_EVENTS_INVALID")
+            time = item.get("time")
+            if not isinstance(time, (int, float)) or time < 0 or time > 12:
+                fail("BLENDER_ACTION_EVENTS_INVALID")
+            stored_events.append({"name": item["name"][:32], "time": float(time)})
+        action["nyaninja_events"] = json.dumps(stored_events, separators=(",", ":"))
+        action["nyaninja_loop"] = args.get("loop") is True
     bpy.ops.object.mode_set(mode="OBJECT")
     scene = bpy.context.scene
     if start is not None:
         scene.frame_start = min(scene.frame_start, start)
         scene.frame_end = max(scene.frame_end, end)
-    return {"action": action.name, "frameStart": scene.frame_start, "frameEnd": scene.frame_end}
+    return {"action": action.name, "frameStart": scene.frame_start, "frameEnd": scene.frame_end, "events": stored_events}
 
 
 def op_add_camera(args):
@@ -1597,10 +1612,61 @@ def render_contact_sheet(path, camera, center, offsets, width, height):
     return {"width": width * max(1, len(frames)), "height": height, "frames": frames}
 
 
+def attach_action_events_to_glb(path):
+    data = path.read_bytes()
+    if len(data) < 20 or data[:4] != b"glTF":
+        fail("BLENDER_GLB_INVALID")
+    json_len = struct.unpack_from("<I", data, 12)[0]
+    json_start = 20
+    json_end = json_start + json_len
+    if json_end > len(data):
+        fail("BLENDER_GLB_INVALID")
+    doc = json.loads(data[json_start:json_end].decode("utf-8"))
+    events_by_name = {}
+    for action in bpy.data.actions:
+        raw = action.get("nyaninja_events")
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, list):
+            events_by_name[action.name] = {
+                "events": parsed,
+                "loop": action.get("nyaninja_loop") is True
+            }
+    changed = False
+    for clip in doc.get("animations") or []:
+        if not isinstance(clip, dict):
+            continue
+        bound = events_by_name.get(clip.get("name"))
+        if not bound:
+            continue
+        extras = clip.get("extras") if isinstance(clip.get("extras"), dict) else {}
+        extras["events"] = bound["events"]
+        extras["loop"] = bound["loop"]
+        clip["extras"] = extras
+        changed = True
+    if not changed:
+        return
+    encoded = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    encoded += b" " * ((4 - (len(encoded) % 4)) % 4)
+    rest = data[json_end:]
+    total = 12 + 8 + len(encoded) + len(rest)
+    out = bytearray()
+    out += struct.pack("<4sII", b"glTF", 2, total)
+    out += struct.pack("<I4s", len(encoded), b"JSON")
+    out += encoded
+    out += rest
+    path.write_bytes(bytes(out))
+
+
 def op_export_glb(args, workspace):
     path = application_write_path(workspace, args.get("path") or "assets/application/export.glb", suffix=".glb")
     path.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", export_animations=True, export_apply=True)
+    bpy.ops.export_scene.gltf(filepath=str(path), export_format="GLB", export_animations=True, export_apply=True, export_extras=True)
+    attach_action_events_to_glb(path)
     if not path.is_file() or path.stat().st_size < 12:
         fail("BLENDER_GLB_EXPORT_FAILED")
     data = path.read_bytes()
@@ -4190,9 +4256,14 @@ def main():
     result_path = args.result.resolve()
     if not request_path.is_relative_to(workspace) or not result_path.is_relative_to(workspace):
         fail("BLENDER_PATH_INVALID")
-    request = json.loads(request_path.read_text(encoding="utf-8"))
+    request_bytes = request_path.read_bytes()
+    request = json.loads(request_bytes.decode("utf-8"))
     if not isinstance(request, dict) or request.get("schema") != "nyaninja/blender-bridge-request/v1":
         fail("BLENDER_REQUEST_INVALID")
+    request_id = request.get("requestId")
+    if request_id is not None and (not isinstance(request_id, str) or not request_id or len(request_id) > 80):
+        fail("BLENDER_REQUEST_INVALID")
+    request_sha256 = hashlib.sha256(request_bytes).hexdigest()
     operations = request.get("operations")
     if not isinstance(operations, list) or not operations or len(operations) > MAX_OPS:
         fail("BLENDER_OPERATIONS_INVALID")
@@ -4229,7 +4300,7 @@ def main():
     trial_files = _application_files(trial_root) if trial or expected_commit is not None or expected_commit_content is not None else None
     finished = False
     try:
-        _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content)
+        _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content, request_id, request_sha256)
         finished = True
     finally:
         if trial_files is not None and (trial or not finished):
@@ -4243,7 +4314,7 @@ def main():
                 render_op is not None and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
-def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None):
+def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None, request_id=None, request_sha256=None):
     scope = scope_before = scope_report = None
     if request.get("changeScope") is not None:
         if baseline is None:
@@ -4301,6 +4372,8 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         **({"changeScope": scope_report} if scope_report is not None else {}),
         "schema": "nyaninja/blender-bridge-result/v1",
         "status": "ok",
+        "requestId": request_id,
+        "requestSha256": request_sha256,
         "blenderVersion": bpy.app.version_string,
         "background": bool(bpy.app.background),
         "operationCount": len(receipts),
