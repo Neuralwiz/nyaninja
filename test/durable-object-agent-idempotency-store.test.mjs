@@ -14,6 +14,7 @@ function mockSqliteStorage() {
       catch (error) { rows = before; throw error; }
     },
     kv: {
+      delete(key) { rows.delete(key); },
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
       put(key, value) { rows.set(key, structuredClone(value)); },
       list({ prefix = '' } = {}) {
@@ -187,4 +188,20 @@ test('cancelled is a valid terminal outcome for a tool whose execution was abort
     tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
   });
   assert.equal((await store.get('act_cancelled')).status, 'cancelled');
+});
+
+test('large completed observations survive replay, corruption fails closed and owner erasure removes payloads', async () => {
+  const storage = mockSqliteStorage();
+  const open = () => createDurableObjectAgentIdempotencyStore({ storage });
+  const start = { status: 'started', runId: 'runA', executionId: 'a', leaseExpiresAt: new Date().toISOString() };
+  const result = { ...start, status: 'completed', output: { data: 'å🦊'.repeat(24000) } };
+  await open().create('action', start);
+  await open().update('action', result);
+  assert.deepEqual(await open().get('action'), result);
+  const keys = [...storage.kv.list().keys()];
+  assert.ok(keys.length > 1);
+  storage.kv.delete(keys.find(key => key.includes(':output:')));
+  await assert.rejects(open().get('action'), /CORRUPT/);
+  await open().eraseRuns(['runA']);
+  assert.equal(storage.kv.list().size, 0);
 });
