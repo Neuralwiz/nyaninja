@@ -12,6 +12,18 @@ export function createAgentRunBudget({
   let activeStartedAt = started;
   let runCostUsd = 0;
   let pausedAt = null;
+  // A fresh mission balance already excludes spend persisted before this attempt.
+  // Restoring active time must never replenish the balance or the cumulative run cap.
+  let spentSinceSnapshotUsd = 0;
+  function remainingUsd() {
+    const cap = Number.isFinite(policy.maxRunCostUsd) && policy.maxRunCostUsd > 0
+      ? policy.maxRunCostUsd - runCostUsd : null;
+    const credit = Number.isFinite(policy.remainingUsd)
+      ? policy.remainingUsd - (policy.remainingUsdIsLiveMissionBalance === true ? spentSinceSnapshotUsd : runCostUsd)
+      : null;
+    if (cap === null && credit === null) return null;
+    return Math.max(0, Math.min(cap ?? Infinity, credit ?? Infinity));
+  }
 
   return {
     remainingRunMs() {
@@ -30,7 +42,10 @@ export function createAgentRunBudget({
       }
     },
     addCost(costUsd) {
-      if (Number.isFinite(costUsd) && costUsd > 0) runCostUsd += costUsd;
+      if (Number.isFinite(costUsd) && costUsd > 0) {
+        runCostUsd += costUsd;
+        spentSinceSnapshotUsd += costUsd;
+      }
       return runCostUsd;
     },
     costUsd() {
@@ -38,14 +53,10 @@ export function createAgentRunBudget({
     },
     exhaustedReason() {
       if (this.remainingRunMs() <= 0) return 'RUN_TIME_BUDGET';
-      if (policy.maxRunCostUsd > 0 && runCostUsd >= policy.maxRunCostUsd) return 'COST_CEILING_EXCEEDED';
+      if (remainingUsd() === 0) return 'COST_CEILING_EXCEEDED';
       return null;
     },
-    remainingUsd() {
-      if (Number.isFinite(policy.remainingUsd)) return Math.max(0, policy.remainingUsd - runCostUsd);
-      if (policy.maxRunCostUsd > 0) return Math.max(0, policy.maxRunCostUsd - runCostUsd);
-      return null;
-    },
+    remainingUsd,
     pause() {
       if (pausedAt == null) pausedAt = now();
     },
