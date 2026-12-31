@@ -347,7 +347,11 @@ async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence
   if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return { rejected: [] };
   const isolated = isolateApplicationWorkspaceFiles(result.workspaceFiles);
   const prior = new Map((snapshot?.files ?? []).map(file => [file.path, file]));
-  for (const file of isolated.files) {
+  // Publish payloads before their manifests. A manifest is a commit marker,
+  // not proof that its referenced chunks have already reached the coordinator.
+  const isManifest = file => /(?:^|[/.\-])manifest\.json$/.test(file.path);
+  const ordered = isolated.files.filter(file => !isManifest(file)).concat(isolated.files.filter(isManifest));
+  for (const file of ordered) {
     if (!file || typeof file.path !== 'string' || typeof file.content !== 'string' || !allow(file.path)) continue;
     const previous = prior.get(file.path);
     if (previous?.sha256 === file.sha256) continue;
