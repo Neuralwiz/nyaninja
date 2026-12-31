@@ -2446,7 +2446,16 @@ function chatHttpFailureCopy(code){
   LIVE_RUN_PAUSED:"Körningen pausades. Öppna uppdraget igen och fortsätt själv om du vill.",
   LIVE_RUN_FAILED:"Körningen misslyckades innan den blev klar. Ingenting startas om automatiskt.",
   LIVE_RUN_ENDED:"Körningen är avslutad. Hämta resultatet från uppdragshistoriken.",
-  LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt."
+  LIVE_RUN_NOT_FOUND:"Den live-körningen finns inte längre på servern. Ingenting startas om automatiskt.",
+  CHAT_MISSION_COST_AUTHORIZE_INVALID:"Uppdragsbudgeten måste vara ett belopp upp till $5.",
+  CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED:"Bara du som ägare kan höja uppdragsbudgeten.",
+  CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE:"Uppdragsbudgeten kunde inte sparas just nu. Försök igen om en liten stund.",
+  MISSION_COST_AUTHORIZE_AFTER_SPEND:"Uppdragsbudgeten kan bara höjas innan uppdraget har börjat förbruka.",
+  MISSION_COST_AUTHORIZE_CAPPED:"Den här uppdragsbudgeten är redan sänkt och kan inte höjas igen.",
+  MISSION_COST_AUTHORIZE_LOCKED:"Uppdragsbudgeten är redan satt för det här uppdraget.",
+  MISSION_COST_AUTHORIZE_PROJECT_MISMATCH:"Uppdragsbudgeten hör till ett annat projekt.",
+  MISSION_COST_AUTHORIZE_BELOW_CURRENT:"Den valda uppdragsbudgeten är lägre än den budget som redan gäller.",
+  MISSION_COST_AUTHORIZE_MAX_EXCEEDED:"Uppdragsbudgeten kan vara högst $5."
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }

@@ -614,4 +614,17 @@ test('Studio lets the owner authorize up to five dollars on a new mission and sh
   assert.match(stream, /authorizeMissionCostUsd/);
   const continuation = source.slice(source.indexOf('async function continueOwnerRun('), source.indexOf('async function continueOwnerRun(') + 1800);
   assert.doesNotMatch(continuation, /authorizeMissionCostUsd/);
+  for (const code of [
+    'CHAT_MISSION_COST_AUTHORIZE_INVALID',
+    'CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED',
+    'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE',
+    'MISSION_COST_AUTHORIZE_AFTER_SPEND',
+    'MISSION_COST_AUTHORIZE_CAPPED',
+    'MISSION_COST_AUTHORIZE_LOCKED',
+    'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+    'MISSION_COST_AUTHORIZE_BELOW_CURRENT',
+    'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+  ]) {
+    assert.match(source, new RegExp(code + ':"[^"]+"'));
+  }
 });

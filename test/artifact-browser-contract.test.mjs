@@ -134,6 +134,9 @@ test('logged artifact requests never retain launch codes or grant values', () =>
   const serialized = JSON.stringify({ logged, summary });
   assert.equal(serialized.includes(code), false);
   assert.equal(serialized.includes(grantId), false);
+  assert.equal(logged[0].cookiePresent, true);
+  assert.deepEqual(logged[0].cookieNames, ['__Host-nyaninja_artifact']);
+  assert.equal(Object.hasOwn(logged[0], 'cookie'), false);
   assert.equal(redactArtifactObservationUrl(launchUrl),
     'https://artifacts.example/v1/projects/' + projectId + '/artifact-launch');
 });

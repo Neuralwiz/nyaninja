@@ -251,14 +251,28 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         ].includes(reason);
         return response(conflict ? 409 : 503, { ok: false, error: reason });
       }
-      if (authorized.budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
-          !Number.isSafeInteger(authorized.budget?.budgetMicroUsd) ||
-          authorized.budget.budgetMicroUsd > authorizedMicroUsd) {
+      let budget = authorized.budget;
+      if (budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
+          !Number.isSafeInteger(budget?.budgetMicroUsd) ||
+          budget.budgetMicroUsd > authorizedMicroUsd) {
+        budget = await coordinator(env, body.projectId).getMissionModelCostBudget({ missionId: body.missionId });
+      }
+      if (budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
+          !Number.isSafeInteger(budget?.budgetMicroUsd) ||
+          budget.budgetMicroUsd > authorizedMicroUsd) {
         throw new Error('CHAT_MISSION_COST_AUTHORIZE_UNENFORCED');
       }
     } catch (error) {
-      if (error?.message === 'MISSION_COST_AUTHORIZE_INVALID') {
+      const message = String(error?.message ?? '');
+      if (message === 'MISSION_COST_AUTHORIZE_INVALID' || message === 'MISSION_COST_MISSION_ID_INVALID') {
         return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+      }
+      if ([
+        'MISSION_COST_AUTHORIZE_AFTER_SPEND', 'MISSION_COST_AUTHORIZE_CAPPED',
+        'MISSION_COST_AUTHORIZE_LOCKED', 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+        'MISSION_COST_AUTHORIZE_BELOW_CURRENT', 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+      ].includes(message)) {
+        return response(409, { ok: false, error: message });
       }
       return response(503, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE' });
     }
