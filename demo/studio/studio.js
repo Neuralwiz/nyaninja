@@ -384,6 +384,7 @@ async function inspectPreview(image,revision,runtimeError=null){
   await streamChat({
    message:requestMessage,clientMessageId:crypto.randomUUID(),
    history:priorHistory.map(item=>({...item,content:clipHistoryContent(item.content)})),image:image||null,webSearch:false,signal:inspectController.signal,
+   authorizeMissionCostUsd:firstMessage?selectedAuthorizeMissionCostUsd():null,
    ...turnStreamHandlers(assistant,body,meta=>{
     body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:body._raw?draftText(body._raw):chatBodyText(body));
     const ok=meta.status==="completed";inspectionFinished=ok;
@@ -1110,17 +1111,30 @@ function groupSummary(work){
 /* ── Förlopp ─────────────────────────────────────────────────────────────────
  * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
  * screens the plan is shown only here; smaller screens keep it inside the working step group). */
-const progress={plan:null,used:new Set(),shot:null,caption:"",costUsd:0,reservedUsd:0,remainingUsd:null,sources:[],browserSteps:[]};
+const progress={plan:null,used:new Set(),shot:null,caption:"",budgetUsd:null,costUsd:0,reservedUsd:0,uncertainUsd:0,remainingUsd:null,sources:[],browserSteps:[]};
 const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",github:"GitHub-källkod",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
 function noteStepUsed(li){
  const kind=STEP_KINDS.find(([,match])=>match(li));
  if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
 }
-function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.costUsd=0;progress.reservedUsd=0;progress.remainingUsd=null;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
+function resetProgress(){progress.plan=null;progress.used.clear();progress.shot=null;progress.caption="";progress.budgetUsd=null;progress.costUsd=0;progress.reservedUsd=0;progress.uncertainUsd=0;progress.remainingUsd=null;progress.sources=[];progress.browserSteps=[];renderProgressPanel();}
+function applyMissionBudget(budget){
+ if(!budget||typeof budget!=="object")return;
+ if(Number.isSafeInteger(budget.budgetMicroUsd))progress.budgetUsd=budget.budgetMicroUsd/1e6;
+ if(Number.isSafeInteger(budget.spentMicroUsd))progress.costUsd=budget.spentMicroUsd/1e6;
+ if(Number.isSafeInteger(budget.reservedMicroUsd))progress.reservedUsd=budget.reservedMicroUsd/1e6;
+ if(Number.isSafeInteger(budget.uncertainSpentMicroUsd))progress.uncertainUsd=budget.uncertainSpentMicroUsd/1e6;
+ if(Number.isSafeInteger(budget.remainingMicroUsd))progress.remainingUsd=budget.remainingMicroUsd/1e6;
+ renderProgressPanel();
+}
+function selectedAuthorizeMissionCostUsd(){
+ const value=Number($("#missionBudgetSelect")?.value);
+ return value===5?5:null;
+}
 function renderProgressPanel(){
  const panel=$("#progressPanel");if(!panel)return;
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
- const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0||progress.reservedUsd>0||Number.isFinite(progress.remainingUsd);
+ const hasLive=Boolean(progress.shot),hasBrowser=progress.browserSteps.length>0,hasSources=progress.sources.length>0,hasCost=progress.costUsd>0||progress.reservedUsd>0||progress.uncertainUsd>0||Number.isFinite(progress.remainingUsd)||Number.isFinite(progress.budgetUsd);
  panel.hidden=!hasPlan&&!used.length&&!hasLive&&!hasBrowser&&!hasSources&&!hasCost;
  workspacePanel.setProgressAvailable(!panel.hidden);
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
@@ -1131,7 +1145,7 @@ function renderProgressPanel(){
  $("#progressLiveSection").hidden=!hasLive;
  if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
  else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
- const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Intern uppdragsbudget","förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,"kvar "+(Number.isFinite(progress.remainingUsd)?"$"+progress.remainingUsd.toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Uppdragsbudget "+(Number.isFinite(progress.budgetUsd)?"$"+progress.budgetUsd.toFixed(2):"Okänt"),"förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,progress.uncertainUsd>0?"osäkert $"+progress.uncertainUsd.toFixed(4):null,"kvar "+(Number.isFinite(progress.remainingUsd)?"$"+progress.remainingUsd.toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -2169,7 +2183,7 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
    input.value=item._text;fitComposer();input.focus();input.setSelectionRange(input.value.length,input.value.length);
   }));
  }
- log.append(item);log.classList.add("active");renderProjectTitle();
+ log.append(item);log.classList.add("active");renderProjectTitle();syncComposerContext();
  if(streaming)createTurn(item);
  if(role==="user")log._pinned=true;
  followChat(role==="user");
@@ -2376,12 +2390,13 @@ function updateComposerContext(hasImage){
  syncComposerContext();
 }
 function syncComposerContext(){
- const project=$("#contextProject"),search=$("#contextSearch");
+ const project=$("#contextProject"),search=$("#contextSearch"),budget=$("#missionBudgetControl");
  const headerProject=($("#projectTitle")?.textContent||"").trim();
  if(project){const title=headerProject||"Nytt projekt";project.textContent=title;project.title=title;project.hidden=Boolean(headerProject);}
  if(search)search.hidden=true;
+ if(budget)budget.hidden=$("#chatLog")?.classList.contains("active")===true;
  const context=$("#composerContext");
- if(context)context.hidden=[project,search].every(chip=>!chip||chip.hidden);
+ if(context)context.hidden=[project,search,budget].every(chip=>!chip||chip.hidden);
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");updateComposerContext(true);
@@ -2448,10 +2463,7 @@ function reportCost(event,payload,missionId,epoch){
  else if(event==="activity"&&payload.kind==="workspace.asset_budget_updated"&&Number.isFinite(payload.details?.costUsd)){costUsd=payload.details.costUsd;kind="image";estimated=payload.details.costSource!=="provider";}
  if(Number.isFinite(payload?.runCostUsd)&&payload.runCostUsd>=0){progress.costUsd=payload.runCostUsd;renderProgressPanel();}
  if(payload?.missionBudget&&typeof payload.missionBudget==="object"){
-  if(Number.isSafeInteger(payload.missionBudget.spentMicroUsd))progress.costUsd=payload.missionBudget.spentMicroUsd/1e6;
-  if(Number.isSafeInteger(payload.missionBudget.reservedMicroUsd))progress.reservedUsd=payload.missionBudget.reservedMicroUsd/1e6;
-  if(Number.isSafeInteger(payload.missionBudget.remainingMicroUsd))progress.remainingUsd=payload.missionBudget.remainingMicroUsd/1e6;
-  renderProgressPanel();
+  applyMissionBudget(payload.missionBudget);
  }
  else if(costUsd!==null){progress.costUsd=Math.round((progress.costUsd+costUsd)*10000)/10000;renderProgressPanel();}
  if(costUsd===null||!Number.isSafeInteger(payload.seq))return;
@@ -2459,7 +2471,7 @@ function reportCost(event,payload,missionId,epoch){
 }
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,ownerContinuation=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,ownerContinuation=null,authorizeMissionCostUsd=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onOwnerDecisionRequired,onReset,onDone,onHandoff,onScreenshot,onSources,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
  if(!attach)ensureActiveMissionId();
@@ -2467,7 +2479,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!missionId)throw new Error("MISSION_ID_REQUIRED");
  const response=attach
   ?await fetch(liveRunPath(missionId)+"?after="+attach.after+"&epoch="+encodeURIComponent(attach.epoch||""),{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal})
-  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID(),...(ownerContinuation?{ownerContinuation}:{})}),signal});
+  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID(),...(ownerContinuation?{ownerContinuation}:{}),...(!attach&&!ownerContinuation&&authorizeMissionCostUsd===5?{authorizeMissionCostUsd:5}:{})}),signal});
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":"CHAT_REQUEST_FAILED");
@@ -3413,12 +3425,7 @@ async function restoreChatSession({showError=false}={}){
   if(!loaded.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=loaded.payload;
   if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
-  if(payload.budget&&typeof payload.budget==="object"){
-   if(Number.isSafeInteger(payload.budget.spentMicroUsd))progress.costUsd=payload.budget.spentMicroUsd/1e6;
-   if(Number.isSafeInteger(payload.budget.reservedMicroUsd))progress.reservedUsd=payload.budget.reservedMicroUsd/1e6;
-   if(Number.isSafeInteger(payload.budget.remainingMicroUsd))progress.remainingUsd=payload.budget.remainingMicroUsd/1e6;
-   renderProgressPanel();
-  }
+  if(payload.budget&&typeof payload.budget==="object")applyMissionBudget(payload.budget);
   // Hydration is a replacement, never an append: repeated restores cannot duplicate a transcript.
   const log=$("#chatLog");log.replaceChildren();log.classList.remove("active");chatHistory.length=0;
   log.dataset.missionId=restoringMissionId;
@@ -3916,7 +3923,8 @@ function startNewMission({quiet=false}={}){
  announceMissionReplayContext();
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
- setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();renderProjectTitle();
+ const budgetSelect=$("#missionBudgetSelect");if(budgetSelect)budgetSelect.value="2";
+ setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();renderProjectTitle();syncComposerContext();
  // A new chat keeps the project. The header already names it, so the transcript stays quiet.
  if(!quiet&&memoryRecords.length)toast("Ny chatt · NyaNinja minns fortfarande projektet");
  window.nyaNinjaRememberWorkspaceActive?.({missionId:null});
@@ -4245,6 +4253,7 @@ $("#commandForm").addEventListener("submit",async e=>{
   await streamChat({
    clientMessageId,signal,message:effectiveMessage,
    history:requestHistory,image,webSearch:requestWebSearch,
+   authorizeMissionCostUsd:firstMessage?selectedAuthorizeMissionCostUsd():null,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))
   });
  }catch(error){

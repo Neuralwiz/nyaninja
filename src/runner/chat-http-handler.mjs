@@ -194,6 +194,9 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
   if (body.maxMissionCostUsd != null && (!Number.isFinite(body.maxMissionCostUsd) || body.maxMissionCostUsd < 0.01 || body.maxMissionCostUsd > 1000)) {
     return response(400, { ok: false, error: 'CHAT_MISSION_COST_CAP_INVALID' });
   }
+  if (body.authorizeMissionCostUsd != null && (!Number.isFinite(body.authorizeMissionCostUsd) || body.authorizeMissionCostUsd < 0.01 || body.authorizeMissionCostUsd > 5)) {
+    return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+  }
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
@@ -224,6 +227,40 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
       if (!Number.isSafeInteger(capped?.budgetMicroUsd) || capped.budgetMicroUsd > capMicroUsd) throw new Error('CHAT_MISSION_COST_CAP_UNENFORCED');
     } catch {
       return response(503, { ok: false, error: 'CHAT_MISSION_COST_CAP_UNAVAILABLE' });
+    }
+  }
+  if (body.authorizeMissionCostUsd != null) {
+    // Raising a new Mission ceiling is durable and owner-only. Continuation, grants and workers cannot do it.
+    if (agentGrant || grantToken || missionContinuation != null || body.ownerContinuation != null || !executionKey) {
+      return response(403, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_OWNER_REQUIRED' });
+    }
+    const authorizedMicroUsd = Math.round(body.authorizeMissionCostUsd * 1_000_000);
+    if (!Number.isSafeInteger(authorizedMicroUsd) || authorizedMicroUsd < 10_000 || authorizedMicroUsd > 5_000_000) {
+      return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+    }
+    try {
+      const authorized = await coordinator(env, body.projectId).authorizeMissionModelCostBudget({
+        missionId: body.missionId, projectId: body.projectId, authorizedMicroUsd, actor: 'owner'
+      });
+      if (authorized?.authorized !== true) {
+        const reason = typeof authorized?.reason === 'string' ? authorized.reason : 'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE';
+        const conflict = [
+          'MISSION_COST_AUTHORIZE_AFTER_SPEND', 'MISSION_COST_AUTHORIZE_CAPPED',
+          'MISSION_COST_AUTHORIZE_LOCKED', 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH',
+          'MISSION_COST_AUTHORIZE_BELOW_CURRENT', 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED'
+        ].includes(reason);
+        return response(conflict ? 409 : 503, { ok: false, error: reason });
+      }
+      if (authorized.budget?.authorizedBudgetMicroUsd !== authorizedMicroUsd ||
+          !Number.isSafeInteger(authorized.budget?.budgetMicroUsd) ||
+          authorized.budget.budgetMicroUsd > authorizedMicroUsd) {
+        throw new Error('CHAT_MISSION_COST_AUTHORIZE_UNENFORCED');
+      }
+    } catch (error) {
+      if (error?.message === 'MISSION_COST_AUTHORIZE_INVALID') {
+        return response(400, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_INVALID' });
+      }
+      return response(503, { ok: false, error: 'CHAT_MISSION_COST_AUTHORIZE_UNAVAILABLE' });
     }
   }
   chatRate.set(ip, prior && now - prior.startedAt < 60_000
@@ -721,7 +758,7 @@ async function handleXaiChat(request, env, { hostedRun = false, hostedRunEpoch =
         }
         send('done', { status: result.status, reason: result.reason ?? null, answer, projectOutcome: result.projectOutcome, engineeringMetrics: result.engineeringMetrics ?? null, coworkerEvaluation: result.coworkerEvaluation ?? null, workUnderstanding: result.workUnderstanding ?? null, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: finalSources, sourcesRead: confirmedRead, sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], ownerApprovals: Array.isArray(result.ownerApprovals) ? result.ownerApprovals.slice(0, 12) : [], ownerDecisions: Array.isArray(result.ownerDecisions) ? result.ownerDecisions.slice(0, 4) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status,
           ...(typeof item.output?.status === 'string' ? { outputStatus: item.output.status.slice(0, 40) } : {}),
-          ...(typeof item.output?.chatAsset?.sha256 === 'string' ? { assetSha256: item.output.chatAsset.sha256 } : {}) })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded, planDigest: outcome.scope?.planDigest ?? null, independentReceiptId: outcome.independentReceiptId ?? null, chainIntegrity: outcome.chainIntegrity ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
+          ...(typeof item.output?.chatAsset?.sha256 === 'string' ? { assetSha256: item.output.chatAsset.sha256 } : {}) })), receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0, chatAsset: result.chatAsset ?? null, runCostUsd: accruedRunCostUsd(result), missionBudget: result.missionBudget && typeof result.missionBudget === 'object' ? { budgetMicroUsd: result.missionBudget.budgetMicroUsd ?? null, authorizedBudgetMicroUsd: result.missionBudget.authorizedBudgetMicroUsd ?? null, spentMicroUsd: result.missionBudget.spentMicroUsd ?? null, reservedMicroUsd: result.missionBudget.reservedMicroUsd ?? null, remainingMicroUsd: result.missionBudget.remainingMicroUsd ?? null, uncertainSpentMicroUsd: result.missionBudget.uncertainSpentMicroUsd ?? null } : null, progress: result.progress && typeof result.progress === 'object' ? { modelCalls: result.progress.modelCalls ?? null, costUsd: result.progress.costUsd ?? null, openPlanSteps: result.progress.openPlanSteps ?? null, successfulTools: result.progress.successfulTools ?? null } : null, executionCompleted: outcome.executionCompleted, outcomeVerification: outcome.outcomeVerification, deliveryStatus: typeof result.deliveryStatus === 'string' ? result.deliveryStatus : null, resultDigest: outcome.resultDigest, recoveryNeeded: outcome.recoveryNeeded, planDigest: outcome.scope?.planDigest ?? null, independentReceiptId: outcome.independentReceiptId ?? null, chainIntegrity: outcome.chainIntegrity ?? null, durationMs: Number.isFinite(result.durationMs) ? result.durationMs : null, remainingLimitations: Array.isArray(result.remainingLimitations) ? result.remainingLimitations.slice(0, 8) : [] });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

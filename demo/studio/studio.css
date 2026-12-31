@@ -1557,6 +1557,19 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   text-overflow: ellipsis;
 }
 .context-chip[hidden] { display: none; }
+.mission-budget {
+  gap: 6px;
+  max-width: min(100%, 280px);
+}
+.mission-budget select {
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-weight: 550;
+  padding: 0;
+  max-width: 9.5rem;
+}
 .composer-main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
