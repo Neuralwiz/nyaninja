@@ -1557,6 +1557,19 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   text-overflow: ellipsis;
 }
 .context-chip[hidden] { display: none; }
+.mission-budget {
+  gap: 6px;
+  max-width: min(100%, 280px);
+}
+.mission-budget select {
+  border: 0;
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-weight: 550;
+  padding: 0;
+  max-width: 9.5rem;
+}
 .composer-main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -2626,6 +2639,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio-rail .rail-foot :is(.rail-action, .sonic-toggle, summary) { min-height: var(--control-touch); }
   .rail-search input,
 .memory-form select, .memory-save { height: var(--control-touch); }
+  .mission-budget, .mission-budget select { min-height: var(--control-touch); }
   .memory-actions button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 12px; }
   .rail-chat-delete { width: var(--control-touch); height: var(--control-touch); opacity: .75; }
   .rail-confirm button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 16px; }

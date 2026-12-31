@@ -30,7 +30,9 @@ New Mission cost records default to **USD 2.00**. `MISSION_MODEL_COST_BUDGET_USD
 
 `maxMissionCostUsd` on `/api/chat` lowers that Mission's durable ceiling before the run starts. The cap persists, and later owner continuation cannot raise it.
 
-An explicit owner chat message may raise that Mission ceiling by one configured slice when the next reservation cannot fit, up to ten slices. The raise happens only after a smaller output allowance still cannot fit, and only once for that owner run. A later model call in the same run cannot open another slice. Supervisor continuation keeps the existing ceiling and its own per-wakeup limit. Spent and reserved amounts are never reset.
+The owner may explicitly authorize up to **USD 5.00** for one new Mission through Studio (`authorizeMissionCostUsd` on `/api/chat`). The server enforces that hard maximum. Authorization is bound to the exact `projectId` and `missionId`, recorded with actor and time, and allowed only before any reservation or spend. It is idempotent for the same amount and cannot top up later. A previously lowered cap cannot be raised this way. Delegated grants, continuation capabilities, owner continuation payloads and missing owner credentials are rejected. The default remains USD 2.00 when the owner does not authorize more.
+
+Owner continuation may still migrate a legacy ceiling up to the configured default, but never above an owner-authorized ceiling or a lowered cap, and never by resetting spend. Supervisor continuation keeps the existing ceiling and its own per-wakeup limit. Studio shows the authorized ceiling together with booked spend, reserved amount, uncertain conservative charges and remaining budget.
 
 ## Preflight reservation
 

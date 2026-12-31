@@ -597,3 +597,21 @@ test('a start-screen send does not silently resume the previously confirmed Miss
   assert.match(ensure, /startScreenActive/);
   assert.doesNotMatch(ensure, /a later paid turn must resume the/);
 });
+
+test('Studio lets the owner authorize up to five dollars on a new mission and shows spend separately', () => {
+  assert.match(html, /id="missionBudgetSelect"/);
+  assert.match(html, /Uppdragsbudget/);
+  assert.match(html, /\$2 · standard/);
+  assert.match(html, /\$5 · utökad/);
+  assert.match(source, /authorizeMissionCostUsd/);
+  assert.match(source, /missionBudgetSelect/);
+  assert.match(source, /authorizedBudgetMicroUsd|budgetMicroUsd/);
+  assert.match(source, /förbrukat/);
+  assert.match(source, /reserverat/);
+  assert.match(source, /osäkert/);
+  assert.match(source, /kvar /);
+  const stream = source.slice(source.indexOf('async function streamChat('), source.indexOf('async function continueOwnerRun('));
+  assert.match(stream, /authorizeMissionCostUsd/);
+  const continuation = source.slice(source.indexOf('async function continueOwnerRun('), source.indexOf('async function continueOwnerRun(') + 1800);
+  assert.doesNotMatch(continuation, /authorizeMissionCostUsd/);
+});

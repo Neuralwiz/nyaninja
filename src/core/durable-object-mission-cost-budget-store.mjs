@@ -1,7 +1,9 @@
 const DEFAULT_BUDGET_MICRO_USD = 10_000_000;
 const DEFAULT_RESERVATION_MICRO_USD = 150_000;
 const DEFAULT_TTL_MS = 15 * 60_000;
+const OWNER_AUTHORIZE_MAX_MICRO_USD = 5_000_000;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const PROJECT_ID = /^[a-f0-9]{32}$/;
 const UUID = /^[a-f0-9-]{36}$/i;
 const KEY_PREFIX = 'nyaninja:mission-model-cost:v1:';
 
@@ -43,17 +45,33 @@ export function createDurableObjectMissionCostBudgetStore({
     reservedMicroUsd: record.reservedMicroUsd,
     uncertainSpentMicroUsd: Object.values(record.reservations).reduce((sum, item) => sum + (item?.status === 'settled' && item.costSource === 'conservative_estimate' ? item.actualMicroUsd : 0), 0),
     remainingMicroUsd: Math.max(0, record.budgetMicroUsd - record.spentMicroUsd - record.reservedMicroUsd),
-    exceeded: record.spentMicroUsd + record.reservedMicroUsd > record.budgetMicroUsd
+    exceeded: record.spentMicroUsd + record.reservedMicroUsd > record.budgetMicroUsd,
+    authorizedBudgetMicroUsd: Number.isSafeInteger(record.authorizedBudgetMicroUsd) ? record.authorizedBudgetMicroUsd : null,
+    authorization: record.authorization && typeof record.authorization === 'object' ? {
+      amountMicroUsd: record.authorization.amountMicroUsd,
+      authorizedAt: record.authorization.authorizedAt,
+      actor: record.authorization.actor,
+      projectId: record.authorization.projectId
+    } : null
   });
   const validateRecord = record => {
     if (record?.schema !== 'nyaninja/mission-model-cost/v1' ||
         !validMicro(record.budgetMicroUsd) || !validMicro(record.spentMicroUsd) ||
-        !validMicro(record.reservedMicroUsd) || (record.capMicroUsd !== undefined && (!validMicro(record.capMicroUsd) || record.capMicroUsd < 1)) || !record.reservations ||
+        !validMicro(record.reservedMicroUsd) || (record.capMicroUsd !== undefined && (!validMicro(record.capMicroUsd) || record.capMicroUsd < 1)) ||
+        (record.authorizedBudgetMicroUsd !== undefined && (!validMicro(record.authorizedBudgetMicroUsd) || record.authorizedBudgetMicroUsd < 1)) ||
+        (record.authorization !== undefined && (
+          !record.authorization || typeof record.authorization !== 'object' || Array.isArray(record.authorization) ||
+          !validMicro(record.authorization.amountMicroUsd) || record.authorization.amountMicroUsd < 1 ||
+          typeof record.authorization.authorizedAt !== 'string' || record.authorization.actor !== 'owner' ||
+          typeof record.authorization.projectId !== 'string' || !PROJECT_ID.test(record.authorization.projectId)
+        )) || !record.reservations ||
         typeof record.reservations !== 'object' || Array.isArray(record.reservations)) {
       throw new Error('MISSION_COST_BUDGET_RECORD_INVALID');
     }
     return record;
   };
+  const hasSpendOrReservation = record =>
+    record.spentMicroUsd > 0 || record.reservedMicroUsd > 0 || Object.keys(record.reservations).length > 0;
   const expire = (record, timestamp) => {
     let changed = false;
     for (const reservation of Object.values(record.reservations)) {
@@ -169,6 +187,69 @@ export function createDurableObjectMissionCostBudgetStore({
       return structuredClone(result);
     },
 
+    // Owner-only raise of a new Mission ceiling, up to the hard USD 5 maximum.
+    // Bound to projectId + missionId, recorded once, and refused after spend or a lowered cap.
+    authorize({ missionId, projectId, authorizedMicroUsd, actor } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) || actor !== 'owner' ||
+          !validMicro(authorizedMicroUsd) || authorizedMicroUsd < 1) {
+        throw new Error('MISSION_COST_AUTHORIZE_INVALID');
+      }
+      const key = keyFor(missionId);
+      let result;
+      storage.transactionSync(() => {
+        const record = validateRecord(storage.kv.get(key) ?? empty());
+        const timestamp = now();
+        if (!Number.isFinite(timestamp)) throw new Error('MISSION_COST_CLOCK_INVALID');
+        const expired = expire(record, timestamp);
+        if (authorizedMicroUsd > OWNER_AUTHORIZE_MAX_MICRO_USD) {
+          if (expired) storage.kv.put(key, record);
+          result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_MAX_EXCEEDED', budget: snapshot(record) };
+          return;
+        }
+        if (record.authorization) {
+          if (record.authorization.projectId !== projectId) {
+            if (expired) storage.kv.put(key, record);
+            result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_PROJECT_MISMATCH', budget: snapshot(record) };
+            return;
+          }
+          if (record.authorization.amountMicroUsd === authorizedMicroUsd) {
+            if (expired) storage.kv.put(key, record);
+            result = { authorized: true, duplicate: true, reason: null, budget: snapshot(record) };
+            return;
+          }
+          if (expired) storage.kv.put(key, record);
+          result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_LOCKED', budget: snapshot(record) };
+          return;
+        }
+        if (hasSpendOrReservation(record)) {
+          if (expired) storage.kv.put(key, record);
+          result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_AFTER_SPEND', budget: snapshot(record) };
+          return;
+        }
+        if (record.capMicroUsd != null && authorizedMicroUsd > record.capMicroUsd) {
+          if (expired) storage.kv.put(key, record);
+          result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_CAPPED', budget: snapshot(record) };
+          return;
+        }
+        if (authorizedMicroUsd < record.budgetMicroUsd) {
+          if (expired) storage.kv.put(key, record);
+          result = { authorized: false, duplicate: false, reason: 'MISSION_COST_AUTHORIZE_BELOW_CURRENT', budget: snapshot(record) };
+          return;
+        }
+        record.budgetMicroUsd = authorizedMicroUsd;
+        record.authorizedBudgetMicroUsd = authorizedMicroUsd;
+        record.authorization = {
+          amountMicroUsd: authorizedMicroUsd,
+          authorizedAt: new Date(timestamp).toISOString(),
+          actor: 'owner',
+          projectId
+        };
+        storage.kv.put(key, record);
+        result = { authorized: true, duplicate: false, reason: null, budget: snapshot(record) };
+      });
+      return structuredClone(result);
+    },
+
     // An owner may lower a Mission ceiling. The cap is durable and cannot be raised again.
     cap({ missionId, capMicroUsd } = {}) {
       if (!validMicro(capMicroUsd) || capMicroUsd < 1) throw new Error('MISSION_COST_CAP_INVALID');
@@ -215,8 +296,13 @@ export function createDurableObjectMissionCostBudgetStore({
           result = { raised: false, reason: 'MISSION_COST_OWNER_GRANT_USED', budget: snapshot(record) };
           return;
         }
-        // Owner continuation may migrate an older ceiling, never accumulate new slices.
-        const nextBudget = Math.min(Math.max(record.budgetMicroUsd, budgetMicroUsd), record.capMicroUsd ?? Infinity);
+        // Owner continuation may migrate an older ceiling, never accumulate new slices
+        // and never exceed an owner-authorized ceiling or a lowered cap.
+        const nextBudget = Math.min(
+          Math.max(record.budgetMicroUsd, budgetMicroUsd),
+          record.capMicroUsd ?? Infinity,
+          Number.isSafeInteger(record.authorizedBudgetMicroUsd) ? record.authorizedBudgetMicroUsd : Infinity
+        );
         if (nextBudget <= record.budgetMicroUsd) {
           if (expired) storage.kv.put(key, record);
           result = { raised: false, reason: 'MISSION_COST_CEILING_CAP', budget: snapshot(record) };

@@ -214,6 +214,12 @@
       <div class="composer-context" id="composerContext" aria-label="Kontext för den här chatten" hidden>
         <span class="context-chip" id="contextProject" title="Aktuellt projekt">Nytt projekt</span>
         <span class="context-chip context-search" id="contextSearch" hidden>Webbsökning</span>
+        <label class="context-chip mission-budget" id="missionBudgetControl">Uppdragsbudget
+          <select id="missionBudgetSelect" aria-label="Uppdragsbudget för nytt uppdrag">
+            <option value="2" selected>$2 · standard</option>
+            <option value="5">$5 · utökad</option>
+          </select>
+        </label>
       </div>
       <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
       <div class="composer-main">
