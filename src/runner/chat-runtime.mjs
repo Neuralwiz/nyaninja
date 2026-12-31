@@ -7243,7 +7243,11 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           return REVISION_BOUND_TOOLS.has(tool) ? readRevision() : null;
         }
       : null,
-    policy: chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined, remainingUsd }),
+    policy: {
+      ...chatAgentPolicy({ message: policyMessage, ownerGoal, modelProvider: localModelSelected ? 'ollama' : 'xai', remainingHostMs: Number.isFinite(hostDeadlineAt) ? Math.max(0, hostDeadlineAt - Date.now()) : undefined, remainingUsd }),
+      // Direct sessions only get remainingUsd from the authoritative mission store.
+      remainingUsdIsLiveMissionBalance: !agentGrant && Number.isFinite(remainingUsd)
+    },
     onEvent: emit, signal,
     resumeNote: continuationResumeNote
   });
