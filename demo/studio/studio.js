@@ -1070,7 +1070,9 @@ function newTurnGroup(turn,{before=null}={}){
  return work;
 }
 function settleTurnGroup(work,state){
- work.dataset.state=state;work.open=false;
+ // A settled group with failed steps is not a successful group.
+ const failed=work.querySelector('.turn-step[data-state="failed"]');
+ work.dataset.state=state==="done"&&failed?"warning":state;work.open=false;
  const label=work.querySelector(".turn-label"),meta=work.querySelector(".turn-meta");
  label.textContent=groupSummary(work)||label.textContent;work.title=label.textContent;meta.textContent="";
 }
@@ -2174,6 +2176,11 @@ function turnStreamHandlers(assistant,body,onDone){
     assistant._gameArtifactUrl=null;
     assistant.querySelector('.claim-ledger[data-verdict="proven"]')?.remove();
    }
+   if(meta.missionBudget&&typeof meta.missionBudget==="object")applyMissionBudget(meta.missionBudget);
+   else if(["completed","completed_with_caveat","blocked","failed","cancelled"].includes(meta.status)&&!Number.isFinite(progress.budgetUsd)&&progress.costUsd===0){
+    progress.budgetUsd=null;progress.remainingUsd=null;renderProgressPanel();
+    const cost=$("#progressCost");if(cost){cost.hidden=false;cost.textContent="Kostnad: Okänt";$("#progressPanel").hidden=false;}
+   }
    const doneSources=Array.isArray(meta.sourcesRead)&&meta.sourcesRead.length?meta.sourcesRead:Array.isArray(meta.sources)?meta.sources:[];
    if(doneSources.length){progress.sources=doneSources.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,12);renderProgressPanel();}
    buildBoard.finish(assistant,meta);return onDone?.(meta);
@@ -3093,6 +3100,12 @@ async function refreshMissionProof(assistant,missionId){
   if(!response.ok)throw new Error("MISSION_PROGRESS_UNAVAILABLE");
   const payload=await response.json();
   if(payload?.ok!==true||!payload.progress||activeMissionId!==missionId)return;
+  if(payload.progress.status==="plan_not_committed"){
+   renderMissionProof(assistant,null);
+   const note=document.createElement("p");note.className="mission-progress-note";note.textContent="Ingen committad uppdragsplan. Förloppet visar uppdragets sparade tillstånd, inte en verifierad leverans.";
+   assistant.querySelector(".mission-progress-note")?.remove();assistant.append(note);
+   return;
+  }
   renderMissionProof(assistant,payload.progress);
  }catch{
   if(activeMissionId!==missionId)return;
@@ -3514,7 +3527,10 @@ async function restoreChatSession({showError=false}={}){
      receiptCount:lastAssistant._savedReceiptCount,
      projectOutcome:lastAssistant._savedProjectOutcome
     },{game:lastAssistant._turn.game});
-    finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
+    finishTurn(lastAssistant,verdict);
+    if(verdict.state==="waiting")setOperatorState("Väntar på dig","warning");
+    else if(verdict.state==="error"||["failed","blocked"].includes(lastAssistant._savedStatus))setOperatorState("Stoppat","error");
+    else setOperatorState("Redo","success");
    }else restoreChatTerminal(lastAssistant,activity);
   }
   if(["awaiting_approval","awaiting_input"].includes(lastAssistant?._savedStatus)){
