@@ -70,6 +70,7 @@ const WEB_AGENT = [
   /^src\/core\/causal-hypothesis\.mjs$/,
   /^src\/core\/closed-loop-decision\.mjs$/,
   /^src\/runner\/browser-resume-url-store\.mjs$/,
+  /^test\/browser-resume-chromium\.test\.mjs$/,
   /^test\/browser-handoff-target\.test\.mjs$/,
   /^test\/chat-experience\.test\.mjs$/,
   /^\.github\/workflows\/web-agent-proof\.yml$/

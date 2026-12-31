@@ -93,7 +93,23 @@ export function nonCanonicalArtifactPath(pathname) {
     pathname.split('/').some(part => part === '.' || part === '..');
 }
 
+function decodedArtifactPath(pathname) {
+  let path = String(pathname ?? '');
+  for (let step = 0; step < 4; step += 1) {
+    if (!path.includes('%')) return path;
+    let next;
+    try { next = decodeURIComponent(path); }
+    catch { return null; }
+    if (next === path) return null;
+    path = next;
+  }
+  return path.includes('%') ? null : path;
+}
+
 export function rejectNonCanonicalArtifactRequest(request) {
   const rawPath = rawRequestPath(request?.url);
-  return artifactPathNeedsCanonicalCheck(rawPath) && nonCanonicalArtifactPath(rawPath);
+  if (!artifactPathNeedsCanonicalCheck(rawPath)) return false;
+  if (nonCanonicalArtifactPath(rawPath)) return true;
+  const decoded = decodedArtifactPath(rawPath.replace(/\\/g, '/'));
+  return decoded == null || nonCanonicalArtifactPath(decoded);
 }

@@ -37,6 +37,9 @@ test('raw artifact paths reject encoded dots, separators, backslashes and repeat
   assert.equal(rejectNonCanonicalArtifactRequest({
     url: 'https://artifacts.repair.example' + prefix + '/dist/index.html'
   }), false);
+  assert.equal(rejectNonCanonicalArtifactRequest({
+    url: 'https://artifacts.repair.example' + prefix + '/dist/%252e%252e/index.html'
+  }), true);
 });
 
 test('raw request path extraction keeps encoded segments before URL parsing', () => {
