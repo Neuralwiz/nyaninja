@@ -90,13 +90,47 @@ test('composite delivery binds distinct task results without collapsing them to 
   assert.equal(evaluated.reason, 'COMPOSITE_DELIVERY_REQUIREMENT_EVIDENCE_MISSING');
 });
 
+const sharedArtifact = 'f'.repeat(64);
+const integratedTaskStates = {
+  'write-api': taskState('1'.repeat(64), sharedArtifact, 'c'.repeat(64)),
+  'write-ui': taskState('2'.repeat(64), sharedArtifact, 'd'.repeat(64))
+};
+
+async function appendRunnableAndDelivery(journal, artifactDigest) {
+  await journal.append({
+    kind: 'evidence',
+    name: 'runnable',
+    status: 'passed',
+    input: {
+      evidence: {
+        schema: 'nyaninja/evidence/v1',
+        evidenceId: 'ev_runnable_final',
+        runId: 'run-composite',
+        projectId: 'project-composite',
+        missionId: 'mission-composite',
+        status: 'passed',
+        kind: 'runtime',
+        subject: { type: 'artifact', id: 'final-product' },
+        digests: { artifact: artifactDigest, evaluator: 'e'.repeat(64), source: requirementContract.sourceDigest }
+      }
+    },
+    output: { status: 'passed', artifactDigest }
+  });
+  await journal.append({
+    kind: 'tool',
+    name: 'project_build',
+    status: 'ok',
+    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest }
+  });
+}
+
 test('requirement evidence and independent composite verification allow whole-delivery pass', async () => {
   const journal = new RunJournal({
     runId: 'run-composite', projectId: 'project-composite', missionId: 'mission-composite'
   });
   for (const [taskId, requirementId, artifact, evaluator, resultDigest] of [
-    ['write-api', 'api', 'a'.repeat(64), 'c'.repeat(64), '1'.repeat(64)],
-    ['write-ui', 'ui', 'b'.repeat(64), 'd'.repeat(64), '2'.repeat(64)]
+    ['write-api', 'api', sharedArtifact, 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', sharedArtifact, 'd'.repeat(64), '2'.repeat(64)]
   ]) {
     await journal.append({
       kind: 'evidence',
@@ -126,13 +160,16 @@ test('requirement evidence and independent composite verification allow whole-de
       output: { status: 'passed' }
     });
   }
+  await appendRunnableAndDelivery(journal, sharedArtifact);
   const composed = composeCompositeDeliveryManifest({
-    compiledPlan: twoTaskPlan, taskStates, requirementContract
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract
   });
   const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
-    compiledPlan: twoTaskPlan, taskStates, requirementContract, journalEntries: journal.entries
+    compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract, journalEntries: journal.entries
   });
   assert.equal(evaluated.status, 'passed');
+  assert.equal(composed.manifest.finalArtifactDigest, sharedArtifact);
+  assert.notEqual(composed.manifest.finalArtifactDigest, composed.manifest.digest);
 
   await journal.append({
     kind: 'mission', name: 'mission.task_completed', status: 'completed',
@@ -152,7 +189,8 @@ test('requirement evidence and independent composite verification allow whole-de
     output: {
       status: 'passed',
       resultDigest: composed.manifest.digest,
-      deliveryDigest: composed.manifest.digest,
+      deliveryDigest: composed.manifest.finalArtifactDigest,
+      finalArtifactDigest: composed.manifest.finalArtifactDigest,
       manifest: composed.manifest
     }
   });
@@ -171,7 +209,8 @@ test('requirement evidence and independent composite verification allow whole-de
   assert.equal(outcome.taskVerification, 'passed');
   assert.equal(outcome.compositeDelivery, true);
   assert.equal(outcome.outcomeVerification, 'passed');
-  assert.equal(outcome.resultDigest, composed.manifest.digest);
+  assert.equal(outcome.resultDigest, sharedArtifact);
+  assert.notEqual(outcome.resultDigest, composed.manifest.digest);
 });
 
 test('missing scope, chain, required tasks, stale revision and requirement evidence stay closed', () => {
@@ -211,7 +250,7 @@ test('missing scope, chain, required tasks, stale revision and requirement evide
     ...base,
     receipts: receipts.map(row => row.output?.commitSha ? row : row),
     revision: 'deadbeef'
-  }).outcomeVerification, 'passed');
+  }).outcomeVerification, 'not_run');
   const stale = composeMissionOutcomeVerification({
     ...base,
     revision: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -231,4 +270,93 @@ test('incomplete required task set cannot pass composite evaluation', () => {
   });
   assert.equal(composed.ok, false);
   assert.equal(composed.reason, 'COMPOSITE_DELIVERY_REQUIRED_TASK_INCOMPLETE');
+});
+
+test('verified subtasks alone are not a working final product or its physical identity', async () => {
+  const journal = new RunJournal({
+    runId: 'run-composite-gap', projectId: 'project-composite', missionId: 'mission-composite'
+  });
+  for (const [taskId, requirementId, artifact, evaluator, resultDigest] of [
+    ['write-api', 'api', 'a'.repeat(64), 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', 'b'.repeat(64), 'd'.repeat(64), '2'.repeat(64)]
+  ]) {
+    await journal.append({
+      kind: 'evidence',
+      name: 'requirement',
+      status: 'passed',
+      input: {
+        evidence: {
+          schema: 'nyaninja/evidence/v1',
+          evidenceId: 'ev_gap_' + taskId,
+          runId: 'run-composite-gap',
+          projectId: 'project-composite',
+          missionId: 'mission-composite',
+          status: 'passed',
+          kind: 'test',
+          subject: { type: 'requirement', id: requirementId },
+          digests: {
+            source: requirementContract.sourceDigest,
+            artifact,
+            evaluator
+          },
+          references: [
+            { kind: 'mission_plan', id: twoTaskPlan.planDigest, digest: twoTaskPlan.planDigest },
+            { kind: 'mission_task', id: taskId, digest: resultDigest }
+          ]
+        }
+      },
+      output: { status: 'passed' }
+    });
+  }
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates, requirementContract
+  });
+  assert.equal(composed.ok, true);
+  assert.notEqual(composed.manifest.finalArtifactDigest, composed.manifest.digest);
+  assert.equal(
+    ['a'.repeat(64), 'b'.repeat(64)].includes(composed.manifest.finalArtifactDigest),
+    false,
+    'distinct subtask artifacts must not be replaced by an aggregated hash posing as the final product'
+  );
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates, requirementContract, journalEntries: journal.entries
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.match(String(evaluated.reason ?? ''), /COMPOSITE_DELIVERY_(FINAL_ARTIFACT|INTEGRATION|RUNNABLE|DELIVERY)/);
+
+  await journal.append({
+    kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'write-api', planDigest: twoTaskPlan.planDigest },
+    output: { verification: 'passed', resultDigest: '1'.repeat(64) }
+  });
+  await journal.append({
+    kind: 'mission', name: 'mission.task_completed', status: 'completed',
+    input: { taskId: 'write-ui', planDigest: twoTaskPlan.planDigest },
+    output: { verification: 'passed', resultDigest: '2'.repeat(64) }
+  });
+  await journal.append({
+    kind: 'verification',
+    name: 'independent.composite_delivery',
+    status: 'passed',
+    input: { planDigest: twoTaskPlan.planDigest, requiredTaskIds: composed.manifest.requiredTaskIds },
+    output: {
+      status: 'passed',
+      resultDigest: composed.manifest.digest,
+      deliveryDigest: composed.manifest.digest,
+      manifest: composed.manifest
+    }
+  });
+  const outcome = composeMissionOutcomeVerification({
+    receipts: journal.entries,
+    executionStatus: 'completed',
+    goal: intent,
+    chainIntegrity: 'verified',
+    projectId: 'project-composite',
+    missionId: 'mission-composite',
+    planDigest: twoTaskPlan.planDigest,
+    requiredTaskIds: composed.manifest.requiredTaskIds,
+    committedDelivery: true
+  });
+  assert.notEqual(outcome.outcomeVerification, 'passed');
+  assert.notEqual(outcome.resultDigest, composed.manifest.digest);
 });

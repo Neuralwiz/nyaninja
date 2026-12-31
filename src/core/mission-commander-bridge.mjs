@@ -865,8 +865,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
 
       let deliveryDigest = null;
-      if (result?.status === 'completed' && isRecord(result.taskStates) &&
-          runtime.journal && typeof runtime.journal.append === 'function') {
+      if (result?.status === 'completed') {
+        if (!isRecord(result.taskStates) || !runtime.journal || typeof runtime.journal.append !== 'function') {
+          return {
+            ...result, status: 'blocked', reason: 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE',
+            missionId, projectId, planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
+          };
+        }
         const composed = composeCompositeDeliveryManifest({
           compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null
         });
@@ -900,13 +905,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           output: {
             status: 'passed',
             resultDigest: composed.manifest.digest,
-            deliveryDigest: composed.manifest.digest,
+            deliveryDigest: composed.manifest.finalArtifactDigest,
             finalArtifactDigest: composed.manifest.finalArtifactDigest,
             evaluator: evaluated.evaluator,
             manifest: composed.manifest
           }
         });
-        deliveryDigest = composed.manifest.digest;
+        deliveryDigest = composed.manifest.finalArtifactDigest;
       }
 
       if (result?.status === 'awaiting_approval') {
@@ -1035,14 +1040,14 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           output: {
             status: 'passed',
             resultDigest: composed.manifest.digest,
-            deliveryDigest: composed.manifest.digest,
+            deliveryDigest: composed.manifest.finalArtifactDigest,
             finalArtifactDigest: composed.manifest.finalArtifactDigest,
             evaluator: evaluated.evaluator,
             manifest: composed.manifest
           }
         });
       }
-      return { ok: true, deliveryDigest: composed.manifest.digest };
+      return { ok: true, deliveryDigest: composed.manifest.finalArtifactDigest };
     }
   });
 }

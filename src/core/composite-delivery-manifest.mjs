@@ -35,17 +35,69 @@ export function digestCompositeDeliveryManifest(manifest) {
   return digestOf({ ...body, schema: COMPOSITE_DELIVERY_MANIFEST_SCHEMA });
 }
 
-function finalArtifactDigest(tasks) {
-  const artifacts = tasks
-    .map(task => DIGEST.test(task.artifactDigest ?? '') ? task.artifactDigest : task.resultDigest)
-    .filter(value => DIGEST.test(value ?? ''));
-  if (artifacts.length === 1) return artifacts[0];
-  if (artifacts.length > 1 && artifacts.every(value => value === artifacts[0])) return artifacts[0];
-  return digestOf(tasks.map(task => ({
-    taskId: task.taskId,
-    artifactDigest: task.artifactDigest,
-    resultDigest: task.resultDigest
-  })));
+const RUNNABLE_EVIDENCE_KINDS = new Set(['build', 'runtime', 'browser']);
+const DELIVERY_TOOL_NAMES = new Set([
+  'project_build', 'github_writeback_publish', 'github_writeback_verify'
+]);
+
+/** Physical product identity is a bound artifact digest, never a hash of sub-results. */
+export function physicalFinalArtifactDigest(tasks) {
+  const rows = Array.isArray(tasks) ? tasks : [];
+  if (rows.length === 0) return null;
+  const artifacts = rows.map(task => DIGEST.test(task?.artifactDigest ?? '') ? task.artifactDigest : null);
+  if (artifacts.some(value => !value)) return null;
+  return artifacts.every(value => value === artifacts[0]) ? artifacts[0] : null;
+}
+
+function entryArtifactDigests(entry) {
+  const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
+  const evidence = entry?.input?.evidence && typeof entry.input.evidence === 'object' ? entry.input.evidence : {};
+  return [
+    output.artifactDigest, output.sha256, output.deliveryDigest, output.deliveredResultDigest,
+    output.finalArtifactDigest, evidence.digests?.artifact, entry?.input?.artifactDigest
+  ].filter(value => DIGEST.test(value ?? ''));
+}
+
+function journalHasRunnableArtifact(journalEntries, artifactDigest) {
+  const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  return entries.some(entry => {
+    if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
+    if (entry?.kind === 'evidence') {
+      const evidence = entry.input?.evidence;
+      return evidence?.status === 'passed' && RUNNABLE_EVIDENCE_KINDS.has(evidence.kind);
+    }
+    if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
+      const statuses = [entry.status, entry.output?.status].filter(value => value != null);
+      return statuses.length > 0 && statuses.every(value => value === 'passed');
+    }
+    if (entry?.kind === 'tool' && entry.name === 'project_build' &&
+        ['ok', 'passed', 'completed'].includes(entry.status) &&
+        (entry.output?.status == null || ['ok', 'passed', 'completed', 'commands_passed'].includes(entry.output.status))) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
+  const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  return entries.some(entry => {
+    if (entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME) return false;
+    const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
+    const delivered = [
+      output.deliveryDigest, output.deliveredResultDigest, output.artifactDigest, output.sha256,
+      output.chatAsset?.sha256, output.delivery?.artifactDigest
+    ].find(value => DIGEST.test(value ?? ''));
+    if (delivered !== artifactDigest) return false;
+    if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
+        ['ok', 'passed', 'completed'].includes(entry.status)) return true;
+    if (entry?.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored') return true;
+    if (output.delivery?.schema === 'nyaninja/mission-delivery-evidence/v1' &&
+        ['passed', 'verified'].includes(output.deliveryStatus ?? output.delivery?.status ?? output.status)) {
+      return true;
+    }
+    return DIGEST.test(output.deliveryDigest ?? '') || DIGEST.test(output.deliveredResultDigest ?? '');
+  });
 }
 
 export function composeCompositeDeliveryManifest({
@@ -91,7 +143,7 @@ export function composeCompositeDeliveryManifest({
     sourceDigest,
     requiredTaskIds,
     tasks,
-    finalArtifactDigest: finalArtifactDigest(tasks),
+    finalArtifactDigest: physicalFinalArtifactDigest(tasks),
     integrationEvaluator: COMPOSITE_DELIVERY_EVALUATOR
   };
   return { ok: true, manifest: Object.freeze({ ...body, digest: digestOf(body) }) };
@@ -204,12 +256,46 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   if (!recomputed.ok || recomputed.manifest.digest !== manifest.digest) {
     return { status: 'failed', reason: recomputed.reason ?? 'COMPOSITE_DELIVERY_RECOMPUTE_MISMATCH' };
   }
+  const physical = physicalFinalArtifactDigest(manifest.tasks);
+  if (!DIGEST.test(manifest.finalArtifactDigest ?? '') || manifest.finalArtifactDigest !== physical) {
+    return {
+      status: 'not_run',
+      reason: physical ? 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH' : 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
+      stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
+    };
+  }
+  if (manifest.finalArtifactDigest === manifest.digest) {
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_IS_MANIFEST' };
+  }
+  const distinctArtifacts = new Set((manifest.tasks ?? []).map(task => task.artifactDigest).filter(value => DIGEST.test(value ?? '')));
+  if ((manifest.requiredTaskIds?.length ?? 0) > 1 && distinctArtifacts.size !== 1) {
+    return {
+      status: 'not_run',
+      reason: 'COMPOSITE_DELIVERY_INTEGRATION_UNVERIFIED',
+      stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
+    };
+  }
+  if (!journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
+    return {
+      status: 'not_run',
+      reason: 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED',
+      stages: { subtasks: 'passed', integration: 'passed', runnable: 'not_run', delivery: 'not_run' }
+    };
+  }
+  if (!journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
+    return {
+      status: 'not_run',
+      reason: 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED',
+      stages: { subtasks: 'passed', integration: 'passed', runnable: 'passed', delivery: 'not_run' }
+    };
+  }
   return {
     status: 'passed',
     reason: null,
     digest: manifest.digest,
     finalArtifactDigest: manifest.finalArtifactDigest,
-    evaluator: COMPOSITE_DELIVERY_EVALUATOR
+    evaluator: COMPOSITE_DELIVERY_EVALUATOR,
+    stages: { subtasks: 'passed', integration: 'passed', runnable: 'passed', delivery: 'passed' }
   };
 }
 

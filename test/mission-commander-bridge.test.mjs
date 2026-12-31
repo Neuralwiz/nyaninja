@@ -108,18 +108,36 @@ const adapters = {
   verifyTask: async () => ({ status: 'passed' })
 };
 
+async function appendRunnableDelivery(journal, artifactDigest, { projectId, missionId, runId }) {
+  await journal.append({
+    kind: 'evidence', name: 'runnable', status: 'passed',
+    input: {
+      evidence: {
+        schema: 'nyaninja/evidence/v1', evidenceId: 'ev_runnable_' + artifactDigest.slice(0, 12),
+        runId, projectId, missionId, status: 'passed', kind: 'runtime',
+        subject: { type: 'artifact', id: 'final-product' },
+        digests: { artifact: artifactDigest, evaluator: 'e'.repeat(64), source: 'f'.repeat(64) }
+      }
+    },
+    output: { status: 'passed', artifactDigest }
+  });
+  await journal.append({
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest }
+  });
+}
+
 test('Commander executes only the committed Durable Object plan and advances mission lifecycle on verified completion', async () => {
   const f = fixture();
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
   assert.equal(f.calls[0].goal, 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.');
-  assert.deepEqual(f.events.map(event => event.type), [
-    'mission.execution_started', 'mission.verification_started', 'mission.completed'
-  ]);
-  assert.equal(f.events.at(-1).payload.planDigest, compiledPlan.planDigest);
+  assert.deepEqual(f.events.map(event => event.type), ['mission.execution_started']);
+  assert.equal(f.events.some(event => event.type === 'mission.completed'), false);
 });
 
 test('Commander never marks a mission complete when task verification is pending', async () => {
@@ -167,7 +185,8 @@ test('Commander persists an approval pause and resumes the same committed missio
   f.setResult({ status: 'completed' });
   const resumed = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
 
-  assert.equal(resumed.status, 'completed');
+  assert.equal(resumed.status, 'blocked');
+  assert.equal(resumed.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
   assert.equal(f.calls.length, 2);
   assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
   assert.equal(f.calls[1].compiledPlan.planDigest, compiledPlan.planDigest);
@@ -175,10 +194,9 @@ test('Commander persists an approval pause and resumes the same committed missio
   assert.deepEqual(f.events.map(event => event.type), [
     'mission.execution_started',
     'mission.approval_required',
-    'mission.approval_granted',
-    'mission.verification_started',
-    'mission.completed'
+    'mission.approval_granted'
   ]);
+  assert.equal(f.events.some(event => event.type === 'mission.completed'), false);
 });
 
 test('Commander rejects invalid committed plans before invoking the runtime', async () => {
@@ -288,7 +306,8 @@ test('Commander appends digest-bound requirement evidence only after independent
     verifyTask: async () => ({ status: 'passed' })
   });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.match(String(result.reason ?? ''), /COMPOSITE_DELIVERY_/);
   assert.equal(result.requirementEvidenceRecorded, 1);
   assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 1);
   const evidence = journal.entries.find(entry => entry.kind === 'evidence').input.evidence;
@@ -298,11 +317,9 @@ test('Commander appends digest-bound requirement evidence only after independent
   assert.equal(evidence.digests.evaluator, 'c'.repeat(64));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_plan' && ref.digest === plan.planDigest));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_task' && ref.digest === 'b'.repeat(64)));
-  assert.match(result.deliveryDigest, /^[a-f0-9]{64}$/);
-  const composite = journal.entries.find(entry => entry.kind === 'verification' &&
-    entry.name === 'independent.composite_delivery');
-  assert.equal(composite.output.resultDigest, result.deliveryDigest);
-  assert.equal(composite.output.manifest.requiredTaskIds[0], 'build-search');
+  assert.equal(result.deliveryDigest, undefined);
+  assert.equal(journal.entries.some(entry => entry.kind === 'verification' &&
+    entry.name === 'independent.composite_delivery'), false);
 });
 
 test('Commander refuses a plan that silently omits a registered owner requirement', async () => {
@@ -443,7 +460,8 @@ test('Commander persists bounded task transitions into the canonical Mission eve
   };
   const bridge = createCommanderMissionBridge({ ...f, runtime, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
   const activity = f.events.filter(event => event.type === 'mission.task_activity');
   assert.equal(activity.length, 2);
   assert.deepEqual(activity.map(event => event.payload.activity), ['task_started', 'task_completed']);
@@ -747,6 +765,7 @@ test('Commander-to-journal integration verifies an owner requirement only after 
         type: 'mission.task_completed', taskId: task.id,
         resultDigest, verification: 'passed'
       });
+      await appendRunnableDelivery(journal, result.artifactDigest, { projectId, missionId, runId });
       return { status: 'completed', taskStates: structuredClone(taskStates) };
     }
   };
@@ -915,11 +934,13 @@ test('deferred Runner settlement resumes the same Mission and closes requirement
       verification: { status: 'passed', resultDigest, evaluatorDigest, verifierId: 'verifier-test' }
     }
   });
+  await appendRunnableDelivery(journal, artifactDigest, { projectId, missionId, runId });
 
   const resumed = await bridge.executeCommitted({ projectId, missionId });
   assert.equal(resumed.status, 'completed');
   assert.equal(resumed.requirementEvidenceRecorded, 1);
-  assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 1);
+  assert.equal(journal.entries.filter(entry =>
+    entry.kind === 'evidence' && entry.input?.evidence?.subject?.type === 'requirement').length, 1);
 
   const projection = await readMissionRequirementControl({ coordinator, projectId, missionId });
   assert.equal(projection.journalIntegrity, 'verified');
@@ -991,7 +1012,8 @@ test('Commander executes a bot task when the exact committed profile snapshot is
   });
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
   assert.equal(f.calls.length, 1);
 });
 
@@ -1056,7 +1078,8 @@ test('Commander forwards the current Mission generation into the task graph', as
     missionId: 'mission-1', runId: 'run-current', attemptId: 'attempt-current', generation: 9
   };
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1', missionFence });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
   assert.deepEqual(asserted, missionFence);
   assert.deepEqual(f.calls[0].missionFence, missionFence);
 });

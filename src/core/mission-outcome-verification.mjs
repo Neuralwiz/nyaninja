@@ -192,12 +192,7 @@ function toolEvidence(entries) {
 export function findDeliveredResultDigest(receipts, explicit = null) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const composite = findCompositeDeliveryReceipt(rows);
-  if (composite?.digest &&
-      (composite.entry.status == null || composite.entry.status === 'passed') &&
-      composite.entry.output?.status === 'passed') {
-    return composite.digest;
-  }
-  if (RESULT_DIGEST.test(explicit ?? '')) return explicit;
+  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest) return explicit;
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
@@ -276,7 +271,8 @@ function compositeDeliveryBound({
   if (!composite?.manifest || !composite.digest) return false;
   if (composite.entry.status === 'failed' || composite.entry.output?.status !== 'passed') return false;
   if (digestCompositeDeliveryManifest(composite.manifest) !== composite.digest) return false;
-  if (composite.digest !== deliveredDigest &&
+  if (!RESULT_DIGEST.test(composite.manifest.finalArtifactDigest ?? '') ||
+      composite.manifest.finalArtifactDigest === composite.digest ||
       composite.manifest.finalArtifactDigest !== deliveredDigest) return false;
   if (projectId && composite.manifest.projectId !== projectId) return false;
   if (missionId && composite.manifest.missionId !== missionId) return false;
