@@ -22,13 +22,22 @@ const median = values => {
  * shares the existing R2 inventory and raster decoder; it creates no derivative,
  * invokes no provider and never changes asset metadata.
  */
-export function inspectGameAssetPixels(image) {
+export function inspectGameAssetPixels(image, { backgroundRgb = null } = {}) {
   const { width, height, data } = image ?? {};
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
       width < 1 || height < 1 || width * height > MAX_TOTAL_PIXELS ||
       !(data instanceof Uint8Array || data instanceof Uint8ClampedArray) ||
       data.length !== width * height * 4) fail('GAME_ASSET_PIXEL_BUFFER_INVALID');
 
+  // Pixel contrast is a compositing property, not a property of the transparent
+  // RGB channel. A PNG's invisible pixels can contain arbitrary values.
+  // Never claim scene readability without an observed (or explicitly supplied)
+  // background, and never infer it from fully transparent pixels.
+  if (backgroundRgb !== null && (!Array.isArray(backgroundRgb) ||
+      backgroundRgb.length !== 3 ||
+      backgroundRgb.some(channel => !Number.isInteger(channel) || channel < 0 || channel > 255))) {
+    fail('GAME_ASSET_BACKGROUND_RGB_INVALID');
+  }
   const total = width * height;
   const stride = Math.max(1, Math.floor((width + height) / 600));
   const border = [[], [], []];
@@ -106,7 +115,8 @@ export function inspectGameAssetPixels(image) {
   const magentaRatio = Number((magentaPixels / total).toFixed(4));
   const magentaBorderRatio = Number((magentaBorderSamples / Math.max(1, opaqueBorderSamples)).toFixed(4));
   const uniformBorderRatio = Number((uniformBorderSamples / Math.max(1, opaqueBorderSamples)).toFixed(4));
-  const lum = i => (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+  const luminance = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  const backgroundLuminance = backgroundRgb === null ? null : luminance(...backgroundRgb);
   const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
   let edgeContrast = 0, edgeSamples = 0, bleed = 0, semiEdges = 0;
   for (let y = 0; y < height; y++) {
@@ -120,8 +130,13 @@ export function inspectGameAssetPixels(image) {
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         const ni = (ny * width + nx) * 4;
         if (data[ni + 3] <= 16) {
-          edgeContrast += Math.abs(lum(i) - lum(ni));
-          edgeSamples++;
+          if (backgroundLuminance !== null) {
+            // Compare the visible, alpha-composited edge against its actual
+            // declared background. Never sample RGB from invisible neighbors.
+            edgeContrast += Math.abs(luminance(data[i], data[i + 1], data[i + 2]) -
+              backgroundLuminance) * (alpha / 255);
+            edgeSamples++;
+          }
           edge = true;
         }
       }
@@ -133,7 +148,8 @@ export function inspectGameAssetPixels(image) {
     }
   }
   const readability = {
-    edgeContrastScore: edgeSamples ? Number((edgeContrast / edgeSamples).toFixed(4)) : 0,
+    edgeContrastScore: edgeSamples ? Number((edgeContrast / edgeSamples).toFixed(4)) : null,
+    edgeContrastStatus: edgeSamples ? 'measured_against_supplied_background' : 'not_run',
     chromaKeyBleedScore: semiEdges ? Number((bleed / semiEdges).toFixed(4)) : 0,
     boundingBoxUtilization: boundsAreaRatio
   };
@@ -169,7 +185,10 @@ export function inspectGameAssetPixels(image) {
     issues,
     diagnosis: diagnoseGameAssetVisual({ issues, readability, alphaBased }),
     limitations: alphaBased
-      ? ['Bounds use alpha only; semantic foot contact and intended world scale are not inferred.']
+      ? ['Bounds use alpha only; semantic foot contact and intended world scale are not inferred.',
+        ...(backgroundLuminance === null
+          ? ['Scene contrast is not measured without a trusted rendered background. Transparent-pixel RGB is ignored.']
+          : ['Edge contrast is measured against supplied RGB, not against an independently rendered game frame.'])]
       : ['Opaque-image bounds are a border-colour heuristic; busy backgrounds can make bounds inconclusive.']
   };
 }
