@@ -953,7 +953,11 @@ export async function runAgent({
      for(const tool of requestToolsUnsorted){
       if(!orderedTools.some(item=>item.name===tool.name))orderedTools.push(tool);
      }
-     stableRequestToolOrder=orderedTools.map(tool=>tool.name);
+     // Keep the original position across temporary scope reductions. Only
+     // current authorized definitions above are ever included in the request.
+     for(const tool of orderedTools){
+      if(!stableRequestToolOrder.includes(tool.name))stableRequestToolOrder.push(tool.name);
+     }
      const requestTools=orderedTools;
      modelContextDigest=refreshSystemSelfModel();
      // Bound outbound tool history on every call. Durable messages, receipts and
@@ -1059,12 +1063,12 @@ export async function runAgent({
     if(dispatchBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     const timeoutMs=Math.min(policy.modelTimeoutMs,dispatchBudget);
     const requestSerial=serializeModelRequest(built.callMessages,built.requestTools);
-    prefixStability=requestPrefixStability(previousRequestSerial,requestSerial);
-    previousRequestSerial=requestSerial;
+    prefixStability=previousRequestSerial?requestPrefixStability(previousRequestSerial,requestSerial):{};
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages:built.callMessages,tools:built.requestTools,signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
+      if(event?.type==='text_delta'||event?.type==='web_search_progress')touch();
       if(event?.type==='model_progress'){
        if(event.phase==='provider_dispatched')providerDispatched=true;
        emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -1075,6 +1079,7 @@ export async function runAgent({
      }
     }),timeoutMs,dispatchBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
      policy.modelIdleTimeoutMs>0?{ms:Math.min(policy.modelIdleTimeoutMs,timeoutMs),code:'MODEL_TIMEOUT'}:null);
+    previousRequestSerial=requestSerial;
     modelError=null; break;
    } catch(error) {
     modelError=error;
