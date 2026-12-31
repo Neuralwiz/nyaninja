@@ -7,12 +7,12 @@
 //   * the header shows remaining credits (from /api/credits) and a per-mission cost that counts each event once,
 //   * an authorized continuation claims the composer before the paid POST, so stop, a new message or a Mission
 //     switch during a delayed /continuation/run cannot retarget that wakeup, and a stale status reply is ignored.
-import { createServer } from 'node:http';
+import { createServer } from 'node:https';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { injectArtifactOrigin, launchResponse, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
+import { injectArtifactOrigin, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
@@ -28,9 +28,15 @@ const state = {
   delayContinuationGet: false, continuationRunStatus: 200, releaseContinuationRun: null, releaseContinuationGet: null
 };
 
-const server = createServer(async (req, res) => {
+let studioOrigin = '';
+const artifact = await startStudioArtifactOrigin();
+const artifactOrigin = artifact.origin;
+const server = createServer(artifact.tls, async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const path = url.pathname;
+  if (path.startsWith('/v1/') && (path.endsWith('/preview-launch') || path.endsWith('/preview') || path.endsWith('/launch'))) {
+    return artifact.handleStudioLaunch(req, res, studioOrigin);
+  }
   let body = '';
   for await (const chunk of req) body += chunk;
   if (path === '/api/chat' && req.method === 'POST') {
@@ -103,14 +109,6 @@ const server = createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ ok: false, error: state.scenario === 'live-ended' ? 'LIVE_RUN_ENDED' : 'LIVE_RUN_PAUSED' }));
   }
-  if (path.startsWith('/v1/') && (path.endsWith('/preview') || path.endsWith('/preview-launch')) && req.method === 'POST') {
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
-  }
-  if (path.startsWith('/v1/') && path.endsWith('/preview')) {
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
-  }
   if (path.startsWith('/v1/')) {
     res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
@@ -137,18 +135,18 @@ const server = createServer(async (req, res) => {
     res.end(file === 'index.html' ? injectArtifactOrigin(content, artifactOrigin) : content);
   } catch { res.writeHead(404).end(); }
 });
-const artifact = await startStudioArtifactOrigin();
-const artifactOrigin = artifact.origin;
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = 'http://127.0.0.1:' + server.address().port + '/';
-const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
+studioOrigin = 'https://127.0.0.1:' + server.address().port;
+artifact.bindStudioOrigin(studioOrigin);
+const base = studioOrigin + '/';
+const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox', '--ignore-certificate-errors'] } : { args: ['--ignore-certificate-errors'] });
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 
 async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false, mission = null } = {}) {
   state.scenario = scenario; state.chatPosts = []; state.continuationPosts = []; state.continuationGets = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
   state.releaseContinuationRun = null; state.releaseContinuationGet = null;
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));

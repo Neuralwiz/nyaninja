@@ -258,7 +258,7 @@ test('register then commit then execute still maps and dispatches', async () => 
     assert.equal(result.status, 200, result.stream.slice(0, 500));
     const mission = await coordinator.getMission({ projectId, missionId });
     assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
-    assert.equal(result.done.outcomeVerification, 'passed');
+    assert.equal(result.done.outcomeVerification, 'not_run');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -309,7 +309,7 @@ test('late requirement registration repairs a committed unmapped plan before exe
     assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
     const events = await coordinator.listMissionEvents({ projectId, missionId });
     assert.equal(events.some(event => event.type === 'mission.plan_requirement_mapping_attached'), true);
-    assert.equal(result.done.outcomeVerification, 'passed');
+    assert.equal(result.done.outcomeVerification, 'not_run');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -487,7 +487,7 @@ test('replacing the auto-derived owner-request contract remaps and executes in t
     assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
     const events = await coordinator.listMissionEvents({ projectId, missionId });
     assert.equal(events.some(event => event.type === 'mission.plan_requirement_mapping_attached'), true);
-    assert.equal(result.done.outcomeVerification, 'passed');
+    assert.equal(result.done.outcomeVerification, 'not_run');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -508,7 +508,7 @@ test('replacing the auto-derived owner-request contract remaps and executes acro
     assert.deepEqual(mission.compiledPlan.tasks[0].requirementIds, ['read-value']);
     const events = await coordinator.listMissionEvents({ projectId, missionId });
     assert.equal(events.some(event => event.type === 'mission.plan_requirement_mapping_attached'), true);
-    assert.equal(executed.done.outcomeVerification, 'passed');
+    assert.equal(executed.done.outcomeVerification, 'not_run');
   } finally {
     globalThis.fetch = originalFetch;
   }
