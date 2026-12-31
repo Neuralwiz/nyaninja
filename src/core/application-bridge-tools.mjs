@@ -722,24 +722,9 @@ export function createApplicationBridgeTools({
         const methods = typeof listConstructionMethods === 'function'
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
-        let measuredScene = await currentMeasuredIfBound();
-        if (!measuredScene && blender?.available === true) {
-          const shouldResume = typeof localBlender?.blendExists === 'function'
-            ? await localBlender.blendExists()
-            : await workspaceHasBlend(projectCoordinator);
-          if (shouldResume) {
-            const ran = await runBlender({
-              schema: 'nyaninja/blender-bridge-request/v1',
-              resumeBlend: BLEND_PATH,
-              operations: [{ op: 'measure_geometry', args: {} }, { op: 'inspect', args: {} }]
-            });
-            if (ran.status === 'ok' && ran.result?.observation) {
-              const extras = measurementExtras(ran, ran.result.observation);
-              measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
-              await rememberMeasured(measuredScene, null);
-            }
-          }
-        }
+        // Discovery is read-only. Reuse bound measurements, but never launch
+        // Blender or publish workspace files to obtain missing scene evidence.
+        const measuredScene = await currentMeasuredIfBound();
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
@@ -783,7 +768,7 @@ export function createApplicationBridgeTools({
           },
           operations: blenderOperationSignatures(requested).join('\n'),
           ...(requested ? {} : {
-            operationDetails: 'Call application_discover with operations:[names] for argument details.',
+            operationDetails: 'Call application_discover with operations:[names] only for missing argument details. Use application_observe for fresh scene evidence.',
             geomHelpers: (catalog.geomLib?.primitives ?? []).map(item => 'geom.' + item.name + ': ' + item.use).join('\n'),
             libraries: (output.libraries ?? []).map(item => item.name + ':' + item.status)
           })
