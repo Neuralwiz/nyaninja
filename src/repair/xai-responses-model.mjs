@@ -38,12 +38,26 @@ async function readResponseStream(response, onEvent, signal, onTerminalFailure) 
   }
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
+  // Cancellation resolves pending reads even when the underlying transport
+  // never acknowledges shutdown. Settlement must not wait on that transport.
+  let cancelled = false;
+  function cancelReader(reason) {
+    if (cancelled) return;
+    cancelled = true;
+    try { void Promise.resolve(reader.cancel(reason)).catch(() => {}); } catch {}
+  }
+  const abortReader = () => cancelReader(signal.reason);
+  signal?.addEventListener('abort', abortReader, { once: true });
   let buffer = '', finalResponse = null, reasoningAnnounced = false;
   const stats = { frames: 0, firstFrameMs: null, firstTextDeltaMs: null, types: {} }, startedAt = Date.now();
   try {
+    signal?.throwIfAborted();
     stream: while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        signal?.throwIfAborted();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split(/\r?\n\r?\n/); buffer = frames.pop() ?? '';
       for (const frame of frames) {
@@ -65,7 +79,7 @@ async function readResponseStream(response, onEvent, signal, onTerminalFailure) 
         else if (event.type === 'response.completed') {
           finalResponse = event.response ?? event;
           // Completion is authoritative even when the transport never closes cleanly.
-          void reader.cancel().catch(() => {});
+          cancelReader();
           break stream;
         } else checkFailure(event);
       }
@@ -77,12 +91,15 @@ async function readResponseStream(response, onEvent, signal, onTerminalFailure) 
       if (event?.type === 'response.completed') finalResponse = event.response ?? event;
     }
   } catch (error) {
-    try { await reader.cancel(error); } catch {}
+    cancelReader(error);
     if (signal?.aborted || (typeof error?.code === 'string' && error.code.startsWith('XAI_'))) throw error;
     const normalized = new Error('XAI_NETWORK_ERROR');
     normalized.code = 'XAI_NETWORK_ERROR'; normalized.retryable = false;
     throw normalized;
-  } finally { reader.releaseLock(); }
+  } finally {
+    signal?.removeEventListener('abort', abortReader);
+    reader.releaseLock();
+  }
   if (!finalResponse) {
     const error = new Error('XAI_RESPONSE_INCOMPLETE');
     error.code = 'XAI_RESPONSE_INCOMPLETE';
