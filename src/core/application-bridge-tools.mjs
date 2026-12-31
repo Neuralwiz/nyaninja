@@ -14,6 +14,7 @@ import { blenderApplicationCapability, validateOperationArguments } from './appl
 import {
   validateBlenderOperations,
   blenderBridgeCommand,
+  blenderResultBoundToRequest,
   blenderOperationCatalog,
   normalizeBlenderInvokeArguments,
   attachBlenderRecovery,
@@ -567,7 +568,9 @@ export function createApplicationBridgeTools({
   const runBlender = async (request, persistence = 'all') => {
     if (typeof localBlender?.run === 'function') return localBlender.run(request);
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
-    await writeJson(projectCoordinator, REQUEST_PATH, request, fence());
+    const requestId = typeof request?.requestId === 'string' && request.requestId ? request.requestId : createHash('sha256').update(JSON.stringify(request) + ':' + Date.now() + ':' + Math.random()).digest('hex').slice(0, 32);
+    const boundRequest = { ...request, requestId };
+    const requestSha256 = await writeJson(projectCoordinator, REQUEST_PATH, boundRequest, fence());
     await writeText(projectCoordinator, BRIDGE_PATH, BLENDER_BRIDGE_SCRIPT, fence());
     await writeText(projectCoordinator, GEOM_LIB_PATH, BLENDER_GEOM_LIB_SCRIPT, fence());
     const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
@@ -611,7 +614,7 @@ export function createApplicationBridgeTools({
       };
     }
     const parsed = capturedJson(result, RESULT_PATH);
-    if (!parsed || parsed.schema !== 'nyaninja/blender-bridge-result/v1') {
+    if (!blenderResultBoundToRequest(parsed, { requestId, requestSha256 })) {
       return {
         status: 'unknown',
         reason: 'BLENDER_RESULT_UNBOUND',

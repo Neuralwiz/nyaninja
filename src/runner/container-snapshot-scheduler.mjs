@@ -28,6 +28,13 @@ export function createContainerSnapshotScheduler({
   let timer = null;
   let inFlight = null;
   let dirtySince = 0;
+  let dirtyGeneration = 0;
+
+  const mark = () => {
+    dirty = true;
+    dirtyGeneration += 1;
+    if (!dirtySince) dirtySince = now();
+  };
 
   const clearTimer = () => {
     if (timer != null) {
@@ -41,12 +48,15 @@ export function createContainerSnapshotScheduler({
     if (!dirty && !force) {
       return lastResult ?? { status: 'clean', workspacePersistence: lastSnapshotAt ? 'durable' : 'unknown', snapshotSize: lastResult?.snapshotSize ?? null };
     }
+    const startedGeneration = dirtyGeneration;
     inFlight = (async () => {
       try {
         const snapshot = await takeSnapshot();
         await persistSnapshot(snapshot);
-        dirty = false;
-        dirtySince = 0;
+        if (dirtyGeneration === startedGeneration) {
+          dirty = false;
+          dirtySince = 0;
+        }
         lastSnapshotAt = now();
         lastResult = {
           status: 'durable',
@@ -84,8 +94,7 @@ export function createContainerSnapshotScheduler({
 
   return {
     markDirty() {
-      dirty = true;
-      if (!dirtySince) dirtySince = now();
+      mark();
     },
     isDirty() {
       return dirty === true;
@@ -94,8 +103,11 @@ export function createContainerSnapshotScheduler({
       return lastSnapshotAt;
     },
     async afterMutation() {
-      dirty = true;
-      if (!dirtySince) dirtySince = now();
+      mark();
+      if (inFlight) {
+        await inFlight;
+        if (dirty) return runFlush({ force: true });
+      }
       const age = lastSnapshotAt ? now() - lastSnapshotAt : Number.POSITIVE_INFINITY;
       const dirtyAge = dirtySince ? now() - dirtySince : 0;
       if (!lastSnapshotAt || age >= maxDirtyMs || dirtyAge >= maxDirtyMs) {
@@ -112,9 +124,13 @@ export function createContainerSnapshotScheduler({
     },
     async flush({ force = false } = {}) {
       clearTimer();
-      return runFlush({ force: force || dirty });
+      if (inFlight) await inFlight;
+      const result = await runFlush({ force: force || dirty });
+      if (dirty) return runFlush({ force: true });
+      return result;
     },
     async flushIfDirty() {
+      if (inFlight) await inFlight;
       if (!dirty) return lastResult ?? { status: 'clean', workspacePersistence: lastSnapshotAt ? 'durable' : 'unknown', snapshotSize: null };
       return this.flush({ force: true });
     }

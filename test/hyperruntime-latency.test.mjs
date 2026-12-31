@@ -77,6 +77,35 @@ test('unknown executables still require a bounded probe', () => {
   assert.equal(engineProbeFromCapabilitySnapshot(snapshot, 'godot'), null);
 });
 
+test('capability snapshot reports Blender and MuJoCo Python versions separately from package versions', () => {
+  const snapshot = composeRuntimeCapabilitySnapshot({
+    ...observation,
+    cpuQuota: '100000 100000',
+    memoryLimitBytes: 6 * 1024 * 1024 * 1024,
+    diskTotalBytes: 12 * 1024 * 1024 * 1024,
+    toolchain: [
+      ...observation.toolchain,
+      { name: 'numpy', available: true, version: '1.24.2', path: '/usr/bin/python3' },
+      { name: 'godot', available: true, version: '4.7.stable.official.5b4e0cb0f', path: '/usr/local/bin/godot' },
+      { name: 'blenderPython', available: true, version: '3.11.2', path: '/usr/bin/blender' },
+      { name: 'blenderNumpy', available: true, version: '1.24.2', path: '/usr/bin/blender' },
+      { name: 'mujocoPython', available: true, version: 'Python 3.11.2', path: '/opt/mujoco/bin/python' }
+    ]
+  });
+  assert.equal(snapshot.resourceLimits.cpuQuota, '100000 100000');
+  assert.equal(snapshot.resourceLimits.memoryLimitBytes, 6 * 1024 * 1024 * 1024);
+  assert.equal(snapshot.engines.godot, true);
+  assert.deepEqual(snapshot.pythonEnvironments, [
+    { name: 'system', path: '/usr/bin/python3', version: 'Python 3.11.2' },
+    { name: 'blender', path: '/usr/bin/blender', version: '3.11.2' },
+    { name: 'mujoco', path: '/opt/mujoco/bin/python', version: 'Python 3.11.2' }
+  ]);
+  assert.equal(snapshot.physics.version, '3.3.5');
+  const godot = engineProbeFromCapabilitySnapshot(snapshot, 'godot');
+  assert.equal(godot.reused, true);
+  assert.match(godot.stdout, /4\.7\.stable/);
+});
+
 test('missing cached artifact is not a successful action-memory hit', () => {
   const sha = value => createHash('sha256').update(value).digest('hex');
   const identity = createActionIdentity({
