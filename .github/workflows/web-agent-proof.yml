@@ -30,6 +30,7 @@ on:
       - 'src/core/causal-hypothesis.mjs'
       - 'src/core/closed-loop-decision.mjs'
       - 'src/runner/browser-resume-url-store.mjs'
+      - 'test/browser-resume-chromium.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
       - '.github/workflows/web-agent-proof.yml'
@@ -63,6 +64,7 @@ on:
       - 'src/core/causal-hypothesis.mjs'
       - 'src/core/closed-loop-decision.mjs'
       - 'src/runner/browser-resume-url-store.mjs'
+      - 'test/browser-resume-chromium.test.mjs'
       - 'test/browser-handoff-target.test.mjs'
       - 'test/chat-experience.test.mjs'
       - '.github/workflows/web-agent-proof.yml'
@@ -100,6 +102,10 @@ jobs:
         run: npm install --prefer-offline --no-audit --no-fund --no-save --package-lock=false playwright@1.65.2
       - name: Install Chromium and system libraries
         run: npx playwright install --with-deps chromium
+      - name: Refuse signed artifact URLs in durable browser resume memory
+        env:
+          NYANINJA_REQUIRE_CHROMIUM: '1'
+        run: node --test test/browser-resume-chromium.test.mjs
       - name: Run exact Browser Run programs in real Chromium (site isolation enabled)
         run: |
           CHROME="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
