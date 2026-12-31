@@ -99,10 +99,37 @@ export function isExplicitFreshIsolationRequest(message = '', { newGameCreation 
   return /\b(?:nytt\s+projekt|starta\s+(?:ett\s+)?nytt|skapa\s+(?:ett\s+)?helt\s+nytt|börja\s+om\s+från\s+scratch|från\s+noll|new\s+project\s+from\s+scratch|brand[- ]new\s+(?:project|app|game))\b/i.test(text);
 }
 
+const IDENTITY_MISSING = 'missing';
+const IDENTITY_CHANGED = 'changed';
+const IDENTITY_MATCH = 'verified_match';
+const IDENTITY_NOT_REQUIRED = 'not_required';
+
+function presentTextIdentity(value) {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function compareTextIdentity(historical, current) {
+  const recorded = presentTextIdentity(historical);
+  const live = presentTextIdentity(current);
+  if (recorded === null || live === null) return IDENTITY_MISSING;
+  return recorded === live ? IDENTITY_MATCH : IDENTITY_CHANGED;
+}
+
+function compareRevisionIdentity(historical, current) {
+  const recorded = Number.isSafeInteger(historical) ? historical : null;
+  const live = Number.isSafeInteger(current) ? current : null;
+  if (recorded === null || live === null) return IDENTITY_MISSING;
+  return recorded === live ? IDENTITY_MATCH : IDENTITY_CHANGED;
+}
+
+function validityResult({ validity, safeToSkip, reason, identities }) {
+  return { validity, safeToSkip, reason, identities };
+}
+
 /**
  * Temporal validity & causality evaluator for a historical operation or verified outcome.
- * A matching digest alone is NOT sufficient if the workspace file, revision, environment,
- * or dependency changed since execution.
+ * Each required identity is missing, changed, or a verified match. A historical operation
+ * is safeToSkip only when every required identity is a verified match.
  */
 export function evaluateOperationValidity(operation, {
   currentWorkspaceSnapshot = null,
@@ -115,7 +142,13 @@ export function evaluateOperationValidity(operation, {
     return {
       validity: 'interrupted_needs_reconcile',
       safeToSkip: false,
-      reason: 'execution_interrupted_before_verification'
+      reason: 'execution_interrupted_before_verification',
+      identities: {
+        environment: IDENTITY_NOT_REQUIRED,
+        fileSha: IDENTITY_NOT_REQUIRED,
+        dependencies: IDENTITY_NOT_REQUIRED,
+        workspaceRevision: IDENTITY_NOT_REQUIRED
+      }
     };
   }
 
@@ -127,73 +160,141 @@ export function evaluateOperationValidity(operation, {
       .map(f => [f.path, f])
   );
 
-  // Environment drift invalidates environment-bound operations.
-  if (operation.environmentDigest && currentEnvironmentDigest &&
-      operation.environmentDigest !== currentEnvironmentDigest) {
-    return {
-      validity: 'stale_environment',
-      safeToSkip: false,
-      reason: 'environment_digest_changed'
-    };
-  }
+  const hasPath = typeof operation.path === 'string' && operation.path.length > 0;
+  const declaredDependencies = Array.isArray(operation.dependencies) ? operation.dependencies : [];
+  const revisionSensitive = REVISION_SENSITIVE_TOOLS.has(operation.tool);
+  const environmentRequired = presentTextIdentity(operation.environmentDigest) !== null ||
+    revisionSensitive;
+  const revisionRequired = revisionSensitive || !hasPath;
 
-  // Observable workspace file effect check: file must still exist with the exact observed sha256.
-  if (typeof operation.path === 'string' && operation.path) {
+  const identities = {
+    environment: environmentRequired
+      ? compareTextIdentity(operation.environmentDigest, currentEnvironmentDigest)
+      : IDENTITY_NOT_REQUIRED,
+    fileSha: IDENTITY_NOT_REQUIRED,
+    dependencies: declaredDependencies.length ? IDENTITY_MATCH : IDENTITY_NOT_REQUIRED,
+    workspaceRevision: revisionRequired
+      ? compareRevisionIdentity(operation.workspaceRevision, currentRev)
+      : IDENTITY_NOT_REQUIRED
+  };
+
+  if (hasPath) {
     const live = currentFiles.get(operation.path);
     if (!live) {
-      return {
+      identities.fileSha = IDENTITY_MISSING;
+      return validityResult({
         validity: 'stale_artifact_missing',
         safeToSkip: false,
-        reason: 'target_artifact_removed_or_unobserved'
-      };
+        reason: 'target_artifact_removed_or_unobserved',
+        identities
+      });
     }
-    if (operation.observedSha256 && live.sha256 && live.sha256 !== operation.observedSha256) {
-      return {
-        validity: 'stale_artifact_changed',
-        safeToSkip: false,
-        reason: 'artifact_sha256_changed_since_execution'
-      };
-    }
+    identities.fileSha = compareTextIdentity(operation.observedSha256, live.sha256);
   }
 
-  // Dependency file digest checks.
-  for (const dep of Array.isArray(operation.dependencies) ? operation.dependencies : []) {
-    if (!dep?.path) continue;
+  for (const dep of declaredDependencies) {
+    if (!dep || typeof dep.path !== 'string' || !dep.path) {
+      identities.dependencies = IDENTITY_MISSING;
+      break;
+    }
     const liveDep = currentFiles.get(dep.path);
-    if (!liveDep || (dep.sha256 && liveDep.sha256 && liveDep.sha256 !== dep.sha256)) {
-      return {
-        validity: 'stale_dependency_changed',
-        safeToSkip: false,
-        reason: 'dependency_changed:' + dep.path
-      };
+    const depState = !liveDep
+      ? IDENTITY_MISSING
+      : compareTextIdentity(dep.sha256, liveDep.sha256);
+    if (depState === IDENTITY_MISSING) {
+      identities.dependencies = IDENTITY_MISSING;
+      break;
     }
+    if (depState === IDENTITY_CHANGED) identities.dependencies = IDENTITY_CHANGED;
   }
 
-  // Revision-sensitive operations (e.g. builds/evaluations) become stale if workspace revision moved on.
-  if (REVISION_SENSITIVE_TOOLS.has(operation.tool) &&
-      Number.isSafeInteger(operation.workspaceRevision) &&
-      currentRev !== null &&
-      currentRev !== operation.workspaceRevision) {
-    return {
+  if (identities.environment === IDENTITY_MISSING) {
+    return validityResult({
+      validity: 'environment_identity_missing',
+      safeToSkip: false,
+      reason: 'environment_identity_missing',
+      identities
+    });
+  }
+  if (identities.fileSha === IDENTITY_MISSING) {
+    return validityResult({
+      validity: 'file_identity_missing',
+      safeToSkip: false,
+      reason: 'file_sha256_identity_missing',
+      identities
+    });
+  }
+  if (identities.dependencies === IDENTITY_MISSING) {
+    return validityResult({
+      validity: 'dependency_identity_missing',
+      safeToSkip: false,
+      reason: 'dependency_identity_missing',
+      identities
+    });
+  }
+  if (identities.workspaceRevision === IDENTITY_MISSING) {
+    return validityResult({
+      validity: 'revision_identity_missing',
+      safeToSkip: false,
+      reason: 'workspace_revision_identity_missing',
+      identities
+    });
+  }
+
+  if (identities.environment === IDENTITY_CHANGED) {
+    return validityResult({
+      validity: 'stale_environment',
+      safeToSkip: false,
+      reason: 'environment_digest_changed',
+      identities
+    });
+  }
+  if (identities.fileSha === IDENTITY_CHANGED) {
+    return validityResult({
+      validity: 'stale_artifact_changed',
+      safeToSkip: false,
+      reason: 'artifact_sha256_changed_since_execution',
+      identities
+    });
+  }
+  if (identities.dependencies === IDENTITY_CHANGED) {
+    const changed = declaredDependencies.find(dep => {
+      const liveDep = dep?.path ? currentFiles.get(dep.path) : null;
+      return liveDep && presentTextIdentity(dep.sha256) && presentTextIdentity(liveDep.sha256) &&
+        dep.sha256 !== liveDep.sha256;
+    });
+    return validityResult({
+      validity: 'stale_dependency_changed',
+      safeToSkip: false,
+      reason: 'dependency_changed:' + (changed?.path ?? 'unknown'),
+      identities
+    });
+  }
+  if (identities.workspaceRevision === IDENTITY_CHANGED) {
+    return validityResult({
       validity: 'stale_revision',
       safeToSkip: false,
-      reason: 'workspace_revision_advanced:' + operation.workspaceRevision + '->' + currentRev
-    };
+      reason: 'workspace_revision_advanced:' + operation.workspaceRevision + '->' + currentRev,
+      identities
+    });
   }
 
-  // If an observable effect was bound and matches current authoritative state, it is currently valid.
-  const hasObservableBinding = Boolean(
-    (operation.path && currentFiles.has(operation.path) && (!operation.observedSha256 || currentFiles.get(operation.path)?.sha256 === operation.observedSha256)) ||
-    (Number.isSafeInteger(operation.workspaceRevision) && currentRev !== null && currentRev === operation.workspaceRevision)
-  );
-  if (hasObservableBinding) {
-    return { validity: 'currently_valid', safeToSkip: true, reason: 'observable_effect_verified_current' };
+  const required = [identities.environment, identities.fileSha, identities.dependencies, identities.workspaceRevision]
+    .filter(state => state !== IDENTITY_NOT_REQUIRED);
+  if (required.length > 0 && required.every(state => state === IDENTITY_MATCH)) {
+    return validityResult({
+      validity: 'currently_valid',
+      safeToSkip: true,
+      reason: 'observable_effect_verified_current',
+      identities
+    });
   }
-  return {
+  return validityResult({
     validity: 'historical_unconfirmed_now',
     safeToSkip: false,
-    reason: 'no_current_observable_confirmation'
-  };
+    reason: 'no_current_observable_confirmation',
+    identities
+  });
 }
 
 /**

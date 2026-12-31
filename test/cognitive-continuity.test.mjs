@@ -379,3 +379,271 @@ test('P0-J (Performance): deterministic retrieval across 100 / 1,000 / 10,000 re
   console.log('P0-J BENCHMARK:', JSON.stringify(report));
   assert.ok(report[2].p95Ms < 500);
 });
+
+const FILE_SHA = 'a'.repeat(64);
+const OTHER_SHA = 'b'.repeat(64);
+const matchingFileSnapshot = {
+  revision: 3,
+  files: [{ path: 'src/a.mjs', sha256: FILE_SHA }, { path: 'src/dep.mjs', sha256: FILE_SHA }]
+};
+
+function fileOperation(overrides = {}) {
+  return {
+    tool: 'workspace_write_file',
+    path: 'src/a.mjs',
+    observedSha256: FILE_SHA,
+    workspaceRevision: 3,
+    ...overrides
+  };
+}
+
+function buildOperation(overrides = {}) {
+  return {
+    tool: 'project_build',
+    workspaceRevision: 3,
+    environmentDigest: 'env-v1',
+    ...overrides
+  };
+}
+
+test('evaluateOperationValidity distinguishes missing, changed and matching environment identity', () => {
+  const missingHistorical = evaluateOperationValidity(buildOperation({ environmentDigest: undefined }), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(missingHistorical.identities.environment, 'missing');
+  assert.equal(missingHistorical.safeToSkip, false);
+
+  const missingCurrent = evaluateOperationValidity(buildOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: null
+  });
+  assert.equal(missingCurrent.identities.environment, 'missing');
+  assert.equal(missingCurrent.validity, 'environment_identity_missing');
+  assert.equal(missingCurrent.safeToSkip, false);
+
+  const changed = evaluateOperationValidity(buildOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v2'
+  });
+  assert.equal(changed.identities.environment, 'changed');
+  assert.equal(changed.validity, 'stale_environment');
+  assert.equal(changed.safeToSkip, false);
+
+  const matched = evaluateOperationValidity(buildOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(matched.identities.environment, 'verified_match');
+  assert.equal(matched.identities.workspaceRevision, 'verified_match');
+  assert.equal(matched.validity, 'currently_valid');
+  assert.equal(matched.safeToSkip, true);
+});
+
+test('evaluateOperationValidity distinguishes missing, changed and matching file SHA identity', () => {
+  const missingHistorical = evaluateOperationValidity(fileOperation({ observedSha256: undefined }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot
+  });
+  assert.equal(missingHistorical.identities.fileSha, 'missing');
+  assert.equal(missingHistorical.validity, 'file_identity_missing');
+  assert.equal(missingHistorical.safeToSkip, false);
+
+  const missingCurrent = evaluateOperationValidity(fileOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [{ path: 'src/a.mjs' }] }
+  });
+  assert.equal(missingCurrent.identities.fileSha, 'missing');
+  assert.equal(missingCurrent.safeToSkip, false);
+
+  const changed = evaluateOperationValidity(fileOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [{ path: 'src/a.mjs', sha256: OTHER_SHA }] }
+  });
+  assert.equal(changed.identities.fileSha, 'changed');
+  assert.equal(changed.validity, 'stale_artifact_changed');
+  assert.equal(changed.safeToSkip, false);
+
+  const matched = evaluateOperationValidity(fileOperation(), {
+    currentWorkspaceSnapshot: matchingFileSnapshot
+  });
+  assert.equal(matched.identities.fileSha, 'verified_match');
+  assert.equal(matched.validity, 'currently_valid');
+  assert.equal(matched.safeToSkip, true);
+});
+
+test('evaluateOperationValidity distinguishes missing, changed and matching dependency identity', () => {
+  const missing = evaluateOperationValidity(buildOperation({
+    dependencies: [{ path: 'src/dep.mjs' }]
+  }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(missing.identities.dependencies, 'missing');
+  assert.equal(missing.validity, 'dependency_identity_missing');
+  assert.equal(missing.safeToSkip, false);
+
+  const changed = evaluateOperationValidity(buildOperation({
+    dependencies: [{ path: 'src/dep.mjs', sha256: OTHER_SHA }]
+  }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(changed.identities.dependencies, 'changed');
+  assert.equal(changed.validity, 'stale_dependency_changed');
+  assert.equal(changed.safeToSkip, false);
+
+  const matched = evaluateOperationValidity(buildOperation({
+    dependencies: [{ path: 'src/dep.mjs', sha256: FILE_SHA }]
+  }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(matched.identities.dependencies, 'verified_match');
+  assert.equal(matched.safeToSkip, true);
+});
+
+test('evaluateOperationValidity distinguishes missing, changed and matching workspace revision identity', () => {
+  const missing = evaluateOperationValidity(buildOperation({ workspaceRevision: undefined }), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(missing.identities.workspaceRevision, 'missing');
+  assert.equal(missing.validity, 'revision_identity_missing');
+  assert.equal(missing.safeToSkip, false);
+
+  const changed = evaluateOperationValidity(buildOperation(), {
+    currentWorkspaceSnapshot: { revision: 4, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(changed.identities.workspaceRevision, 'changed');
+  assert.equal(changed.validity, 'stale_revision');
+  assert.equal(changed.safeToSkip, false);
+
+  const matched = evaluateOperationValidity(buildOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(matched.identities.workspaceRevision, 'verified_match');
+  assert.equal(matched.safeToSkip, true);
+});
+
+test('matching workspace revision cannot mask a missing environment or file identity', () => {
+  const missingEnvironment = evaluateOperationValidity(fileOperation({ environmentDigest: 'env-v1' }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: null
+  });
+  assert.equal(missingEnvironment.identities.workspaceRevision, 'not_required');
+  assert.equal(missingEnvironment.identities.fileSha, 'verified_match');
+  assert.equal(missingEnvironment.identities.environment, 'missing');
+  assert.equal(missingEnvironment.safeToSkip, false);
+
+  const matchingRevisionMissingEnvironment = evaluateOperationValidity(buildOperation({ environmentDigest: undefined }), {
+    currentWorkspaceSnapshot: { revision: 3, files: [] },
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(matchingRevisionMissingEnvironment.identities.workspaceRevision, 'verified_match');
+  assert.equal(matchingRevisionMissingEnvironment.identities.environment, 'missing');
+  assert.equal(matchingRevisionMissingEnvironment.safeToSkip, false);
+
+  const matchingRevisionMissingFile = evaluateOperationValidity(fileOperation({ observedSha256: undefined }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(matchingRevisionMissingFile.identities.fileSha, 'missing');
+  assert.equal(matchingRevisionMissingFile.safeToSkip, false);
+
+  const matchingRevisionMissingLiveFileSha = evaluateOperationValidity(fileOperation(), {
+    currentWorkspaceSnapshot: { revision: 3, files: [{ path: 'src/a.mjs' }] }
+  });
+  assert.equal(matchingRevisionMissingLiveFileSha.identities.fileSha, 'missing');
+  assert.equal(matchingRevisionMissingLiveFileSha.safeToSkip, false);
+});
+
+test('interrupted operations are never safeToSkip even when identities match', () => {
+  const interrupted = evaluateOperationValidity(fileOperation({
+    interrupted: true,
+    environmentDigest: 'env-v1'
+  }), {
+    currentWorkspaceSnapshot: matchingFileSnapshot,
+    currentEnvironmentDigest: 'env-v1'
+  });
+  assert.equal(interrupted.validity, 'interrupted_needs_reconcile');
+  assert.equal(interrupted.safeToSkip, false);
+});
+
+async function writeUncertainFixture(coordinator, execution, sandbox, missionId, connectingIp) {
+  const chatA = await runFixtureChat({
+    coordinator, execution, sandbox, missionId, connectingIp,
+    message: 'Skapa src/uncertain.mjs för identitetskontroll.',
+    decide: ({ step }) => step === 1 ? {
+      name: 'workspace_write_file',
+      args: { path: 'src/uncertain.mjs', content: 'export const READY = true;\n', mode: 'create', expectedSha256: null }
+    } : null
+  });
+  assert.equal(chatA.status, 200);
+  const recorded = await coordinator.getContinuityCheckpoint({ projectId: PROJECT_ID, missionId });
+  assert.ok(recorded?.completedOperations?.some(op => op.path === 'src/uncertain.mjs' && typeof op.observedSha256 === 'string'));
+  return recorded;
+}
+
+test('Studio chat does not skip required work when historical file identity is missing', async () => {
+  const coordinator = localCoordinator();
+  const execution = await localExecution({ blender: false });
+  const sandbox = localRepairSandbox();
+  try {
+    const recorded = await writeUncertainFixture(coordinator, execution, sandbox, 'uncertain-file-a', '198.51.100.206');
+    await coordinator.clearDerivedContinuityCache({ projectId: PROJECT_ID });
+    await coordinator.recordContinuityCheckpoint({
+      ...recorded,
+      completedOperations: recorded.completedOperations.map(op => {
+        const { observedSha256, ...rest } = op;
+        return rest;
+      }),
+      verifiedOutcomes: recorded.verifiedOutcomes.map(out => {
+        const { observedSha256, ...rest } = out;
+        return rest;
+      })
+    });
+
+    const chatMissingFile = await runFixtureChat({
+      coordinator, execution, sandbox, missionId: 'uncertain-file-b', connectingIp: '198.51.100.207',
+      message: 'Kontrollera src/uncertain.mjs identitetskontroll.',
+      decide: () => null
+    });
+    assert.equal(chatMissingFile.status, 200);
+    const openingMissingFile = chatMissingFile.inputs[0].map(item => item.content ?? '').join('\n');
+    assert.match(openingMissingFile, /COGNITIVE CONTINUITY CONTEXT/);
+    assert.match(openingMissingFile, /workspace_write_file\(src\/uncertain\.mjs\) \[file_identity_missing\]/);
+    const skipMissingFile = openingMissingFile.match(/Completed operations STILL VALID \(safe to skip re-running\): ([^\n]*)/);
+    assert.equal(skipMissingFile?.[1]?.includes('workspace_write_file(src/uncertain.mjs)') ?? false, false);
+  } finally {
+    execution.cleanup();
+  }
+});
+
+test('Studio chat does not skip required work when historical environment identity is missing', async () => {
+  const coordinator = localCoordinator();
+  const execution = await localExecution({ blender: false });
+  const sandbox = localRepairSandbox();
+  try {
+    const recorded = await writeUncertainFixture(coordinator, execution, sandbox, 'uncertain-env-a', '198.51.100.208');
+    await coordinator.clearDerivedContinuityCache({ projectId: PROJECT_ID });
+    await coordinator.recordContinuityCheckpoint({
+      ...recorded,
+      completedOperations: recorded.completedOperations.map(op => ({ ...op, environmentDigest: 'env-historical' })),
+      verifiedOutcomes: recorded.verifiedOutcomes.map(out => ({ ...out, environmentDigest: 'env-historical' }))
+    });
+
+    const chatMissingEnvironment = await runFixtureChat({
+      coordinator, execution, sandbox, missionId: 'uncertain-env-b', connectingIp: '198.51.100.209',
+      message: 'Kontrollera src/uncertain.mjs identitetskontroll.',
+      decide: () => null
+    });
+    assert.equal(chatMissingEnvironment.status, 200);
+    const openingMissingEnvironment = chatMissingEnvironment.inputs[0].map(item => item.content ?? '').join('\n');
+    assert.match(openingMissingEnvironment, /COGNITIVE CONTINUITY CONTEXT/);
+    assert.match(openingMissingEnvironment, /workspace_write_file\(src\/uncertain\.mjs\) \[environment_identity_missing\]/);
+    const skipMissingEnvironment = openingMissingEnvironment.match(/Completed operations STILL VALID \(safe to skip re-running\): ([^\n]*)/);
+    assert.equal(skipMissingEnvironment?.[1]?.includes('workspace_write_file(src/uncertain.mjs)') ?? false, false);
+  } finally {
+    execution.cleanup();
+  }
+});
