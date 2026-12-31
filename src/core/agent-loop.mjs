@@ -1482,6 +1482,9 @@ export async function runAgent({
       }
       messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
      } else if(decision.directive==='ALTERNATIVE_PROBE') {
+      if(decision.reason==='oscillation_requires_a_distinct_probe'){
+       messages.push({role:'system',content:'INERTIA OSCILLATION: two executed non-progress approaches alternated in the same context. Do not merely switch back to the other approach or change superficial arguments. Use existing evidence to select a materially different diagnostic hypothesis or capability; if none is safe and relevant, preserve partial findings and explain the blocker. This advice grants no permissions.'});
+      }
       messages.push({role:'system',content:'INERTIA PROBE: repeated or shifted failure for '+decision.tool+' requires a distinct observation or materially different arguments. Reuse existing evidence; do not repeat the identical failed action without a changed prerequisite. This is advisory and does not change permissions.'});
      } else if(decision.directive==='RESUME_STRATEGY') {
       messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
