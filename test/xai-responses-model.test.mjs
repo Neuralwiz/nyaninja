@@ -322,6 +322,45 @@ test('a denied reservation with remaining budget asks the loop to retry a smalle
   );
 });
 
+test('duplicate Mission reservations never dispatch a second paid model call', async () => {
+  let requests = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget: {
+      async reserve() { return { reserved: true, duplicate: true, reason: 'MISSION_COST_RESERVATION_DUPLICATE' }; },
+      async settle() { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { requests++; return sse({ type: 'response.completed', response: { output: [] } }); }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Do not replay' }] }),
+    error => error.code === 'COST_CEILING_EXCEEDED'
+  );
+  assert.equal(requests, 0);
+});
+
+test('network failure after model dispatch settles the reservation as unknown and is not retried', async () => {
+  const settlements = [];
+  let requests = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget: {
+      async reserve() { return { reserved: true }; },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async () => { requests++; throw new TypeError('socket reset'); }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Continue' }] }),
+    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === false
+  );
+  assert.equal(requests, 1);
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].outcome, 'unknown');
+  assert.equal(settlements[0].costSource, 'conservative_estimate');
+  assert.ok(settlements[0].actualMicroUsd > 0);
+});
+
 test('xAI model fails closed before contacting provider when mission ceiling is exhausted', async () => {
   let requests = 0;
   const model = createXaiResponsesModel({

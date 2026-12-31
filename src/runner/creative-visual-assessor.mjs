@@ -62,7 +62,7 @@ export function createCreativeVisualAssessor({
       reservationId,
       amountMicroUsd: Math.round(RESERVE_USD * 1_000_000)
     });
-    if (reserved?.reserved !== true) {
+    if (reserved?.reserved !== true || reserved?.duplicate === true) {
       return { assessment: null, assessorId: null, generatorId: 'operator', reason: 'MISSION_COST_CEILING_EXCEEDED' };
     }
     try {
@@ -120,7 +120,7 @@ export function createCreativeVisualAssessor({
         reservationId,
         actualMicroUsd: Math.round(RESERVE_USD * 1_000_000),
         costSource: 'conservative_estimate',
-        outcome: 'failed'
+        outcome: 'unknown'
       }).catch(() => {});
       return {
         assessment: null,

@@ -75,7 +75,7 @@ export async function runXaiSearchRequest({
   const amountMicroUsd = Math.ceil((requestBytes * price.input + MAX_OUTPUT_TOKENS * price.output + toolAllowance) * 1.25);
   const reservationId = randomUUID();
   const reserved = await costBudget.reserve({ reservationId, amountMicroUsd });
-  if (reserved?.reserved !== true) throw makeError('COST_CEILING_EXCEEDED');
+  if (reserved?.reserved !== true || reserved?.duplicate === true) throw makeError('COST_CEILING_EXCEEDED');
 
   if (signal?.aborted) {
     await settle(costBudget, reservationId, 0, 'estimate', 'failed');
@@ -95,7 +95,8 @@ export async function runXaiSearchRequest({
     });
   } catch (cause) {
     // The provider may have accepted the request before the connection failed.
-    // Keep the reservation open for conservative expiry settlement; never replay it automatically.
+    // Charge the reserved upper bound as unknown spend; never replay automatically.
+    await settle(costBudget, reservationId, amountMicroUsd, 'conservative_estimate', 'unknown');
     if (signal?.aborted) throw cause;
     throw makeError('XAI_NETWORK_ERROR');
   }
@@ -116,6 +117,10 @@ export async function runXaiSearchRequest({
     }
     const creditsExhausted = response.status === 402 ||
       (/credits|spending limit/i.test(String(message)) && [402, 403, 429].includes(response.status));
+    if (!(response.status >= 400 && response.status < 500 && response.status !== 408) &&
+        !(response.status === 400 && /policy|guideline|violation/i.test(String(message)))) {
+      await settle(costBudget, reservationId, amountMicroUsd, 'conservative_estimate', 'unknown');
+    }
     const code = creditsExhausted ? 'XAI_CREDITS_EXHAUSTED'
       : response.status === 429 ? 'XAI_RATE_LIMITED'
         : tool === 'x_search' ? 'XAI_X_SEARCH_FAILED' : 'XAI_WEB_SEARCH_FAILED';
@@ -128,7 +133,10 @@ export async function runXaiSearchRequest({
 
   let result;
   try { result = await response.json(); }
-  catch { throw makeError('XAI_SEARCH_RESPONSE_INVALID'); }
+  catch {
+    await settle(costBudget, reservationId, amountMicroUsd, 'conservative_estimate', 'unknown');
+    throw makeError('XAI_SEARCH_RESPONSE_INVALID');
+  }
   const usage = result?.usage;
   const measured = modelCallCost({ model: requestModel, usage });
   const details = usage?.server_side_tool_usage_details;

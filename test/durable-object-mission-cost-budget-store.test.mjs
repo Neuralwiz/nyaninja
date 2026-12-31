@@ -37,7 +37,10 @@ test('mission model spend reservations are atomic, isolated and idempotent', () 
   const first = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   const second = createDurableObjectMissionCostBudgetStore({ storage: db, budgetMicroUsd: 300_000, reservationMicroUsd: 150_000 });
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(1) }).reserved, true);
-  assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(1) }).duplicate, true);
+  const replayed = second.reserve({ missionId: 'mission-a', reservationId: id(1) });
+  assert.equal(replayed.duplicate, true);
+  assert.equal(replayed.reserved, false, 'a duplicate reservation id must not authorize a second paid dispatch');
+  assert.equal(replayed.reason, 'MISSION_COST_RESERVATION_DUPLICATE');
   assert.equal(second.reserve({ missionId: 'mission-a', reservationId: id(2) }).reserved, true);
   assert.equal(first.reserve({ missionId: 'mission-a', reservationId: id(3) }).reason, 'MISSION_COST_CEILING_EXCEEDED');
   assert.equal(first.get({ missionId: 'mission-b' }).reservedMicroUsd, 0);

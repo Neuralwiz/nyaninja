@@ -89,7 +89,12 @@ export function createDurableObjectMissionCostBudgetStore({
         if (existing) {
           if (existing.amountMicroUsd !== amountMicroUsd) throw new Error('MISSION_COST_RESERVATION_CONFLICT');
           if (expired) storage.kv.put(key, record);
-          result = { reserved: existing.status === 'reserved', duplicate: true, reason: existing.status === 'reserved' ? null : 'MISSION_COST_RESERVATION_ALREADY_SETTLED', budget: snapshot(record) };
+          // A repeated reservation id is never a fresh authorization to dispatch.
+          result = {
+            reserved: false, duplicate: true,
+            reason: existing.status === 'reserved' ? 'MISSION_COST_RESERVATION_DUPLICATE' : 'MISSION_COST_RESERVATION_ALREADY_SETTLED',
+            budget: snapshot(record)
+          };
           return;
         }
         if (record.spentMicroUsd + record.reservedMicroUsd + amountMicroUsd > record.budgetMicroUsd) {

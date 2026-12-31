@@ -95,14 +95,30 @@ test('explicit HTTP 429 releases a rejected search reservation and may be retrie
   })), [{ actualMicroUsd: 0, costSource: 'estimate', outcome: 'failed' }]);
 });
 
-test('ambiguous search transport failure retains reservation and is not automatically retryable', async () => {
+test('duplicate search reservations never dispatch a second paid search', async () => {
+  let requests = 0;
+  await assert.rejects(runXaiSearchRequest({
+    apiKey: 'xai-test-secret', query: 'latest news',
+    costBudget: {
+      async reserve() { return { reserved: true, duplicate: true }; },
+      async settle() { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { requests++; return response({}); }
+  }), error => error.code === 'COST_CEILING_EXCEEDED');
+  assert.equal(requests, 0);
+});
+
+test('ambiguous search transport failure settles unknown spend and is not automatically retryable', async () => {
   const recorded = budgetRecorder();
   await assert.rejects(runXaiSearchRequest({
     apiKey: 'xai-test-secret', query: 'latest news', costBudget: recorded.adapter,
     fetchImpl: async () => { throw new TypeError('socket reset'); }
   }), error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === false);
   assert.equal(recorded.reservations.length, 1);
-  assert.equal(recorded.settlements.length, 0);
+  assert.equal(recorded.settlements.length, 1);
+  assert.equal(recorded.settlements[0].outcome, 'unknown');
+  assert.equal(recorded.settlements[0].costSource, 'conservative_estimate');
+  assert.equal(recorded.settlements[0].actualMicroUsd, recorded.reservations[0].amountMicroUsd);
 });
 
 test('search refuses before xAI when Mission budget cannot reserve the request', async () => {
