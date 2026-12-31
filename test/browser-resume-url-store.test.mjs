@@ -43,7 +43,15 @@ test("signed artifact and preview-file capabilities never enter durable browser 
   assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace(/\/dist\/index\.html$/, "")), null);
   assert.equal(normalizeBrowserResumeUrl(previewFile.replace(/\/index\.html$/, "")), null);
   assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%61rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%2561rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%252561rtifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%2561RTIFACTS/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%2570review-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%252570review-file/")), null);
   assert.equal(browserResumeUrlFromPayload({ snapshot: { url: signedArtifact } }), null);
+  assert.equal(browserResumeUrlFromPayload({
+    snapshot: { url: signedArtifact.replace("/artifacts/", "/%2561rtifacts/") }
+  }), null);
 
   const { store, rows } = harness();
   await assert.rejects(() => store.set({ url: signedArtifact, missionFence: fence() }),
@@ -57,6 +65,16 @@ test("signed artifact and preview-file capabilities never enter durable browser 
   planted.rows.set(storedKey, { ...planted.rows.get(storedKey), url: signedArtifact });
   assert.equal(await planted.store.get({ missionFence: fence() }), null);
   assert.equal(planted.rows.size, 0);
+
+  const encoded = harness();
+  await encoded.store.set({ url: "https://example.com/app", missionFence: fence() });
+  const encodedKey = [...encoded.rows.keys()][0];
+  encoded.rows.set(encodedKey, {
+    ...encoded.rows.get(encodedKey),
+    url: signedArtifact.replace("/artifacts/", "/%2561rtifacts/")
+  });
+  assert.equal(await encoded.store.get({ missionFence: fence() }), null);
+  assert.equal(encoded.rows.size, 0);
 });
 
 test("resume URL extraction keeps the post-action page from browser_act payloads", () => {
