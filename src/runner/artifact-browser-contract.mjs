@@ -59,6 +59,15 @@ export function redactArtifactLoggedRequest(input) {
   return { url, cookie, body };
 }
 
+export function logRedactedArtifactRequest(request) {
+  const redacted = redactArtifactLoggedRequest({
+    url: request?.url,
+    cookie: request?.headers?.get?.('cookie') ?? ''
+  });
+  console.info('artifact-request', redacted);
+  return redacted;
+}
+
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/preview';

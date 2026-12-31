@@ -7,6 +7,9 @@ on:
       - 'container/godot-install.sh'
       - 'container/godot-headless-smoke.py'
       - 'container/godot-laboratory-verify.py'
+      - 'test/godot-artifact-chromium.test.mjs'
+      - 'src/adapters/game/godot-web-runtime.mjs'
+      - 'src/runner/project-preview-http.mjs'
       - 'scripts/laboratory-tool-compat.mjs'
       - 'scripts/check-laboratory-image-tools.mjs'
       - 'test/laboratory-tool-compat.test.mjs'
@@ -131,6 +134,18 @@ jobs:
               NYANINJA_REQUIRE_GODOT=1 node --test test/bound-model-animation-events.test.mjs
               node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/geometry-rig-reconcile.test.mjs test/geometry-chat-acceptance.test.mjs test/adaptive-geometry-intelligence.test.mjs test/field-mesh-topology.test.mjs test/thin-lattice-benchmark.test.mjs test/detail-tradeoff-receipts.test.mjs test/candidate-quality-cost.test.mjs test/construction-candidates.test.mjs test/measurement-method-selection.test.mjs test/harder-reference-benchmark.test.mjs test/bidirectional-surface-coverage.test.mjs test/feature-preservation-report.test.mjs test/thin-cup-feature-benchmark.test.mjs test/geometry-verification-blindspots.test.mjs test/incremental-computation-reuse.test.mjs test/reuse-identity-holdouts.test.mjs test/feature-method-selection.test.mjs test/construction-method-memory.test.mjs test/local-blender-observe-reuse.test.mjs test/local-construction-scope.test.mjs test/transactional-isolated-script.test.mjs test/procedural-material-graph.test.mjs test/progressive-local-refinement.test.mjs test/application-bridge-tools.test.mjs test/structural-fuse-feedforward.test.mjs test/anatomical-transition-feedforward.test.mjs test/swept-sdf-skeleton.test.mjs test/appendage-root-profile.test.mjs test/form-hierarchy.test.mjs
               node scripts/run-algorithmic-construction-experiments.mjs
+            '
+      - name: Prove Godot Wasm artifact boot in real Chromium
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
+            --workdir /workspace nyaninja-blender-proof:ci \
+            bash -euo pipefail -c '
+              godot --version
+              test -f /opt/godot/export_templates/4.7.stable/web_nothreads_release.zip
+              npm install --no-save --no-audit --no-fund playwright@1.65.2
+              npx playwright install --with-deps chromium
+              NYANINJA_REQUIRE_GODOT=1 NYANINJA_REQUIRE_CHROMIUM=1 node --test --test-force-exit test/godot-artifact-chromium.test.mjs
             '
       - name: Prove Godot Web gameplay in real Chromium
         run: |

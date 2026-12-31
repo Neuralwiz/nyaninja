@@ -3,20 +3,20 @@
 // playtest + ledger, saved), and a /games endpoint with saved games and thumbnails. Checks that the
 // stage turns into the live build board only for game work, shows exactly what was streamed, and that
 // saved games appear as cards on the home stage and in "Mina spel" — at desktop and phone size.
-import { createServer } from 'node:http';
+import { createServer } from 'node:https';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { summarizeProjectOutcome } from '../src/runner/project-outcome.mjs';
-import { injectArtifactOrigin, launchResponse, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
+import { injectArtifactOrigin, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
 const OUTPUT = resolve(ROOT, 'artifacts/studio-build-board');
 await mkdir(OUTPUT, { recursive: true });
 const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/javascript' };
-const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
+const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox', '--ignore-certificate-errors'] } : { args: ['--ignore-certificate-errors'] });
 
 // Real pictures without binary fixtures: render a few symbols and a thumbnail with Chrome itself.
 const painter = await browser.newPage({ viewport: { width: 256, height: 256 } });
@@ -70,7 +70,9 @@ function slotRun(res, projectId) {
   }; });
 }
 let saved = false;
-const server = createServer(async (req, res) => {
+const artifact = await startStudioArtifactOrigin();
+const artifactOrigin = artifact.origin;
+const server = createServer(artifact.tls, async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const path = url.pathname;
   if (path === '/api/chat') {
@@ -120,9 +122,7 @@ const server = createServer(async (req, res) => {
     return slotRun(res, payload.projectId);
   }
   if (path.startsWith('/v1/projects/') && path.endsWith('/launch') && req.method === 'POST') {
-    const digest = path.split('/')[5];
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(launchResponse(artifactOrigin, path.split('/')[3], 'artifact', digest));
+    return artifact.handleStudioLaunch(req, res, studioOrigin);
   }
   if (path.startsWith('/v1/')) {
     const pid = path.split('/')[3];
@@ -155,16 +155,16 @@ const server = createServer(async (req, res) => {
   try { const content = await readFile(resolve(STUDIO, file)); res.writeHead(200, { 'content-type': types[file.split('.').pop()] ?? 'application/octet-stream' }); res.end(file === 'index.html' ? injectArtifactOrigin(content, artifactOrigin) : content); }
   catch { res.writeHead(404).end(); }
 });
-const artifact = await startStudioArtifactOrigin();
-const artifactOrigin = artifact.origin;
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = 'http://127.0.0.1:' + server.address().port + '/';
+const studioOrigin = 'https://127.0.0.1:' + server.address().port;
+artifact.bindStudioOrigin(studioOrigin);
+const base = studioOrigin + '/';
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 try {
   for (const [label, viewport] of [['desktop', { width: 1440, height: 960 }], ['phone', { width: 390, height: 844 }]]) {
     scenario = 'research'; saved = false;
-    const page = await browser.newPage({ viewport, ...(label === 'phone' ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
+    const page = await browser.newPage({ viewport, ignoreHTTPSErrors: true, ...(label === 'phone' ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) });
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     await page.goto(base, { waitUntil: 'load' });
     await page.waitForSelector('#recentGames:not([hidden]) .game-card', { timeout: 5000 }).catch(() => {});
