@@ -90,3 +90,17 @@ test('restricted tool cannot enumerate or select sibling missions', async () => 
   await assert.rejects(tool.execute({ missionId: 'other' }), /MISSION_NOT_FOUND/);
   assert.deepEqual((await tool.execute()).missions, []);
 });
+
+test('owner can inspect a sibling while a corrupted chain fails closed', async () => {
+  const f = fixture();
+  const receipt = await f.append();
+  const tool = createMissionReadDiagnosticsTool({
+    projectId: scope.projectId, missionId: 'current', coordinator: f.coordinator, allowProjectHistory: true
+  });
+  const result = await tool.execute({ missionId: scope.missionId });
+  assert.equal(result.currentMission, false);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.missions.length, 1);
+  f.coordinator.listJournalEntries = async () => [{ ...receipt, status: 'changed' }];
+  await assert.rejects(tool.execute({ missionId: scope.missionId }), /JOURNAL_CORRUPT/);
+});
