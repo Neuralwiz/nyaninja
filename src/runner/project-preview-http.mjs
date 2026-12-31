@@ -105,7 +105,9 @@ export async function serveProjectPreviewFile(projectId, encodedPath, request, e
   }
   const filePath = pathParts.join('/');
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: previewCorsHeaders(request) });
-  let content = await readCompleteWorkspaceText(project, filePath);
+  let content;
+  try { content = await readCompleteWorkspaceText(project, filePath); }
+  catch (error) { return errorResponse(error); }
   if (content == null) {
     const assetPath = filePath.startsWith('assets/') ? 'public/' + filePath : filePath;
     if (!assetPath.startsWith('public/assets/')) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });

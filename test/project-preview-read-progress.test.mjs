@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readCompleteWorkspaceText } from '../src/runner/project-preview-http.mjs';
+import { readCompleteWorkspaceText, serveProjectPreviewFile } from '../src/runner/project-preview-http.mjs';
+import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
 
 test('workspace preview assembles chunks with strictly advancing cursors', async () => {
   const calls = [];
@@ -64,6 +65,40 @@ test('workspace preview bounds a pathological stream of tiny advancing chunks', 
   await assert.rejects(readCompleteWorkspaceText(project, 'index.html'),
     /PROJECT_PREVIEW_READ_LIMIT_EXCEEDED/);
   assert.equal(reads, 128);
+});
+
+test('preview file route fails closed when a workspace cursor does not advance', async () => {
+  const projectId = 'c'.repeat(32);
+  let reads = 0;
+  const env = {
+    REPAIR_COORDINATOR: {
+      getByName() {
+        return {
+          async authorizeProjectPreviewCapability() { return { authorized: true }; },
+          async readWorkspaceFile() {
+            reads += 1;
+            return { content: 'secret-preview', nextOffset: 0 };
+          }
+        };
+      }
+    }
+  };
+  const direct = await serveProjectPreviewFile(
+    projectId,
+    'a'.repeat(43) + '/index.html',
+    new Request('https://repair.example/preview'),
+    env
+  );
+  assert.equal(direct.status, 400);
+  assert.equal((await direct.json()).error, 'PROJECT_PREVIEW_READ_NO_PROGRESS');
+  const routed = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + projectId + '/preview-file/' + 'a'.repeat(43) + '/index.html'
+  ), env);
+  assert.equal(routed.status, 400);
+  const body = await routed.json();
+  assert.equal(body.error, 'PROJECT_PREVIEW_READ_NO_PROGRESS');
+  assert.equal(JSON.stringify(body).includes('secret-preview'), false);
+  assert.equal(reads, 2);
 });
 
 test('workspace preview preserves not-found and empty final file behavior', async () => {
