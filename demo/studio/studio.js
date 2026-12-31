@@ -1070,7 +1070,9 @@ function newTurnGroup(turn,{before=null}={}){
  return work;
 }
 function settleTurnGroup(work,state){
- work.dataset.state=state;work.open=false;
+ // A settled group with failed steps is not a successful group.
+ const failed=work.querySelector('.turn-step[data-state="failed"]');
+ work.dataset.state=state==="done"&&failed?"warning":state;work.open=false;
  const label=work.querySelector(".turn-label"),meta=work.querySelector(".turn-meta");
  label.textContent=groupSummary(work)||label.textContent;work.title=label.textContent;meta.textContent="";
 }
