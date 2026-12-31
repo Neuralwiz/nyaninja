@@ -605,6 +605,22 @@ test('owner Mission progress exposes only a compact proof projection with projec
   assert.equal(JSON.stringify(result.body).includes('resultDigest'), false);
 });
 
+test('owner Mission progress stays readable when no plan is committed', async () => {
+  const missionStub = {
+    ...stub,
+    async getMission() { return { projectId: previewProjectId, missionId: 'mission-1', state: 'blocked' }; },
+    async getMissionTaskStates() { throw new Error('must-not-read-task-store'); }
+  };
+  const missionEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return missionStub; } } };
+  const authorizedRequest = new Request('https://repair.example/v1/projects/' + previewProjectId + '/missions/mission-1/progress', {
+    method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) }
+  });
+  const result = await parsed(await handleRepairControlRequest(authorizedRequest, missionEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.progress.status, 'plan_not_committed');
+  assert.equal(result.body.missionState, 'blocked');
+});
+
 test('owner Mission progress rejects missing project credentials before reading Mission state', async () => {
   calls.length = 0;
   const result = await parsed(await handleRepairControlRequest(request(
