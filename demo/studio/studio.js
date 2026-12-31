@@ -3402,7 +3402,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;
   }
   // Nothing is left to follow. Sending the message again starts a new, paid run, so only a click does it.
-  if(!explicit){throw new Error("LIVE_JOURNAL_REFRESH_REQUIRED");}
+  if(!explicit){showPausedRun(assistant,pendingRun);return;}
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:WEB_SEARCH,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
