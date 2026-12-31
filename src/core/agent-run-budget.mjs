@@ -38,7 +38,7 @@ export function createAgentRunBudget({
       }
       if (integrity !== 'legacy_unverified' && restoredCost !== undefined && restoredCost !== null) {
         if (!Number.isFinite(restoredCost) || restoredCost < 0) throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
-        runCostUsd = Math.max(runCostUsd, restoredCost);
+        runCostUsd = restoredCost;
       }
     },
     addCost(costUsd) {
