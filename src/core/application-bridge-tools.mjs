@@ -271,11 +271,32 @@ function boundVisualObservation(record) {
 async function workspaceHasBlend(projectCoordinator) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
-  return Array.isArray(files) && files.some(file => {
-    const relative = typeof file?.path === 'string'
-      ? (file.path.startsWith('/workspace/') ? file.path.slice('/workspace/'.length) : file.path) : null;
-    return relative === BLEND_PATH || relative === 'assets/application/persist/blend-manifest.json';
-  });
+  if (!Array.isArray(files)) return false;
+  const byPath = new Map(files.filter(file => typeof file?.path === 'string').map(file => [
+    file.path.replace(/^\/workspace\//, ''), file
+  ]));
+  const manifestPath = 'assets/application/persist/blend-manifest.json';
+  if (!byPath.has(manifestPath)) return byPath.has(BLEND_PATH);
+  // A published manifest is usable only if every referenced payload exists
+  // with the expected content identity. Never fall back to a stale raw scene.
+  const content = await readWorkspaceText(projectCoordinator, manifestPath);
+  if (!content || sha256(content) !== byPath.get(manifestPath)?.sha256) return false;
+  let manifest;
+  try { manifest = JSON.parse(content); } catch { return false; }
+  if (manifest?.schema !== 'nyaninja/application-blend-persist/v1' ||
+      manifest.blendPath !== BLEND_PATH ||
+      !/^[a-f0-9]{64}$/.test(manifest.blendSha256 ?? '') ||
+      !Array.isArray(manifest.chunks) || !manifest.chunks.length) return false;
+  const seen = new Set();
+  for (const chunk of manifest.chunks) {
+    if (typeof chunk?.path !== 'string' ||
+        !/^assets\/application\/persist\/chunk-(?:[a-f0-9]{64}-)?\d+\.txt$/.test(chunk.path) ||
+        seen.has(chunk.path) ||
+        !/^[a-f0-9]{64}$/.test(chunk.sha256 ?? '') ||
+        byPath.get(chunk.path)?.sha256 !== chunk.sha256) return false;
+    seen.add(chunk.path);
+  }
+  return true;
 }
 
 async function workspaceFileSha256(projectCoordinator, relativePath, localBlender) {
