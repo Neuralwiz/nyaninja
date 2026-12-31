@@ -285,7 +285,7 @@ export function resolveCapabilityPrerequisites({
       (port.id === 'candidate' && Boolean(state.candidate)));
   };
   const availableProducers = producers
-    .filter(name => (available.size === 0 || available.has(name)) && producerReady(name))
+    .filter(name => available.has(name) && producerReady(name))
     .sort((left, right) => left.localeCompare(right));
   const producerRows = Array.isArray(receipts) ? receipts : [];
   const failedProducer = producers.find(name => producerRows.some(row =>
