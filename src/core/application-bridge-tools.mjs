@@ -601,6 +601,13 @@ export function createApplicationBridgeTools({
     };
   };
 
+  const discoverSavedScene = async () => {
+    if (typeof localBlender?.blendExists === 'function') return localBlender.blendExists();
+    // Standalone local runners can operate without a remote workspace.
+    if (!projectCoordinator && typeof localBlender?.run === 'function') return false;
+    return workspaceHasBlend(projectCoordinator);
+  };
+
   const observeComputer = async () => {
     if (typeof localBlender?.observe === 'function') return localBlender.observe();
     if (!executionAgent?.observeComputer) throw new Error('APPLICATION_COMPUTER_UNAVAILABLE');
@@ -843,7 +850,7 @@ export function createApplicationBridgeTools({
       },
       execute: async ({ resumeBlend } = {}) => {
         const shouldResume = resumeBlend ||
-          (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+          await discoverSavedScene();
         if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         if (!shouldResume) {
           return {
@@ -1135,7 +1142,7 @@ export function createApplicationBridgeTools({
           resumeBlend = BLEND_PATH;
         }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
-          (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+          await discoverSavedScene();
         if (autoResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         let expectedCommitSceneDigest = null;
         let expectedCommitContentDigest = null;
@@ -1727,8 +1734,7 @@ export function createApplicationBridgeTools({
           ? await archiveBoundRenders({ record: previousVisual, projectCoordinator, localBlender, fence: fence() })
           : [];
         const invoked = await (async () => {
-          const shouldResume = typeof localBlender?.blendExists === 'function'
-            ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
+          const shouldResume = await discoverSavedScene();
           if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
           const ran = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1',
