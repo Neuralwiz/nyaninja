@@ -28,8 +28,14 @@ var speed := 1.0
 var target_offset := Vector3.ZERO
 var previous_time := -1.0
 var current_clip := ""
+var web_runtime := false
+var awaiting_input := false
+var input_started := false
+var saw_hitbox_active := false
+var saw_hitbox_deactivated := false
 
 func _ready() -> void:
+	web_runtime = OS.has_feature("web")
 	case_name = OS.get_environment("NYANINJA_EVENT_CASE")
 	if case_name == "":
 		case_name = "positive"
@@ -40,6 +46,8 @@ func _ready() -> void:
 	if case_name == "miss":
 		target_offset = Vector3(8, 0, 0)
 	clips = read_glb_events(glb_path)
+	if clips.is_empty():
+		clips = read_exported_events("res://candidate.events.json")
 	_build_stage()
 	var packed = load(glb_path)
 	if packed == null:
@@ -58,6 +66,32 @@ func _ready() -> void:
 	var clip_name = "Attack" if player.has_animation("Attack") else names[0]
 	if clips.get(clip_name, {}).get("loop", false) and player.has_animation(clip_name):
 		player.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
+	current_clip = clip_name
+	previous_time = -1.0
+	if web_runtime:
+		awaiting_input = true
+		_publish_web_state()
+		return
+	_start_clip(clip_name)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not awaiting_input:
+		return
+	var pressed := false
+	if event is InputEventKey and event.pressed and not event.echo:
+		pressed = event.keycode == KEY_SPACE or event.keycode == KEY_ENTER
+	elif event is InputEventMouseButton and event.pressed:
+		pressed = true
+	if not pressed:
+		return
+	awaiting_input = false
+	input_started = true
+	_start_clip(current_clip if current_clip != "" else "Attack")
+	_publish_web_state()
+
+func _start_clip(clip_name: String) -> void:
+	if player == null:
+		return
 	player.play(clip_name)
 	player.speed_scale = 1.0
 	current_clip = clip_name
@@ -65,7 +99,11 @@ func _ready() -> void:
 	_sample_events()
 
 func _physics_process(_delta: float) -> void:
-	if finished or player == null:
+	if player == null:
+		return
+	if web_runtime:
+		_publish_web_state()
+	if finished or awaiting_input:
 		return
 	frames += 1
 	if case_name == "interrupt" and player.current_animation_position >= 0.08 and not interrupted:
@@ -99,6 +137,12 @@ func _physics_process(_delta: float) -> void:
 		_set_hitbox(false)
 	_sample_events()
 	_resolve_combat()
+	if hitbox_active:
+		saw_hitbox_active = true
+	elif saw_hitbox_active:
+		saw_hitbox_deactivated = true
+	if web_runtime:
+		_publish_web_state()
 	_report_if_done()
 
 func _report_if_done() -> void:
@@ -117,6 +161,12 @@ func _report_if_done() -> void:
 		_report()
 	elif case_name != "loop" and case_name != "lowfps" and (now >= 0.36 or frames >= 80):
 		_report()
+
+func read_exported_events(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
 
 func read_glb_events(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -308,9 +358,8 @@ func _report() -> void:
 		ok = ok and player.current_animation == "Idle" and not hitbox_active
 	_finish(ok, "ok" if ok else "GAMEPLAY_ASSERT_FAILED")
 
-func _finish(ok: bool, reason: String) -> void:
-	finished = true
-	var receipt := {
+func _receipt(ok: bool, reason: String) -> Dictionary:
+	return {
 		"schema": "nyaninja/godot-animation-event-gameplay/v1",
 		"case": case_name,
 		"status": "passed" if ok else "failed",
@@ -322,11 +371,31 @@ func _finish(ok: bool, reason: String) -> void:
 		"sfxConsumed": sfx_consumed,
 		"vfxConsumed": vfx_consumed,
 		"hitboxActive": hitbox_active,
+		"hitboxActivated": saw_hitbox_active,
+		"hitboxDeactivated": saw_hitbox_deactivated,
 		"overlapping": saw_overlap,
 		"cycle": cycle,
 		"interrupted": interrupted,
+		"inputStarted": input_started,
+		"awaitingInput": awaiting_input,
 		"audioPlaying": audio.playing if audio else false,
 		"vfxEmitting": vfx.emitting if vfx else false
 	}
+
+func _publish_web_state() -> void:
+	if not web_runtime:
+		return
+	var ready := player != null
+	var payload := _receipt(false, "running")
+	payload["engineReady"] = ready
+	var encoded := JSON.stringify(payload)
+	JavaScriptBridge.eval("window.__NYANINJA_GODOT__={schema:1,engine:'godot',major:4,state:'ready'};window.__NYANINJA_GODOT_GAMEPLAY__=" + encoded + ";", true)
+
+func _finish(ok: bool, reason: String) -> void:
+	finished = true
+	var receipt := _receipt(ok, reason)
 	print("GODOT_GAMEPLAY=" + JSON.stringify(receipt))
+	if web_runtime:
+		_publish_web_state()
+		return
 	get_tree().quit(0 if ok else 1)
