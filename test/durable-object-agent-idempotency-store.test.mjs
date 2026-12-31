@@ -205,3 +205,18 @@ test('large completed observations survive replay, corruption fails closed and o
   await open().eraseRuns(['runA']);
   assert.equal(storage.kv.list().size, 0);
 });
+
+test('a completed observation larger than the chunk budget stays completed', async () => {
+  const storage = mockSqliteStorage();
+  const store = createDurableObjectAgentIdempotencyStore({ storage });
+  const start = { status: 'started', runId: 'runB', executionId: 'b', leaseExpiresAt: new Date().toISOString() };
+  const output = { data: 'x'.repeat(800_000) };
+  await store.create('huge', start);
+  await store.update('huge', { ...start, status: 'completed', output });
+  const stored = await store.get('huge');
+  assert.equal(stored.status, 'completed');
+  assert.equal(stored.outputOmitted, true);
+  assert.equal(stored.output, undefined);
+  assert.match(stored.outputDigest, /^[a-f0-9]{64}$/);
+  assert.equal(stored.outputBytes > 768 * 1024, true);
+});

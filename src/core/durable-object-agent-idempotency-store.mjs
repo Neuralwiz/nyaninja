@@ -12,10 +12,18 @@ function encodeUpdate(value) {
         value.status !== 'completed' || value.output === undefined) throw error;
     const { output, ...header } = value;
     validateValue(header);
-    const json = JSON.stringify(output);
-    if (!json || !isDeepStrictEqual(JSON.parse(json), output)) throw error;
-    const bytes = new TextEncoder().encode(json);
-    if (bytes.length > CHUNK * MAX_CHUNKS) throw error;
+    let json = null;
+    try { json = JSON.stringify(output); } catch { json = null; }
+    const portable = typeof json === 'string' && json.length > 0;
+    const bytes = portable ? new TextEncoder().encode(json) : new TextEncoder().encode(String(json ?? ''));
+    // A completed observation must stay completed. Keep the record bounded and
+    // retain a digest when the payload cannot be stored in full.
+    if (!portable || bytes.length > CHUNK * MAX_CHUNKS) {
+      return { value: { ...header, outputOmitted: true, outputBytes: bytes.length, outputDigest: digest(bytes) } };
+    }
+    if (!isDeepStrictEqual(JSON.parse(json), output)) {
+      return { value: { ...header, outputOmitted: true, outputBytes: bytes.length, outputDigest: digest(bytes) } };
+    }
     return { value: header, bytes, payload: { count: Math.ceil(bytes.length / CHUNK), sha: digest(bytes) } };
   }
 }
