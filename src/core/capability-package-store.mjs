@@ -223,6 +223,7 @@ export function createDurableCapabilityPackageStore(options = {}) {
 export function assertPackageMatchesInvocation(pkg, { executableDigest, environmentDigest, revocationGeneration } = {}) {
   if (!pkg || pkg.lifecycle === 'revoked' || pkg.revoked === true) fail('CAPABILITY_PACKAGE_REVOKED');
   if (executableDigest && pkg.executableDigest !== executableDigest) fail('CAPABILITY_PACKAGE_DIGEST_MISMATCH');
+  if (pkg.environmentDigest && !environmentDigest) fail('CAPABILITY_PACKAGE_ENVIRONMENT_IDENTITY_MISSING');
   if (environmentDigest && pkg.environmentDigest !== environmentDigest) fail('CAPABILITY_PACKAGE_ENVIRONMENT_MISMATCH');
   if (Number.isInteger(revocationGeneration) && pkg.revocationGeneration !== revocationGeneration) {
     fail('CAPABILITY_PACKAGE_GENERATION_MISMATCH');

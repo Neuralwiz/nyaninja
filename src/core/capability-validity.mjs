@@ -10,6 +10,7 @@ export function assessAcquiredCapabilityValidity({
   pkg,
   environmentGenome = null,
   previousGenome = null,
+  currentEnvironmentDigest = null,
   cognitiveDelta = null,
   negativeKnowledge = [],
   currentRevocationGeneration = null
@@ -22,10 +23,19 @@ export function assessAcquiredCapabilityValidity({
       currentRevocationGeneration > (pkg.revocationGeneration ?? 0)) {
     return Object.freeze({ status: 'revoked', applicable: false, reason: 'CAPABILITY_STALE_GENERATION' });
   }
-  // Genome-based compatibility is an additional check when this evidence is
-  // supplied. Packages without genome observations still use their independently
-  // verified environmentDigest at the acquisition/execution boundary.
-  // Never interpret *one* missing genome as a match for the other.
+  // Environment-bound packages cannot be reused without a current identity.
+  // Never interpret a missing genome or digest as a match.
+  const boundDigest = SHA256.test(pkg.environmentDigest ?? '') ? pkg.environmentDigest : null;
+  const observedDigest = SHA256.test(currentEnvironmentDigest ?? '')
+    ? currentEnvironmentDigest
+    : (SHA256.test(environmentGenome?.compatibilityDigest ?? environmentGenome?.digest ?? '')
+      ? (environmentGenome.compatibilityDigest ?? environmentGenome.digest) : null);
+  if (boundDigest && !observedDigest && environmentGenome == null) {
+    return Object.freeze({ status: 'needs_reverification', applicable: false, reason: 'ENVIRONMENT_IDENTITY_MISSING' });
+  }
+  if (boundDigest && observedDigest && boundDigest !== observedDigest) {
+    return Object.freeze({ status: 'needs_reverification', applicable: false, reason: 'ENVIRONMENT_INCOMPATIBLE' });
+  }
   if ((environmentGenome != null || previousGenome != null) &&
       (!environmentGenome || !previousGenome)) {
     return Object.freeze({ status: 'needs_reverification', applicable: false, reason: 'ENVIRONMENT_IDENTITY_MISSING' });
