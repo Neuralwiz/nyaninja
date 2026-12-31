@@ -456,16 +456,16 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
   const browserMission = isBrowserExecutionRequest(message) || isBrowserExecutionRequest(ownerGoal);
   const quickGame = isQuickBoundedGameRequest(message) && !browserMission;
   const resourcePlan = composeAdaptiveResourcePlan({ message, ownerGoal, remainingUsd });
-  const maxRunMs = Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000));
+  const limits = { maxRunMs: Math.max(1, Math.min(quickGame ? 300_000 : 1_200_000, remainingHostMs - 15_000)) };
   const greeting = !browserMission && resourcePlan.promptScope === 'simple';
   return runPolicy({
     maxSteps: quickGame ? 36 : greeting ? 4 : resourcePlan.promptScope === 'inspect' ? 24 : 100,
     maxToolCalls: quickGame ? 56 : greeting ? 2 : resourcePlan.promptScope === 'inspect' ? 16 : 300,
     maxCallsPerStep: 6,
-    maxRunMs,
+    ...limits,
     // A paid stream may keep making progress until the host/run deadline.
     modelTimeoutMs: quickGame ? 240_000 : 300_000,
-    modelStreamTimeoutMs: modelProvider === 'xai' ? maxRunMs : null,
+    modelStreamTimeoutMs: modelProvider === 'xai' ? limits.maxRunMs : null,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
     // Paid provider timeouts are ambiguous: the request may already have been billed.
