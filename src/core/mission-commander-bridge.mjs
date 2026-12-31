@@ -980,19 +980,17 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
 
       let deliveryDigest = null;
+      let deliveryReason = null;
       if (result?.status === 'completed') {
         const settled = await settleCompositeDelivery({
           compiledPlan, taskStates: result.taskStates,
           requirementContract: mission.requirementContract ?? null,
           projectId, missionId, completeMission: false
         });
-        if (!settled.ok) {
-          return {
-            ...result, status: 'blocked', reason: settled.reason ?? 'COMPOSITE_DELIVERY_NOT_PASSED',
-            missionId, projectId, planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
-          };
-        }
-        deliveryDigest = settled.deliveryDigest;
+        // Composite delivery gates only the Mission done transition. A finished
+        // task graph stays finished so continuation can run remaining committed steps.
+        if (!settled.ok) deliveryReason = settled.reason ?? 'COMPOSITE_DELIVERY_NOT_PASSED';
+        else deliveryDigest = settled.deliveryDigest;
       }
 
       if (result?.status === 'awaiting_approval') {
@@ -1023,7 +1021,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
 
-      if (result?.status === 'completed') {
+      if (result?.status === 'completed' && deliveryDigest) {
         const current = await coordinator.getMission({ projectId, missionId });
         if (current?.state === 'executing') {
           await append({
@@ -1043,7 +1041,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
         ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
-        ...(deliveryDigest ? { deliveryDigest } : {}) };
+        ...(deliveryDigest ? { deliveryDigest } : {}),
+        ...(deliveryReason ? { reason: deliveryReason, deliveryStatus: 'not_passed' } : {}) };
     },
 
     async settleVerifiedDelivery({ projectId, missionId, taskStates = null, compiledPlan = null } = {}) {

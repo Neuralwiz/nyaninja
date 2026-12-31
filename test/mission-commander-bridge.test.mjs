@@ -143,8 +143,9 @@ test('Commander executes only the committed Durable Object plan and advances mis
   const f = fixture();
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
+  assert.equal(result.deliveryStatus, 'not_passed');
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
   assert.equal(f.calls[0].goal, 'Inspect GET /health in Neuralwiz/nyaninja and report where it is implemented.');
@@ -197,8 +198,9 @@ test('Commander persists an approval pause and resumes the same committed missio
   f.setResult({ status: 'completed' });
   const resumed = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
 
-  assert.equal(resumed.status, 'blocked');
+  assert.equal(resumed.status, 'completed');
   assert.equal(resumed.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
+  assert.equal(resumed.deliveryStatus, 'not_passed');
   assert.equal(f.calls.length, 2);
   assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
   assert.equal(f.calls[1].compiledPlan.planDigest, compiledPlan.planDigest);
@@ -391,8 +393,9 @@ test('Commander blocks mission completion when composite delivery evaluation fai
     verifyTask: async () => ({ status: 'passed' })
   });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'completed');
   assert.match(String(result.reason ?? ''), /^COMPOSITE_DELIVERY_/);
+  assert.equal(result.deliveryStatus, 'not_passed');
   assert.equal(mission.state === 'completed', false);
   assert.equal(journal.entries.some(entry => entry.kind === 'verification' &&
     entry.name === 'independent.composite_delivery'), false);
@@ -542,8 +545,9 @@ test('Commander persists bounded task transitions into the canonical Mission eve
   };
   const bridge = createCommanderMissionBridge({ ...f, runtime, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
+  assert.equal(result.deliveryStatus, 'not_passed');
   const activity = f.events.filter(event => event.type === 'mission.task_activity');
   assert.equal(activity.length, 2);
   assert.deepEqual(activity.map(event => event.payload.activity), ['task_started', 'task_completed']);
@@ -1100,8 +1104,9 @@ test('Commander executes a bot task when the exact committed profile snapshot is
   });
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
+  assert.equal(result.deliveryStatus, 'not_passed');
   assert.equal(f.calls.length, 1);
 });
 
@@ -1166,8 +1171,9 @@ test('Commander forwards the current Mission generation into the task graph', as
     missionId: 'mission-1', runId: 'run-current', attemptId: 'attempt-current', generation: 9
   };
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1', missionFence });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'completed');
   assert.equal(result.reason, 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE');
+  assert.equal(result.deliveryStatus, 'not_passed');
   assert.deepEqual(asserted, missionFence);
   assert.deepEqual(f.calls[0].missionFence, missionFence);
 });
