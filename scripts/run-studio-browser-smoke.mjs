@@ -160,9 +160,9 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
   await page.locator('#studioMenuToggle').click();
-  await page.locator('#newMissionButton').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Ny chatt');
-  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
+  await page.locator('#newProjectButton').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Nytt projekt');
+  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Nytt projekt did not focus the composer');
   report.interactions.chatsMenuDrawer = 'passed';
 
   await page.setViewportSize({ width: 1440, height: 900 });

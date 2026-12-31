@@ -5490,3 +5490,36 @@ test('a later failure, source edit, incomplete sync or echoed command cannot sup
     [{...pass,output:{exitCode:0,workspaceSync:{complete:false}}}]
   ]) assert.equal((await policy.validate('I tested the project.',receipts)).ok,false);
 });
+
+test('owner asset deletion uses the existing reference and hash checks and returns a deletion receipt', async () => {
+  const sha256 = 'a'.repeat(64), assetId = 'hero-image', path = 'public/assets/hero.png';
+  let referenced = true, deleted = false;
+  const assetProject = {
+    ...stub,
+    async getProjectAsset() { return deleted ? null : {assetId, path, sha256}; },
+    async getWorkspaceReferenceSnapshot() { return {revision: 7, files: referenced ? [{path:'index.html', content:'<img src="assets/hero.png">'}] : []}; },
+    async deleteProjectAsset(input) {
+      assert.equal(input.expectedSha256, sha256);
+      assert.equal(input.expectedWorkspaceRevision, 7);
+      deleted = true;
+      return {deleted: true, assetId, sha256, r2ObjectRetained: true};
+    }
+  };
+  const assetEnv = { ...env, REPAIR_COORDINATOR: {getByName(){return assetProject;}} };
+  const endpoint = '/v1/projects/'+previewProjectId+'/assets/'+assetId;
+  const remove = async (hash, key = projectAccessKey, origin) => parsed(await handleRepairControlRequest(new Request('https://repair.example'+endpoint, {
+    method:'DELETE', headers:{ 'content-type':'application/json', ...(key?{'x-nyaninja-project-key':key}:{}), ...(origin?{origin}:{}) },
+    body:JSON.stringify({expectedSha256:hash})
+  }),assetEnv));
+  assert.equal((await remove(sha256, null)).status,401);
+  assert.equal((await remove(sha256, projectAccessKey, 'https://untrusted.example')).status,403);
+  assert.equal((await remove('b'.repeat(64))).status,409);
+  assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_STILL_REFERENCED');
+  assert.equal(deleted,false);
+  referenced = false;
+  const result = await remove(sha256);
+  assert.equal(result.status,200);
+  assert.equal(result.body.asset.deleted,true);
+  assert.equal(result.body.asset.r2ObjectRetained,true);
+  assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_NOT_FOUND');
+});

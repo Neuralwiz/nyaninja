@@ -87,7 +87,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     if (req.headers['x-nyaninja-project-key'] !== projectKey || url.searchParams.get('projectId') !== projectId) return res.end(JSON.stringify({ ok: false }));
     if (state.credits === 'off') return res.end(JSON.stringify({ ok: true, connected: false, reason: 'MANAGEMENT_KEY_MISSING', setup: { secret: 'XAI_MANAGEMENT_KEY' } }));
-    return res.end(JSON.stringify({ ok: true, connected: true, remainingUsd: 12.5, spentTodayUsd: 0.4321, asOf: new Date().toISOString(), source: 'xai-management-api' }));
+    return res.end(JSON.stringify({ ok: true, connected: true, remainingUsd: 12.5, pendingUsd: 0, availableUsd: 12.5, availability: "estimated", spentTodayUsd: 0.4321, asOf: new Date().toISOString(), source: 'xai-management-api' }));
   }
   if (path.endsWith('/live/stop')) { state.stops++; res.writeHead(202, { 'content-type': 'application/json' }); return res.end('{"ok":true,"stopped":true}'); }
   if (path.endsWith('/live')) {
@@ -157,7 +157,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
       sessionStorage.setItem('nyaninja.autoplay-project', projectId);
     }
   }, { projectId, projectKey, seed, autoplay });
-  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : ''), { waitUntil: 'load' });
+  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : autoplay ? '?projectId=' + projectId : ''), { waitUntil: 'load' });
   return { page, context, errors };
 }
 

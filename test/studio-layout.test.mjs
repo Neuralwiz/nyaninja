@@ -301,7 +301,7 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /\/games/);
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
-  assert.match(html, /game\.launchable===true/);
+  assert.match(html, /game\.launchable/);
   // Saved games launch their exact pinned artifact; the bare working copy launches by revision.
   assert.match(html, /showProjectPreview\(revision,game\.saved\?game\.artifactUrl:null\)/);
   assert.match(html, /id="recentGames" hidden/);
@@ -309,7 +309,8 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(html, /aria-label="Stäng förhandsvisningen"/);
   assert.match(html, /Stäng förhandsvisningen/);
-  assert.match(html, /nyaninja\.hidden-workspace-game\.v1/);
+  assert.doesNotMatch(html, /nyaninja\.hidden-workspace-game\.v1/);
+  assert.match(html, /game&&game\.saved===true/);
   assert.match(html, /function closeProjectPreview/);
   assert.match(html, /about:blank/);
 });
@@ -511,7 +512,7 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 });
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
-  assert.equal(decl(".prompt-row", "border-radius"), "28px");
+  assert.equal(decl(".prompt-row", "border-radius"), "24px");
   assert.match(decl(".prompt-row:focus-within", "box-shadow"), /var\(--accent-soft\)/);
   assert.equal(decl(".chat-message.user", "box-shadow"), "none");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)");
@@ -676,7 +677,7 @@ test("The project stage can take over the full viewport and keeps its own return
 test("Usage details are removed from the global header and live with project tools", () => {
   assert.match(creditsScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
   assert.match(creditsScript, /aria-label="Visa saldo"/);
-  assert.match(creditsScript, /credits-label">Saldo/);
+  assert.match(creditsScript, /credits-label">xAI-saldo/);
   assert.match(creditsScript, /availableUsd/);
   assert.match(markup, /rel="manifest" href="\/app.webmanifest" crossorigin="use-credentials"/);
   assert.match(html, /id="workspacePanel"/);
@@ -739,7 +740,7 @@ test("Studio chat and live stream keep a calm reading rhythm without nested crow
   assert.match(decl(".chat-log", "padding"), /^clamp\(20px, 3.2vh, 32px\)/, "the transcript has breathing room without losing usable height");
   assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
   assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 72ch)", "assistant answers keep a single readable column");
-  assert.equal(decl(".chat-message", "line-height"), "1.42", "long answers stay compact without looking cramped");
+  assert.equal(decl(".chat-message", "line-height"), "1.55", "long answers stay compact without looking cramped");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
