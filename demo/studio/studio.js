@@ -1127,6 +1127,13 @@ function applyMissionBudget(budget){
  if(Number.isSafeInteger(budget.remainingMicroUsd))progress.remainingUsd=budget.remainingMicroUsd/1e6;
  renderProgressPanel();
 }
+function displayedRemainingUsd(snapshotRemaining=progress.remainingUsd,budgetUsd=progress.budgetUsd,costUsd=progress.costUsd,reservedUsd=progress.reservedUsd){
+ const spent=(Number.isFinite(costUsd)?costUsd:0)+(Number.isFinite(reservedUsd)?reservedUsd:0);
+ const fromBudget=Number.isFinite(budgetUsd)?budgetUsd-spent:null;
+ if(!Number.isFinite(snapshotRemaining)&&!Number.isFinite(fromBudget))return null;
+ const remaining=Number.isFinite(snapshotRemaining)?Math.min(snapshotRemaining,Number.isFinite(fromBudget)?fromBudget:snapshotRemaining):fromBudget;
+ return Math.max(0,remaining);
+}
 function selectedAuthorizeMissionCostUsd(){
  const value=Number($("#missionBudgetSelect")?.value);
  return value===5?5:null;
@@ -1145,7 +1152,7 @@ function renderProgressPanel(){
  $("#progressLiveSection").hidden=!hasLive;
  if(hasLive){$("#progressLiveShot").hidden=false;$("#progressLiveShot").src=progress.shot;$("#progressLiveCaption").textContent=progress.caption||"Senaste skärmbilden";}
  else {$("#progressLiveShot").removeAttribute("src");$("#progressLiveShot").hidden=true;$("#progressLiveCaption").textContent="";}
- const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Uppdragsbudget "+(Number.isFinite(progress.budgetUsd)?"$"+progress.budgetUsd.toFixed(2):"Okänt"),"förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,progress.uncertainUsd>0?"osäkert $"+progress.uncertainUsd.toFixed(4):null,"kvar "+(Number.isFinite(progress.remainingUsd)?"$"+progress.remainingUsd.toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
+ const cost=$("#progressCost");cost.hidden=!hasCost;cost.textContent=hasCost?["Uppdragsbudget "+(Number.isFinite(progress.budgetUsd)?"$"+progress.budgetUsd.toFixed(2):"Okänt"),"förbrukat $"+progress.costUsd.toFixed(4),progress.reservedUsd>0?"reserverat $"+progress.reservedUsd.toFixed(4):null,progress.uncertainUsd>0?"osäkert $"+progress.uncertainUsd.toFixed(4):null,"kvar "+(Number.isFinite(displayedRemainingUsd())?"$"+displayedRemainingUsd().toFixed(4):"Okänt")].filter(Boolean).join(" · "):"";
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);

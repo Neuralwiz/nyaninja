@@ -635,3 +635,20 @@ test('Studio lets the owner authorize up to five dollars on a new mission and sh
   assert.equal(guard < source.indexOf('clearAttachment();input.value="";fitComposer();'), true);
   assert.match(source, /Högst 4000 tecken kan skickas/);
 });
+
+test('Studio remaining budget never exceeds the snapshot or budget minus displayed spend', () => {
+  const start = source.indexOf('function displayedRemainingUsd(');
+  const end = source.indexOf('function selectedAuthorizeMissionCostUsd(');
+  assert.equal(start > 0 && end > start, true);
+  const displayedRemainingUsd = new Function(source.slice(start, end) + '; return displayedRemainingUsd;')();
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0), 4.75);
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0.1), 4.65);
+  assert.equal(displayedRemainingUsd(4.5, 5, 0.25, 0), 4.5);
+  assert.equal(displayedRemainingUsd(5, 5, 6, 0), 0);
+  assert.equal(displayedRemainingUsd(5, 5, 0.25, 0) <= 5 - 0.25, true);
+  assert.match(source, /"kvar "\+\(Number\.isFinite\(displayedRemainingUsd\(\)\)/);
+  const report = source.slice(source.indexOf('function reportCost('), source.indexOf('const STREAM_STALL_MS'));
+  assert.match(report, /progress\.costUsd=payload\.runCostUsd/);
+  assert.match(report, /progress\.costUsd=Math\.round\(\(progress\.costUsd\+costUsd\)\*10000\)\/10000/);
+  assert.match(report, /applyMissionBudget\(payload\.missionBudget\)/);
+});
