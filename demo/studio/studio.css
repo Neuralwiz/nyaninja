@@ -2639,6 +2639,7 @@ html.keyboard-open .studio .project-preview.active.browser-live { inset-block: 0
   .studio-rail .rail-foot :is(.rail-action, .sonic-toggle, summary) { min-height: var(--control-touch); }
   .rail-search input,
 .memory-form select, .memory-save { height: var(--control-touch); }
+  .mission-budget, .mission-budget select { min-height: var(--control-touch); }
   .memory-actions button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 12px; }
   .rail-chat-delete { width: var(--control-touch); height: var(--control-touch); opacity: .75; }
   .rail-confirm button { height: var(--control-touch); min-height:var(--control-touch); padding: 0 16px; }
