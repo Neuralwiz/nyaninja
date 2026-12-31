@@ -83,6 +83,14 @@ export function validateGodotWebExport({
   });
 }
 
+export function isGodotWebArtifactManifest(manifest) {
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
+  const paths = files.map(file => String(file?.path ?? ''));
+  return paths.some(path => path === 'index.html' || path.endsWith('/index.html')) &&
+    paths.some(path => path.endsWith('.wasm')) &&
+    paths.some(path => path.endsWith('.pck'));
+}
+
 /** Browser policy for an untrusted game hosted away from the Studio origin. */
 export function createGodotBrowserRuntimeProfile({ runtimeOrigin, studioOrigin, allowFullscreen = true } = {}) {
   let runtime;
@@ -113,6 +121,38 @@ export function createGodotBrowserRuntimeProfile({ runtimeOrigin, studioOrigin, 
       'Referrer-Policy': 'no-referrer'
     })
   });
+}
+
+/**
+ * HTTP CSP for a Godot artifact. Starts from the isolated Godot profile, then
+ * keeps the compiled-game serving constraints: path-scoped connect/img/media,
+ * no https: sources, no unsafe-eval, and the inline bootstrap Godot actually emits.
+ */
+export function godotArtifactServingCsp({ runtimeOrigin, studioOrigin, artifactBaseUrl } = {}) {
+  const profile = createGodotBrowserRuntimeProfile({ runtimeOrigin, studioOrigin });
+  if (typeof artifactBaseUrl !== 'string' || !artifactBaseUrl.startsWith(profile.origin + '/') ||
+      artifactBaseUrl.includes('?') || artifactBaseUrl.includes('#') || artifactBaseUrl.includes("'")) {
+    throw new Error('GODOT_ARTIFACT_BASE_INVALID');
+  }
+  const profileCsp = profile.responseHeaders['Content-Security-Policy'];
+  if (!profileCsp.includes("'wasm-unsafe-eval'") || profileCsp.includes("'unsafe-eval'") ||
+      !profileCsp.includes("worker-src 'self' blob:")) {
+    throw new Error('GODOT_RUNTIME_CSP_INVALID');
+  }
+  return [
+    "default-src 'self' data: blob:",
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    'connect-src ' + artifactBaseUrl,
+    'img-src data: blob: ' + artifactBaseUrl,
+    'media-src data: blob: ' + artifactBaseUrl,
+    "style-src 'self' 'unsafe-inline'",
+    'font-src \'self\' data: ' + artifactBaseUrl,
+    "object-src 'none'",
+    'base-uri ' + profile.origin,
+    "form-action 'none'",
+    'frame-ancestors ' + profile.studioOrigin
+  ].join('; ');
 }
 
 

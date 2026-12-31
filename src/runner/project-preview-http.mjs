@@ -15,6 +15,7 @@ import {
   runtimeGrantCookie,
   studioPublicOrigin
 } from './artifact-access.mjs';
+import { godotArtifactServingCsp, isGodotWebArtifactManifest } from '../adapters/game/godot-web-runtime.mjs';
 
 export function executionNamespaceFor(projectId, projectKey) {
   return 'exec-' + createHash('sha256').update(projectId + ':' + projectKey).digest('hex');
@@ -371,7 +372,19 @@ export async function serveBuildArtifact(projectId, artifactDigest, artifactPath
       const artifactConnectSrc = artifactOrigin && artifactBasePath.endsWith('/')
         ? artifactOrigin + artifactBasePath
         : "'none'";
-      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src data: blob: " + artifactConnectSrc + "; font-src 'self' data: " + artifactConnectSrc + " https://fonts.gstatic.com; media-src data: blob: " + artifactConnectSrc + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors " + frameAncestors(request, env);
+      if (isGodotWebArtifactManifest(result.manifest)) {
+        try {
+          headers['content-security-policy'] = godotArtifactServingCsp({
+            runtimeOrigin: artifactOrigin,
+            studioOrigin: studioPublicOrigin(env, request),
+            artifactBaseUrl: artifactConnectSrc
+          });
+        } catch {
+          return response(503, { ok: false, error: 'GODOT_ARTIFACT_CSP_UNAVAILABLE' });
+        }
+      } else {
+        headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + " " + previewCdnCspSources() + "; img-src data: blob: " + artifactConnectSrc + "; font-src 'self' data: " + artifactConnectSrc + " https://fonts.gstatic.com; media-src data: blob: " + artifactConnectSrc + "; connect-src " + artifactConnectSrc + "; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors " + frameAncestors(request, env);
+      }
     } else {
       textContent = textContent
         .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
