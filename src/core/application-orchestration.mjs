@@ -1,3 +1,103 @@
+import { createHash } from 'node:crypto';
+
+const READ_ONLY_APPLICATION_OPS = new Set([
+  'inspect', 'measure_geometry', 'sample_motion', 'analyze_topology',
+  'save_blend', 'render_views', 'export_glb', 'open_blend'
+]);
+
+function evidenceDigest(parts) {
+  return createHash('sha256').update(parts.join(':')).digest('hex');
+}
+
+function sceneChangingInvoke(row) {
+  if (row?.name !== 'application_invoke' || row.status !== 'ok') return false;
+  const operations = Array.isArray(row.input?.operations) ? row.input.operations
+    : Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+  return operations.some(item => typeof item?.op === 'string' && !READ_ONLY_APPLICATION_OPS.has(item.op));
+}
+
+export function projectConstructionEvidenceReceipts(rows = []) {
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    if (row?.kind !== 'tool' || row.status !== 'ok') return row;
+    const output = row.output && typeof row.output === 'object' ? row.output : {};
+    const sceneDigest = typeof output.sceneDigest === 'string' ? output.sceneDigest : null;
+    const effects = [];
+    if (row.name === 'application_discover') effects.push('computer.observe');
+    if (sceneChangingInvoke(row) && sceneDigest && Array.isArray(output.observation?.objects) && output.observation.objects.length) {
+      effects.push('scene.construct');
+    }
+    if (['application_observe', 'application_invoke'].includes(row.name) &&
+        output.structuralVerification?.status === 'passed' &&
+        (output.structuralVerification.sceneDigest == null || output.structuralVerification.sceneDigest === sceneDigest)) {
+      effects.push('structure.verify');
+    }
+    if (row.name === 'application_invoke' && Array.isArray(output.renders) && output.renders.length &&
+        output.renders.every(render => typeof render?.sha256 === 'string' && render.sha256.length === 64)) {
+      effects.push('scene.render');
+    }
+    if (row.name === 'application_visual_observe') effects.push('visual.measure');
+    if (row.name === 'application_invoke' && typeof output.glb?.sha256 === 'string' && output.glb.sha256.length === 64) {
+      effects.push('asset.export');
+    }
+    if (output.status === 'candidate_stored' && output.chatAsset?.sha256) effects.push('asset.store');
+    if (output.structuralRevision?.status === 'improved' && output.structuralRevision.improved === true &&
+        output.structuralRevision.beforeSceneDigest !== output.structuralRevision.afterSceneDigest) {
+      effects.push('scene.revise');
+    }
+    if (!effects.length) return row;
+    const digest = sceneDigest ?? (typeof output.chatAsset?.sha256 === 'string' ? output.chatAsset.sha256 : evidenceDigest([row.name, effects.join(',')]));
+    return {
+      ...row,
+      output: {
+        ...output,
+        sceneDigest: digest,
+        verifiedEffects: effects,
+        verification: {
+          status: 'passed',
+          sceneDigest: digest,
+          evidenceDigest: evidenceDigest([row.name, digest, effects.join(',')])
+        }
+      }
+    };
+  });
+}
+
+export function constructionOutcomesForFeedback({
+  physical = false, visual = false, revision = false, candidate = false
+} = {}) {
+  const outcomes = [];
+  if (!candidate) {
+    outcomes.push({ id: 'discover', effect: 'computer.observe' });
+    outcomes.push({ id: 'construct', effect: 'scene.construct', dependsOn: ['discover'] });
+    if (physical) outcomes.push({ id: 'verify', effect: 'structure.verify', dependsOn: ['construct'] });
+    if (visual) {
+      outcomes.push({ id: 'render', effect: 'scene.render', dependsOn: [physical ? 'verify' : 'construct'] });
+      outcomes.push({ id: 'visual', effect: 'visual.measure', dependsOn: ['render'] });
+    }
+    outcomes.push({ id: 'export', effect: 'asset.export', dependsOn: [physical ? 'verify' : 'construct'] });
+    outcomes.push({ id: 'store', effect: 'asset.store', dependsOn: ['export'] });
+  } else if (revision) {
+    outcomes.push({ id: 'visual', effect: 'visual.measure' });
+    outcomes.push({ id: 'revise', effect: 'scene.revise', dependsOn: ['visual'] });
+    outcomes.push({ id: 'store', effect: 'asset.store', dependsOn: ['revise'] });
+  } else {
+    outcomes.push({ id: 'inspect', effect: 'asset.store' });
+  }
+  return outcomes;
+}
+
+export function constructionCapabilitiesForFeedback(availableTools = []) {
+  const available = new Set(availableTools);
+  return [
+    { name: 'application_discover', effects: ['computer.observe'] },
+    { name: 'application_invoke', effects: ['scene.construct', 'scene.render', 'scene.revise', 'asset.export'] },
+    { name: 'application_observe', effects: ['structure.verify'] },
+    { name: 'application_visual_observe', effects: ['visual.measure'] },
+    { name: 'chat_asset_import_engine_manifest', effects: ['asset.store'] },
+    { name: 'chat_asset_inspect', effects: ['asset.store'] }
+  ].filter(item => available.has(item.name));
+}
+
 /**
  * Mission-step hints for the existing scheduler. This is not a second planner.
  */
