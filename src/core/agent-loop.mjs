@@ -634,7 +634,7 @@ export async function runAgent({
     try {
      if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
     } catch { receiptBytes=Infinity; }
-    if(receiptBytes>0&&receiptBytes<=64*1024&&!failureOf({status:'ok',output:receiptOutput})&&
+    if(Number.isFinite(receiptBytes)&&receiptBytes>0&&!failureOf({status:'ok',output:receiptOutput})&&
        !failureOf({status:'ok',output:reconciliation.output})) {
      try {
       await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
