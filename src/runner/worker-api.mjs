@@ -446,6 +446,38 @@ async function handleGitHubOAuthCallback(request, env) {
     return githubRedirect(url.origin, state.projectId, 'error', reason);
   }
 }
+function rawRequestPath(requestUrl) {
+  const value = String(requestUrl ?? '');
+  const scheme = value.indexOf('://');
+  const pathStart = scheme >= 0 ? value.indexOf('/', scheme + 3) : 0;
+  if (pathStart < 0) return '/';
+  const path = value.slice(pathStart);
+  const cut = path.search(/[?#]/);
+  return cut >= 0 ? path.slice(0, cut) : path;
+}
+
+function decodeRawPath(rawPath) {
+  let path = String(rawPath ?? '');
+  for (let step = 0; step < 4; step += 1) {
+    if (!path.includes('%')) return path;
+    let next;
+    try { next = decodeURIComponent(path); }
+    catch { return null; }
+    if (next === path) return null;
+    path = next;
+  }
+  return path.includes('%') ? null : path;
+}
+
+function nonCanonicalSignedRawPath(rawPath) {
+  if (typeof rawPath !== 'string' || !rawPath.startsWith('/')) return true;
+  if (rawPath.includes('\\') || rawPath.includes('//') || /%(?:2e|2f|5c)/i.test(rawPath)) return true;
+  const decoded = decodeRawPath(rawPath.replace(/\\/g, '/'));
+  if (decoded == null) return true;
+  if (decoded.includes('\\') || decoded.includes('//')) return true;
+  return decoded.split('/').some(part => part === '.' || part === '..');
+}
+
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
@@ -472,13 +504,14 @@ export async function handleRepairControlRequest(request, env) {
     }
     const workspaceResponse = await handleOwnerWorkspaceRequest(request, env);
     if (workspaceResponse) return workspaceResponse;
+    const rawPath = rawRequestPath(request.url);
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
-    if ((parts[3] === 'artifacts' || parts[3] === 'preview' || parts[3] === 'preview-file') &&
-        (url.pathname.includes('//') || url.pathname.includes('\\') || /%2f/i.test(url.pathname) ||
-          url.pathname.split('/').some(part => part === '.' || part === '..'))) {
+    if ((parts[3] === 'artifacts' || parts[3] === 'preview' || parts[3] === 'preview-file' ||
+        /\/(?:artifacts|preview-file|preview)(?:\/|$)/.test(rawPath)) &&
+        nonCanonicalSignedRawPath(rawPath)) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
