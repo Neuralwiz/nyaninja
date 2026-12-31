@@ -247,6 +247,17 @@ export function boundRenderEvidence(rows = [], state = constructionState(rows), 
   return null;
 }
 
+function verifiedBuiltArtifact(rows = []) {
+  const build = [...(Array.isArray(rows) ? rows : [])].reverse().find(row =>
+    row?.kind === 'tool' && row.name === 'project_build' && row.status === 'ok' &&
+    row.output?.schema === 'nyaninja/project-build-result/v1' && row.output?.status === 'commands_passed');
+  const digest = build?.output?.artifactManifest?.artifactDigest;
+  return typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest) &&
+    build.output?.browserStatus === 'inspected' && build.output?.artifactStatus === 'captured' &&
+    build.output?.browserEvidence?.status === 'inspected' &&
+    build.output?.browserEvidence?.artifactDigest === digest;
+}
+
 function packagedApplicationDelivery(rows = []) {
   for (let index = (Array.isArray(rows) ? rows : []).length - 1; index >= 0; index--) {
     const row = rows[index];
@@ -351,6 +362,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
   if (packaged) {
     return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'A Blender GLB is packaged at ' + packaged.manifestPath + '. Import that exact manifest with chat_asset_import_engine_manifest so Studio can inspect, rotate and play the stored asset. Packaging is not Studio delivery.'};
   }
+  if (verifiedBuiltArtifact(rows)) return null;
   return {reason:'MODEL_DELIVERY_INCOMPLETE',message: available
     ? 'The owner requested an actual stored model, animation or asset, not a plan. No verified stored candidate exists in this run. Use an authorized construction tool now, correcting any returned diagnostic or changing method. If budget or capability prevents delivery, explicitly report the blocker and incomplete result. Never claim a deliverable exists without a receipt.'
     : 'Model delivery is incomplete: the construction tool is unavailable. Report the actual capability blocker; do not claim delivery.'};
