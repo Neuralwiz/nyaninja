@@ -1894,6 +1894,11 @@ export async function runAgent({
     // A previous execution may have committed its side effect immediately before
     // the Worker was evicted. Replay its stored result to the model, never the action.
     let replayContent=bounded({status:receipt.status,receipt:receipt.id});
+    if(prior.status==='completed'&&prior.outputOmitted===true&&prior.output===undefined) {
+     replayContent=bounded({status:'completed',receipt:receipt.id,replayed:true,
+      outputOmitted:true,outputBytes:prior.outputBytes??null,outputDigest:prior.outputDigest??null,
+      recoveryHint:'The operation completed but its result was too large to retain. Inspect the existing artifact or state with a read-only tool; do not repeat the operation to recover its output.'});
+    }
     if(prior.status==='completed'&&prior.output!==undefined) {
      replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true});
      try {
