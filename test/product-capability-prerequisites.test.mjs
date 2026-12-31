@@ -217,3 +217,36 @@ test('the Operator loop refuses render evidence before published raster inputs e
   assert.equal(evidenceCalls, 0);
   assert.ok(result.receipts.some(row => row.kind === 'tool' && row.name === 'chat_asset_render_evidence' && row.status === 'blocked' && row.output?.reason === 'CAPABILITY_PREREQUISITE_MISSING'));
 });
+
+test('empty or omitted availability never advertises a recovery producer', () => {
+  const request = {
+    toolName: 'chat_asset_render_evidence',
+    receipts: [candidate, inspect]
+  };
+  for (const availability of [{}, { availableTools: [] }, { availableTools: ['chat_asset_render_evidence'] }]) {
+    const resolution = resolveCapabilityPrerequisites({ ...request, ...availability });
+    assert.equal(resolution.status, 'blocked');
+    assert.deepEqual(resolution.availableProducers, []);
+    assert.equal(resolution.nextProducer, null);
+    assert.equal(resolution.executionAuthorized, false);
+  }
+  const available = resolveCapabilityPrerequisites({
+    ...request, availableTools: ['chat_asset_render_preview']
+  });
+  assert.equal(available.nextProducer, 'chat_asset_render_preview');
+});
+
+test('interrupted evidence execution does not recommend a new producer before reconciliation', () => {
+  const resolution = resolveCapabilityPrerequisites({
+    toolName: 'chat_asset_render_evidence',
+    receipts: [candidate, inspect, {
+      kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown'
+    }],
+    availableTools: tools
+  });
+  assert.equal(resolution.classification, 'interrupted_execution');
+  assert.equal(resolution.status, 'blocked');
+  assert.ok(resolution.availableProducers.includes('chat_asset_render_preview'));
+  assert.equal(resolution.nextProducer, null);
+  assert.equal(resolution.executionAuthorized, false);
+});
