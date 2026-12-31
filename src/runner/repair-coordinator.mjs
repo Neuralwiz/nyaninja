@@ -1073,6 +1073,7 @@ export class RepairCoordinator extends DurableObject {
   getContinuityCheckpoint(input) { return this.continuityStore.getCheckpoint(input); }
   listContinuityCheckpoints(input) { return this.continuityStore.listCheckpoints(input); }
   isContinuityMissionTombstoned(input) { return this.continuityStore.isTombstoned(input); }
+  clearDerivedContinuityCache(input) { return this.continuityStore.clearDerivedCache(input); }
 
   /**
    * The owner deletes a conversation for real. Everything that exists only because of this Mission goes:
