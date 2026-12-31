@@ -100,6 +100,28 @@
   let lastActive = "";
   let bootSettled = false;
 
+  let openingSharedMission = false;
+  function openSharedHome() {
+    if (openingSharedMission) return true;
+    const url = new URL(location.href);
+    if (url.search || url.hash || document.hidden || !snapshot?.account) return false;
+    if (window.nyaNinjaProjectContext?.draft === false || $("#commandInput")?.value ||
+        $("#commandForm")?.classList.contains("busy") || $("#chatAttachment")?.classList.contains("active")) return false;
+    const { projectId, missionId } = snapshot.active || {};
+    if (!/^[a-f0-9]{32}$/.test(projectId || "") || typeof missionId !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return false;
+    const project = snapshot.projects?.find(item => item.projectId === projectId);
+    if (!/^[a-f0-9]{64}$/.test(project?.projectKey || "")) return false;
+    try {
+      if (localStorage.getItem("nyaninja.project-key.v1:" + projectId) !== project.projectKey) return false;
+    } catch { return false; }
+    url.searchParams.set("projectId", projectId);
+    url.searchParams.set("mission", missionId);
+    openingSharedMission = true;
+    location.replace(url.pathname + url.search);
+    return true;
+  }
+
   function reloadAdopted(active) {
     const url = new URL(location.href);
     const missionId = typeof active?.missionId === "string" ? active.missionId : "";
@@ -121,6 +143,7 @@
       snapshot = { ...claimed, account: session.account === true || claimed.account === true };
       const shared = snapshot.account === true || snapshot.paired === true;
       const applied = applySnapshot(snapshot, { followActive: adoptActive && shared });
+      if (openSharedHome()) return claimed;
       const adoptTarget = (claimed.active?.projectId || "") + ":" + (claimed.active?.missionId || "");
       if (adoptActive && applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== adoptTarget) {
         if (document.getElementById("commandForm")?.classList.contains("busy")) {
@@ -232,7 +255,7 @@
 
   function rememberActive(override = {}) {
     const context = window.nyaNinjaProjectContext || {};
-    if (context.draft && !override.projectId) return;
+    if (openingSharedMission || (!context.projectId && !override.projectId) || (context.draft && !override.projectId)) return;
     const storedId = (() => { try { return localStorage.getItem(PROJECT_KEY); } catch { return ""; } })();
     const projectId = /^[a-f0-9]{32}$/.test(override.projectId || "") ? override.projectId
       : /^[a-f0-9]{32}$/.test(context.projectId || "") ? context.projectId
@@ -317,11 +340,13 @@
       const devices = snapshot.devices;
       if (payload.revision === snapshot.revision) {
         snapshot = { ...payload, devices, account: snapshot.account === true || payload.account === true };
+        if (openSharedHome()) return;
         window.dispatchEvent(new CustomEvent("nyaninja:workspace", { detail: { unchanged: true } }));
         return;
       }
       snapshot = { ...payload, devices, account: snapshot.account === true || payload.account === true };
       const applied = applySnapshot(payload, { followActive: false });
+      if (openSharedHome()) return;
       if (applied.changedIdentity && sessionStorage.getItem(RELOAD_FLAG) !== "1") {
         if (document.getElementById("commandForm")?.classList.contains("busy")) return;
         try { sessionStorage.setItem(RELOAD_FLAG, "1"); } catch {}
