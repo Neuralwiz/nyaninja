@@ -627,4 +627,11 @@ test('Studio lets the owner authorize up to five dollars on a new mission and sh
   ]) {
     assert.match(source, new RegExp(code + ':"[^"]+"'));
   }
+  assert.match(source, /CHAT_MESSAGE_INVALID:"[^"]+"/);
+  const guard = source.indexOf('if(message.length>4000)');
+  assert.equal(guard > 0, true);
+  assert.equal(guard < source.indexOf('if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;'), true);
+  assert.equal(guard < source.indexOf('nameCurrentProject(message);const firstMessage'), true);
+  assert.equal(guard < source.indexOf('clearAttachment();input.value="";fitComposer();'), true);
+  assert.match(source, /Högst 4000 tecken kan skickas/);
 });

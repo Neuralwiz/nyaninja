@@ -16,6 +16,7 @@ import { createDurableObjectProjectAssetStore } from '../core/durable-object-pro
 import { createDurableObjectRunnerArtifactStore } from './durable-object-runner-artifact-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
+import { createDurableObjectChatStartDiagnosticStore } from '../core/durable-object-chat-start-diagnostic-store.mjs';
 import { createDurableObjectMissionWorkBudgetStore } from '../core/durable-object-mission-work-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
@@ -155,6 +156,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage,
       budgetMicroUsd: Math.round(configuredMissionCostBudgetUsd * 1_000_000)
     });
+    this.chatStartDiagnosticStore = createDurableObjectChatStartDiagnosticStore({ storage: ctx.storage });
     const configuredMissionWorkBudgetUnits = env.MISSION_COMPUTE_WORK_BUDGET_UNITS == null
       ? 25_000_000 : Number(env.MISSION_COMPUTE_WORK_BUDGET_UNITS);
     if (!Number.isSafeInteger(configuredMissionWorkBudgetUnits) ||
@@ -749,6 +751,9 @@ export class RepairCoordinator extends DurableObject {
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  matchesProjectAccess(input) { return this.projectOwnerAccessStore.matches(input); }
+  recordChatStartDiagnostic(input) { return this.chatStartDiagnosticStore.record(input); }
+  listChatStartDiagnostics() { return this.chatStartDiagnosticStore.list(); }
   mintDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.mint(input); }
   authorizeDelegatedAgentGrant(input) { return this.delegatedAgentGrantStore.authorize(input); }
   recordDelegatedAgentGrantSpend(input) { return this.delegatedAgentGrantStore.recordSpend(input); }

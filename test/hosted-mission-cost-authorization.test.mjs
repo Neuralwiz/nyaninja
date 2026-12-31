@@ -143,6 +143,22 @@ test('hosted Studio first message authorizes $5 for a brand-new project and a ne
   }
 });
 
+test('hosted Studio first message longer than 4000 characters is rejected before a mission starts', async () => {
+  const session = await hostedChat({ existingProject: false });
+  const missionId = crypto.randomUUID();
+  const result = await postStudioChat(session.env, {
+    projectId: session.projectId,
+    projectKey: session.projectKey,
+    body: {
+      ...studioFirstMessage({ projectId: session.projectId, missionId }),
+      message: '# Creative Mission — Original 3D Vertical Slice\n' + 'a'.repeat(4001)
+    }
+  });
+  assert.equal(result.status, 400, result.text.slice(0, 300));
+  assert.equal(result.json?.error, 'CHAT_MESSAGE_INVALID');
+  assert.equal(result.modelCalls, 0);
+});
+
 test('hosted Studio first message without authorization keeps the $2 default', async () => {
   const session = await hostedChat({ existingProject: false });
   const missionId = crypto.randomUUID();

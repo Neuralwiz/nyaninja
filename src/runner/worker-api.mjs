@@ -6,6 +6,7 @@ import { executeCommittedMissionWithoutChat, settleContinuationLease } from './m
 import { chatAnswerPolicy } from './answer-evidence-policy.mjs';
 export { chatAnswerPolicy };
 import { CHAT_BODY_LIMIT, chatModelConfigured } from './chat-http-handler.mjs';
+import { recordOwnerChatStartFailure } from './chat-start-diagnostics.mjs';
 import {
   assertRoleCredentialSeparation,
   coordinator,
@@ -506,7 +507,18 @@ export async function handleRepairControlRequest(request, env) {
     if (url.pathname === '/api/github/webhook') {
       return await handleGitHubWebhookRequest(request, env);
     }
-    if (url.pathname === '/api/chat') return await routeChat(request, env);
+    if (url.pathname === '/api/chat') {
+      const diagnosticRequest = request.clone();
+      try {
+        const chat = await routeChat(request, env);
+        if (!chat.ok) await recordOwnerChatStartFailure(diagnosticRequest, env, chat);
+        return chat;
+      } catch (error) {
+        const chat = errorResponse(error);
+        await recordOwnerChatStartFailure(diagnosticRequest, env, chat, error);
+        return chat;
+      }
+    }
     if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
     if (url.pathname === '/mcp') return await handleDelegatedMcp(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
@@ -1051,6 +1063,14 @@ export async function handleRepairControlRequest(request, env) {
       }
     }
 
+    if (parts.length === 4 && parts[3] === 'chat-start-diagnostics' && request.method === 'GET') {
+      if (request.headers.get('x-nyaninja-agent-grant')) return response(403, { ok: false, error: 'DELEGATED_AGENT_OWNER_ACTION_DENIED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const diagnostics = typeof access.project.listChatStartDiagnostics === 'function'
+        ? await access.project.listChatStartDiagnostics() : [];
+      return response(200, { ok: true, diagnostics: Array.isArray(diagnostics) ? diagnostics.slice(-50) : [] });
+    }
     if (parts.length === 4 && parts[3] === 'missions' && request.method === 'GET') {
       const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
       if (access.response) return access.response;

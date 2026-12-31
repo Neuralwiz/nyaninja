@@ -2455,7 +2455,8 @@ function chatHttpFailureCopy(code){
   MISSION_COST_AUTHORIZE_LOCKED:"Uppdragsbudgeten är redan satt för det här uppdraget.",
   MISSION_COST_AUTHORIZE_PROJECT_MISMATCH:"Uppdragsbudgeten hör till ett annat projekt.",
   MISSION_COST_AUTHORIZE_BELOW_CURRENT:"Den valda uppdragsbudgeten är lägre än den budget som redan gäller.",
-  MISSION_COST_AUTHORIZE_MAX_EXCEEDED:"Uppdragsbudgeten kan vara högst $5."
+  MISSION_COST_AUTHORIZE_MAX_EXCEEDED:"Uppdragsbudgeten kan vara högst $5.",
+  CHAT_MESSAGE_INVALID:"Meddelandet är tomt eller längre än 4000 tecken. Korta texten och skicka igen."
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
@@ -2492,7 +2493,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  if(!response.ok){
   let detail={};try{detail=await response.json()}catch{}
   const code=detail.error||(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":"CHAT_REQUEST_FAILED");
-  const failure=new Error(detail.message||chatHttpFailureCopy(code)||code);
+  const failure=new Error((detail.message||chatHttpFailureCopy(code)||code)+(code?" ("+code+")":""));
   failure.code=code;failure.status=detail.status||null;throw failure;
  }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -4216,6 +4217,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
  if(resolvingGame)return;
+ if(message.length>4000){toast("Meddelandet är "+message.length+" tecken. Högst 4000 tecken kan skickas. Texten finns kvar.");return;}
  const namedGame=!pendingHandoff&&namedGameContinuation(message);
  if(namedGame&&!await verifyNamedGame(namedGame,message,resumedDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;

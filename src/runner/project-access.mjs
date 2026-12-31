@@ -112,6 +112,21 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       }
       return { authorized, claimed: authorized && claimed, reason: authorized ? null : 'PROJECT_ACCESS_DENIED' };
     },
+    matches({ projectId, projectKey } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          typeof projectKey !== 'string' || !PROJECT_KEY.test(projectKey)) {
+        return { authorized: false, reason: 'PROJECT_ACCESS_CREDENTIAL_INVALID' };
+      }
+      const digest = createHash('sha256').update('nyaninja:project-owner:v1:' + projectKey).digest();
+      const record = storage.kv.get(OWNER_KEY) ?? null;
+      if (!record || record.schema !== 'nyaninja/project-owner/v1' || record.projectId !== projectId ||
+          typeof record.keySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.keySha256)) {
+        return { authorized: false, reason: 'PROJECT_ACCESS_DENIED' };
+      }
+      const expected = Buffer.from(record.keySha256, 'hex');
+      const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
+      return { authorized, reason: authorized ? null : 'PROJECT_ACCESS_DENIED' };
+    },
     getExecutionNamespaceId({ projectId } = {}) {
       if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) return null;
       const record = storage.kv.get(OWNER_KEY);
