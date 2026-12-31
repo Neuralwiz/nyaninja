@@ -464,7 +464,8 @@ export function chatAgentPolicy({ message = '', ownerGoal = '', modelProvider = 
     maxCallsPerStep: 6,
     maxRunMs,
     // A paid stream may keep making progress until the host/run deadline.
-    modelTimeoutMs: modelProvider === 'xai' ? maxRunMs : quickGame ? 240_000 : 300_000,
+    modelTimeoutMs: quickGame ? 240_000 : 300_000,
+    modelStreamTimeoutMs: modelProvider === 'xai' ? maxRunMs : null,
     modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickGame ? 1 : 2,
     // Paid provider timeouts are ambiguous: the request may already have been billed.
