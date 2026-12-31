@@ -122,6 +122,11 @@ async function appendRunnableDelivery(journal, artifactDigest, { projectId, miss
     output: { status: 'passed', artifactDigest }
   });
   await journal.append({
+    kind: 'verification', name: 'independent.artifact', status: 'passed',
+    input: { artifactDigest, revision: 'workspace' },
+    output: { status: 'passed', resultDigest: artifactDigest, artifactDigest, revision: 'workspace' }
+  });
+  await journal.append({
     kind: 'tool', name: 'project_build', status: 'ok',
     output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest }
   });
