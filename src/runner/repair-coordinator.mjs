@@ -19,6 +19,7 @@ import { createDurableObjectMissionCostBudgetStore } from '../core/durable-objec
 import { createDurableObjectMissionWorkBudgetStore } from '../core/durable-object-mission-work-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
+import { createDurableObjectContinuityStore } from '../core/cognitive-continuity.mjs';
 import { createDurableObjectFinanceStore } from '../core/durable-object-finance-store.mjs';
 import { financeWatchDue, nextFinanceAlarmAt } from '../core/finance-review.mjs';
 import { runProjectFinanceReview } from '../tools/finance-review.mjs';
@@ -194,6 +195,7 @@ export class RepairCoordinator extends DurableObject {
       verifierBindings: missionBindingsFromEnvironment(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON')
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
+    this.continuityStore = createDurableObjectContinuityStore({ storage: ctx.storage, prefix: 'nyaninja:continuity:' });
     this.financeStore = createDurableObjectFinanceStore({ storage: ctx.storage });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:', requireMissionFence: true });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
@@ -1067,6 +1069,11 @@ export class RepairCoordinator extends DurableObject {
   pinProjectMemory(input) { return this.projectMemoryStore.pin(input); }
   forgetProjectMemory(input) { return this.projectMemoryStore.forget(input); }
 
+  recordContinuityCheckpoint(input) { return this.continuityStore.recordCheckpoint(input); }
+  getContinuityCheckpoint(input) { return this.continuityStore.getCheckpoint(input); }
+  listContinuityCheckpoints(input) { return this.continuityStore.listCheckpoints(input); }
+  isContinuityMissionTombstoned(input) { return this.continuityStore.isTombstoned(input); }
+
   /**
    * The owner deletes a conversation for real. Everything that exists only because of this Mission goes:
    * its events and messages, what was learned only from it (project memory records it sourced), attached images (metadata and R2 bytes), owner permits, task rows, the
@@ -1104,6 +1111,9 @@ export class RepairCoordinator extends DurableObject {
     erased.permits = (await this.ownerPermitStore.eraseMission({ projectId, missionId })).erased;
     erased.tasks = (await this.missionTaskStore.eraseMission({ projectId, missionId })).erased;
     erased.memories = (await this.projectMemoryStore.eraseMission({ projectId, missionId })).erased;
+    const continuityErased = await this.continuityStore.eraseMission({ projectId, missionId, now });
+    erased.continuityCheckpoints = continuityErased.erased;
+    erased.continuityRelations = continuityErased.relationsRemoved;
     if (this.assetBucket) {
       const attachments = await this.missionAttachmentStoreFor(projectId).eraseMission({ missionId });
       erased.attachments = attachments.erased;

@@ -1,3 +1,4 @@
+import { classifyContinuityIntent } from '../core/cognitive-continuity.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import {
@@ -327,9 +328,14 @@ export function missionPolicyMessage({message='',ownerGoal='',hasMission=false,r
 }
 
 /** Short knowledge questions can skip prior-mission fanout and still keep this chat's history. */
+export function isContinuityRecallQuery(message = '') {
+  return classifyContinuityIntent(message).mode === 'resume_or_recall';
+}
+
 export function isOrdinaryChatQuestion(message = '') {
   const value = String(message ?? '').trim();
   if (!value || value.length > 500) return false;
+  if (isContinuityRecallQuery(value)) return false;
   if (mentionsPublicUrlOrHost(value) || isReadOnlyUrlInquiry(value)) return false;
   if (isConstructionExecutionRequest(value) || isRepositoryEngineeringRequest(value) || isSourceInspectionRequest(value) || isGameTaskRequest(value) || isBrowserExecutionRequest(value) || isEngineeringRepairRequest(value)) return false;
   if (/\b(?:bygg|skapa|skriv|ändra|lägg\s+till|ta\s+bort|kör|testa|implementera|fixa|reparera|felsök\w*|debug(?:ging)?|filer?|filen|kod|html|css|javascript|npm|node|git|deploy|commit|workspace|create|build|write|edit|add|remove|run|test|file|code|function|funktion)\b/i.test(value)) return false;

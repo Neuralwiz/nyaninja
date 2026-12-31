@@ -89,6 +89,7 @@ import {
 import {
   handleProjectBotRoutes,
   handleProjectFinanceRoutes,
+  handleProjectContinuityRoutes,
   handleProjectMemoryRoutes,
   handleProjectWorkspaceReadRoutes
 } from './owner-project-http.mjs';
@@ -1294,6 +1295,9 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (parts[3] === 'memory' && (parts.length === 4 || parts.length === 5 || (parts.length === 6 && parts[5] === 'pin'))) {
       return await handleProjectMemoryRoutes(request, env, url, parts, projectId);
+    }
+    if (parts[3] === 'continuity' && parts.length === 4) {
+      return await handleProjectContinuityRoutes(request, env, url, parts, projectId);
     }
     // The owner deletes one conversation for real (see RepairCoordinator.eraseMission for what that covers).
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'DELETE') {
