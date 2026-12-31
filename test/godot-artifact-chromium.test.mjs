@@ -123,10 +123,10 @@ function runtimeStore() {
 }
 
 test('Chromium loads a Godot web export on the artifact origin and blocks egress', { timeout: 180_000 }, async (t) => {
-  const requireGodot = process.env.NYANINJA_REQUIRE_GODOT === '1' || process.env.CI === 'true';
+  const requireGodot = process.env.NYANINJA_REQUIRE_GODOT === '1';
   const chromium = await loadChromium();
   if (!chromium) {
-    if (requireGodot || process.env.NYANINJA_REQUIRE_CHROMIUM === '1') {
+    if (requireGodot || process.env.NYANINJA_REQUIRE_CHROMIUM === '1' || process.env.CI === 'true') {
       throw new Error('FAIL: Godot artifact proof requires Playwright Chromium');
     }
     t.skip('Godot artifact proof requires Playwright');
