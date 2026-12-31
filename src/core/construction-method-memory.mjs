@@ -307,6 +307,101 @@ function successfulConstructionReceipt(row) {
     (row.output?.status == null || row.output.status === 'ok');
 }
 
+function pairKey(left, right) {
+  return [String(left ?? ''), String(right ?? '')].sort().join('\0');
+}
+
+function bindingForIdentity(bindings, identity) {
+  if (!identity) return null;
+  return (Array.isArray(bindings) ? bindings : []).find(item =>
+    item?.part === identity || (Array.isArray(item?.objects) && item.objects.includes(identity))) ?? null;
+}
+
+function measuredDisconnectedTarget(row) {
+  const verification = row?.output?.structuralVerification;
+  const bindings = Array.isArray(verification?.bindings) ? verification.bindings : [];
+  const unsatisfied = (Array.isArray(verification?.unsatisfied) ? verification.unsatisfied : [])
+    .filter(item => item?.kind === 'connected');
+  for (const item of unsatisfied) {
+    const identity = item.instance ?? item.part ?? item.subject ?? null;
+    const binding = bindingForIdentity(bindings, identity) ?? bindingForIdentity(bindings, item.object);
+    if (binding?.objects?.[0] || binding?.part) {
+      return { part: binding.part ?? identity, object: item.instance ?? binding.objects?.[0] ?? binding.part };
+    }
+    if (identity) return { part: item.part ?? identity, object: item.instance ?? item.object ?? identity };
+  }
+  const gaps = [
+    ...(Array.isArray(row?.output?.geometryMeasurements?.connected?.gaps) ? row.output.geometryMeasurements.connected.gaps : []),
+    ...unsatisfied.flatMap(item => Array.isArray(item?.gaps) ? item.gaps : [])
+  ].filter(gap => gap?.a && gap?.b);
+  const pairs = Array.isArray(row?.output?.geometryMeasurements?.pairs)
+    ? row.output.geometryMeasurements.pairs.filter(item => item?.kind === 'non_penetration' && item.a && item.b)
+    : [];
+  if (pairs.length && gaps.length) {
+    const names = [...new Set(pairs.flatMap(item => [item.a, item.b]))];
+    const gapSet = new Set(gaps.map(gap => pairKey(gap.a, gap.b)));
+    const adjacency = new Map(names.map(name => [name, new Set()]));
+    for (const pair of pairs) {
+      const touching = pair.penetrating === true || pair.touching === true || pair.distance === 0 ||
+        (Number.isFinite(pair.distance) && !gapSet.has(pairKey(pair.a, pair.b)));
+      if (!touching || !adjacency.has(pair.a) || !adjacency.has(pair.b)) continue;
+      adjacency.get(pair.a).add(pair.b);
+      adjacency.get(pair.b).add(pair.a);
+    }
+    const seen = new Set();
+    const components = [];
+    for (const name of names) {
+      if (seen.has(name)) continue;
+      const stack = [name];
+      const component = [];
+      while (stack.length) {
+        const current = stack.pop();
+        if (seen.has(current)) continue;
+        seen.add(current);
+        component.push(current);
+        for (const next of adjacency.get(current) ?? []) stack.push(next);
+      }
+      components.push(component);
+    }
+    if (components.length > 1) {
+      const bound = new Set(bindings.flatMap(item => item.objects ?? []));
+      const main = [...components].sort((left, right) =>
+        right.filter(name => bound.has(name)).length - left.filter(name => bound.has(name)).length ||
+        right.length - left.length)[0];
+      if (main?.length > 1) {
+        const floating = names.filter(name => !main.includes(name));
+        const binding = bindings.find(item => (item.objects ?? []).some(name => floating.includes(name)));
+        if (binding) {
+          return {
+            part: binding.part ?? null,
+            object: (binding.objects ?? []).find(name => floating.includes(name)) ?? binding.objects?.[0] ?? binding.part
+          };
+        }
+        if (floating[0]) return { part: null, object: floating[0] };
+      }
+    }
+  }
+  if (bindings.length === 1 && (bindings[0].objects?.[0] || bindings[0].part)) {
+    return { part: bindings[0].part ?? null, object: bindings[0].objects?.[0] ?? bindings[0].part };
+  }
+  const named = row?.output?.geometryMeasurements?.connected?.object;
+  if (typeof named === 'string' && named) {
+    const binding = bindingForIdentity(bindings, named);
+    return { part: binding?.part ?? null, object: named };
+  }
+  return null;
+}
+
+function repairMatchesTarget(row, pending) {
+  if (!pending) return false;
+  const bindings = Array.isArray(row?.output?.structuralVerification?.bindings)
+    ? row.output.structuralVerification.bindings : [];
+  if (pending.part && bindings.some(item => item?.part === pending.part)) return true;
+  if (pending.object && bindings.some(item => (item?.objects ?? []).includes(pending.object))) return true;
+  return Array.isArray(row?.input?.operations) && row.input.operations.some(item =>
+    item?.op === 'add_sdf_mesh' && (item.args?.name === pending.object || item.args?.name === pending.part));
+}
+
 function measuredSamples(rows) {
   const samples = [];
   for (const row of Array.isArray(rows) ? rows : []) {
@@ -360,25 +455,20 @@ export function verifiedStructuralCasesFromReceipts(rows = []) {
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!successfulConstructionReceipt(row)) continue;
     const verification = row.output?.structuralVerification;
-    const binding = verification?.bindings?.find(item =>
-      typeof item?.part === 'string' || (Array.isArray(item?.objects) && item.objects.length > 0));
-    const object = binding?.objects?.[0] ?? row.output?.geometryMeasurements?.connected?.object ?? null;
-    const part = binding?.part ?? null;
+    const target = measuredDisconnectedTarget(row);
     const connected = verification?.unsatisfied?.some(item => item.kind === 'connected') ||
       row.output?.geometryMeasurements?.connected?.connected === false;
-    if (connected && verification?.status === 'failed' && (part || object)) {
+    if (connected && verification?.status === 'failed' && target?.object) {
       pending = {
-        object: object ?? part,
-        part,
+        object: target.object,
+        part: target.part,
         scope: receiptScope(row),
-        situation: situationFromMeasurement({ object: object ?? part, disconnected: true, preserved: false })
+        situation: situationFromMeasurement({ object: target.object, disconnected: true, preserved: false })
       };
       continue;
     }
     const fused = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh');
-    const sameTarget = pending && (pending.part && part ? pending.part === part :
-      pending.object === object || row.input?.operations?.some(item => item?.op === 'add_sdf_mesh' && item.args?.name === pending.object));
-    if (pending && fused && sameTarget && sameReceiptScope(pending.scope, receiptScope(row)) &&
+    if (pending && fused && repairMatchesTarget(row, pending) && sameReceiptScope(pending.scope, receiptScope(row)) &&
         verification?.status === 'passed') {
       cases.push({
         technique: 'change_method',

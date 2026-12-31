@@ -318,6 +318,88 @@ function structuralReceipt({ part = 'mantle', object = 'Body', runId = 'a', stat
   };
 }
 
+test('mixed-assembly disconnect is attributed to the measured defective part, not the first binding', () => {
+  const failed = {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId: 'a',
+    output: {
+      status: 'ok',
+      structuralVerification: {
+        status: 'failed',
+        bindings: [
+          { part: 'head', objects: ['Head'] },
+          { part: 'body', objects: ['Body'] },
+          { part: 'arm', objects: ['ArmL', 'ArmR'] },
+          { part: 'leg', objects: ['LegL', 'LegR'] }
+        ],
+        unsatisfied: [{ kind: 'connected', reason: 'PARTS_NOT_IN_CONTACT', gaps: [{ a: 'Body', b: 'ArmL', distance: 0.18 }] }]
+      },
+      geometryMeasurements: {
+        connected: { status: 'measured', connected: false, gaps: [{ a: 'Body', b: 'ArmL', distance: 0.18 }] },
+        pairs: [
+          { kind: 'non_penetration', a: 'Head', b: 'Body', distance: 0, penetrating: false },
+          { kind: 'non_penetration', a: 'Body', b: 'ArmR', distance: 0, penetrating: false },
+          { kind: 'non_penetration', a: 'Body', b: 'LegL', distance: 0, penetrating: false },
+          { kind: 'non_penetration', a: 'Body', b: 'LegR', distance: 0, penetrating: false },
+          { kind: 'non_penetration', a: 'Body', b: 'ArmL', distance: 0.18, penetrating: false }
+        ]
+      }
+    }
+  };
+  const repairedArm = {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId: 'a',
+    input: { operations: [{ op: 'add_sdf_mesh', args: { name: 'ArmL' } }] },
+    output: {
+      status: 'ok', sceneDigest: 'b'.repeat(64),
+      structuralVerification: {
+        status: 'passed',
+        bindings: [
+          { part: 'head', objects: ['Head'] },
+          { part: 'body', objects: ['Body'] },
+          { part: 'arm', objects: ['ArmL', 'ArmR'] },
+          { part: 'leg', objects: ['LegL', 'LegR'] }
+        ]
+      }
+    }
+  };
+  const cases = verifiedStructuralCasesFromReceipts([failed, repairedArm]);
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].object, 'ArmL');
+  assert.notEqual(cases[0].object, 'Head');
+});
+
+test('assembly-only disconnect without a measured part identity is not learned as the first binding', () => {
+  const failed = {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId: 'a',
+    output: {
+      status: 'ok',
+      structuralVerification: {
+        status: 'failed',
+        bindings: [
+          { part: 'head', objects: ['Head'] },
+          { part: 'arm', objects: ['ArmL'] }
+        ],
+        unsatisfied: [{ kind: 'connected', reason: 'PARTS_NOT_IN_CONTACT', gaps: [] }]
+      },
+      geometryMeasurements: { connected: { status: 'measured', connected: false, gaps: [] } }
+    }
+  };
+  const repaired = {
+    kind: 'tool', name: 'application_invoke', status: 'ok', runId: 'a',
+    input: { operations: [{ op: 'add_sdf_mesh', args: { name: 'Assembly' } }] },
+    output: {
+      status: 'ok', sceneDigest: 'c'.repeat(64),
+      structuralVerification: {
+        status: 'passed',
+        bindings: [
+          { part: 'head', objects: ['Head'] },
+          { part: 'arm', objects: ['ArmL'] }
+        ]
+      }
+    }
+  };
+  assert.deepEqual(verifiedStructuralCasesFromReceipts([failed, repaired]), []);
+});
+
 test('structural learning requires verified same-part repair within the same run', () => {
   const failed = structuralReceipt();
   const valid = structuralReceipt({ object: 'FusedBody', status: 'passed', fused: true });
