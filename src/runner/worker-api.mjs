@@ -476,6 +476,11 @@ export async function handleRepairControlRequest(request, env) {
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
+    if ((parts[3] === 'artifacts' || parts[3] === 'preview' || parts[3] === 'preview-file') &&
+        (url.pathname.includes('//') || url.pathname.includes('\\') || /%2f/i.test(url.pathname) ||
+          url.pathname.split('/').some(part => part === '.' || part === '..'))) {
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
     const projectId = projectFromPath(parts[2]);
     if (parts[3] === 'agent-grants') {
       return await handleDelegatedAgentGrantRoutes(request, env, parts, projectId);

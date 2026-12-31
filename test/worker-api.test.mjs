@@ -2521,6 +2521,16 @@ test('compiled artifact route validates its short-lived signature and serves onl
   assert.equal(missing.status, 401);
   const missingBody = await missing.json();
   assert.equal(missingBody.error, 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+
+  for (const pathname of [
+    new URL(preview.url).pathname.replace('/v1/', '/v1//'),
+    new URL(preview.url).pathname.replace('/artifacts/', '//artifacts/'),
+    new URL(preview.url).pathname.replace('/artifacts/', '/artifacts%2F'),
+    '/v1/projects/' + projectId + '//preview-file/' + 'a'.repeat(43) + '/index.html'
+  ]) {
+    const rejected = await handleRepairControlRequest(new Request('https://repair.example' + pathname), artifactEnv);
+    assert.equal(rejected.status, 404);
+  }
 });
 
 

@@ -48,6 +48,13 @@ test("signed artifact and preview-file capabilities never enter durable browser 
   assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%2561RTIFACTS/")), null);
   assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%2570review-file/")), null);
   assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "/%252570review-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/v1/", "/v1//")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "//artifacts/")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace("/preview-file/", "//preview-file/")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/dist/index.html", "/dist/./index.html")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/dist/index.html", "/dist/../dist/index.html")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/artifacts%2F")), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replaceAll("/", "\\")), null);
   assert.equal(browserResumeUrlFromPayload({ snapshot: { url: signedArtifact } }), null);
   assert.equal(browserResumeUrlFromPayload({
     snapshot: { url: signedArtifact.replace("/artifacts/", "/%2561rtifacts/") }

@@ -18,6 +18,21 @@ function decodeResumePath(pathname) {
   return path.includes("%") ? null : path;
 }
 
+function canonicalResumePath(pathname) {
+  const decoded = decodeResumePath(String(pathname ?? "").replace(/\\/g, "/"));
+  if (decoded == null) return null;
+  const parts = [];
+  for (const part of decoded.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
+
 function signedCapabilityPath(path) {
   return /\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/[^/]+(?:\/|$)/i.test(path) ||
     /\/v1\/projects\/[^/]+\/preview-file\/[^/]+(?:\/|$)/i.test(path);
@@ -48,7 +63,7 @@ export function normalizeBrowserResumeUrl(value) {
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
     // Signed NyaNinja artifact/preview URLs contain bearer capabilities in the path.
     // They expire far sooner than this store's mission-resume TTL and must not persist.
-    const path = decodeResumePath(url.pathname);
+    const path = canonicalResumePath(url.pathname);
     if (!path || signedCapabilityPath(path)) return null;
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
