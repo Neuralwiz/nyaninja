@@ -28,11 +28,16 @@ function isReadOnlyCheckoutInspection(input) {
 
 export function mutationPaths(receipt) {
   const output = receipt?.output ?? {};
-  if (typeof output.path === 'string') return [output.path];
-  if (Array.isArray(output.files)) return output.files.map(file => file?.path).filter(path => typeof path === 'string');
-  const saved = receipt?.output?.workspaceSync?.saved;
-  if (Array.isArray(saved)) return saved.map(item => typeof item === 'string' ? item : item?.path).filter(path => typeof path === 'string');
-  return [];
+  const paths = new Set();
+  const add = item => {
+    const path = typeof item === 'string' ? item : item?.path;
+    if (typeof path === 'string' && path.length) paths.add(path);
+  };
+  add(output.path);
+  for (const entries of [output.files, output.workspaceSync?.saved, output.workspaceSync?.deleted]) {
+    if (Array.isArray(entries)) for (const item of entries) add(item);
+  }
+  return [...paths];
 }
 
 /** npm/HTML/Godot builds are required only when a mutation touched a build target, or paths are unknown. */

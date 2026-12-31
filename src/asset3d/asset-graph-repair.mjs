@@ -157,6 +157,13 @@ export function normalizeCompileGraphArguments(input) {
       assignIfPresent(repaired, 'ra', numeric(primitive.ra));
       assignIfPresent(repaired, 'rb', numeric(primitive.rb));
       assignIfPresent(repaired, 'round', numeric(primitive.round));
+      if (Array.isArray(primitive.q) && primitive.q.length === 4 && primitive.q.every(value => typeof value === 'number' && Number.isFinite(value))) {
+        const length = Math.hypot(...primitive.q);
+        if (length > 0 && Number.isFinite(length) && Math.abs(length - 1) > 1e-6) {
+          repaired.q = primitive.q.map(value => value / length);
+          repairs.push({ kind: 'quaternion_normalized', component: 'primitives', field: 'q' });
+        }
+      }
       return repaired;
     });
     if (graph.primitives.some(primitive => isPlainObject(primitive) && primitive.k === undefined)) {

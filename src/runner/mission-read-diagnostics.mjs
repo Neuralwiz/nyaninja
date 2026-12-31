@@ -17,7 +17,7 @@ function fail(code) {
   throw error;
 }
 
-function money(value) {
+function finiteMetric(value) {
   return Number.isFinite(value) ? value : null;
 }
 
@@ -29,7 +29,13 @@ function summarizeTelemetry(item) {
     inputTokens: Number.isSafeInteger(telemetry.inputTokens) ? telemetry.inputTokens : null,
     outputTokens: Number.isSafeInteger(telemetry.outputTokens) ? telemetry.outputTokens : null,
     cachedInputTokens: Number.isSafeInteger(telemetry.cachedInputTokens) ? telemetry.cachedInputTokens : null,
-    costUsd: money(telemetry.costUsd),
+    reasoningTokens: finiteMetric(telemetry.reasoningTokens),
+    latencyMs: finiteMetric(telemetry.latencyMs),
+    inputBytes: finiteMetric(telemetry.inputBytes),
+    cachedShare: finiteMetric(telemetry.cachedShare),
+    prefixStableShare: finiteMetric(telemetry.prefixStableShare),
+    prefixSharedChars: finiteMetric(telemetry.prefixSharedChars),
+    costUsd: finiteMetric(telemetry.costUsd),
     costSource: typeof telemetry.costSource === 'string' ? telemetry.costSource.slice(0, 40) : null
   };
 }
@@ -39,6 +45,7 @@ export async function readMissionDiagnostics({
   projectId,
   currentMissionId = null,
   missionId = null,
+  allowProjectHistory = true,
   offset = 0,
   limit = 20
 } = {}) {
@@ -52,33 +59,53 @@ export async function readMissionDiagnostics({
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10_000) fail('MISSION_DIAGNOSTICS_OFFSET_INVALID');
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_ITEMS) fail('MISSION_DIAGNOSTICS_LIMIT_INVALID');
 
+  if (!allowProjectHistory && targetId !== currentMissionId) fail('MISSION_NOT_FOUND');
   const mission = await coordinator.getMission({ projectId, missionId: targetId });
   if (!mission || mission.projectId !== projectId || mission.missionId !== targetId) {
     fail('MISSION_NOT_FOUND');
   }
   const events = await coordinator.listMissionEvents({ projectId, missionId: targetId });
   if (!Array.isArray(events)) fail('MISSION_DIAGNOSTICS_EVENTS_INVALID');
-  const runIds = [...new Set(events
-    .filter(event => event?.type === 'mission.agent_run_started')
-    .map(event => event?.payload?.runId)
-    .filter(runId => typeof runId === 'string' && RUN_ID.test(runId)))].slice(-MAX_RUNS);
-  const lastRun = [...events].reverse().find(event => event?.type === 'mission.agent_run_completed');
-  const executionStatus = typeof lastRun?.payload?.status === 'string' ? lastRun.payload.status : null;
+  const starts = events.filter(event => event?.type === 'mission.agent_run_started');
+  const validIds = starts.map(event => event.payload?.runId)
+    .filter(runId => typeof runId === 'string' && RUN_ID.test(runId));
+  const distinctIds = [...new Set(validIds)];
+  const runIds = distinctIds.slice(-MAX_RUNS);
+  let historyTruncated = distinctIds.length > MAX_RUNS || validIds.length !== starts.length;
+  const latest = starts.at(-1);
+  const latestId = latest?.payload?.runId;
+  const completion = typeof latestId === 'string' && RUN_ID.test(latestId)
+    ? events.slice(events.lastIndexOf(latest) + 1).reverse().find(event =>
+      event?.type === 'mission.agent_run_completed' &&
+      (event.payload?.runId === latestId || (starts.length === 1 && event.payload?.runId == null)))
+    : null;
+  const executionStatus = typeof completion?.payload?.status === 'string' ? completion.payload.status : null;
   const store = { list: prefix => coordinator.listJournalEntries({ prefix }) };
   const items = [];
   let journalEntryCount = 0;
-  let chainIntegrity = 'verified';
+  let chainIntegrity = runIds.length && validIds.length === starts.length ? 'verified' : 'not_run';
   for (const runId of runIds) {
     const journal = new RunJournal({ runId, store, projectId, missionId: targetId });
     await journal.hydrate();
+    // A valid chain can still have been returned under the wrong storage key.
+    for (const entry of journal.entries) {
+      if (entry.runId !== runId || entry.projectId !== projectId || entry.missionId !== targetId ||
+          (entry.input?.evidence?.missionId && entry.input?.missionId &&
+            entry.input.evidence.missionId !== entry.input.missionId)) {
+        fail('MISSION_DIAGNOSTICS_SCOPE_MISMATCH');
+      }
+    }
     const snapshot = await createMissionReplaySnapshot({
       journal, missionId: targetId, limit: 600,
       goal: typeof mission.goal === 'string' ? mission.goal : null,
       executionStatus
     });
     if (snapshot.chainIntegrity !== 'verified') chainIntegrity = 'failed';
+    if (!snapshot.journalEntryCount && chainIntegrity !== 'failed') chainIntegrity = 'not_run';
+    if (snapshot.journalEntryCount > snapshot.items.length) historyTruncated = true;
     journalEntryCount += snapshot.journalEntryCount;
     for (const item of snapshot.items) {
+      const telemetry = summarizeTelemetry(item);
       items.push({
         runId: item.runId,
         seq: item.seq,
@@ -89,20 +116,26 @@ export async function readMissionDiagnostics({
         receiptHash: item.receiptHash,
         chainIntegrity: item.chainIntegrity,
         ...(item.diagnostic ? { diagnostic: item.diagnostic } : {}),
-        ...(summarizeTelemetry(item) ? { telemetry: summarizeTelemetry(item) } : {})
+        ...(telemetry ? { telemetry } : {})
       });
     }
   }
   const page = items.slice(offset, offset + limit);
-  const recent = typeof coordinator.listRecentMissions === 'function'
-    ? await coordinator.listRecentMissions({ projectId, limit: 12 })
-    : [];
-  const listed = (Array.isArray(recent) ? recent : recent?.missions ?? [])
+  let rows = null;
+  if (allowProjectHistory && typeof coordinator.listRecentMissions === 'function') {
+    try {
+      const recent = await coordinator.listRecentMissions({ projectId, limit: 12 });
+      rows = Array.isArray(recent) ? recent : Array.isArray(recent?.missions) ? recent.missions : null;
+    } catch {
+      // The optional index is independent of the verified journal.
+    }
+  }
+  const listed = (rows ?? [])
     .filter(row => row?.projectId === projectId && typeof row.missionId === 'string' && MISSION_ID.test(row.missionId))
     .slice(0, 12)
     .map(row => ({
       missionId: row.missionId,
-      status: typeof row.status === 'string' ? row.status.slice(0, 40) : null,
+      status: typeof row.status === 'string' ? row.status.slice(0, 40) : typeof row.state === 'string' ? row.state.slice(0, 40) : null,
       updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : null
     }));
   return {
@@ -116,15 +149,19 @@ export async function readMissionDiagnostics({
     returnedEntryCount: page.length,
     offset,
     truncated: offset + page.length < items.length,
+    historyTruncated,
+    recentMissionsAvailable: rows !== null,
     missions: listed,
     items: page
   };
 }
 
-export function createMissionReadDiagnosticsTool({ coordinator, projectId, missionId }) {
+export function createMissionReadDiagnosticsTool({ coordinator, projectId, missionId, allowProjectHistory = false }) {
   return {
     name: 'mission_read_diagnostics',
-    description: 'Read bounded diagnostics for the current mission or an earlier mission in this same project: tool names and status, error codes, timestamps, model token and cache counts, cost status, blocked steps, journal integrity and recent mission ids. Does not return raw payloads, cookies, secrets or another project. Use this before guessing paths or repeating a failed investigation.',
+    description: allowProjectHistory
+      ? 'Read bounded diagnostics for the current mission or an earlier mission in this same project: tool names and status, error codes, timestamps, model token and cache counts, cost status, blocked steps, journal integrity and recent mission ids. Does not return raw payloads, cookies, secrets or another project. Use this before guessing paths or repeating a failed investigation.'
+      : 'Read bounded journal diagnostics for the current mission only.',
     risk: 'read',
     version: '1.0.0',
     capabilities: ['workspace.read'],
@@ -139,7 +176,7 @@ export function createMissionReadDiagnosticsTool({ coordinator, projectId, missi
       additionalProperties: false
     },
     execute: async (input = {}) => readMissionDiagnostics({
-      coordinator, projectId, currentMissionId: missionId,
+      coordinator, projectId, allowProjectHistory, currentMissionId: missionId,
       missionId: input.missionId ?? missionId,
       offset: input.offset ?? 0,
       limit: input.limit ?? 20
