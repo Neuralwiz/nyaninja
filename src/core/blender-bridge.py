@@ -520,6 +520,8 @@ def restore_blend_from_chunks(workspace, blend_rel):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("schema") != "nyaninja/application-blend-persist/v1":
         fail("BLENDER_PERSIST_INVALID")
+    if manifest.get("blendPath") != blend_rel:
+        fail("BLENDER_BLEND_PATH_MISMATCH")
     parts = []
     for chunk in manifest.get("chunks") or []:
         chunk_path = workspace_path(workspace, chunk.get("path"), must_exist=True)
