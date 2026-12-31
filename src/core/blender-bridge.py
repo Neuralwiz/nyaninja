@@ -4256,9 +4256,14 @@ def main():
     result_path = args.result.resolve()
     if not request_path.is_relative_to(workspace) or not result_path.is_relative_to(workspace):
         fail("BLENDER_PATH_INVALID")
-    request = json.loads(request_path.read_text(encoding="utf-8"))
+    request_bytes = request_path.read_bytes()
+    request = json.loads(request_bytes.decode("utf-8"))
     if not isinstance(request, dict) or request.get("schema") != "nyaninja/blender-bridge-request/v1":
         fail("BLENDER_REQUEST_INVALID")
+    request_id = request.get("requestId")
+    if request_id is not None and (not isinstance(request_id, str) or not request_id or len(request_id) > 80):
+        fail("BLENDER_REQUEST_INVALID")
+    request_sha256 = hashlib.sha256(request_bytes).hexdigest()
     operations = request.get("operations")
     if not isinstance(operations, list) or not operations or len(operations) > MAX_OPS:
         fail("BLENDER_OPERATIONS_INVALID")
@@ -4295,7 +4300,7 @@ def main():
     trial_files = _application_files(trial_root) if trial or expected_commit is not None or expected_commit_content is not None else None
     finished = False
     try:
-        _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content)
+        _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content, request_id, request_sha256)
         finished = True
     finally:
         if trial_files is not None and (trial or not finished):
@@ -4309,7 +4314,7 @@ def main():
                 render_op is not None and path.is_relative_to(renders) and not path.is_relative_to(renders / "previous")))
 
 
-def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None):
+def _run_operations(request, operations, workspace, result_path, baseline, expected_commit, expected_commit_content=None, request_id=None, request_sha256=None):
     scope = scope_before = scope_report = None
     if request.get("changeScope") is not None:
         if baseline is None:
@@ -4367,6 +4372,8 @@ def _run_operations(request, operations, workspace, result_path, baseline, expec
         **({"changeScope": scope_report} if scope_report is not None else {}),
         "schema": "nyaninja/blender-bridge-result/v1",
         "status": "ok",
+        "requestId": request_id,
+        "requestSha256": request_sha256,
         "blenderVersion": bpy.app.version_string,
         "background": bool(bpy.app.background),
         "operationCount": len(receipts),

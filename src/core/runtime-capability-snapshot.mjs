@@ -19,7 +19,11 @@ const EXECUTABLE_ALIASES = Object.freeze({
   numpy: 'numpy',
   node: 'node',
   npm: 'npm',
-  git: 'git'
+  git: 'git',
+  godot: 'godot',
+  blenderPython: 'blenderPython',
+  blenderNumpy: 'blenderNumpy',
+  mujocoPython: 'mujocoPython'
 });
 
 function toolchainRows(observation) {
@@ -72,6 +76,10 @@ export function composeRuntimeCapabilitySnapshot(observation, {
   const python3 = tools.python3 ?? null;
   const mujoco = tools.mujoco ?? null;
   const numpy = tools.numpy ?? null;
+  const godot = tools.godot ?? null;
+  const blenderPython = tools.blenderPython ?? null;
+  const blenderNumpy = tools.blenderNumpy ?? null;
+  const mujocoPython = tools.mujocoPython ?? null;
   const snapshot = {
     schema: RUNTIME_CAPABILITY_SNAPSHOT_SCHEMA,
     imageIdentity,
@@ -83,18 +91,25 @@ export function composeRuntimeCapabilitySnapshot(observation, {
     processesPreserved: observation.processesPreserved === true,
     resourceLimits: {
       cpuSlots: Number.isInteger(observation.cpuSlots) ? observation.cpuSlots : null,
+      cpuQuota: clip(observation.cpuQuota, 40),
       availableMemoryBytes: Number.isSafeInteger(observation.availableMemoryBytes) ? observation.availableMemoryBytes : null,
+      memoryLimitBytes: Number.isSafeInteger(observation.memoryLimitBytes) ? observation.memoryLimitBytes : null,
+      memoryCurrentBytes: Number.isSafeInteger(observation.memoryCurrentBytes) ? observation.memoryCurrentBytes : null,
       diskFreeBytes: Number.isSafeInteger(observation.diskFreeBytes) ? observation.diskFreeBytes : null,
+      diskTotalBytes: Number.isSafeInteger(observation.diskTotalBytes) ? observation.diskTotalBytes : null,
       runnerSlots: Number.isInteger(observation.runnerSlots) ? observation.runnerSlots : null
     },
     executables: tools,
     pythonEnvironments: [
       python3?.available === true ? { name: 'system', path: python3.path ?? 'python3', version: python3.version } : null,
-      mujoco?.available === true ? { name: 'mujoco', path: '/opt/mujoco/bin/python', version: mujoco.version } : null
+      blenderPython?.available === true ? { name: 'blender', path: blenderPython.path ?? blender?.path ?? 'blender', version: blenderPython.version } : null,
+      mujocoPython?.available === true ? { name: 'mujoco', path: mujocoPython.path ?? '/opt/mujoco/bin/python', version: mujocoPython.version } : null
     ].filter(Boolean),
     numeric: {
       numpy: numpy?.available === true,
-      version: numpy?.version ?? null
+      version: numpy?.version ?? null,
+      blenderNumpy: blenderNumpy?.available === true,
+      blenderNumpyVersion: blenderNumpy?.version ?? null
     },
     rendering: {
       blender: blender?.available === true,
@@ -108,10 +123,12 @@ export function composeRuntimeCapabilitySnapshot(observation, {
     engines: {
       blender: blender?.available === true,
       python3: python3?.available === true,
-      mujoco: mujoco?.available === true
+      mujoco: mujoco?.available === true,
+      godot: godot?.available === true
     },
     supportedFormats: [
       blender?.available === true ? 'glb' : null,
+      godot?.available === true ? 'godot-web' : null,
       ffmpeg?.available === true ? 'mp4' : null,
       'png',
       'jpeg'
@@ -155,6 +172,9 @@ export function engineProbeFromCapabilitySnapshot(snapshot, executable) {
     if (!confirmed) return null;
     const lines = engines.map(name => toolLine(snapshot.executables[name]));
     lines.push(snapshot.executables.numpy ? toolLine(snapshot.executables.numpy) : 'numpy: unobserved');
+    if (snapshot.executables.godot) lines.push(toolLine(snapshot.executables.godot));
+    if (snapshot.executables.blenderPython) lines.push(toolLine(snapshot.executables.blenderPython));
+    if (snapshot.executables.mujocoPython) lines.push(toolLine(snapshot.executables.mujocoPython));
     const available = engines.some(name => snapshot.executables[name].available === true);
     return {
       executable,
@@ -192,7 +212,7 @@ export function formatRuntimeCapabilitySnapshot(snapshot) {
   const tools = Object.values(snapshot.executables ?? {})
     .filter(tool => tool?.available === true)
     .map(tool => tool.name + (tool.version ? '=' + tool.version : ''))
-    .slice(0, 10);
+    .slice(0, 12);
   return [
     'RUNTIME CAPABILITY SNAPSHOT (observation only, not permission and not conformance proof):',
     snapshot.imageIdentity ? 'image ' + snapshot.imageIdentity.slice(0, 12) : 'image unknown',
@@ -201,6 +221,10 @@ export function formatRuntimeCapabilitySnapshot(snapshot) {
     snapshot.rendering?.blender ? 'blender ready' : 'blender unobserved or unavailable',
     snapshot.numeric?.numpy ? 'numpy ready' : 'numpy unobserved or unavailable',
     snapshot.physics?.mujoco ? 'mujoco ready' : 'mujoco unobserved or unavailable',
+    snapshot.engines?.godot ? 'godot ready' : 'godot unobserved or unavailable',
+    snapshot.pythonEnvironments?.find(env => env.name === 'blender')?.version
+      ? 'blender python ' + snapshot.pythonEnvironments.find(env => env.name === 'blender').version
+      : 'blender python unobserved',
     snapshot.toolchainReused ? 'toolchain reused' : 'toolchain freshly observed',
     'Reuse this snapshot until the container image, environment identity or a later install changes the computer. Do not repeat blender --version, ffmpeg --version, which, ls or equivalent diagnostics while this snapshot remains valid.'
   ].filter(Boolean).join(' ');

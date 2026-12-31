@@ -17,7 +17,9 @@ NyaNinja keeps one Operator, one Mission scheduler, one journal and the existing
 | Candidate worlds | `/opt/nyaninja-worlds/<name>` | Isolated experimental files; baseline `/workspace` stays unchanged |
 | Product source | `/opt/nyaninja-source` | Existing NyaNinja self-engineering checkout; unchanged |
 
-Filesystem snapshots restore writable files only. World identity lives in Durable Object storage and survives snapshot expiration. `processesPreserved` remains false.
+Filesystem snapshots restore writable files only. World identity lives in Durable Object storage and survives snapshot expiration. `processesPreserved` remains false. A mutation that lands while a snapshot is in flight stays dirty and is snapshotted afterwards. Creative project files also persist through the existing workspace revision store; a container snapshot is not the only durable copy.
+
+Computer observation records cgroup CPU quota, memory limits, disk, Godot, Blender, Blender Python and NumPy, MuJoCo and MuJoCo Python. Those facts feed the existing runtime capability snapshot used by `computer_observe`. The current production container start still requests `standard-2` (1 vCPU, 6 GiB RAM, 12 GB disk).
 
 ## Implemented / connected / tested / live
 
