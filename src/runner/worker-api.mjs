@@ -2040,6 +2040,12 @@ export async function handleRepairControlRequest(request, env) {
       if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
       if (!mission.compiledPlan || !/^[a-f0-9]{64}$/.test(mission.planDigest || '') ||
           mission.compiledPlan.planDigest !== mission.planDigest) {
+        if (ownerProgressView) {
+          return response(200, {
+            ok: true, projectId, missionId, missionState: mission.state ?? 'unknown',
+            progress: { status: 'plan_not_committed', reason: 'MISSION_PLAN_NOT_COMMITTED', requirements: [], summary: { verified: 0, total: 0 } }
+          });
+        }
         return response(409, { ok: false, error: 'MISSION_PLAN_NOT_COMMITTED' });
       }
       const taskStates = await project.getMissionTaskStates({

@@ -7,6 +7,7 @@ import { produceChatAsset, chatAssetFocusFromInventory } from './chat-asset-prod
 
 import { createHash } from 'node:crypto';
 import { inspectChatAssetGlb } from './chat-asset-doctor.mjs';
+import { repairDegenerateGlb } from './chat-asset-topology-repair.mjs';
 import { inspectMotion } from '../asset3d/motion-inspector.mjs';
 import { bindStoredGlbDna, boundMotionSummary } from '../asset3d/stored-glb-dna.mjs';
 import { compactConstructionCapabilityNote, normalizeCompileGraphArguments, voxelBudgetSuggestion } from '../asset3d/asset-graph-repair.mjs';
@@ -484,7 +485,24 @@ export function createChatAssetTools({
         }
         const storedGraph = await projectCoordinator.readWorkspaceFile({ path: graphPath, offset: 0, maxChars: 1 });
         if (storedGraph?.sha256 !== graphSha256) fail('CHAT_ASSET_GRAPH_HASH_MISMATCH');
-        const stored = await storeCandidate({ bytes: candidate.bytes, baselineId, candidateName: graph.name,
+        let candidateBytes = candidate.bytes;
+        const compiledDoctor = inspectChatAssetGlb(candidateBytes, { profile: 'generic' });
+        if (compiledDoctor.errors?.includes('TOPOLOGY_DEGENERATE')) {
+          const repaired = repairDegenerateGlb(candidateBytes);
+          if (repaired.repaired) candidateBytes = repaired.bytes;
+          else {
+            return {
+              status: 'failed',
+              reason: 'TOPOLOGY_DEGENERATE',
+              continueMission: true,
+              structuralEvidence: compiledDoctor,
+              preservedBaselineId: baselineId ?? null,
+              diagnostic: 'Compiled mesh contains degenerate triangles (' + repaired.removed + '). The previous stored asset was left unchanged. Repair the graph or switch construction method.',
+              next: 'Do not replace the last valid scene. Repair the indexed geometry or use another authorized construction path.'
+            };
+          }
+        }
+        const stored = await storeCandidate({ bytes: candidateBytes, baselineId, candidateName: graph.name,
           sourceEvidence: { graphPath, graphSha256, motionEvidence: { ...motion, glbSha256: candidate.revision.glbSha256 } },
           generationProof: 'compiled' });
         return repairs.length ? { ...stored, graphRepairs: repairs, provisionalFidelity: repairs.some(item => item.provisionalFidelity === true) } : stored;
