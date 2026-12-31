@@ -11,9 +11,20 @@
 const KEY_PREFIX="nyaninja.cost.v1:";
 const header=document.getElementById("studioHeader");
 if(!header)return;
-const projectId=(()=>{try{const id=localStorage.getItem("nyaninja.project.v1");return /^[a-f0-9]{32}$/.test(id||"")?id:null;}catch{return null;}})();
-const projectKey=(()=>{try{const key=projectId&&localStorage.getItem("nyaninja.project-key.v1:"+projectId);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}})();
-const currentMissionId=()=>{try{return projectId&&localStorage.getItem("nyaninja.mission.v1:"+projectId)||null;}catch{return null;}};
+function persistedBilling(){
+ try{
+  const ctx=window.nyaNinjaProjectContext;
+  if(ctx&&!ctx.draft&&/^[a-f0-9]{32}$/.test(ctx.projectId||"")&&/^[a-f0-9]{64}$/.test(ctx.projectAccessKey||""))return {id:ctx.projectId,key:ctx.projectAccessKey};
+  const id=localStorage.getItem("nyaninja.project.v1");
+  const key=id&&localStorage.getItem("nyaninja.project-key.v1:"+id);
+  if(/^[a-f0-9]{32}$/.test(id||"")&&/^[a-f0-9]{64}$/.test(key||""))return {id,key};
+ }catch{}
+ return null;
+}
+const billing=persistedBilling();
+const projectId=billing?.id||null;
+const projectKey=billing?.key||null;
+const currentMissionId=()=>{try{const id=window.nyaNinjaProjectContext?.draft?null:(window.nyaNinjaProjectContext?.projectId||projectId);return id&&localStorage.getItem("nyaninja.mission.v1:"+id)||null;}catch{return null;}};
 
 const usd=value=>{
  if(!Number.isFinite(value))return "–";
@@ -21,7 +32,9 @@ const usd=value=>{
  return "$"+value.toLocaleString("sv-SE",{minimumFractionDigits:digits,maximumFractionDigits:digits});
 };
 const shownBalance=snapshot=>{
- const available=Number.isFinite(snapshot?.availableUsd)?snapshot.availableUsd:snapshot?.remainingUsd;
+ const available=snapshot?.source==="xai-management-api"&&snapshot?.availability==="estimated"&&
+  Number.isFinite(snapshot?.pendingUsd)&&Number.isFinite(snapshot?.remainingUsd)&&
+  Date.now()-Date.parse(snapshot?.asOf)<180_000?snapshot.availableUsd:null;
  return Number.isFinite(available)?available:null;
 };
 
@@ -45,14 +58,15 @@ function addCost({missionId,epoch,seq,costUsd,kind,estimated}){
 /* ── Markup ────────────────────────────────────────────────────────────────── */
 const root=document.createElement("div");root.className="credits";root.id="credits";
 root.innerHTML=
- '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="Visa saldo"><span class="credits-label">Saldo</span><b class="credits-value" id="creditsValue">…</b><em class="credits-today" id="creditsChipToday" hidden></em><em class="credits-run" id="creditsRun" hidden></em></button>'+
- '<section class="credits-panel" id="creditsPanel" hidden aria-label="xAI-krediter och kostnad">'+
+ '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="Visa saldo"><span class="credits-label">xAI-saldo</span><b class="credits-value" id="creditsValue">…</b><em class="credits-today" id="creditsChipToday" hidden></em><em class="credits-run" id="creditsRun" hidden></em></button>'+
+ '<section class="credits-panel" id="creditsPanel" hidden aria-label="xAI-saldo och intern kostnad">'+
   '<dl>'+
-   '<div><dt>Kvar att använda</dt><dd id="creditsRemaining">…</dd></div>'+
-   '<div><dt>Förbrukat idag</dt><dd id="creditsToday">…</dd></div>'+
-   '<div><dt>Det här uppdraget</dt><dd id="creditsMission">$0,00</dd></div>'+
+   '<div><dt>xAI tillgängligt</dt><dd id="creditsRemaining">…</dd></div>'+
+   '<div><dt>xAI förbrukat idag</dt><dd id="creditsToday">…</dd></div>'+
+   '<div><dt>Intern uppdragskostnad</dt><dd id="creditsMission">–</dd></div>'+
   '</dl>'+
   '<p class="credits-note" id="creditsNote"></p>'+
+  '<a class="credits-source-link" href="https://console.x.ai/" target="_blank" rel="noopener noreferrer">Öppna xAI-konsolen</a>'+
  '</section>';
 const railFoot=document.querySelector("#studioRail .rail-foot");
 if(railFoot)railFoot.prepend(root);
@@ -72,10 +86,10 @@ function render(){
  const mission=missionTotal();
  const value=$("creditsValue"),run=$("creditsRun");
  if(!snapshot)value.textContent="…";
- else if(snapshot.connected&&Number.isFinite(shownBalance(snapshot)))value.textContent=usd(shownBalance(snapshot));
- else if(snapshot.connected)value.textContent="– kvar";
- else value.textContent="ej kopplat";
- chip.dataset.state=!snapshot?"loading":snapshot.connected?(shownBalance(snapshot)<=1&&Number.isFinite(shownBalance(snapshot))?"low":"ok"):"off";
+ else if(snapshot.connected&&Number.isFinite(shownBalance(snapshot)))value.textContent="~"+usd(shownBalance(snapshot));
+ else if(snapshot.connected)value.textContent="Okänt";
+ else value.textContent=snapshot.reason==="MANAGEMENT_KEY_MISSING"?"Ej kopplat":"Ej tillgängligt";
+ chip.dataset.state=!snapshot?"loading":snapshot.connected&&Number.isFinite(shownBalance(snapshot))?(shownBalance(snapshot)<=1?"low":"ok"):"off";
  // While something runs, what it has cost so far is right next to the balance.
  const showRun=running&&mission&&mission.total>0;
  run.hidden=!showRun;if(showRun)run.textContent=(mission.estimated?"~":"")+usd(mission.total);
@@ -83,19 +97,19 @@ function render(){
  root.dataset.running=running?"true":"false";
  const today=$("creditsChipToday");
  const showToday=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd);
- today.hidden=!showToday;if(showToday)today.textContent="· Idag "+usd(snapshot.spentTodayUsd);
+ today.hidden=!showToday;if(showToday)today.textContent="· Idag "+(snapshot.spentTodayIncomplete?"≥":"")+usd(snapshot.spentTodayUsd);
  $("creditsRemaining").textContent=snapshot?.connected&&Number.isFinite(shownBalance(snapshot))
-  ?usd(shownBalance(snapshot))+(snapshot.overdrawn?" (förbrukat över förbetalt)":"")+(Number.isFinite(snapshot.pendingUsd)&&snapshot.pendingUsd>0?" · väntande "+usd(snapshot.pendingUsd):"")
-  :"–";
- $("creditsToday").textContent=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd)?usd(snapshot.spentTodayUsd)+(snapshot.spentTodayIncomplete?" (ofullständig)":""):"–";
+  ?"~"+usd(shownBalance(snapshot))+(snapshot.overdrawn?" (förbrukat över förbetalt)":"")+(Number.isFinite(snapshot.pendingUsd)&&snapshot.pendingUsd>0?" · väntande "+usd(snapshot.pendingUsd):"")
+  :snapshot?"Okänt":"…";
+ $("creditsToday").textContent=snapshot?.connected&&Number.isFinite(snapshot.spentTodayUsd)?usd(snapshot.spentTodayUsd)+(snapshot.spentTodayIncomplete?" (ofullständig)":""):snapshot?"Okänt":"…";
  $("creditsMission").textContent=mission&&mission.total>0
   ?(mission.estimated?"~":"")+usd(mission.total)+" · modell "+usd(mission.model)+(mission.image>0?" · bilder "+usd(mission.image):"")
-  :"$0,00 hittills";
+  :"Ingen registrerad kostnad";
  const note=$("creditsNote");
- if(!snapshot)note.textContent="Hämtar saldot från xAI …";
- else if(snapshot.connected)note.textContent="Förbetalt saldo från xAI"+(snapshot.asOf?" · "+new Date(snapshot.asOf).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"}):"")+
-  (Number.isFinite(snapshot.remainingUsd)?" · bokfört kvar "+usd(snapshot.remainingUsd):"")+
-  ". Väntande förbrukning dras när xAI bokför den. Att läsa saldot kostar ingenting och startar inget. Uppdragets belopp är summan av varje anrops kostnad; ~ betyder uppskattat från tokens.";
+ if(!snapshot)note.textContent="Hämtar xAI-saldot …";
+ else if(snapshot.connected)note.textContent="xAI-saldot kommer från anslutet xAI-team"+(snapshot.asOf?" · "+new Date(snapshot.asOf).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"}):"")+
+  (Number.isFinite(snapshot.remainingUsd)?" · bokfört kvar "+usd(snapshot.remainingUsd):" · bokfört kvar Okänt")+
+  ". Tillgängligt belopp är en uppskattning efter väntande förbrukning och är inte NyaNinjas interna uppdrags- eller assetbudget. Om underlag saknas visas Okänt. Intern uppdragskostnad bygger på registrerade anrop.";
  else if(snapshot.reason==="MANAGEMENT_KEY_MISSING")note.textContent="Saldot är inte kopplat. Skapa en Management Key på console.x.ai → Settings → Management Keys och lägg den som hemligheten XAI_MANAGEMENT_KEY i Cloudflare-workern. Kostnaden per uppdrag visas ändå.";
  else if(snapshot.reason==="MANAGEMENT_KEY_REJECTED")note.textContent="xAI avvisade management-nyckeln. Skapa en ny på console.x.ai med behörighet för fakturering och uppdatera XAI_MANAGEMENT_KEY.";
  else if(snapshot.reason==="TEAM_ID_MISSING")note.textContent="Nyckeln pekar inte ut ett team. Lägg team-ID:t (console.x.ai/team/default/settings/team) som XAI_TEAM_ID.";
@@ -105,10 +119,12 @@ function render(){
 /* ── Fetching ──────────────────────────────────────────────────────────────── */
 let fetching=null;
 async function refresh(){
- if(!projectId||!projectKey){snapshot={connected:false,reason:"UNAVAILABLE"};render();return;}
+ const current=persistedBilling();
+ const billingId=current?.id,billingKey=current?.key;
+ if(!billingId||!billingKey){snapshot={connected:false,reason:"UNAVAILABLE"};render();return;}
  fetching??=(async()=>{
   try{
-   const response=await fetch("/api/credits?projectId="+projectId,{headers:{accept:"application/json","x-nyaninja-project-key":projectKey},credentials:"same-origin",cache:"no-store"});
+   const response=await fetch("/api/credits?projectId="+billingId,{headers:{accept:"application/json","x-nyaninja-project-key":billingKey},credentials:"same-origin",cache:"no-store"});
    const body=response.ok?await response.json():null;
    snapshot=body&&body.ok===true?body:{connected:false,reason:"UNAVAILABLE"};
   }catch{snapshot={connected:false,reason:"UNAVAILABLE"};}
