@@ -3,6 +3,15 @@ import { isProjectResourceError } from '../adapters/game/artifact-gameplay-probe
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { evaluateDesignQuality } from '../core/design-quality-engine.mjs';
 
+export function artifactPathWithoutCapability(pathname) {
+  const parts = String(pathname ?? '').split('/');
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[4] === 'artifacts' &&
+      /^[a-f0-9]{64}$/.test(parts[5] ?? '') && typeof parts[6] === 'string' && parts[6].includes('.')) {
+    return parts.slice(0, 6).concat(parts.slice(7)).join('/');
+  }
+  return String(pathname ?? '');
+}
+
 export function artifactObservationUrlDigest(value) {
   if (typeof value !== 'string' || !value || value.length > 4096) return null;
   try {
@@ -10,6 +19,12 @@ export function artifactObservationUrlDigest(value) {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     return createHash('sha256').update(url.origin + url.pathname).digest('hex');
   } catch { return null; }
+}
+
+function redactRuntimeSecrets(value) {
+  return String(value ?? '')
+    .replace(/(^|[?&])((?:code|grant|grantId|token)=)[^&\s#]+/gi, '$1$2[redacted]')
+    .replace(/(__Host-nyaninja_(?:artifact|preview)=)[^;\s]+/gi, '$1[redacted]');
 }
 
 export function redactArtifactObservationUrl(value) {
@@ -26,9 +41,22 @@ export function redactArtifactObservationUrl(value) {
     if (rest.length >= 2 && /\.[A-Za-z0-9]{1,8}$/.test(rest[rest.length - 1])) return route + '/' + filePath;
     return route;
   }
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[3] &&
+      (parts[4] === 'artifact-launch' || parts[4] === 'preview-launch')) {
+    const route = parts.slice(1, 5).join('/');
+    return url.origin === 'https://nyaninja.invalid' ? route : url.origin + '/' + route;
+  }
   const path = url.pathname.replace(/^\/+/, '');
   if (!path) return null;
   return url.origin === 'https://nyaninja.invalid' ? path : url.origin + url.pathname;
+}
+
+export function redactArtifactLoggedRequest(input) {
+  const source = typeof input === 'string' ? { url: input } : (input && typeof input === 'object' ? input : {});
+  const url = typeof source.url === 'string' ? redactArtifactObservationUrl(source.url) : null;
+  const cookie = typeof source.cookie === 'string' ? redactRuntimeSecrets(source.cookie) : null;
+  const body = typeof source.body === 'string' ? redactRuntimeSecrets(source.body) : null;
+  return { url, cookie, body };
 }
 
 export function projectPreviewUrl(requestUrl, projectId) {
@@ -68,8 +96,13 @@ export function buildArtifactPreviewUrl(requestUrl, {
     return null;
   }
   const url = new URL(requestUrl);
+  if (typeof capability?.artifactOrigin !== 'string' || !capability.artifactOrigin) return null;
+  const artifactOrigin = new URL(capability.artifactOrigin);
+  if (artifactOrigin.username || artifactOrigin.password || artifactOrigin.origin === url.origin) return null;
+  url.protocol = artifactOrigin.protocol;
+  url.host = artifactOrigin.host;
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + capability.token + '/' +
+    manifest.artifactDigest + '/' +
     entrypoint.split('/').map(encodeURIComponent).join('/');
   url.search = '';
   url.hash = '';
@@ -291,7 +324,8 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_UNVERIFIABLE', observedUrl: null };
     }
-    if (expected.origin !== observed.origin || expected.pathname !== observed.pathname) {
+    if (expected.origin !== observed.origin ||
+        artifactPathWithoutCapability(expected.pathname) !== artifactPathWithoutCapability(observed.pathname)) {
       return { status: 'inconclusive', artifactDigest, inspectedAt,
         reason: 'BROWSER_ARTIFACT_URL_MISMATCH',
         observedUrl: redactArtifactObservationUrl(observed.origin + observed.pathname) };
@@ -418,15 +452,13 @@ export function buildPlayableArtifactEvent(build, requestUrl) {
   catch { return null; }
   const segments = target.pathname.split('/');
   const entrypoint = typeof preview.entrypoint === 'string' ? preview.entrypoint : '';
-  const token = segments[6] ?? '';
-  const servedPath = segments.slice(7).map(part => {
+  const servedPath = segments.slice(6).map(part => {
     try { return decodeURIComponent(part); } catch { return ''; }
   }).join('/');
-  if (target.origin !== base.origin || target.username || target.password ||
+  if (target.username || target.password ||
       target.search || target.hash ||
-      segments.length < 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
+      segments.length < 8 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
       !segments[3] || segments[4] !== 'artifacts' || segments[5] !== digest ||
-      !token || token.length > 1200 ||
       !isSafeArtifactPath(entrypoint) ||
       !/(?:^|\/)index\.html$/i.test(entrypoint) ||
       servedPath !== entrypoint) return null;
