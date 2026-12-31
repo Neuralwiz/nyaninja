@@ -74,6 +74,10 @@ export function composeChatDeliveryAnswer(result, { requestUrl = null, projectId
       answer += '\nÅterstående tillgänglig budget: ' + (remaining / 1e6).toFixed(4) + ' USD. Nästa reservation: ' + (requested / 1e6).toFixed(4) + ' USD.';
     }
     answer += '\n\nFortsätt samma uppdrag om du vill återuppta arbetet. En reservation är inte samma sak som redan förbrukad kostnad.';
+  } else if (result?.reason === 'SOURCE_NOT_READ') {
+    answer = typeof result.answer === 'string' && result.answer.trim()
+      ? result.answer
+      : 'Källan lästes inte. Resultatet är ofullständigt och räknas inte som klart.';
   } else if (result?.reason === 'MODEL_TIMEOUT' && result.checkpointSaved === true) {
     answer = 'Modellen hann inte svara inom tidsgränsen. Jag har sparat uppdragsplanen och arbetsläget. Skriv fortsätt i samma uppdrag för att återuppta arbetet. Inga obekräftade åtgärder rapporteras som utförda.';
   } else if (result?.reason === 'RUN_TIME_BUDGET') {

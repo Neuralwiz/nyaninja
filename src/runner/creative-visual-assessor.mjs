@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { CREATIVE_CRITIC_DIMENSIONS, creativeRenderCoverage } from '../core/creative-visual-critic.mjs';
 
 export const CREATIVE_VISUAL_ASSESSOR_ID = 'xai.visual-critic';
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 12;
 const RESERVE_USD = 0.08;
 
 function extractJson(text) {

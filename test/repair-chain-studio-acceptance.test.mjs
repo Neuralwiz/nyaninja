@@ -523,7 +523,8 @@ test('Studio chat keeps a verified repair incomplete when the source was not rea
   assert.equal(result.rows.some(row => row.name === 'github_diagnose_source'), true);
   assert.equal(result.rows.some(row => row.name === 'terminal_exec' && row.input?.command === 'cat src/expiry.mjs'), false);
   assert.equal(sourceInspectionRemainsIncomplete(result.rows), true);
-  assert.equal(result.done.status, 'completed_with_caveat');
+  assert.equal(result.done.status, 'blocked');
+  assert.equal(result.done.reason, 'SOURCE_NOT_READ');
 });
 
 test('Studio chat refuses delivery when independent verification binds the wrong patch digest', async t => {
