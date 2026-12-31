@@ -6863,6 +6863,22 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionExecutionCatalog,
     resumeDispatch: resumeCommittedMission ? { name: 'mission_execute_committed', arguments: {} } : null,
     getToolInputDigest: async ({ tool, arguments: args }) => {
+      if (tool === 'product_source_checkout') {
+        try {
+          const inspect = typeof executionAgent?.inspectProductSourceIdentity === 'function'
+            ? executionAgent.inspectProductSourceIdentity.bind(executionAgent)
+            : typeof executionAgent?.inspectProductSource === 'function'
+              ? executionAgent.inspectProductSource.bind(executionAgent)
+              : null;
+          const inspected = inspect ? await inspect(currentMissionRunFence()) : null;
+          if (inspected?.status === 'ok' && /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') &&
+              /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? inspected.patchSha256 ?? '')) {
+            return createHash('sha256').update('product-source-checkout:' + inspected.commitSha + ':' +
+              (inspected.identitySha256 ?? inspected.patchSha256)).digest('hex');
+          }
+        } catch { /* A missing checkout must execute instead of replaying an older receipt. */ }
+        return createHash('sha256').update('product-source-checkout-unbound:' + runId + ':' + Date.now()).digest('hex');
+      }
       if (tool === 'terminal_exec') {
         let cwd = typeof args?.cwd === 'string' ? args.cwd : null;
         if (!cwd && typeof executionAgent?.readTerminalSessionCwd === 'function') {
