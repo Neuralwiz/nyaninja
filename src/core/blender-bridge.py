@@ -482,17 +482,37 @@ BLEND_CHUNK_BYTES = 131072
 BLEND_PERSIST_DIR = "assets/application/persist"
 
 
+def _atomic_blend_write(path, data):
+    """Publish a complete file with a same-directory atomic replacement."""
+    import tempfile
+    fd, temporary = tempfile.mkstemp(prefix=".blend-write-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(str(path.parent), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def persist_blend_chunks(workspace, blend_path):
     data = blend_path.read_bytes()
     persist = workspace / BLEND_PERSIST_DIR
     persist.mkdir(parents=True, exist_ok=True)
-    for stale in persist.glob("chunk-*.txt"):
-        stale.unlink()
+    # Keep the previous manifest and its chunks valid until publication.
+    blend_digest = digest_bytes(data)
     chunks = []
     for index, offset in enumerate(range(0, len(data), BLEND_CHUNK_BYTES)):
         encoded = base64.b64encode(data[offset:offset + BLEND_CHUNK_BYTES])
-        name = "chunk-%03d.txt" % index
-        (persist / name).write_bytes(encoded)
+        name = "chunk-%s-%03d.txt" % (blend_digest, index)
+        _atomic_blend_write(persist / name, encoded)
         chunks.append({
             "path": (BLEND_PERSIST_DIR + "/" + name),
             "sha256": digest_bytes(encoded),
@@ -500,11 +520,11 @@ def persist_blend_chunks(workspace, blend_path):
     manifest = {
         "schema": "nyaninja/application-blend-persist/v1",
         "blendPath": blend_path.relative_to(workspace).as_posix(),
-        "blendSha256": digest_bytes(data),
+        "blendSha256": blend_digest,
         "chunks": chunks,
     }
     encoded_manifest = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    (persist / "blend-manifest.json").write_bytes(encoded_manifest)
+    _atomic_blend_write(persist / "blend-manifest.json", encoded_manifest)
     return {
         "manifestPath": BLEND_PERSIST_DIR + "/blend-manifest.json",
         "manifestSha256": digest_bytes(encoded_manifest),
