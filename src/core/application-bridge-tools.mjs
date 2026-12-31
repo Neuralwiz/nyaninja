@@ -39,7 +39,7 @@ import { deriveCreativeIdentity, deriveStructuralRequirements } from './creative
 import { compareVisualCandidates, observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
-import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
+import { partSituationsFromMeasuredObservation, selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { compareStructuralRevisions, proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
@@ -420,7 +420,8 @@ export function createApplicationBridgeTools({
       requirements: bound,
       blenderAvailable: true,
       constructionMethods: await currentConstructionMethods(),
-      environmentDigest: constructionEnvironmentDigest
+      environmentDigest: constructionEnvironmentDigest,
+      partSituations: partSituationsFromMeasuredObservation(bound, measured)
     }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
       requirements: bound,
@@ -662,6 +663,23 @@ export function createApplicationBridgeTools({
         const methods = typeof listConstructionMethods === 'function'
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
+        let measuredScene = null;
+        if (blender?.available === true) {
+          const shouldResume = typeof localBlender?.blendExists === 'function'
+            ? await localBlender.blendExists()
+            : await workspaceHasBlend(projectCoordinator);
+          if (shouldResume) {
+            const ran = await runBlender({
+              schema: 'nyaninja/blender-bridge-request/v1',
+              resumeBlend: BLEND_PATH,
+              operations: [{ op: 'measure_geometry', args: {} }, { op: 'inspect', args: {} }]
+            });
+            if (ran.status === 'ok' && ran.result?.observation) {
+              const extras = measurementExtras(ran, ran.result.observation);
+              measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
+            }
+          }
+        }
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
@@ -674,7 +692,8 @@ export function createApplicationBridgeTools({
           remainingUsd,
           blenderOperations: BLENDER_BRIDGE_OPS,
           constructionMethods: Array.isArray(methods) ? methods : [],
-          environmentDigest: constructionEnvironmentDigest
+          environmentDigest: constructionEnvironmentDigest,
+          partSituations: partSituationsFromMeasuredObservation(missionRequirements, measuredScene)
         });
         return {
           ...discovery,
@@ -877,7 +896,8 @@ export function createApplicationBridgeTools({
               requirements: missionRequirements,
               blenderAvailable: true,
               constructionMethods: await currentConstructionMethods(),
-              environmentDigest: constructionEnvironmentDigest
+              environmentDigest: constructionEnvironmentDigest,
+              partSituations: partSituationsFromMeasuredObservation(missionRequirements, lastMeasured?.observation ?? null)
             }).geometryAlgorithms?.parts ?? []
           });
           return {

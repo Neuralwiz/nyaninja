@@ -207,6 +207,30 @@ test('a stored method that does not match the part situation is not cited', () =
   assert.equal(selected.reusedMethod, null);
 });
 
+test('reversed method order still cites the record that decided each part', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const fused = fusedRecord(environmentDigest);
+  const smooth = smoothRecord(environmentDigest);
+  const situations = {
+    hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+    stilt: situationFromMeasurement({ object: 'stilt', hardTransition: true })
+  };
+  for (const methods of [[fused, smooth], [smooth, fused]]) {
+    const selected = selectCreativeConstructionMethod({
+      requirements: HULL,
+      blenderAvailable: true,
+      constructionMethods: methods,
+      environmentDigest,
+      partSituations: situations
+    });
+    const hull = selected.geometryAlgorithms.parts.find(part => part.part === 'hull');
+    const stilt = selected.geometryAlgorithms.parts.find(part => part.part === 'stilt');
+    assert.equal(hull.reusedMethod?.identity, fused.identity);
+    assert.equal(stilt.reusedMethod?.identity, smooth.identity);
+    assert.equal(selected.reusedMethod, null);
+  }
+});
+
 test('two stored methods each cite only the part whose operation they decided', () => {
   const environmentDigest = algorithmEnvironmentDigest();
   const fused = fusedRecord(environmentDigest);
@@ -232,20 +256,191 @@ test('two stored methods each cite only the part whose operation they decided', 
   assert.equal(selected.reusedMethod, null);
 });
 
-test('a later Studio chat mission does not cite a stored method that left every operation unchanged', async () => {
-  const environmentDigest = algorithmEnvironmentDigest();
-  const record = fusedRecord(environmentDigest);
-  const off = await laterMission({ memoryOn: false, projectId: 'd1'.repeat(16) });
-  const on = await laterMission({ memoryOn: true, record, projectId: 'd2'.repeat(16) });
-  assert.equal(off.receipt?.status, 'ok', off.stream);
-  assert.equal(on.receipt?.status, 'ok', on.stream);
-  assert.equal(off.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
-  assert.equal(on.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
-  assert.equal(on.receipt.output.construction.reusedMethod, null);
-  const seen = JSON.parse(on.modelOutput);
-  assert.equal(seen.construction.parts.every(part => part.operation === 'add_primitive'), true);
-  assert.equal(seen.construction.reusedMethod, null);
-  assert.equal(JSON.stringify(seen).includes('Body'), false);
+const blenderAvailable = await createLocalBlenderRunner({
+  workspace: '/tmp',
+  scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+}).observe().then(observation => observation.blenderAvailable === true).catch(() => false);
+
+const DISCONNECTED_PRIMITIVES = [
+  { op: 'add_primitive', args: { kind: 'cube', name: 'Hull', location: [0, 0, 0.42], scale: [0.42, 0.22, 0.1], semanticId: 'hull' } },
+  { op: 'add_primitive', args: { kind: 'cylinder', name: 'StiltA', location: [-0.28, 0.12, 0.12], scale: [0.04, 0.04, 0.1], semanticId: 'stilt' } },
+  { op: 'add_primitive', args: { kind: 'cylinder', name: 'StiltB', location: [0.28, 0.12, 0.12], scale: [0.04, 0.04, 0.1], semanticId: 'stilt' } },
+  { op: 'add_primitive', args: { kind: 'cylinder', name: 'StiltC', location: [0, -0.16, 0.12], scale: [0.04, 0.04, 0.1], semanticId: 'stilt' } },
+  { op: 'measure_geometry', args: {} },
+  { op: 'inspect', args: {} },
+  { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+];
+
+const FUSED_REPAIR = [
+  { op: 'add_sdf_mesh', args: {
+    name: 'Assembly', resolution: 32, smoothK: 0.1, maxVertices: 8000,
+    primitives: [
+      { kind: 'box', center: [0, 0, 0.42], halfExtents: [0.42, 0.22, 0.1], smoothK: 0.06 },
+      { kind: 'capsule', start: [-0.28, 0.12, 0.06], end: [-0.28, 0.12, 0.18], radius: 0.04, smoothK: 0.1 },
+      { kind: 'capsule', start: [0.28, 0.12, 0.06], end: [0.28, 0.12, 0.18], radius: 0.04, smoothK: 0.1 },
+      { kind: 'capsule', start: [0, -0.16, 0.06], end: [0, -0.16, 0.18], radius: 0.04, smoothK: 0.1 },
+      { kind: 'capsule', start: [-0.198, 0.044, 0.369], end: [-0.261, 0.112, 0.171], radius: 0.025, smoothK: 0.08 },
+      { kind: 'capsule', start: [0.198, 0.044, 0.369], end: [0.261, 0.112, 0.171], radius: 0.025, smoothK: 0.08 },
+      { kind: 'capsule', start: [0, -0.075, 0.356], end: [0, -0.146, 0.184], radius: 0.025, smoothK: 0.08 }
+    ]
+  } },
+  { op: 'run_isolated_script', args: {
+    path: 'assets/application/scripts/retain-fused-assembly.py',
+    inputs: {
+      fusedPartsJson: JSON.stringify([
+        { name: 'Hull', semanticId: 'hull', points: [[0, 0, 0.42]], radii: [0.42], size: [0.84, 0.44, 0.2], role: 'hull' },
+        { name: 'StiltA', semanticId: 'stilt', points: [[-0.28, 0.12, 0.12]], radii: [0.1], size: [0.08, 0.08, 0.2], role: 'stilt' },
+        { name: 'StiltB', semanticId: 'stilt', points: [[0.28, 0.12, 0.12]], radii: [0.1], size: [0.08, 0.08, 0.2], role: 'stilt' },
+        { name: 'StiltC', semanticId: 'stilt', points: [[0, -0.16, 0.12]], radii: [0.1], size: [0.08, 0.08, 0.2], role: 'stilt' }
+      ]),
+      remove: ['Hull', 'StiltA', 'StiltB', 'StiltC']
+    },
+    source: 'obj = bpy.data.objects.get("Assembly")\nif obj is None:\n    raise RuntimeError("ASSEMBLY_MISSING")\nobj["fusedParts"] = inputs["fusedPartsJson"]\nremoved = []\nfor name in inputs["remove"]:\n    other = bpy.data.objects.get(name)\n    if other is not None and other.name != "Assembly":\n        bpy.data.objects.remove(other, do_unlink=True)\n        removed.append(name)\nresult = {"removed": removed, "fusedParts": len(inputs["remove"])}'
+  } },
+  { op: 'shade_smooth', args: { name: 'Assembly' } },
+  { op: 'measure_geometry', args: {} },
+  { op: 'inspect', args: {} },
+  { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+];
+
+async function blenderExecution(workspace) {
+  return {
+    async observeComputer() {
+      return {
+        blenderAvailable: true,
+        compatibility: { compatible: true, reason: null },
+        executionIdentity: { schema: 'nyaninja/execution-identity/v1', blenderAvailable: true }
+      };
+    },
+    async executeTerminal({ command }, snapshot) {
+      for (const file of snapshot?.files ?? []) {
+        const absolute = path.join(workspace, file.path);
+        await mkdir(path.dirname(absolute), { recursive: true });
+        await writeFile(absolute, file.content);
+      }
+      const localCommand = String(command).replaceAll('/workspace', workspace);
+      const ran = await new Promise((resolve, reject) => {
+        const child = spawn('bash', ['-lc', localCommand], { cwd: workspace, stdio: ['ignore', 'pipe', 'pipe'] });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', chunk => { stdout += chunk; });
+        child.stderr.on('data', chunk => { stderr += chunk; });
+        child.on('error', reject);
+        child.on('close', exitCode => resolve({ exitCode, stdout, stderr }));
+      });
+      const workspaceFiles = [];
+      async function walk(dir, prefix = '') {
+        for (const entry of await readdir(dir, { withFileTypes: true })) {
+          const relative = prefix ? prefix + '/' + entry.name : entry.name;
+          const absolute = path.join(dir, entry.name);
+          if (entry.isDirectory()) await walk(absolute, relative);
+          else {
+            const content = await readFile(absolute);
+            if (content.includes(0)) continue;
+            workspaceFiles.push({ path: relative, content: content.toString('utf8'), sha256: sha256(content) });
+          }
+        }
+      }
+      await walk(workspace);
+      let capturedFiles = [];
+      try {
+        const resultBytes = await readFile(path.join(workspace, 'assets/application/result.json'));
+        capturedFiles = [{ path: '/workspace/assets/application/result.json', content: resultBytes.toString('utf8') }];
+      } catch {}
+      return { ...ran, workspaceFiles, capturedFiles };
+    }
+  };
+}
+
+async function measuredLaterMission({ record = null, projectId, project = null }) {
+  const storage = projectStorage();
+  if (!project) project = new RepairCoordinator({ storage }, { RUNNER_RECEIPT_SIGNING_KEY: randomBytes(32).toString('base64') });
+  if (record) {
+    const library = createConstructionMethodLibrary({
+      projectMemoryStore: {
+        list: input => project.listProjectMemory(input),
+        remember: input => project.rememberProjectMemory(input)
+      },
+      projectId,
+      missionId: 'mission-admit',
+      runId: 'run-admit'
+    });
+    await library.remember(record);
+  }
+  const workspace = path.join(repoRoot, 'artifacts/method-memory-mission', projectId);
+  await rm(workspace, { recursive: true, force: true });
+  await mkdir(workspace, { recursive: true });
+  const execution = await blenderExecution(workspace);
+  let turn = 0;
+  let measuredDiscover = null;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    turn += 1;
+    const body = JSON.parse(init.body);
+    const outputs = (body.input ?? []).filter(item => item.type === 'function_call_output');
+    const latest = outputs.at(-1)?.output ?? null;
+    let payload = { type: 'message', content: [{ type: 'output_text', text: 'Kontroll klar.' }] };
+    if (turn === 1) payload = { type: 'function_call', name: 'application_discover', arguments: '{}', call_id: 'discover-1' };
+    else if (turn === 2) payload = { type: 'function_call', name: 'application_invoke', arguments: JSON.stringify({ applicationId: 'blender', resetScene: true, operations: DISCONNECTED_PRIMITIVES }), call_id: 'invoke-1' };
+    else if (turn === 3) payload = { type: 'function_call', name: 'application_observe', arguments: '{}', call_id: 'observe-1' };
+    else if (turn === 4) payload = { type: 'function_call', name: 'application_discover', arguments: JSON.stringify({ operations: ['add_sdf_mesh'] }), call_id: 'discover-2' };
+    else if (turn === 5) {
+      try { measuredDiscover = latest ? JSON.parse(latest) : null; } catch { measuredDiscover = null; }
+      if (measuredDiscover?.construction?.parts?.some(part => part.operation === 'add_sdf_mesh')) {
+        payload = { type: 'function_call', name: 'application_invoke', arguments: JSON.stringify({ applicationId: 'blender', operations: FUSED_REPAIR }), call_id: 'invoke-2' };
+      }
+    } else if (turn === 6) payload = { type: 'function_call', name: 'application_observe', arguments: '{}', call_id: 'observe-2' };
+    return new Response('data: ' + JSON.stringify({
+      type: 'response.completed',
+      response: { model: 'deterministic-fixture', usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }, output: [payload] }
+    }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const response = await handleRepairControlRequest(new Request('https://mission.test/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'c'.repeat(64) },
+      body: JSON.stringify({
+        projectId,
+        missionId: 'mission-measured-' + projectId.slice(0, 8),
+        message: HULL,
+        clientMessageId: 'method-measured-' + projectId.slice(0, 12)
+      })
+    }), {
+      XAI_API_KEY: 'fixture-no-paid-xai',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName: () => project },
+      NYANINJA_EXECUTION: { getByName: () => execution }
+    });
+    const stream = await response.text();
+    const done = stream.split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6))).findLast(item => item.runId);
+    const rows = done ? await project.listJournalEntries({ prefix: 'run:' + done.runId + ':' }) : [];
+    const discovers = rows.filter(row => row.kind === 'tool' && row.name === 'application_discover');
+    const observes = rows.filter(row => row.kind === 'tool' && row.name === 'application_observe');
+    const invokes = rows.filter(row => row.kind === 'tool' && row.name === 'application_invoke');
+    return { status: response.status, discovers, observes, invokes, rows, stream: stream.slice(-500) };
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+test('a later Studio mission retrieves a stored method after measuring the real parts, then executes and verifies it', { skip: !blenderAvailable }, async () => {
+  const record = fusedRecord(algorithmEnvironmentDigest());
+  const run = await measuredLaterMission({ record, projectId: 'd4'.repeat(16) });
+  const first = run.discovers[0]?.output?.construction;
+  const measured = run.discovers[1]?.output?.construction;
+  assert.equal(first?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_primitive'), true, JSON.stringify(run.rows.filter(row => row.kind === 'tool').map(row => ({ name: row.name, status: row.status, reason: row.output?.reason ?? null }))));
+  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_sdf_mesh'), true, JSON.stringify(measured));
+  assert.equal(measured?.reusedMethod?.identity, record.identity);
+  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.methodId === record.methodId && part.applicability?.reusable === true), true);
+  assert.equal(run.invokes.length >= 2, true, JSON.stringify(run.invokes.map(row => ({ status: row.status, out: row.output?.status ?? null, reason: row.output?.reason ?? row.output?.failureCode ?? null, digest: row.output?.sceneDigest ?? row.output?.constructionSummary?.sceneDigest ?? null }))));
+  assert.equal(run.invokes[1]?.input?.operations?.some(item => item.op === 'add_sdf_mesh'), true);
+  const verified = run.invokes[1]?.output?.structuralVerification ?? run.observes.at(-1)?.output?.structuralVerification;
+  assert.equal(verified?.status, 'passed', JSON.stringify({
+    invokes: run.invokes.map(row => ({ status: row.status, out: row.output?.status ?? null, reason: row.output?.reason ?? row.output?.failureCode ?? null, digest: row.output?.constructionSummary?.sceneDigest ?? row.output?.sceneDigest ?? null })),
+    observes: run.observes.map(row => ({ status: row.output?.status ?? null, digest: row.output?.sceneDigest ?? null, verification: row.output?.structuralVerification?.status ?? null })),
+    verified
+  }));
 });
 
 test('wrong applicability, environment mismatch, and expired validity do not reuse a method', async () => {
@@ -263,14 +458,32 @@ test('wrong applicability, environment mismatch, and expired validity do not reu
   const mismatched = fusedRecord('f'.repeat(64));
   const expired = fusedRecord(environmentDigest, Date.now() - CONSTRUCTION_METHOD_MAX_AGE_MS - 1);
   for (const [label, record] of [['wrong', sampling], ['environment', mismatched], ['expired', expired]]) {
-    const run = await laterMission({ memoryOn: true, record, projectId: sha256(label).slice(0, 32) });
-    assert.equal(run.receipt?.status, 'ok', label + ' ' + run.stream);
-    assert.equal(run.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true, label);
-    assert.equal(run.receipt.output.construction.reusedMethod, null, label);
-    const seen = JSON.parse(run.modelOutput);
-    assert.equal(seen.construction.reusedMethod, null, label);
-    assert.equal(seen.construction.parts.every(part => part.operation === 'add_primitive'), true, label);
+    const run = blenderAvailable
+      ? await measuredLaterMission({ record, projectId: sha256(label).slice(0, 32) })
+      : await laterMission({ memoryOn: true, record, projectId: sha256(label).slice(0, 32) });
+    const construction = blenderAvailable
+      ? run.discovers[1]?.output?.construction
+      : run.receipt?.output?.construction;
+    assert.equal(construction?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_primitive'), true, label);
+    assert.equal(construction?.reusedMethod ?? null, null, label);
   }
+});
+
+test('creative leakage is refused and a later measured mission cites no method', { skip: !blenderAvailable }, async () => {
+  assert.throws(() => createConstructionMethodRecord({
+    methodId: 'sdf_fuse_disconnected',
+    technique: 'change_method',
+    environmentDigest: algorithmEnvironmentDigest(),
+    verifiedCases: [
+      { caseId: 'body-arms', object: 'Body', mesh: 'creative-body', situation: situationFromMeasurement({ object: 'Body', disconnected: true }), quality: { coveragePercent: 100, preserved: true } },
+      { caseId: 'canopy-posts', object: 'Canopy', mesh: 'creative-canopy', situation: situationFromMeasurement({ object: 'Canopy', disconnected: true }), quality: { coveragePercent: 100, preserved: true } }
+    ],
+    quality: { coveragePercent: 100, preserved: true }
+  }), /CONSTRUCTION_METHOD_CREATIVE_OUTPUT_REFUSED/);
+  const run = await measuredLaterMission({ projectId: 'c1'.repeat(16) });
+  const measured = run.discovers[1]?.output?.construction;
+  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_primitive'), true);
+  assert.equal(measured?.reusedMethod ?? null, null);
 });
 
 test('a construction method refuses creative mesh identity at admission', () => {
@@ -324,19 +537,9 @@ test('verified structural receipts admit a durable method that a later mission c
   assert.equal(stored.methodId, 'sdf_fuse_disconnected');
   assert.equal(stored.verifiedCases.length, 2);
   assert.equal(JSON.stringify(stored).includes('mesh'), false);
-  const later = await laterMission({ memoryOn: false, projectId, project });
-  assert.equal(later.receipt.output.construction.reusedMethod, null);
-  assert.equal(later.receipt.output.construction.geometryAlgorithms.parts.every(part => part.operation === 'add_primitive'), true);
-  const applied = selectCreativeConstructionMethod({
-    requirements: HULL,
-    blenderAvailable: true,
-    constructionMethods: [stored],
-    environmentDigest,
-    partSituations: {
-      hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
-      stilt: situationFromMeasurement({ object: 'stilt', disconnected: true })
-    }
-  });
-  assert.equal(applied.reusedMethod?.identity, stored.identity);
-  assert.equal(applied.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
+  const later = await measuredLaterMission({ record: stored, projectId });
+  const measured = later.discovers[1]?.output?.construction;
+  assert.equal(measured?.reusedMethod?.identity, stored.identity);
+  assert.equal(measured?.geometryAlgorithms?.parts?.every(part => part.operation === 'add_sdf_mesh'), true);
+  assert.equal(later.invokes[1]?.output?.structuralVerification?.status, 'passed');
 });

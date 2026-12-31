@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deriveStructuralRequirements } from '../src/core/creative-identity.mjs';
-import { selectCreativeConstructionMethod, selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
+import { partSituationsFromMeasuredObservation, selectCreativeConstructionMethod, selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements, compareStructuralRevisions } from '../src/core/creative-structural-verification.mjs';
 import {
   assessConstructionMethodReuse,
@@ -127,28 +127,50 @@ test('verified fused repairs feed forward into later base construction and trans
     environmentDigest
   });
   assert.equal(reuse.reusable, true);
+  const measured = {
+    hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+    stilt: situationFromMeasurement({ object: 'stilt', disconnected: true })
+  };
   const cold = selectGeometryAlgorithms({ requirements: HULL, blenderAvailable: true });
+  const unmeasured = selectGeometryAlgorithms({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: library.list(),
+    environmentDigest
+  });
   const warmed = selectGeometryAlgorithms({
     requirements: HULL,
     blenderAvailable: true,
     constructionMethods: library.list(),
-    environmentDigest
+    environmentDigest,
+    partSituations: measured
   });
   assert.equal(cold.parts.every(part => part.operation !== 'add_sdf_mesh'), true);
+  assert.equal(unmeasured.parts.every(part => part.operation !== 'add_sdf_mesh'), true);
   assert.equal(warmed.parts.every(part => part.operation === 'add_sdf_mesh'), true);
-  const method = selectCreativeConstructionMethod({
+  const unmeasuredMethod = selectCreativeConstructionMethod({
     requirements: HULL,
     blenderAvailable: true,
     constructionMethods: library.list(),
     environmentDigest
   });
+  assert.equal(unmeasuredMethod.reusedMethod, null);
+  const method = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: library.list(),
+    environmentDigest,
+    partSituations: measured
+  });
   assert.equal(method.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
+  assert.equal(method.reusedMethod?.identity, first.identity);
   assert.equal(method.composition.grantsPermission, false);
   const stale = selectGeometryAlgorithms({
     requirements: HULL,
     blenderAvailable: true,
     constructionMethods: library.list(),
-    environmentDigest: 'f'.repeat(64)
+    environmentDigest: 'f'.repeat(64),
+    partSituations: measured
   });
   assert.equal(stale.parts.every(part => part.operation !== 'add_sdf_mesh'), true);
 });
@@ -243,7 +265,8 @@ test('Blender fuses a disconnected primitive assembly and reuses the method on a
           ],
           quality: { coveragePercent: 100, preserved: true }
         })],
-        environmentDigest: 'e'.repeat(64)
+        environmentDigest: 'e'.repeat(64),
+        partSituations: partSituationsFromMeasuredObservation(HULL, before.observation)
       }).parts
     });
     assert.equal(repair.operations.some(item => item.op === 'add_sdf_mesh'), true);

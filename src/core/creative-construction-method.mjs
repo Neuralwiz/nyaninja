@@ -9,6 +9,7 @@ import { deriveCreativeRequirements, deriveStructuralRequirements, projectCreati
 import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
 import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
+import { verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 import { createAlgorithmContract } from './algorithm-contract.mjs';
 import { assessAlgorithmCompositionCompatibility, planAlgorithmComposition } from './algorithm-composition.mjs';
@@ -273,6 +274,29 @@ const METHOD_OPERATION = Object.freeze({
   sdf_fuse_disconnected: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_FUSED_CONSTRUCTION_METHOD' }),
   sdf_smooth_transition: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_SMOOTH_TRANSITION_METHOD' })
 });
+
+export function partSituationsFromMeasuredObservation(requirements, observation) {
+  if (!observation || !Array.isArray(observation.objects) || observation.objects.length === 0) return null;
+  const verification = verifyStructuralRequirements({ requirements, observation });
+  if (!Array.isArray(verification?.bindings) || verification.bindings.length === 0) return null;
+  const connected = observation.geometryMeasurements?.connected;
+  const gaps = Array.isArray(connected?.gaps) ? connected.gaps : [];
+  const hardTransitions = Array.isArray(observation.geometryMeasurements?.transitions?.hardTransitions)
+    ? observation.geometryMeasurements.transitions.hardTransitions
+    : [];
+  const situations = {};
+  for (const binding of verification.bindings) {
+    const names = new Set(Array.isArray(binding.objects) ? binding.objects : []);
+    if (!names.size) continue;
+    const assemblyDisconnected = connected?.status === 'measured' && connected.connected === false;
+    situations[binding.part] = situationFromMeasurement({
+      object: binding.objects[0],
+      disconnected: assemblyDisconnected,
+      hardTransition: hardTransitions.some(item => names.has(item?.object) || names.has(item?.name) || names.has(item?.a) || names.has(item?.b))
+    });
+  }
+  return Object.keys(situations).length ? situations : null;
+}
 
 function partSituation(part, geometryPart, supplied) {
   const measured = supplied && typeof supplied === 'object' ? supplied : {};
