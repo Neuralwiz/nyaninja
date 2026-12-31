@@ -160,7 +160,9 @@ export function judgeCreativeRevision({
 }
 
 export function projectRejectedCreativeRepair({ hypothesis = null, judgment = null } = {}) {
-  if (!isRecord(hypothesis) || judgment?.accepted === true) {
+  // Only a definitive, independently evaluated rejection is negative knowledge.
+  // Incomplete observation, budget stop and measured-only review are not failed techniques.
+  if (!isRecord(hypothesis) || !isRecord(judgment) || judgment.decision !== 'reject' || judgment.accepted !== false) {
     return Object.freeze({ status: 'not_run', reason: 'NO_REJECTED_REPAIR' });
   }
   return Object.freeze({

@@ -990,6 +990,22 @@ export function compareFormRepresentations({ fused = null, swept = null } = {}) 
   if (fused?.status !== 'measured' || swept?.status !== 'measured') {
     return Object.freeze({ status: 'not_run', reason: 'FORM_NOT_MEASURED' });
   }
+  // Missing measurements are unknown, not zero-valued evidence that a
+  // candidate has improved. Both representations must report the same
+  // quality dimensions before a method is allowed to win.
+  const required = ['silhouetteInformation', 'curvatureContrast', 'silhouetteContrast', 'meanConcavity'];
+  const optional = ['sectionFidelity'];
+  const missing = required.filter(key => !Number.isFinite(fused[key]) || !Number.isFinite(swept[key]));
+  const partial = optional.filter(key => Number.isFinite(fused[key]) !== Number.isFinite(swept[key]));
+  const fusedSections = Array.isArray(fused.sectionEccentricities) && fused.sectionEccentricities.some(row => Number.isFinite(row?.eccentricity));
+  const sweptSections = Array.isArray(swept.sectionEccentricities) && swept.sectionEccentricities.some(row => Number.isFinite(row?.eccentricity));
+  if (missing.length || partial.length || fusedSections !== sweptSections) {
+    return Object.freeze({
+      status: 'not_run',
+      reason: 'FORM_METRICS_NOT_COMPARABLE',
+      missing: Object.freeze([...missing, ...partial, ...(fusedSections !== sweptSections ? ['sectionEccentricities'] : [])])
+    });
+  }
   const silhouetteInformationGain = (swept.silhouetteInformation ?? 0) - (fused.silhouetteInformation ?? 0);
   const curvatureVarietyGain = (swept.curvatureContrast ?? 0) - (fused.curvatureContrast ?? 0);
   const eccentricityGain = (swept.sectionFidelity ?? 0) - (fused.sectionFidelity ?? 0);
@@ -1032,10 +1048,25 @@ export function assessFormPreservation({
     return Object.freeze({ status: 'not_run', preserved: false, reason: 'FORM_NOT_MEASURED' });
   }
   const drops = [];
+  const uncomparable = [];
   for (const prior of before.prominences ?? []) {
-    const next = (after.prominences ?? []).find(item => item.name === prior.name);
-    if (!next || !Number.isFinite(prior.radius) || prior.radius <= 0) continue;
+    if (typeof prior?.name !== 'string' || !prior.name || !Number.isFinite(prior.radius) || prior.radius <= 0) continue;
+    const matches = (after.prominences ?? []).filter(item => item?.name === prior.name);
+    // Missing, duplicated or unmeasured features are not evidence of preservation.
+    // In particular, losing an entire limb must never silently pass the form gate.
+    if (matches.length !== 1 || !Number.isFinite(matches[0].radius) || matches[0].radius <= 0) {
+      uncomparable.push(prior.name);
+      continue;
+    }
+    const next = matches[0];
     if (next.radius < prior.radius * 0.82) drops.push({ name: prior.name, before: prior.radius, after: next.radius });
+  }
+  if (uncomparable.length) {
+    return Object.freeze({
+      status: 'not_run', preserved: false,
+      reason: 'FORM_DEFINITION_PROMINENCE_NOT_COMPARABLE',
+      uncomparable: Object.freeze(uncomparable)
+    });
   }
   const concavityLost = Number.isFinite(before.meanConcavity) && Number.isFinite(after.meanConcavity)
     && before.meanConcavity > 0.02
