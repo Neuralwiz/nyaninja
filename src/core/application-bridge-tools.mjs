@@ -104,14 +104,17 @@ async function readWorkspaceText(projectCoordinator, path) {
   if (typeof projectCoordinator?.readWorkspaceFile !== 'function') return null;
   let offset = 0;
   let content = '';
-  let sha256 = null;
+  let identity = null;
   for (;;) {
     const file = await projectCoordinator.readWorkspaceFile({ path, offset, maxChars: 24000 });
-    if (!file || typeof file.content !== 'string') return content.length ? content : null;
-    if (sha256 && file.sha256 !== sha256) return null;
-    sha256 = file.sha256;
+    // A partial read is not a complete artifact, even if its prefix parses.
+    if (!file || typeof file.content !== 'string') return null;
+    if (offset > 0 && (!identity || file.sha256 !== identity)) return null;
+    identity = file.sha256;
     content += file.content;
     if (file.nextOffset == null) return content;
+    if (!Number.isSafeInteger(file.nextOffset) || file.nextOffset <= offset ||
+        !file.content.length || !/^[a-f0-9]{64}$/.test(identity ?? '')) return null;
     offset = file.nextOffset;
   }
 }
