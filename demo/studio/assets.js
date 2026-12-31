@@ -84,7 +84,7 @@ function render(payload){
   for(const asset of assets){
     const card=textNode("article","asset-card","");
     const media=textNode("div","asset-card-media","");
-    if(typeof asset.previewUrl==="string"&&/^\/v1\/projects\/[a-f0-9]{32}\/preview-file\/[A-Za-z0-9_-]{43}\//.test(asset.previewUrl)){
+    if(typeof asset.previewUrl==="string"&&/^\/v1\/projects\/[a-f0-9]{32}\/preview-file\/public%2Fassets%2F/.test(asset.previewUrl)){
       const img=document.createElement("img");img.loading="lazy";img.alt=asset.role||asset.assetId;
       img.src=asset.previewUrl;img.addEventListener("error",()=>{img.remove();media.append(textNode("span","asset-file-icon","Bildförhandsvisning utgången"));},{once:true});media.append(img);
     }else media.append(textNode("span","asset-file-icon",asset.contentType==="model/gltf-binary"?"3D-modell":String(asset.contentType||"Fil").replace(/^image\//,"Bild · ")));

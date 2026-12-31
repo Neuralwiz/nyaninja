@@ -5,6 +5,7 @@ const PROJECT_ID = /^[a-f0-9]{32}$/;
 const PROJECT_KEY = /^[a-f0-9]{64}$/;
 const OWNER_KEY = 'nyaninja:project-owner:v1';
 const PREVIEW_CAPABILITY_KEY = 'nyaninja:project-preview-capability:v1';
+const RUNTIME_GRANT_KEY = 'nyaninja:runtime-grant:v1';
 const MISSION_HANDOFF_KEY = 'nyaninja:mission-continuation-handoff:v1';
 const HANDOFF_TTL_MS = 60_000;
 const MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -12,6 +13,9 @@ const RUN_ID = /^[A-Za-z0-9_-]{1,160}$/;
 const CLAIM_ID = /^[A-Za-z0-9_-]{16,160}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const PREVIEW_CAPABILITY_TTL_MS = 15 * 60 * 1000;
+const RUNTIME_LAUNCH_TTL_MS = 30_000;
+const RUNTIME_GRANT_TTL_MS = 15 * 60 * 1000;
+const RUNTIME_GRANT_ID = /^[A-Za-z0-9_-]{43}$/;
 
 export function projectAccessCookieName(projectId) {
   if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) throw new Error('PROJECT_ID_INVALID');
@@ -361,6 +365,111 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       return authorized
         ? { authorized: true, reason: null, expiresAt }
         : { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_DENIED' };
+    },
+    issueRuntimeLaunch({
+      projectId, kind, artifactDigest = null, executionNamespaceId = null,
+      capabilityToken, path, now = Date.now(), ttlMs = RUNTIME_LAUNCH_TTL_MS
+    } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          (kind !== 'artifact' && kind !== 'preview') ||
+          typeof capabilityToken !== 'string' || capabilityToken.length < 20 || capabilityToken.length > 1200 ||
+          typeof path !== 'string' || !path || path.length > 240 ||
+          path.split('/').some(part => !part || part === '.' || part === '..') ||
+          !Number.isSafeInteger(now) || now < 0 ||
+          !Number.isSafeInteger(ttlMs) || ttlMs < 5_000 || ttlMs > RUNTIME_LAUNCH_TTL_MS) {
+        throw new Error('RUNTIME_LAUNCH_INPUT_INVALID');
+      }
+      if (kind === 'artifact' &&
+          (!/^[a-f0-9]{64}$/.test(artifactDigest ?? '') || !/^exec-[a-f0-9]{64}$/.test(executionNamespaceId ?? ''))) {
+        throw new Error('RUNTIME_LAUNCH_INPUT_INVALID');
+      }
+      const code = randomBytes(32).toString('base64url');
+      const grantId = randomBytes(32).toString('base64url');
+      const codeSha256 = createHash('sha256').update('nyaninja:runtime-launch:v1:' + projectId + ':' + code).digest('hex');
+      const grantSha256 = createHash('sha256').update('nyaninja:runtime-grant:v1:' + projectId + ':' + grantId).digest('hex');
+      const expiresAt = now + ttlMs;
+      const grantExpiresAt = now + RUNTIME_GRANT_TTL_MS;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(RUNTIME_GRANT_KEY);
+        const launches = prior?.schema === 'nyaninja/runtime-grants/v1' && prior.projectId === projectId && Array.isArray(prior.launches)
+          ? prior.launches.filter(item => Number.isSafeInteger(item?.expiresAt) && item.expiresAt > now && item.consumed !== true)
+          : [];
+        const grants = prior?.schema === 'nyaninja/runtime-grants/v1' && prior.projectId === projectId && Array.isArray(prior.grants)
+          ? prior.grants.filter(item => Number.isSafeInteger(item?.expiresAt) && item.expiresAt > now)
+          : [];
+        launches.push({
+          codeSha256, grantId, grantSha256, kind, artifactDigest, executionNamespaceId,
+          capabilityToken, path, expiresAt, consumed: false
+        });
+        grants.push({
+          grantSha256, kind, artifactDigest, executionNamespaceId, capabilityToken, expiresAt: grantExpiresAt
+        });
+        storage.kv.put(RUNTIME_GRANT_KEY, {
+          schema: 'nyaninja/runtime-grants/v1',
+          projectId,
+          launches: launches.slice(-32),
+          grants: grants.slice(-32)
+        });
+      });
+      return { code, grantId, expiresAt, grantExpiresAt, path };
+    },
+    consumeRuntimeLaunch({ projectId, code, now = Date.now() } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          typeof code !== 'string' || !RUNTIME_GRANT_ID.test(code) ||
+          !Number.isSafeInteger(now) || now < 0) {
+        return { authorized: false, reason: 'RUNTIME_LAUNCH_INVALID' };
+      }
+      const codeSha256 = createHash('sha256').update('nyaninja:runtime-launch:v1:' + projectId + ':' + code).digest('hex');
+      let consumed = null;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(RUNTIME_GRANT_KEY);
+        if (prior?.schema !== 'nyaninja/runtime-grants/v1' || prior.projectId !== projectId || !Array.isArray(prior.launches)) return;
+        const launches = prior.launches.map(item => {
+          if (consumed || item?.consumed === true || item?.codeSha256 !== codeSha256 ||
+              !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= now) return item;
+          consumed = item;
+          return { ...item, consumed: true, capabilityToken: null };
+        });
+        storage.kv.put(RUNTIME_GRANT_KEY, { ...prior, launches });
+      });
+      if (!consumed) return { authorized: false, reason: 'RUNTIME_LAUNCH_DENIED' };
+      return {
+        authorized: true,
+        grantId: consumed.grantId,
+        kind: consumed.kind,
+        artifactDigest: consumed.artifactDigest,
+        path: consumed.path,
+        expiresAt: consumed.expiresAt
+      };
+    },
+    authorizeRuntimeGrant({ projectId, grantId, kind, artifactDigest = null, now = Date.now() } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          typeof grantId !== 'string' || !RUNTIME_GRANT_ID.test(grantId) ||
+          (kind !== 'artifact' && kind !== 'preview') ||
+          !Number.isSafeInteger(now) || now < 0) {
+        return { authorized: false, reason: 'RUNTIME_GRANT_INVALID' };
+      }
+      const record = storage.kv.get(RUNTIME_GRANT_KEY);
+      if (record?.schema !== 'nyaninja/runtime-grants/v1' || record.projectId !== projectId || !Array.isArray(record.grants)) {
+        return { authorized: false, reason: 'RUNTIME_GRANT_DENIED' };
+      }
+      const digest = createHash('sha256').update('nyaninja:runtime-grant:v1:' + projectId + ':' + grantId).digest();
+      for (const item of record.grants) {
+        if (item?.kind !== kind || !Number.isSafeInteger(item.expiresAt) || item.expiresAt <= now ||
+            typeof item.grantSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(item.grantSha256) ||
+            typeof item.capabilityToken !== 'string') continue;
+        if (kind === 'artifact' && item.artifactDigest !== artifactDigest) continue;
+        const expected = Buffer.from(item.grantSha256, 'hex');
+        if (expected.length !== digest.length || !timingSafeEqual(expected, digest)) continue;
+        return {
+          authorized: true,
+          capabilityToken: item.capabilityToken,
+          executionNamespaceId: item.executionNamespaceId ?? null,
+          artifactDigest: item.artifactDigest ?? null,
+          expiresAt: item.expiresAt
+        };
+      }
+      return { authorized: false, reason: 'RUNTIME_GRANT_DENIED' };
     }
   });
 }

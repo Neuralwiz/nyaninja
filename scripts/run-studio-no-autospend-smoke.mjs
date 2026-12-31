@@ -12,6 +12,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { injectArtifactOrigin, launchResponse, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
@@ -102,9 +103,13 @@ const server = createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ ok: false, error: state.scenario === 'live-ended' ? 'LIVE_RUN_ENDED' : 'LIVE_RUN_PAUSED' }));
   }
+  if (path.startsWith('/v1/') && (path.endsWith('/preview') || path.endsWith('/preview-launch')) && req.method === 'POST') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
+  }
   if (path.startsWith('/v1/') && path.endsWith('/preview')) {
-    res.writeHead(200, { 'content-type': 'text/html' });
-    return res.end('<!doctype html><canvas id=c></canvas><script>parent.postMessage({type:"nyaninja.preview.ready",hasCanvas:true},"*");setTimeout(()=>parent.postMessage({type:"nyaninja.preview.runtime_error",kind:"error",message:"boom is not defined"},"*"),200);addEventListener("message",e=>{if(e.data&&e.data.type==="nyaninja.preview.capture")parent.postMessage({type:"nyaninja.preview.screenshot",image:"data:image/jpeg;base64,/9j/4AAQ"},"*")});</script>');
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
   }
   if (path.startsWith('/v1/')) {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -129,9 +134,11 @@ const server = createServer(async (req, res) => {
   try {
     const content = await readFile(resolve(STUDIO, file));
     res.writeHead(200, { 'content-type': types[file.split('.').pop()] ?? 'application/octet-stream' });
-    res.end(content);
+    res.end(file === 'index.html' ? injectArtifactOrigin(content, artifactOrigin) : content);
   } catch { res.writeHead(404).end(); }
 });
+const artifact = await startStudioArtifactOrigin();
+const artifactOrigin = artifact.origin;
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port + '/';
 const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
@@ -414,6 +421,6 @@ async function sendOwnerMessage(page, text) {
   state.continuationEnabled = false;
 }
 
-await browser.close(); server.close();
+await browser.close(); server.close(); artifact.close();
 console.log(failures.length ? 'FAILED ' + failures.length : 'ALL PASS');
 process.exit(failures.length ? 1 : 0);
