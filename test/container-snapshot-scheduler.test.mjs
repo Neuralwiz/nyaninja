@@ -58,6 +58,37 @@ test('a failed snapshot stays dirty and the next mutation retries immediately', 
   assert.equal(attempts, 2);
 });
 
+test('a mutation during an in-flight snapshot stays dirty and is snapshotted afterwards', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let snapshots = 0;
+  const persisted = [];
+  const scheduler = createContainerSnapshotScheduler({
+    takeSnapshot: async () => {
+      snapshots += 1;
+      const id = 'snap-' + snapshots;
+      if (snapshots === 1) await gate;
+      return { id, size: 1 };
+    },
+    persistSnapshot: async snapshot => { persisted.push(snapshot.id); },
+    debounceMs: 50,
+    maxDirtyMs: 10_000
+  });
+
+  const first = scheduler.afterMutation();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  scheduler.markDirty();
+  release();
+  const firstResult = await first;
+  assert.equal(firstResult.workspacePersistence, 'durable');
+  assert.equal(scheduler.isDirty(), true);
+  const flushed = await scheduler.flushIfDirty();
+  assert.equal(flushed.workspacePersistence, 'durable');
+  assert.equal(scheduler.isDirty(), false);
+  assert.equal(snapshots, 2);
+  assert.deepEqual(persisted, ['snap-1', 'snap-2']);
+});
+
 test('max dirty age forces a snapshot even inside the debounce window', async () => {
   let now = 1_000;
   let snapshots = 0;

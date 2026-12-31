@@ -163,6 +163,22 @@ test('MCP providers stay untrusted and cannot override Operator policy', () => {
   assert.equal(policy.ignoredDirective, true);
 });
 
+test('a Blender result is accepted only when it matches the current request identity', async () => {
+  const { blenderResultBoundToRequest } = await import('../src/core/blender-operations.mjs');
+  const requestId = 'req-1';
+  const requestSha256 = 'a'.repeat(64);
+  assert.equal(blenderResultBoundToRequest({
+    schema: 'nyaninja/blender-bridge-result/v1',
+    requestId,
+    requestSha256
+  }, { requestId, requestSha256 }), true);
+  assert.equal(blenderResultBoundToRequest({
+    schema: 'nyaninja/blender-bridge-result/v1',
+    requestId: 'stale',
+    requestSha256
+  }, { requestId, requestSha256 }), false);
+});
+
 test('unknown Blender operations fail closed', () => {
   assert.throws(() => validateBlenderOperations([{ op: 'run_python', args: { code: 'print(1)' } }]), /BLENDER_OPERATION_UNKNOWN/);
   const ops = validateBlenderOperations([{ op: 'add_primitive', args: { kind: 'cube', name: 'Body' } }]);

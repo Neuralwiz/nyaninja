@@ -370,6 +370,17 @@ export function validateIsolatedScriptArgs(args) {
   return true;
 }
 
+export function blenderResultBoundToRequest(result, { requestId, requestSha256 } = {}) {
+  return Boolean(
+    result &&
+    result.schema === 'nyaninja/blender-bridge-result/v1' &&
+    typeof requestId === 'string' && requestId &&
+    result.requestId === requestId &&
+    typeof requestSha256 === 'string' && /^[a-f0-9]{64}$/.test(requestSha256) &&
+    result.requestSha256 === requestSha256
+  );
+}
+
 export function blenderBridgeCommand({
   requestPath = '/workspace/assets/application/request.json',
   resultPath = '/workspace/assets/application/result.json',
