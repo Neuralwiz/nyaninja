@@ -1,5 +1,8 @@
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { chatNextStep } from './project-outcome.mjs';
+import { conversationSegments, reuseContextSegments } from '../core/incremental-context.mjs';
+
+const conversationSectionCache = new Map();
 
 export function missionHistoryFromEvents(events) {
   return (Array.isArray(events) ? events : []).flatMap(event => {
@@ -201,7 +204,20 @@ export function buildProjectMemoryContext({
   else if (!candidates.length) header.push('No indexed prior Mission sessions are available yet.');
   const sections = [];
   let messageCount = 0;
+  const conversation = reuseContextSegments(
+    [...conversationSectionCache.values()],
+    conversationSegments(candidates, missionEvents, { projectId, currentMissionId })
+  );
+  const conversationById = new Map(conversation.segments.map(segment => [segment.id, segment]));
   for (const mission of candidates) {
+    const cached = conversationById.get('mission:' + mission.missionId);
+    const cachedSection = conversationSectionCache.get(cached?.id);
+    if (cached?.reused === true && cachedSection?.digest === cached.digest && typeof cachedSection.section === 'string') {
+      if (header.join('\n').length + sections.join('\n\n').length + cachedSection.section.length + 2 > charLimit) break;
+      sections.push(cachedSection.section);
+      messageCount += cachedSection.messageCount;
+      continue;
+    }
     const events = (eventMap.get(mission.missionId) ?? [])
       .filter(event => event?.projectId === projectId && event?.missionId === mission.missionId)
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
@@ -245,6 +261,7 @@ export function buildProjectMemoryContext({
     if (header.join('\n').length + sections.join('\n\n').length + section.length + 2 > charLimit) break;
     sections.push(section);
     messageCount += excerpts.length;
+    if (cached) conversationSectionCache.set(cached.id, { digest: cached.digest, revision: cached.revision, dependencies: cached.dependencies, section, messageCount: excerpts.length, rendered: section, id: cached.id, status: 'active' });
   }
   const content = [...header, ...sections].join('\n\n').slice(0, charLimit);
   return {
