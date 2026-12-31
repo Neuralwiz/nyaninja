@@ -72,9 +72,9 @@ function render(payload){
   const budgetNode=$("#assetLibraryBudget");
   if(budget&&Number.isFinite(budget.budgetUsd)){
     budgetNode.hidden=false;budgetNode.replaceChildren(
-      textNode("span","asset-budget-label","Budget för aktuellt projekt"),
-      textNode("strong","asset-budget-value",formatMoney(budget.remainingUsd)+" kvar"),
-      textNode("span","asset-budget-detail",formatMoney(budget.spentUsd)+" använt av "+formatMoney(budget.budgetUsd))
+      textNode("span","asset-budget-label","Intern assetbudget för projektet"),
+      textNode("strong","asset-budget-value",(Number.isFinite(budget.remainingUsd)?formatMoney(budget.remainingUsd):"Okänt")+" kvar"),
+      textNode("span","asset-budget-detail",(Number.isFinite(budget.spentUsd)?formatMoney(budget.spentUsd):"Okänt")+" använt av "+formatMoney(budget.budgetUsd))
     );
   }else budgetNode.hidden=true;
   if(!assets.length){
