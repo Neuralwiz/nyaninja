@@ -5746,3 +5746,17 @@ test('owner asset deletion uses the existing reference and hash checks and retur
   assert.equal(result.body.asset.r2ObjectRetained,true);
   assert.equal((await remove(sha256)).body.error,'PROJECT_ASSET_NOT_FOUND');
 });
+
+test('project mission status needs project access and excludes operator recovery data', async () => {
+  const url = 'https://repair.example/v1/projects/' + previewProjectId + '/missions/m-status';
+  const scoped = { ...env, OPERATOR_API_TOKEN: undefined, REPAIR_COORDINATOR: { getByName: () => ({
+    ...stub,
+    async getMission(query) { return { ...query, state: 'executing', goal: 'private', events: ['private'] }; }
+  }) } };
+  const denied = await handleRepairControlRequest(new Request(url), scoped);
+  assert.equal(denied.status, 401);
+  const headers = { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] };
+  const result = await parsed(await handleRepairControlRequest(new Request(url,{headers}), scoped));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {ok:true, mission:{projectId:previewProjectId,missionId:'m-status',state:'executing',updatedAt:null}});
+});
