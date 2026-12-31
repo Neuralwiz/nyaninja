@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer, request as tlsRequest } from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -68,9 +68,14 @@ script = ExtResource("1")
 EOF
     cat > '${root}/main.gd' << 'EOF'
 extends Node2D
+var moved := false
+func _unhandled_input(event):
+	if event is InputEventKey and event.pressed and event.keycode == KEY_RIGHT:
+		moved = true
+		queue_redraw()
 func _draw():
 	draw_rect(Rect2(0, 0, 320, 180), Color(0.08, 0.12, 0.22))
-	draw_rect(Rect2(40, 40, 80, 80), Color(0.95, 0.72, 0.18))
+	draw_rect(Rect2(160 if moved else 40, 40, 80, 80), Color(0.95, 0.72, 0.18))
 func _process(_delta):
 	queue_redraw()
 EOF
@@ -118,14 +123,18 @@ function runtimeStore() {
 }
 
 test('Chromium loads a Godot web export on the artifact origin and blocks egress', { timeout: 180_000 }, async (t) => {
+  const requireGodot = process.env.NYANINJA_REQUIRE_GODOT === '1' || process.env.CI === 'true';
   const chromium = await loadChromium();
   if (!chromium) {
+    if (requireGodot || process.env.NYANINJA_REQUIRE_CHROMIUM === '1') {
+      throw new Error('FAIL: Godot artifact proof requires Playwright Chromium');
+    }
     t.skip('Godot artifact proof requires Playwright');
     return;
   }
   const exportDir = exportGodot();
   if (!exportDir) {
-    if (process.env.NYANINJA_REQUIRE_GODOT === '1') throw new Error('BLOCKED: Godot export requires a local Godot binary and templates');
+    if (requireGodot) throw new Error('FAIL: Godot export requires a local Godot binary and matching web templates');
     t.skip('Godot export requires a local Godot binary and templates');
     return;
   }
@@ -240,31 +249,54 @@ test('Chromium loads a Godot web export on the artifact origin and blocks egress
       return Boolean(canvas && canvas.width > 0 && canvas.height > 0);
     }, null, { timeout: 60_000 });
     await frame.waitForTimeout(1500);
-    const observed = await frame.evaluate(() => {
-      const canvas = document.querySelector('canvas');
-      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      let colors = 0;
-      if (gl) {
-        const pixels = new Uint8Array(canvas.width * canvas.height * 4);
-        gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        const seen = new Set();
-        for (let i = 0; i < pixels.length; i += 64) seen.add(pixels[i] + ',' + pixels[i + 1] + ',' + pixels[i + 2]);
-        colors = seen.size;
-      }
-      return {
-        href: location.href,
-        cookie: document.cookie,
-        canvas: { width: canvas.width, height: canvas.height },
-        colors,
-        notice: document.getElementById('status-notice')?.textContent || ''
-      };
-    });
+    const frameStats = async () => {
+      const shot = await frame.locator('canvas').screenshot();
+      return frame.evaluate(async (b64) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + b64;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const colors = new Set();
+        let opaque = 0;
+        for (let i = 0; i < data.length; i += 16) {
+          if (data[i + 3] > 0) opaque += 1;
+          colors.add(data[i] + ',' + data[i + 1] + ',' + data[i + 2] + ',' + data[i + 3]);
+        }
+        return { colors: colors.size, opaque, bytes: b64.length, digest: b64 };
+      }, shot.toString('base64')).then(stats => ({ ...stats, digest: createHash('sha256').update(shot).digest('hex') }));
+    };
+    const before = await frameStats();
+    const observed = await frame.evaluate(() => ({
+      href: location.href,
+      cookie: document.cookie,
+      canvas: (() => {
+        const canvas = document.querySelector('canvas');
+        return canvas ? { width: canvas.width, height: canvas.height } : null;
+      })(),
+      wasm: performance.getEntriesByType('resource').some(entry => entry.name.includes('.wasm')),
+      notice: document.getElementById('status-notice')?.textContent || ''
+    }));
+    const grantCookies = await context.cookies(artifactOrigin);
+    assert.equal(observed.href.startsWith(artifactOrigin + '/'), true, observed.href);
     assert.equal(observed.href.includes('code='), false);
     assert.equal(observed.cookie.includes('__Host-nyaninja_artifact'), false);
+    assert.equal(grantCookies.some(cookie => cookie.name === '__Host-nyaninja_artifact' && cookie.httpOnly && cookie.secure), true);
     assert.equal(observed.notice.includes('missing'), false, observed.notice);
-    assert.equal(observed.canvas.width > 0 && observed.canvas.height > 0, true);
-    assert.equal(observed.colors > 1, true, JSON.stringify(observed));
+    assert.equal(observed.wasm, true);
+    assert.equal(observed.canvas && observed.canvas.width > 0 && observed.canvas.height > 0, true);
+    assert.equal(before.colors > 1, true, JSON.stringify(before));
+    assert.equal(before.opaque > 0, true, JSON.stringify(before));
     assert.equal(cspHeaders.some(csp => csp.includes("'wasm-unsafe-eval'") && csp.includes('worker-src') && !csp.includes("'unsafe-eval'")), true, JSON.stringify(cspHeaders));
+    await frame.locator('canvas').click();
+    await frame.press('canvas', 'ArrowRight');
+    await frame.waitForTimeout(400);
+    const after = await frameStats();
+    assert.equal(after.digest !== before.digest, true, JSON.stringify({ before, after }));
 
     const external = 'https://127.0.0.1:' + receiverPort;
     await frame.evaluate(async (external) => {
