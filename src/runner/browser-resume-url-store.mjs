@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
-const SECRET_QUERY = /token|secret|password|passwd|auth|session|key/i;
+const SECRET_QUERY = /token|secret|password|passwd|auth|session|key|code|grant/i;
 const RESUME_PATH_DECODE_LIMIT = 4;
 
 /** Decode a resume path until it stops changing. Leftover escapes stay rejected. */
@@ -34,8 +34,11 @@ function canonicalResumePath(pathname) {
 }
 
 function signedCapabilityPath(path) {
-  return /\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/[^/]+(?:\/|$)/i.test(path) ||
-    /\/v1\/projects\/[^/]+\/preview-file\/[^/]+(?:\/|$)/i.test(path);
+  // Old signed routes put a bearer capability after the digest or preview-file.
+  // Clean grant-cookie URLs keep the file path there and must remain resumable.
+  return /\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/(?:[A-Za-z0-9_-]{43}|[^/]*\.[^/]+)(?:\/|$)/i.test(path) ||
+    /\/v1\/projects\/[^/]+\/preview-file\/[A-Za-z0-9_-]{43}(?:\/|$)/i.test(path) ||
+    /\/v1\/projects\/[^/]+\/(?:artifact-launch|preview-launch)(?:\/|$)/i.test(path);
 }
 
 function validFence(fence) {
