@@ -250,3 +250,12 @@ test('interrupted evidence execution does not recommend a new producer before re
   assert.equal(resolution.nextProducer, null);
   assert.equal(resolution.executionAuthorized, false);
 });
+
+test('product hints respect interrupted recovery and do not fall back to blocked producers', () => {
+  const rows = [candidate, inspect, {
+    kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown'
+  }];
+  assert.deepEqual(productPrerequisiteToolHints(rows, tools), []);
+  assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], tools), ['chat_asset_render_preview']);
+  assert.deepEqual(productPrerequisiteToolHints([candidate, inspect], ['chat_asset_import_render']), []);
+});
