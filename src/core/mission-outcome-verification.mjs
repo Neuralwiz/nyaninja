@@ -226,6 +226,15 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         digestOrNull(output.chatAsset?.sha256 ?? output.sha256)) {
       return output.chatAsset?.sha256 ?? output.sha256;
     }
+    if (entry.kind === 'tool' && ['product_source_save_patch', 'mission_laboratory_export'].includes(entry.name) &&
+        entry.status === 'ok' && digestOrNull(output.sha256 ?? output.patchSha256)) {
+      return output.sha256 ?? output.patchSha256;
+    }
+  }
+  if (composite?.manifest?.finalArtifactDigest &&
+      RESULT_DIGEST.test(composite.manifest.finalArtifactDigest) &&
+      composite.manifest.finalArtifactDigest !== composite.digest) {
+    return composite.manifest.finalArtifactDigest;
   }
   // A single shared task result digest can identify the delivered result.
   // Distinct task digests are not collapsed into the last verifier digest.

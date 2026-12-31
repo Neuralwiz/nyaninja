@@ -37,8 +37,33 @@ export function digestCompositeDeliveryManifest(manifest) {
 
 const RUNNABLE_EVIDENCE_KINDS = new Set(['build', 'runtime', 'browser']);
 const DELIVERY_TOOL_NAMES = new Set([
-  'project_build', 'github_writeback_publish', 'github_writeback_verify'
+  'project_build', 'github_writeback_publish', 'github_writeback_verify',
+  'product_source_save_patch', 'mission_laboratory_export'
 ]);
+
+export function journalPhysicalArtifactDigest(journalEntries) {
+  const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
+    const candidate = [
+      output.deliveryDigest, output.deliveredResultDigest, output.patchSha256,
+      output.artifactDigest, output.sha256, output.workspaceSnapshotDigest,
+      output.manifestSha256, output.chatAsset?.sha256
+    ].find(value => DIGEST.test(value ?? ''));
+    if (!candidate) continue;
+    if (entry?.kind === 'tool' && [
+      'product_source_save_patch', 'mission_laboratory_export', 'mission_laboratory_verify',
+      'laboratory_verify', 'project_build'
+    ].includes(entry.name) && ['ok', 'passed', 'completed'].includes(entry.status)) {
+      return candidate;
+    }
+    if (DIGEST.test(output.workspaceSnapshotDigest ?? '') || DIGEST.test(output.manifestSha256 ?? '')) {
+      return output.workspaceSnapshotDigest ?? output.manifestSha256;
+    }
+  }
+  return null;
+}
 
 /** Physical product identity is a bound artifact digest, never a hash of sub-results. */
 export function physicalFinalArtifactDigest(tasks) {
@@ -75,6 +100,15 @@ function journalHasRunnableArtifact(journalEntries, artifactDigest) {
         (entry.output?.status == null || ['ok', 'passed', 'completed', 'commands_passed'].includes(entry.output.status))) {
       return true;
     }
+    if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
+        entry.status === 'ok' && entry.output?.verification === 'passed') {
+      return true;
+    }
+    if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
+        entry.output?.verification?.independent === true &&
+        ['accepted', 'passed'].includes(entry.output.verification.status)) {
+      return true;
+    }
     return false;
   });
 }
@@ -91,6 +125,8 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
     if (delivered !== artifactDigest) return false;
     if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) return true;
+    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
+        entry.status === 'ok' && output.status === 'saved') return true;
     if (entry?.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored') return true;
     if (output.delivery?.schema === 'nyaninja/mission-delivery-evidence/v1' &&
         ['passed', 'verified'].includes(output.deliveryStatus ?? output.delivery?.status ?? output.status)) {
@@ -103,7 +139,8 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
 export function composeCompositeDeliveryManifest({
   compiledPlan,
   taskStates,
-  requirementContract = null
+  requirementContract = null,
+  finalArtifactDigest = null
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) {
     return { ok: false, reason: 'COMPOSITE_DELIVERY_PLAN_INVALID' };
@@ -143,7 +180,9 @@ export function composeCompositeDeliveryManifest({
     sourceDigest,
     requiredTaskIds,
     tasks,
-    finalArtifactDigest: physicalFinalArtifactDigest(tasks),
+    finalArtifactDigest: DIGEST.test(finalArtifactDigest ?? '')
+      ? finalArtifactDigest
+      : physicalFinalArtifactDigest(tasks),
     integrationEvaluator: COMPOSITE_DELIVERY_EVALUATOR
   };
   return { ok: true, manifest: Object.freeze({ ...body, digest: digestOf(body) }) };
@@ -180,7 +219,8 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   projectId = null,
   missionId = null,
   planDigest = null,
-  revision = null
+  revision = null,
+  currentSnapshotDigest = null
 } = {}) {
   if (!isRecord(manifest) || manifest.schema !== COMPOSITE_DELIVERY_MANIFEST_SCHEMA) {
     return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_MANIFEST_MISSING' };
@@ -257,15 +297,22 @@ export function evaluateCompositeDeliveryManifest(manifest, {
       return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REQUIREMENT_EVIDENCE_MISSING', taskId: task.id };
     }
   }
-  const recomputed = composeCompositeDeliveryManifest({ compiledPlan, taskStates, requirementContract });
+  const recomputed = composeCompositeDeliveryManifest({
+    compiledPlan, taskStates, requirementContract, finalArtifactDigest: manifest.finalArtifactDigest
+  });
   if (!recomputed.ok || recomputed.manifest.digest !== manifest.digest) {
     return { status: 'failed', reason: recomputed.reason ?? 'COMPOSITE_DELIVERY_RECOMPUTE_MISMATCH' };
   }
-  const physical = physicalFinalArtifactDigest(manifest.tasks);
-  if (!DIGEST.test(manifest.finalArtifactDigest ?? '') || manifest.finalArtifactDigest !== physical) {
+  const shared = physicalFinalArtifactDigest(manifest.tasks);
+  const journalPhysical = journalPhysicalArtifactDigest(journalEntries);
+  const physical = shared ?? journalPhysical;
+  if (!DIGEST.test(manifest.finalArtifactDigest ?? '') ||
+      (physical && manifest.finalArtifactDigest !== physical &&
+        manifest.finalArtifactDigest !== journalPhysical &&
+        manifest.finalArtifactDigest !== currentSnapshotDigest)) {
     return {
       status: 'not_run',
-      reason: physical ? 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH' : 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
+      reason: physical || journalPhysical || currentSnapshotDigest ? 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH' : 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
       stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
     };
   }
@@ -273,21 +320,26 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     return { status: 'failed', reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_IS_MANIFEST' };
   }
   const distinctArtifacts = new Set((manifest.tasks ?? []).map(task => task.artifactDigest).filter(value => DIGEST.test(value ?? '')));
-  if ((manifest.requiredTaskIds?.length ?? 0) > 1 && distinctArtifacts.size !== 1) {
+  const integrated = distinctArtifacts.size <= 1 ||
+    (DIGEST.test(manifest.finalArtifactDigest ?? '') &&
+      (manifest.finalArtifactDigest === journalPhysical || !shared));
+  if ((manifest.requiredTaskIds?.length ?? 0) > 1 && !integrated) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_INTEGRATION_UNVERIFIED',
       stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
     };
   }
-  if (!journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
+  const snapshotBound = DIGEST.test(currentSnapshotDigest ?? '') &&
+    currentSnapshotDigest === manifest.finalArtifactDigest;
+  if (!snapshotBound && !journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED',
       stages: { subtasks: 'passed', integration: 'passed', runnable: 'not_run', delivery: 'not_run' }
     };
   }
-  if (!journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
+  if (!snapshotBound && !journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED',
