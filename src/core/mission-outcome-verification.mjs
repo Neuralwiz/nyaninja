@@ -20,6 +20,11 @@ function clipId(value, max = 128) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
 }
 
+function clipRevision(value) {
+  if (Number.isSafeInteger(value) && value >= 0) return String(value);
+  return clipId(value, 64);
+}
+
 function savedPatchDigest(entries) {
   const rows = Array.isArray(entries) ? entries : [];
   for (let index = rows.length - 1; index >= 0; index--) {
@@ -57,7 +62,7 @@ function independentVerification(entry) {
       projectId: clipId(entry.projectId, 120),
       missionId: clipId(entry.missionId),
       planDigest: digestOrNull(entry.input?.planDigest ?? entry.output?.planDigest),
-      revision: clipId(entry.output?.commitSha ?? entry.input?.revision, 64)
+      revision: clipRevision(entry.output?.commitSha ?? entry.input?.revision ?? entry.output?.revision)
     };
   }
   if (entry?.kind !== 'mission' || !['mission.task_completed', 'mission.task_reverified'].includes(entry.name)) return null;
@@ -79,7 +84,7 @@ function independentVerification(entry) {
     projectId: clipId(entry.projectId, 120),
     missionId: clipId(entry.missionId),
     planDigest: digestOrNull(entry.input?.planDigest),
-    revision: clipId(entry.output?.commitSha ?? entry.input?.revision, 64)
+    revision: clipRevision(entry.output?.commitSha ?? entry.input?.revision ?? entry.output?.revision)
   };
 }
 
@@ -288,7 +293,7 @@ function scopeConflicts(rows, { projectId, missionId, planDigest, revision, ance
     if (projectId && row.projectId && row.projectId !== projectId) conflicts.push('project');
     if (missionId && row.missionId && row.missionId !== missionId) conflicts.push('mission');
     if (planDigest && row.planDigest && row.planDigest !== planDigest && !ancestors.has(row.planDigest)) conflicts.push('plan');
-    if (revision && row.revision && row.revision !== revision) conflicts.push('revision');
+    if (revision && row.revision && row.revision !== clipRevision(revision)) conflicts.push('revision');
   }
   return [...new Set(conflicts)];
 }
@@ -299,13 +304,14 @@ function missingScopeIdentities(rows, { projectId, missionId, planDigest, revisi
   if (!clipId(projectId, 120)) missing.push('project');
   if (!clipId(missionId)) missing.push('mission');
   if (!digestOrNull(planDigest)) missing.push('plan');
-  if (clipId(revision, 64) && rows.some(row => !row.revision)) missing.push('revision');
-  if (clipId(revision, 64) && rows.length === 0) missing.push('revision');
+  if (clipRevision(revision) && rows.some(row => !row.revision)) missing.push('revision');
+  if (clipRevision(revision) && rows.length === 0) missing.push('revision');
+  if (revision != null && revision !== '' && !clipRevision(revision)) missing.push('revision');
   for (const row of rows) {
     if (!row.projectId) missing.push('project');
     if (!row.missionId) missing.push('mission');
     if (!row.planDigest) missing.push('plan');
-    if (clipId(revision, 64) && !row.revision) missing.push('revision');
+    if (clipRevision(revision) && !row.revision) missing.push('revision');
   }
   return [...new Set(missing)];
 }
@@ -374,10 +380,15 @@ export function composeMissionOutcomeVerification({
   const executionCompleted = EXECUTION_DONE.has(executionStatus);
   const chainFailed = CHAIN_FAILED.has(String(chainIntegrity ?? '').toLowerCase());
   const chainMissing = committedDelivery && String(chainIntegrity ?? '').toLowerCase() !== 'verified';
-  const conflicts = scopeConflicts(verification.tasks ?? [], { projectId, missionId, planDigest, revision, ancestors });
-  const missingScope = missingScopeIdentities(taskRows, {
+  const identityRows = committedDelivery
+    ? [...taskRows, ...(verification.tasks ?? []).filter(row => row.kind === 'verification' && row.status === 'passed')]
+    : taskRows;
+  const conflicts = scopeConflicts(verification.tasks ?? [], {
+    projectId, missionId, planDigest, revision: clipRevision(revision), ancestors
+  });
+  const missingScope = missingScopeIdentities(identityRows, {
     projectId, missionId, planDigest, revision,
-    committedDelivery: committedDelivery && (taskRows.length > 0 || Boolean(clipId(revision, 64)))
+    committedDelivery: committedDelivery && (identityRows.length > 0 || Boolean(clipRevision(revision)))
   });
   const incompleteRequiredTasks = Array.isArray(requiredTaskIds) && requiredTaskIds.length > 0 &&
     requiredTaskIds.some(taskId => !taskRows.some(row => row.taskId === taskId && row.status === 'passed'));
@@ -411,7 +422,7 @@ export function composeMissionOutcomeVerification({
     projectId: clipId(projectId, 120),
     missionId: clipId(missionId),
     planDigest: digestOrNull(planDigest),
-    revision: clipId(revision, 64)
+    revision: clipRevision(revision)
   };
   return Object.freeze({
     schema: MISSION_OUTCOME_VERIFICATION_SCHEMA,

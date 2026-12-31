@@ -120,8 +120,8 @@ async function appendRunnableAndDelivery(journal, artifactDigest) {
     kind: 'verification',
     name: 'independent.artifact',
     status: 'passed',
-    input: { artifactDigest, revision: 'workspace' },
-    output: { status: 'passed', resultDigest: artifactDigest, artifactDigest, revision: 'workspace' }
+    input: { artifactDigest, revision: 'workspace', planDigest: twoTaskPlan.planDigest },
+    output: { status: 'passed', resultDigest: artifactDigest, artifactDigest, revision: 'workspace', planDigest: twoTaskPlan.planDigest }
   });
   await journal.append({
     kind: 'tool',
@@ -200,6 +200,7 @@ test('requirement evidence and independent composite verification allow whole-de
       resultDigest: composed.manifest.digest,
       deliveryDigest: composed.manifest.finalArtifactDigest,
       finalArtifactDigest: composed.manifest.finalArtifactDigest,
+      planDigest: twoTaskPlan.planDigest,
       manifest: composed.manifest
     }
   });
@@ -269,6 +270,12 @@ test('missing scope, chain, required tasks, stale revision and requirement evide
   });
   assert.equal(stale.outcomeVerification, 'not_run');
   assert.ok(stale.scopeConflicts.includes('revision'));
+  const missingRevision = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates, requirementContract,
+    revision: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  });
+  assert.equal(missingRevision.status, 'not_run');
+  assert.equal(missingRevision.reason, 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING');
 });
 
 test('incomplete required task set cannot pass composite evaluation', () => {

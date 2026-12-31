@@ -18,6 +18,8 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const digestOf = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const clipId = (value, max = 128) =>
   typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+const clipRevision = value =>
+  Number.isSafeInteger(value) && value >= 0 ? String(value) : clipId(value, 64);
 
 function sortedIds(values) {
   return [...new Set((Array.isArray(values) ? values : [])
@@ -347,11 +349,12 @@ export function evaluateCompositeDeliveryManifest(manifest, {
       };
     }
     if (revision) {
-      const taskRevision = clipId(state.result?.commitSha ?? state.revision, 64);
-      if (!taskRevision) {
+      const requiredRevision = clipRevision(revision);
+      const taskRevision = clipRevision(state.result?.commitSha ?? state.revision);
+      if (!requiredRevision || !taskRevision) {
         return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_REVISION_IDENTITY_MISSING', taskId: task.id };
       }
-      if (taskRevision !== revision) {
+      if (taskRevision !== requiredRevision) {
         return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_STALE_REVISION', taskId: task.id };
       }
     }

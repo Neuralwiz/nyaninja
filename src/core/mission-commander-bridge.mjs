@@ -882,12 +882,17 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null,
           finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries)
         });
+        const taskRevisions = Object.values(result.taskStates).map(state =>
+          state?.result?.commitSha ?? state?.revision ?? null);
+        const uniqueRevisions = [...new Set(taskRevisions.filter(value => value != null && value !== ''))];
         const evaluated = composed.ok
           ? evaluateCompositeDeliveryManifest(composed.manifest, {
             compiledPlan, taskStates: result.taskStates,
             requirementContract: mission.requirementContract ?? null,
             journalEntries: runtime.journal.entries,
             projectId, missionId, planDigest: compiledPlan.planDigest,
+            revision: uniqueRevisions.length === 0 ? null
+              : (uniqueRevisions.length === 1 && taskRevisions.every(Boolean) ? uniqueRevisions[0] : ''),
             currentSnapshotDigest: snapshotDigest
           })
           : { status: 'not_run', reason: composed.reason };
@@ -1025,11 +1030,16 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries)
       });
       if (!composed.ok) return { ok: false, reason: composed.reason };
+      const taskRevisions = Object.values(states).map(state =>
+        state?.result?.commitSha ?? state?.revision ?? null);
+      const uniqueRevisions = [...new Set(taskRevisions.filter(value => value != null && value !== ''))];
       const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
         compiledPlan: plan, taskStates: states,
         requirementContract: mission.requirementContract ?? null,
         journalEntries: runtime.journal.entries,
         projectId, missionId, planDigest: plan.planDigest,
+        revision: uniqueRevisions.length === 0 ? null
+          : (uniqueRevisions.length === 1 && taskRevisions.every(Boolean) ? uniqueRevisions[0] : ''),
         currentSnapshotDigest: snapshotDigest
       });
       if (evaluated.status !== 'passed') return { ok: false, reason: evaluated.reason };
