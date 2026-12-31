@@ -168,6 +168,8 @@ test('requirement evidence and independent composite verification allow whole-de
     compiledPlan: twoTaskPlan, taskStates: integratedTaskStates, requirementContract, journalEntries: journal.entries
   });
   assert.equal(evaluated.status, 'passed');
+  assert.equal(evaluated.stages.executed, 'passed');
+  assert.equal(evaluated.stages.independentVerification, 'passed');
   assert.equal(composed.manifest.finalArtifactDigest, sharedArtifact);
   assert.notEqual(composed.manifest.finalArtifactDigest, composed.manifest.digest);
 
@@ -396,4 +398,122 @@ test('verified subtasks alone are not a working final product or its physical id
   });
   assert.notEqual(outcome.outcomeVerification, 'passed');
   assert.notEqual(outcome.resultDigest, composed.manifest.digest);
+});
+
+test('a verified Laboratory checkout alone is not Studio delivery', () => {
+  const snapshot = 'e'.repeat(64);
+  const checkoutPlan = planFor([
+    {
+      id: 'laboratory-checkout-1', goal: 'Check out product source',
+      capability: { id: 'workspace.write', version: '1.0.0' }, risk: 'write',
+      permissions: ['workspace.write'], dependsOn: [],
+      context: { toolArguments: { path: 'checkout' } },
+      resultSchema: 'nyaninja/mission-task-result/v1'
+    }
+  ]);
+  const checkoutStates = {
+    'laboratory-checkout-1': taskState('1'.repeat(64), snapshot, 'c'.repeat(64))
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: checkoutPlan, taskStates: checkoutStates, finalArtifactDigest: snapshot
+  });
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: checkoutPlan, taskStates: checkoutStates,
+    journalEntries: [
+      { kind: 'tool', name: 'mission_laboratory_checkout', status: 'ok',
+        output: { status: 'checked_out', manifestSha256: snapshot } }
+    ],
+    currentSnapshotDigest: snapshot
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.equal(evaluated.stages.subtasks, 'passed');
+  assert.notEqual(evaluated.stages.delivery, 'passed');
+});
+
+test('saved patch without independent verification is not the delivered result', () => {
+  const patch = 'b'.repeat(64);
+  const outcome = composeMissionOutcomeVerification({
+    executionStatus: 'completed_with_caveat',
+    receipts: [
+      { kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+        output: { status: 'saved', sha256: patch } }
+    ]
+  });
+  assert.equal(outcome.independentVerification, 'not_run');
+  assert.equal(outcome.resultDigest, null);
+  assert.equal(outcome.deliveredResultDigest, null);
+});
+
+test('laboratory verify and Studio export bind the same physical patch digest', async () => {
+  const patch = 'b'.repeat(64);
+  const journal = new RunJournal({
+    runId: 'run-lab-delivery', projectId: 'project-composite', missionId: 'mission-composite'
+  });
+  for (const [taskId, requirementId, evaluator, resultDigest] of [
+    ['write-api', 'api', 'c'.repeat(64), '1'.repeat(64)],
+    ['write-ui', 'ui', 'd'.repeat(64), '2'.repeat(64)]
+  ]) {
+    await journal.append({
+      kind: 'evidence', name: 'requirement', status: 'passed',
+      input: {
+        evidence: {
+          schema: 'nyaninja/evidence/v1', evidenceId: 'ev_lab_' + taskId,
+          runId: 'run-lab-delivery', projectId: 'project-composite', missionId: 'mission-composite',
+          status: 'passed', kind: 'test', subject: { type: 'requirement', id: requirementId },
+          digests: { source: requirementContract.sourceDigest, artifact: patch, evaluator },
+          references: [
+            { kind: 'mission_plan', id: twoTaskPlan.planDigest, digest: twoTaskPlan.planDigest },
+            { kind: 'mission_task', id: taskId, digest: resultDigest }
+          ]
+        }
+      },
+      output: { status: 'passed' }
+    });
+  }
+  const labStates = {
+    'write-api': taskState('1'.repeat(64), patch, 'c'.repeat(64)),
+    'write-ui': taskState('2'.repeat(64), patch, 'd'.repeat(64))
+  };
+  await journal.append({
+    kind: 'tool', name: 'product_source_save_patch', status: 'ok',
+    output: { status: 'saved', sha256: patch }
+  });
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract, finalArtifactDigest: patch
+  });
+  const unverified = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+  });
+  assert.notEqual(unverified.status, 'passed');
+  assert.equal(unverified.stages.executed, 'passed');
+  assert.equal(unverified.stages.subtasks, 'passed');
+
+  await journal.append({
+    kind: 'tool', name: 'mission_laboratory_verify', status: 'ok',
+    output: { verification: 'passed', patchSha256: patch }
+  });
+  const verifiedOnly = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+  });
+  assert.equal(verifiedOnly.status, 'not_run');
+  assert.equal(verifiedOnly.reason, 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED');
+  assert.equal(verifiedOnly.stages.independentVerification, 'passed');
+  assert.equal(verifiedOnly.stages.delivery, 'not_run');
+
+  await journal.append({
+    kind: 'tool', name: 'mission_laboratory_export', status: 'ok',
+    output: { status: 'exported', sha256: patch }
+  });
+  const delivered = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: labStates, requirementContract,
+    journalEntries: journal.entries, currentSnapshotDigest: 'e'.repeat(64)
+  });
+  assert.equal(delivered.status, 'passed');
+  assert.equal(delivered.finalArtifactDigest, patch);
+  assert.deepEqual(delivered.stages, {
+    executed: 'passed', subtasks: 'passed', integration: 'passed',
+    runnable: 'passed', independentVerification: 'passed', delivery: 'passed'
+  });
 });

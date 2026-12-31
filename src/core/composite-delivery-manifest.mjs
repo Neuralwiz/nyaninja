@@ -38,24 +38,34 @@ export function digestCompositeDeliveryManifest(manifest) {
 const RUNNABLE_EVIDENCE_KINDS = new Set(['build', 'runtime', 'browser']);
 const DELIVERY_TOOL_NAMES = new Set([
   'project_build', 'github_writeback_publish', 'github_writeback_verify',
-  'product_source_save_patch', 'mission_laboratory_export'
+  'mission_laboratory_export'
 ]);
+const PHYSICAL_ARTIFACT_TOOLS = new Set([
+  'product_source_save_patch', 'mission_laboratory_export', 'mission_laboratory_verify',
+  'laboratory_verify', 'project_build'
+]);
+
+function outputRecord(entry) {
+  return entry?.output && typeof entry.output === 'object' ? entry.output : {};
+}
+
+function firstDigest(values) {
+  return values.find(value => DIGEST.test(value ?? '')) ?? null;
+}
 
 export function journalPhysicalArtifactDigest(journalEntries) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
-    const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
-    const candidate = [
+    const output = outputRecord(entry);
+    const candidate = firstDigest([
       output.deliveryDigest, output.deliveredResultDigest, output.patchSha256,
       output.artifactDigest, output.sha256, output.workspaceSnapshotDigest,
       output.manifestSha256, output.chatAsset?.sha256
-    ].find(value => DIGEST.test(value ?? ''));
+    ]);
     if (!candidate) continue;
-    if (entry?.kind === 'tool' && [
-      'product_source_save_patch', 'mission_laboratory_export', 'mission_laboratory_verify',
-      'laboratory_verify', 'project_build'
-    ].includes(entry.name) && ['ok', 'passed', 'completed'].includes(entry.status)) {
+    if (entry?.kind === 'tool' && PHYSICAL_ARTIFACT_TOOLS.has(entry.name) &&
+        ['ok', 'passed', 'completed'].includes(entry.status)) {
       return candidate;
     }
     if (DIGEST.test(output.workspaceSnapshotDigest ?? '') || DIGEST.test(output.manifestSha256 ?? '')) {
@@ -75,12 +85,27 @@ export function physicalFinalArtifactDigest(tasks) {
 }
 
 function entryArtifactDigests(entry) {
-  const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
+  const output = outputRecord(entry);
   const evidence = entry?.input?.evidence && typeof entry.input.evidence === 'object' ? entry.input.evidence : {};
   return [
-    output.artifactDigest, output.sha256, output.deliveryDigest, output.deliveredResultDigest,
-    output.finalArtifactDigest, evidence.digests?.artifact, entry?.input?.artifactDigest
+    output.artifactDigest, output.sha256, output.patchSha256, output.deliveryDigest, output.deliveredResultDigest,
+    output.finalArtifactDigest, evidence.digests?.artifact, entry?.input?.artifactDigest, entry?.input?.patchSha256
   ].filter(value => DIGEST.test(value ?? ''));
+}
+
+function summarizeSubtaskStages(compiledPlan, taskStates) {
+  const tasks = Array.isArray(compiledPlan?.tasks) ? compiledPlan.tasks : [];
+  const executed = tasks.length > 0 && tasks.every(task => taskStates?.[task.id]?.status === 'completed');
+  const verified = executed && tasks.every(task =>
+    taskStates?.[task.id]?.verification?.status === 'passed' && DIGEST.test(taskStates[task.id]?.resultDigest ?? ''));
+  return {
+    executed: executed ? 'passed' : 'not_run',
+    subtasks: verified ? 'passed' : 'not_run',
+    integration: 'not_run',
+    runnable: 'not_run',
+    independentVerification: 'not_run',
+    delivery: 'not_run'
+  };
 }
 
 function journalHasRunnableArtifact(journalEntries, artifactDigest) {
@@ -113,20 +138,43 @@ function journalHasRunnableArtifact(journalEntries, artifactDigest) {
   });
 }
 
+function journalHasIndependentArtifactVerification(journalEntries, artifactDigest) {
+  const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  return entries.some(entry => {
+    if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
+    if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
+      const statuses = [entry.status, entry.output?.status].filter(value => value != null);
+      return statuses.length > 0 && statuses.every(value => value === 'passed');
+    }
+    if (entry?.kind === 'tool' && entry.name === 'mission_laboratory_verify' &&
+        entry.status === 'ok' && entry.output?.verification === 'passed') {
+      return true;
+    }
+    if (entry?.kind === 'tool' && entry.name === 'laboratory_verify' && entry.status === 'ok' &&
+        entry.output?.verification?.independent === true &&
+        ['accepted', 'passed'].includes(entry.output.verification.status)) {
+      return true;
+    }
+    if (entry?.kind === 'evidence') {
+      const evidence = entry.input?.evidence;
+      return evidence?.status === 'passed' && RUNNABLE_EVIDENCE_KINDS.has(evidence.kind);
+    }
+    return false;
+  });
+}
+
 function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
   return entries.some(entry => {
     if (entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME) return false;
-    const output = entry?.output && typeof entry.output === 'object' ? entry.output : {};
-    const delivered = [
+    const output = outputRecord(entry);
+    const delivered = firstDigest([
       output.deliveryDigest, output.deliveredResultDigest, output.artifactDigest, output.sha256,
-      output.chatAsset?.sha256, output.delivery?.artifactDigest
-    ].find(value => DIGEST.test(value ?? ''));
+      output.patchSha256, output.chatAsset?.sha256, output.delivery?.artifactDigest
+    ]);
     if (delivered !== artifactDigest) return false;
     if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) return true;
-    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
-        entry.status === 'ok' && output.status === 'saved') return true;
     if (entry?.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored') return true;
     if (output.delivery?.schema === 'nyaninja/mission-delivery-evidence/v1' &&
         ['passed', 'verified'].includes(output.deliveryStatus ?? output.delivery?.status ?? output.status)) {
@@ -264,6 +312,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   if (!isRecord(taskStates)) {
     return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_STATES_MISSING' };
   }
+  const stages = summarizeSubtaskStages(compiledPlan, taskStates);
   for (const task of compiledPlan.tasks) {
     const recorded = manifest.tasks.find(row => row.taskId === task.id);
     const state = taskStates[task.id];
@@ -275,7 +324,9 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     }
     if (state.status !== 'completed' || state.verification?.status !== 'passed' ||
         state.resultDigest !== recorded.resultDigest) {
-      return { status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_RESULT_UNBOUND', taskId: task.id };
+      return {
+        status: 'not_run', reason: 'COMPOSITE_DELIVERY_TASK_RESULT_UNBOUND', taskId: task.id, stages
+      };
     }
     if (revision) {
       const taskRevision = clipId(state.result?.commitSha ?? state.revision, 64);
@@ -305,7 +356,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   }
   const shared = physicalFinalArtifactDigest(manifest.tasks);
   const journalPhysical = journalPhysicalArtifactDigest(journalEntries);
-  const physical = shared ?? journalPhysical;
+  const physical = journalPhysical ?? shared;
   if (!DIGEST.test(manifest.finalArtifactDigest ?? '') ||
       (physical && manifest.finalArtifactDigest !== physical &&
         manifest.finalArtifactDigest !== journalPhysical &&
@@ -313,37 +364,52 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     return {
       status: 'not_run',
       reason: physical || journalPhysical || currentSnapshotDigest ? 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH' : 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
-      stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
+      stages: { ...stages, subtasks: 'passed', integration: 'not_run' }
     };
   }
   if (manifest.finalArtifactDigest === manifest.digest) {
-    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_IS_MANIFEST' };
+    return { status: 'failed', reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_IS_MANIFEST', stages };
   }
   const distinctArtifacts = new Set((manifest.tasks ?? []).map(task => task.artifactDigest).filter(value => DIGEST.test(value ?? '')));
+  const snapshotIdentity = DIGEST.test(currentSnapshotDigest ?? '') &&
+    currentSnapshotDigest === manifest.finalArtifactDigest;
   const integrated = distinctArtifacts.size <= 1 ||
     (DIGEST.test(manifest.finalArtifactDigest ?? '') &&
-      (manifest.finalArtifactDigest === journalPhysical || !shared));
+      (manifest.finalArtifactDigest === journalPhysical || snapshotIdentity ||
+        (shared && manifest.finalArtifactDigest === shared)));
   if ((manifest.requiredTaskIds?.length ?? 0) > 1 && !integrated) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_INTEGRATION_UNVERIFIED',
-      stages: { subtasks: 'passed', integration: 'not_run', runnable: 'not_run', delivery: 'not_run' }
+      stages: { ...stages, subtasks: 'passed', integration: 'not_run' }
     };
   }
-  const snapshotBound = DIGEST.test(currentSnapshotDigest ?? '') &&
-    currentSnapshotDigest === manifest.finalArtifactDigest;
+  stages.integration = 'passed';
+  const packagedArtifact = Boolean(journalPhysical && journalPhysical !== currentSnapshotDigest);
+  const laboratoryRun = (Array.isArray(journalEntries) ? journalEntries : []).some(entry =>
+    typeof entry?.name === 'string' && entry.name.startsWith('mission_laboratory_'));
+  const snapshotBound = snapshotIdentity && !packagedArtifact && !laboratoryRun;
   if (!snapshotBound && !journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED',
-      stages: { subtasks: 'passed', integration: 'passed', runnable: 'not_run', delivery: 'not_run' }
+      stages: { ...stages, runnable: 'not_run', delivery: 'not_run' }
     };
   }
+  stages.runnable = 'passed';
+  if (!snapshotBound && !journalHasIndependentArtifactVerification(journalEntries, manifest.finalArtifactDigest)) {
+    return {
+      status: 'not_run',
+      reason: 'COMPOSITE_DELIVERY_ARTIFACT_VERIFICATION_MISSING',
+      stages: { ...stages, independentVerification: 'not_run', delivery: 'not_run' }
+    };
+  }
+  stages.independentVerification = 'passed';
   if (!snapshotBound && !journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED',
-      stages: { subtasks: 'passed', integration: 'passed', runnable: 'passed', delivery: 'not_run' }
+      stages: { ...stages, delivery: 'not_run' }
     };
   }
   return {
@@ -352,7 +418,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     digest: manifest.digest,
     finalArtifactDigest: manifest.finalArtifactDigest,
     evaluator: COMPOSITE_DELIVERY_EVALUATOR,
-    stages: { subtasks: 'passed', integration: 'passed', runnable: 'passed', delivery: 'passed' }
+    stages: { ...stages, delivery: 'passed' }
   };
 }
 

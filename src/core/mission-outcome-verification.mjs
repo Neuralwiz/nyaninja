@@ -206,16 +206,28 @@ function toolEvidence(entries) {
  * Find the digest of the delivered result. A verifier digest is never used as
  * a substitute for a missing delivered-result digest.
  */
+function verifiedPatchDigest(receipts) {
+  const patchSha256 = savedPatchDigest(receipts);
+  if (!patchSha256) return null;
+  const verification = latestIndependentVerification(receipts);
+  return verification.status === 'passed' && verification.resultDigest === patchSha256 ? patchSha256 : null;
+}
+
 export function findDeliveredResultDigest(receipts, explicit = null) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const composite = findCompositeDeliveryReceipt(rows);
-  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest) return explicit;
+  const savedPatch = savedPatchDigest(rows);
+  const verifiedPatch = verifiedPatchDigest(rows);
+  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest &&
+      !(savedPatch && explicit === savedPatch && !verifiedPatch)) {
+    return explicit;
+  }
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
     const output = entry.output && typeof entry.output === 'object' ? entry.output : {};
     const candidate = digestOrNull(output.deliveryDigest) ?? digestOrNull(output.deliveredResultDigest);
-    if (candidate) return candidate;
+    if (candidate && !(savedPatch && candidate === savedPatch && !verifiedPatch)) return candidate;
     if (entry.kind === 'tool' && entry.name === 'project_build' &&
         ['ok', 'passed', 'completed'].includes(entry.status) &&
         digestOrNull(output.artifactDigest) &&
@@ -226,9 +238,14 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         digestOrNull(output.chatAsset?.sha256 ?? output.sha256)) {
       return output.chatAsset?.sha256 ?? output.sha256;
     }
-    if (entry.kind === 'tool' && ['product_source_save_patch', 'mission_laboratory_export'].includes(entry.name) &&
-        entry.status === 'ok' && digestOrNull(output.sha256 ?? output.patchSha256)) {
-      return output.sha256 ?? output.patchSha256;
+    if (entry.kind === 'tool' && entry.name === 'mission_laboratory_export' &&
+        entry.status === 'ok' && verifiedPatch &&
+        digestOrNull(output.sha256 ?? output.patchSha256) === verifiedPatch) {
+      return verifiedPatch;
+    }
+    if (entry.kind === 'tool' && entry.name === 'product_source_save_patch' &&
+        entry.status === 'ok' && verifiedPatch && output.sha256 === verifiedPatch) {
+      return verifiedPatch;
     }
   }
   if (composite?.manifest?.finalArtifactDigest &&
