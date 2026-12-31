@@ -283,7 +283,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 {
   state.credits = 'off';
   const { page, context, errors } = await open('idle', { viewport: { width: 390, height: 780 } });
-  await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'ej kopplat', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'Ej kopplat', null, { timeout: 10000 });
   await page.click('#studioMenuToggle');
   await page.waitForFunction(() => {
     const rail = document.querySelector('#studioRail');
