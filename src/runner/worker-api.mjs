@@ -461,6 +461,9 @@ export async function handleRepairControlRequest(request, env) {
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;
     const hostRole = artifactHostRole(request, env);
+    if (hostRole === 'unconfigured' && /\/(?:artifacts|preview-file|preview-launch|artifact-launch)(?:\/|$)/.test(url.pathname)) {
+      return response(503, { ok: false, error: 'ARTIFACT_ORIGIN_REQUIRED' });
+    }
     if (hostRole === 'artifact') {
       if (nonCanonicalArtifactPath(url.pathname)) return response(404, { ok: false, error: 'NOT_FOUND' });
       const artifactParts = url.pathname.split('/').filter(Boolean);
@@ -471,11 +474,14 @@ export async function handleRepairControlRequest(request, env) {
         }
       } catch { projectId = null; }
       if (!projectId) return response(404, { ok: false, error: 'NOT_FOUND' });
-      if (artifactParts[3] === 'artifact-launch' && ['GET', 'POST'].includes(request.method)) {
+      if (artifactParts[3] === 'artifact-launch' && request.method === 'POST') {
         return await consumeRuntimeLaunchRequest(projectId, request, env, 'artifact');
       }
-      if (artifactParts[3] === 'preview-launch' && ['GET', 'POST'].includes(request.method)) {
+      if (artifactParts[3] === 'preview-launch' && request.method === 'POST') {
         return await consumeRuntimeLaunchRequest(projectId, request, env, 'preview');
+      }
+      if (artifactParts[3] === 'artifact-launch' || artifactParts[3] === 'preview-launch') {
+        return response(405, { ok: false, error: 'RUNTIME_LAUNCH_POST_REQUIRED' });
       }
       if (artifactParts[3] === 'artifacts' && request.method === 'GET' && artifactParts.length >= 6) {
         if (isArtifactCapabilityToken(artifactParts[5])) return response(404, { ok: false, error: 'NOT_FOUND' });

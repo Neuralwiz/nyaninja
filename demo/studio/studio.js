@@ -116,10 +116,11 @@ function configuredArtifactOrigin(){
 function projectArtifactUrl(artifactUrl,digest=null){
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
-   const url=new URL(artifactUrl);
-   const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
    const allowed=configuredArtifactOrigin();
-   if(allowed===null||allowed===location.origin||url.origin!==allowed||url.username||url.password||url.search||url.hash)return null;
+   if(allowed===null||allowed===location.origin)return null;
+   const url=new URL(artifactUrl,allowed);
+   const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
+   if(url.origin!==allowed||url.username||url.password||url.search||url.hash)return null;
    if(!url.pathname.startsWith(prefix))return null;
    const parts=url.pathname.split("/");
    if(parts.length<7||parts[6]&&parts[6].includes("."))return null;
@@ -131,6 +132,7 @@ function projectArtifactUrl(artifactUrl,digest=null){
 }
 async function launchIsolatedPreview(kind,digest=null,path=null){
  const allowed=configuredArtifactOrigin();
+ const generation=previewGeneration;
  if(allowed===null||allowed===location.origin)return false;
  const endpoint=kind==="artifact"
   ?"/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/"+digest+"/launch"
@@ -141,7 +143,7 @@ async function launchIsolatedPreview(kind,digest=null,path=null){
  if(launch?.ok!==true||typeof launch.action!=="string"||typeof launch.code!=="string")return false;
  let action;
  try{action=new URL(launch.action);}catch{return false;}
- if(action.origin!==allowed||action.username||action.password)return false;
+ if(action.origin!==allowed||action.username||action.password||generation!==previewGeneration||!previewSessionActive())return false;
  const frame=$("#projectPreviewFrame");
  restoreProjectPreviewSandbox(action.href);
  const form=document.createElement("form");
@@ -2060,7 +2062,7 @@ function turnStreamHandlers(assistant,body,onDone){
    const draft=projectArtifactUrl(assistant._gameArtifactUrl);
    const verified=outcome?.status==="passed"&&outcome.artifactDigest
     ?projectArtifactUrl(outcome.artifactPreviewUrl??draft,outcome.artifactDigest):null;
-   if(draft&&draft!==verified&&$("#projectPreviewFrame").src===draft)closeProjectPreview();
+   if(draft&&draft!==verified)closeProjectPreview();
    if(outcome?.status==="passed"){
     meta={...meta,projectOutcome:{...outcome,artifactPreviewUrl:verified}};
    }else if(outcome?.status||draft){

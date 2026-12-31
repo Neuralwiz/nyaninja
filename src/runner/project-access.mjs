@@ -13,7 +13,7 @@ const RUN_ID = /^[A-Za-z0-9_-]{1,160}$/;
 const CLAIM_ID = /^[A-Za-z0-9_-]{16,160}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const PREVIEW_CAPABILITY_TTL_MS = 15 * 60 * 1000;
-const RUNTIME_LAUNCH_TTL_MS = 60_000;
+const RUNTIME_LAUNCH_TTL_MS = 30_000;
 const RUNTIME_GRANT_TTL_MS = 15 * 60 * 1000;
 const RUNTIME_GRANT_ID = /^[A-Za-z0-9_-]{43}$/;
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer, request as tlsRequest } from 'node:https';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
@@ -242,10 +242,15 @@ test('Chromium keeps generated games tokenless and blocks egress to a controlled
     request.end();
   });
 
-  const browser = await chromium.launch({
-    executablePath: '/usr/local/bin/google-chrome',
-    args: ['--ignore-certificate-errors']
-  });
+  let browser;
+  try {
+    browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
+  } catch (error) {
+    if (process.env.NYANINJA_REQUIRE_CHROMIUM === '1' || process.env.CI === 'true') {
+      throw new Error('BLOCKED: Chromium egress proof could not launch Playwright Chromium');
+    }
+    throw error;
+  }
   try {
     const ownerCookie = projectAccessCookieHeader(projectId, projectKey).split(';')[0];
     const launchResponse = await new Promise((resolve, reject) => {
@@ -315,6 +320,7 @@ test('Chromium keeps generated games tokenless and blocks egress to a controlled
 
     const clean = artifactOrigin + '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/index.html';
     assert.equal(await statusOf(clean), 401);
+    assert.equal(await statusOf(artifactOrigin + '/v1/projects/' + projectId + '/artifact-launch?code=' + launchResponse.body.code), 405);
     assert.equal(await statusOf(clean, '__Host-nyaninja_artifact=forged'), 401);
     assert.equal(await statusOf(studioOrigin + '/api/chat', '__Host-nyaninja_artifact=forged'), 405);
     assert.equal(await statusOf(artifactOrigin + '/api/chat'), 404);

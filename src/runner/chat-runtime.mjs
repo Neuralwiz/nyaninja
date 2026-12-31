@@ -18,7 +18,7 @@ import { composeSourceInspectAllowlist, isSourceInspectToolAllowed, sourceInspec
 import { resolveNamedFileInspectionTarget } from '../core/named-file-inspection.mjs';
 import { projectChatRoutingBaseline } from './chat-routing-baseline.mjs';
 import { projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, resolveBuildHtmlEntrypoint } from './artifact-browser-contract.mjs';
-import { issueBrowserArtifactLaunch } from './project-preview-http.mjs';
+import { artifactGrantBrowserBootstrap, redeemBrowserArtifactGrant } from './project-preview-http.mjs';
 import { createAssetPackTool } from './asset-pack-integration.mjs';
 import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { constructionFeedback, constructionFinishGuard, constructionProductUnderstanding, isCreativeRevisionRequest, isModelDeliveryRequest, requiresVisualReview, sanitizeOwnerFacingAnswer, userFacingConstructionBlocker } from '../core/construction-finish-guard.mjs';
@@ -1566,13 +1566,19 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
   let activeGameArtifact = null;
   const freshArtifactBrowserUrl = async () => {
-    if (!activeGameArtifact?.capabilityToken || !requestedProjectId) return activeGameArtifact?.browserUrl ?? activeGameArtifact?.url ?? null;
-    return await issueBrowserArtifactLaunch(requestedProjectId, {
+    if (!activeGameArtifact?.capabilityToken || !requestedProjectId) return activeGameArtifact?.url ?? null;
+    const grant = await redeemBrowserArtifactGrant(requestedProjectId, {
       artifactDigest: activeGameArtifact.artifactDigest,
       executionNamespaceId: activeGameArtifact.executionNamespaceId,
       capabilityToken: activeGameArtifact.capabilityToken,
       path: activeGameArtifact.entrypoint
-    }, env).catch(() => activeGameArtifact.browserUrl ?? activeGameArtifact.url);
+    }, env).catch(() => null);
+    if (!grant) return null;
+    await executionAgent.executeBrowserScoped({
+      missionFence: currentMissionRunFence(),
+      code: artifactGrantBrowserBootstrap(grant)
+    });
+    return grant.cleanUrl;
   };
   const projectBuildResults = new Map();
   const currentAssetDigest = async (scope = projectAssetScope) => {
@@ -3296,15 +3302,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
             }
           })
           : null;
-        const browserLaunchUrl = artifactPreview && artifactCapability
-          ? await issueBrowserArtifactLaunch(requestedProjectId, {
-            artifactDigest: artifactCapture.manifest.artifactDigest,
-            executionNamespaceId,
-            capabilityToken: artifactCapability.token,
-            path: artifactPreview.entrypoint
-          }, env).catch(() => null)
-          : null;
-        activeGameArtifact = artifactPreview ? { url: artifactPreview.url, browserUrl: browserLaunchUrl ?? artifactPreview.url, artifactDigest: artifactCapture.manifest.artifactDigest, expiresAt: artifactPreview.expiresAt, workspaceRevision: snapshot.revision, workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown', capabilityToken: artifactCapability?.token ?? null, executionNamespaceId, entrypoint: artifactPreview.entrypoint } : null;
+        activeGameArtifact = artifactPreview ? { url: artifactPreview.url, artifactDigest: artifactCapture.manifest.artifactDigest, expiresAt: artifactPreview.expiresAt, workspaceRevision: snapshot.revision, workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown', capabilityToken: artifactCapability?.token ?? null, executionNamespaceId, entrypoint: artifactPreview.entrypoint } : null;
         const hasHtmlEntrypoint = Boolean(resolveBuildHtmlEntrypoint(artifactCapture.manifest));
         const artifactPreviewReason = artifactPreview ? null
           : artifactCapture.status === 'captured'
@@ -3327,7 +3325,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           emit({ type: 'build.browser_started', artifactDigest: artifactCapture.manifest.artifactDigest });
           try {
             browserRun = await executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(),
-              code: buildArtifactBrowserRunCode(browserLaunchUrl ?? artifactPreview.url)
+              code: buildArtifactBrowserRunCode(await freshArtifactBrowserUrl() ?? artifactPreview.url)
             });
             if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
               browserRun.result.screenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code }));
@@ -3845,15 +3843,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         emit({ type: "gameplay.probe_started", artifactDigest: activeGameArtifact.artifactDigest, stepCount: steps.length });
         let browserRun;
         try {
-          const probeLaunch = activeGameArtifact.capabilityToken
-            ? await issueBrowserArtifactLaunch(requestedProjectId, {
-              artifactDigest: activeGameArtifact.artifactDigest,
-              executionNamespaceId: activeGameArtifact.executionNamespaceId,
-              capabilityToken: activeGameArtifact.capabilityToken,
-              path: activeGameArtifact.entrypoint
-            }, env).catch(() => null)
-            : null;
-          browserRun = await executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code: buildArtifactGameplayProbeCode(probeLaunch ?? activeGameArtifact.browserUrl ?? activeGameArtifact.url, steps) });
+          browserRun = await executionAgent.executeBrowserScoped({ missionFence: currentMissionRunFence(), code: buildArtifactGameplayProbeCode(await freshArtifactBrowserUrl() ?? activeGameArtifact.url, steps) });
           if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
             // Before-input frame: the build's Browser Run of the same signed artifact, freshly loaded.
             browserRun.result.initialScreenshot = activeGameArtifact.loadedScreenshot ?? null;

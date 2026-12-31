@@ -106,10 +106,7 @@ function previewCorsHeaders(request) {
 }
 
 async function readLaunchCode(request) {
-  if (request.method === 'GET') {
-    const code = new URL(request.url).searchParams.get('code');
-    return RUNTIME_GRANT_ID.test(code ?? '') ? code : null;
-  }
+  if (request.method !== 'POST') return null;
   const type = request.headers.get('content-type') ?? '';
   try {
     if (type.includes('application/json')) {
@@ -130,6 +127,7 @@ export async function consumeRuntimeLaunchRequest(projectId, request, env, kind)
   if (!artifactOrigin || requestOrigin(request) !== artifactOrigin) {
     return response(404, { ok: false, error: 'NOT_FOUND' });
   }
+  if (request.method !== 'POST') return response(405, { ok: false, error: 'RUNTIME_LAUNCH_POST_REQUIRED' });
   const code = await readLaunchCode(request);
   if (!code) return response(401, { ok: false, error: 'RUNTIME_LAUNCH_REQUIRED' });
   let consumed;
@@ -465,16 +463,40 @@ export async function issueArtifactLaunch(projectId, artifactDigest, request, en
   });
 }
 
-export async function issueBrowserArtifactLaunch(projectId, {
+export async function redeemBrowserArtifactGrant(projectId, {
   artifactDigest, executionNamespaceId, capabilityToken, path
 }, env) {
   const artifactOrigin = artifactPublicOrigin(env);
   if (!artifactOrigin) return null;
-  const launch = await coordinator(env, projectId).issueRuntimeLaunch({
+  const project = coordinator(env, projectId);
+  const launch = await project.issueRuntimeLaunch({
     projectId, kind: 'artifact', artifactDigest, executionNamespaceId, capabilityToken, path
   });
-  return artifactOrigin + '/v1/projects/' + encodeURIComponent(projectId) +
-    '/artifact-launch?code=' + encodeURIComponent(launch.code);
+  const consumed = await project.consumeRuntimeLaunch({ projectId, code: launch.code });
+  if (!consumed?.authorized || consumed.artifactDigest !== artifactDigest || typeof consumed.grantId !== 'string') return null;
+  return {
+    artifactOrigin,
+    grantId: consumed.grantId,
+    cleanUrl: artifactOrigin + '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' + artifactDigest + '/' +
+      path.split('/').map(encodeURIComponent).join('/')
+  };
+}
+
+export function artifactGrantBrowserBootstrap(grant) {
+  return `async () => {
+    await browser.cdp({ method: 'Network.enable', sessionId: 'active' });
+    const written = await browser.cdp({ method: 'Network.setCookie', sessionId: 'active', params: {
+      name: '__Host-nyaninja_artifact',
+      value: ${JSON.stringify(grant.grantId)},
+      url: ${JSON.stringify(grant.artifactOrigin + '/')},
+      path: '/',
+      secure: true,
+      httpOnly: true,
+      sameSite: 'None'
+    }});
+    if (written?.result?.success === false) throw new Error('ARTIFACT_GRANT_COOKIE_REJECTED');
+    return { type: 'artifact_grant_ready' };
+  }`;
 }
 
 export async function serveProjectPreview(projectId, request, env) {
