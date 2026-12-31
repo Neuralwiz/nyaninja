@@ -32,7 +32,7 @@ export function inspectGodotResourceGraph({ files = [], inventoryComplete = fals
     return { schema: GODOT_RESOURCE_GRAPH_SCHEMA, status: 'failed', reason: 'GODOT_RESOURCE_INVENTORY_INVALID' };
   }
   const inventory = new Map(), findings = [], references = [];
-  let uidReferences = 0, sourceFiles = 0, sourceChars = 0;
+  let uidReferences = 0, dynamicReferences = 0, sourceFiles = 0, sourceChars = 0;
   for (const file of files) {
     if (!file || !safe(file.path)) {
       findings.push({ code: 'GODOT_RESOURCE_INVENTORY_PATH_INVALID', path: null });
@@ -55,7 +55,11 @@ export function inspectGodotResourceGraph({ files = [], inventoryComplete = fals
     // Dynamic paths, script-generated asset names and UID lookups are not proved.
     for (const match of file.content.matchAll(SOURCE_REF)) {
       const target = match[2];
-      if (!safe(target)) {
+      if (target === '') {
+        // "res://" + dynamicName is not a known source path and must not
+        // turn into either a confirmed missing asset or an invalid static path.
+        dynamicReferences++;
+      } else if (!safe(target)) {
         findings.push({ code: 'GODOT_RESOURCE_REFERENCE_INVALID', path: file.path });
       } else {
         references.push({ from: file.path, to: target });
@@ -75,7 +79,8 @@ export function inspectGodotResourceGraph({ files = [], inventoryComplete = fals
     !SHA256.test(inventory.get(path).sha256)));
   for (const path of invalidSha) findings.push({ code: 'GODOT_RESOURCE_HASH_INVALID', path });
   const fatal = findings.length > 0;
-  const incomplete = unresolved.length > 0 || uidReferences > 0 || sourceFiles === 0;
+  const incomplete = unresolved.length > 0 || uidReferences > 0 ||
+    dynamicReferences > 0 || sourceFiles === 0;
   const status = fatal ? 'failed' : incomplete ? 'inconclusive' : 'inspected';
   return Object.freeze({
     schema: GODOT_RESOURCE_GRAPH_SCHEMA,
@@ -89,6 +94,7 @@ export function inspectGodotResourceGraph({ files = [], inventoryComplete = fals
     unresolvedCount: unresolved.length,
     unresolved: unresolved.slice(0, 40),
     uidReferences,
+    dynamicReferences,
     inventoryComplete: inventoryComplete === true,
     // Only the trusted owner of a complete inventory can call missing paths
     // missing. For partial snapshots this is a diagnostic hint only.
