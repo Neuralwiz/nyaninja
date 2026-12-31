@@ -117,6 +117,13 @@ async function appendRunnableAndDelivery(journal, artifactDigest) {
     output: { status: 'passed', artifactDigest }
   });
   await journal.append({
+    kind: 'verification',
+    name: 'independent.artifact',
+    status: 'passed',
+    input: { artifactDigest, revision: 'workspace' },
+    output: { status: 'passed', resultDigest: artifactDigest, artifactDigest, revision: 'workspace' }
+  });
+  await journal.append({
     kind: 'tool',
     name: 'project_build',
     status: 'ok',
@@ -390,6 +397,28 @@ test('a verified Laboratory checkout alone is not Studio delivery', () => {
   });
   assert.notEqual(evaluated.status, 'passed');
   assert.equal(evaluated.stages.subtasks, 'passed');
+  assert.notEqual(evaluated.stages.delivery, 'passed');
+});
+
+test('a matching workspace snapshot with an empty journal is not runnable proof, verification, or delivery', () => {
+  const snapshot = 'e'.repeat(64);
+  const snapshotStates = {
+    'write-api': taskState('1'.repeat(64), snapshot, 'c'.repeat(64)),
+    'write-ui': taskState('2'.repeat(64), snapshot, 'd'.repeat(64))
+  };
+  const composed = composeCompositeDeliveryManifest({
+    compiledPlan: twoTaskPlan, taskStates: snapshotStates, finalArtifactDigest: snapshot
+  });
+  assert.equal(composed.ok, true);
+  const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+    compiledPlan: twoTaskPlan, taskStates: snapshotStates,
+    journalEntries: [], currentSnapshotDigest: snapshot
+  });
+  assert.notEqual(evaluated.status, 'passed');
+  assert.equal(evaluated.stages.executed, 'passed');
+  assert.equal(evaluated.stages.subtasks, 'passed');
+  assert.notEqual(evaluated.stages.runnable, 'passed');
+  assert.notEqual(evaluated.stages.independentVerification, 'passed');
   assert.notEqual(evaluated.stages.delivery, 'passed');
 });
 

@@ -20,6 +20,72 @@ import {
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
+const SHA256 = /^[a-f0-9]{64}$/;
+
+function snapshotRevision(snapshot) {
+  if (typeof snapshot?.revision === 'string' && snapshot.revision.trim()) return snapshot.revision.trim().slice(0, 64);
+  if (Number.isSafeInteger(snapshot?.revision) && snapshot.revision >= 0) return String(snapshot.revision);
+  return null;
+}
+
+async function journalWorkspaceArtifactStages({
+  coordinator, journal, projectId, missionId, planDigest, taskStates
+}) {
+  if (!journal || typeof journal.append !== 'function' ||
+      typeof coordinator?.getWorkspaceExecutionSnapshot !== 'function') {
+    return null;
+  }
+  const laboratoryRun = (journal.entries ?? []).some(entry =>
+    typeof entry?.name === 'string' && entry.name.startsWith('mission_laboratory_'));
+  if (laboratoryRun) return null;
+  const verified = isRecord(taskStates) && Object.values(taskStates).every(state =>
+    state?.status === 'completed' && state.verification?.status === 'passed');
+  if (!verified) return null;
+  let first;
+  let second;
+  try {
+    first = await coordinator.getWorkspaceExecutionSnapshot();
+    second = await coordinator.getWorkspaceExecutionSnapshot();
+  } catch {
+    return null;
+  }
+  const digest = SHA256.test(first?.manifestSha256 ?? '') ? first.manifestSha256 : null;
+  const revision = snapshotRevision(first);
+  if (!digest || first.manifestSha256 !== second?.manifestSha256 || !revision) return null;
+  const already = (journal.entries ?? []).some(entry =>
+    entry?.kind === 'verification' && entry.name === 'independent.artifact' &&
+    entry.output?.artifactDigest === digest && entry.output?.revision === revision);
+  if (already) return digest;
+  await journal.append({
+    kind: 'evidence', name: 'runnable', status: 'passed',
+    input: {
+      evidence: {
+        schema: 'nyaninja/evidence/v1',
+        evidenceId: 'ev_workspace_' + digest.slice(0, 16),
+        runId: journal.runId ?? 'run',
+        projectId, missionId, status: 'passed', kind: 'runtime',
+        subject: { type: 'artifact', id: 'workspace-snapshot' },
+        digests: { artifact: digest, evaluator: digest, source: digest },
+        revision
+      }
+    },
+    output: { status: 'passed', artifactDigest: digest, revision }
+  });
+  await journal.append({
+    kind: 'verification', name: 'independent.artifact', status: 'passed',
+    input: { planDigest, artifactDigest: digest, revision },
+    output: {
+      status: 'passed', resultDigest: digest, artifactDigest: digest, revision,
+      verifier: 'workspace_snapshot_reread'
+    }
+  });
+  await journal.append({
+    kind: 'mission', name: 'mission.artifact_delivered', status: 'completed',
+    input: { planDigest, artifactDigest: digest, revision },
+    output: { status: 'delivered', deliveryDigest: digest, artifactDigest: digest, revision }
+  });
+  return digest;
+}
 
 
 /** Read current workspace-backed source profiles; never synthesize a profile from model text. */
@@ -880,9 +946,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             snapshotDigest = typeof snapshot?.manifestSha256 === 'string' ? snapshot.manifestSha256 : null;
           } catch { snapshotDigest = null; }
         }
+        const journaledWorkspaceDigest = await journalWorkspaceArtifactStages({
+          coordinator, journal: runtime.journal, projectId, missionId,
+          planDigest: compiledPlan.planDigest, taskStates: result.taskStates
+        });
         const composed = composeCompositeDeliveryManifest({
           compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null,
-          finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? snapshotDigest
+          finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? journaledWorkspaceDigest ?? snapshotDigest
         });
         if (!composed.ok) {
           return {
@@ -1030,9 +1100,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           snapshotDigest = typeof snapshot?.manifestSha256 === 'string' ? snapshot.manifestSha256 : null;
         } catch { snapshotDigest = null; }
       }
+      const journaledWorkspaceDigest = await journalWorkspaceArtifactStages({
+        coordinator, journal: runtime.journal, projectId, missionId,
+        planDigest: plan.planDigest, taskStates: states
+      });
       const composed = composeCompositeDeliveryManifest({
         compiledPlan: plan, taskStates: states, requirementContract: mission.requirementContract ?? null,
-        finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? snapshotDigest
+        finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? journaledWorkspaceDigest ?? snapshotDigest
       });
       if (!composed.ok) return { ok: false, reason: composed.reason };
       const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {

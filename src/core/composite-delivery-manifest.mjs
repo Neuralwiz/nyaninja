@@ -68,8 +68,8 @@ export function journalPhysicalArtifactDigest(journalEntries) {
         ['ok', 'passed', 'completed'].includes(entry.status)) {
       return candidate;
     }
-    if (DIGEST.test(output.workspaceSnapshotDigest ?? '') || DIGEST.test(output.manifestSha256 ?? '')) {
-      return output.workspaceSnapshotDigest ?? output.manifestSha256;
+    if (DIGEST.test(output.deliveryDigest ?? '') || DIGEST.test(output.deliveredResultDigest ?? '')) {
+      return output.deliveryDigest ?? output.deliveredResultDigest;
     }
   }
   return null;
@@ -138,10 +138,21 @@ function journalHasRunnableArtifact(journalEntries, artifactDigest) {
   });
 }
 
-function journalHasIndependentArtifactVerification(journalEntries, artifactDigest) {
+function entryRevision(entry) {
+  const output = outputRecord(entry);
+  const evidence = entry?.input?.evidence && typeof entry.input.evidence === 'object' ? entry.input.evidence : {};
+  return clipId(
+    output.commitSha ?? output.revision ?? entry?.input?.revision ?? entry?.input?.commitSha ?? evidence.revision,
+    64
+  );
+}
+
+function journalHasIndependentArtifactVerification(journalEntries, artifactDigest, revision = null) {
   const entries = Array.isArray(journalEntries) ? journalEntries : [];
+  const requiredRevision = clipId(revision, 64);
   return entries.some(entry => {
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
+    if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
     if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
       const statuses = [entry.status, entry.output?.status].filter(value => value != null);
       return statuses.length > 0 && statuses.every(value => value === 'passed');
@@ -154,10 +165,6 @@ function journalHasIndependentArtifactVerification(journalEntries, artifactDiges
         entry.output?.verification?.independent === true &&
         ['accepted', 'passed'].includes(entry.output.verification.status)) {
       return true;
-    }
-    if (entry?.kind === 'evidence') {
-      const evidence = entry.input?.evidence;
-      return evidence?.status === 'passed' && RUNNABLE_EVIDENCE_KINDS.has(evidence.kind);
     }
     return false;
   });
@@ -351,14 +358,18 @@ export function evaluateCompositeDeliveryManifest(manifest, {
   }
   const shared = physicalFinalArtifactDigest(manifest.tasks);
   const journalPhysical = journalPhysicalArtifactDigest(journalEntries);
-  const physical = journalPhysical ?? shared;
-  if (!DIGEST.test(manifest.finalArtifactDigest ?? '') ||
-      (physical && manifest.finalArtifactDigest !== physical &&
-        manifest.finalArtifactDigest !== journalPhysical &&
-        manifest.finalArtifactDigest !== currentSnapshotDigest)) {
+  if (!DIGEST.test(manifest.finalArtifactDigest ?? '') || !journalPhysical) {
     return {
       status: 'not_run',
-      reason: physical || journalPhysical || currentSnapshotDigest ? 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH' : 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
+      reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_UNBOUND',
+      stages: { ...stages, subtasks: 'passed', integration: 'not_run' }
+    };
+  }
+  if (manifest.finalArtifactDigest !== journalPhysical &&
+      !(shared && manifest.finalArtifactDigest === shared && journalPhysical === shared)) {
+    return {
+      status: 'not_run',
+      reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_MISMATCH',
       stages: { ...stages, subtasks: 'passed', integration: 'not_run' }
     };
   }
@@ -366,12 +377,8 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     return { status: 'failed', reason: 'COMPOSITE_DELIVERY_FINAL_ARTIFACT_IS_MANIFEST', stages };
   }
   const distinctArtifacts = new Set((manifest.tasks ?? []).map(task => task.artifactDigest).filter(value => DIGEST.test(value ?? '')));
-  const snapshotIdentity = DIGEST.test(currentSnapshotDigest ?? '') &&
-    currentSnapshotDigest === manifest.finalArtifactDigest;
   const integrated = distinctArtifacts.size <= 1 ||
-    (DIGEST.test(manifest.finalArtifactDigest ?? '') &&
-      (manifest.finalArtifactDigest === journalPhysical || snapshotIdentity ||
-        (shared && manifest.finalArtifactDigest === shared)));
+    (DIGEST.test(manifest.finalArtifactDigest ?? '') && manifest.finalArtifactDigest === journalPhysical);
   if ((manifest.requiredTaskIds?.length ?? 0) > 1 && !integrated) {
     return {
       status: 'not_run',
@@ -380,11 +387,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     };
   }
   stages.integration = 'passed';
-  const packagedArtifact = Boolean(journalPhysical && journalPhysical !== currentSnapshotDigest);
-  const laboratoryRun = (Array.isArray(journalEntries) ? journalEntries : []).some(entry =>
-    typeof entry?.name === 'string' && entry.name.startsWith('mission_laboratory_'));
-  const snapshotBound = snapshotIdentity && !packagedArtifact && !laboratoryRun;
-  if (!snapshotBound && !journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
+  if (!journalHasRunnableArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_RUNNABLE_ARTIFACT_UNVERIFIED',
@@ -392,7 +395,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     };
   }
   stages.runnable = 'passed';
-  if (!snapshotBound && !journalHasIndependentArtifactVerification(journalEntries, manifest.finalArtifactDigest)) {
+  if (!journalHasIndependentArtifactVerification(journalEntries, manifest.finalArtifactDigest, revision)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_VERIFICATION_MISSING',
@@ -400,7 +403,7 @@ export function evaluateCompositeDeliveryManifest(manifest, {
     };
   }
   stages.independentVerification = 'passed';
-  if (!snapshotBound && !journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
+  if (!journalHasDeliveredArtifact(journalEntries, manifest.finalArtifactDigest)) {
     return {
       status: 'not_run',
       reason: 'COMPOSITE_DELIVERY_ARTIFACT_NOT_DELIVERED',
