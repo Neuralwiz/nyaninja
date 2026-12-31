@@ -232,6 +232,7 @@
 
   function rememberActive(override = {}) {
     const context = window.nyaNinjaProjectContext || {};
+    if (context.draft && !override.projectId) return;
     const storedId = (() => { try { return localStorage.getItem(PROJECT_KEY); } catch { return ""; } })();
     const projectId = /^[a-f0-9]{32}$/.test(override.projectId || "") ? override.projectId
       : /^[a-f0-9]{32}$/.test(context.projectId || "") ? context.projectId
@@ -292,7 +293,7 @@
     });
   }
 
-  const ready = syncWorkspace().catch(error => {
+  const ready = syncWorkspace({ adoptActive: Boolean(new URLSearchParams(location.search).get("mission")) }).catch(error => {
     snapshot = null;
     if (error?.message === "OWNER_WORKSPACE_ACCESS_REQUIRED" || error?.message === "OWNER_WORKSPACE_ACCESS_DENIED") {
       setStatus("Logga in för att öppna arbetsytan.");

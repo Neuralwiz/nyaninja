@@ -9,6 +9,7 @@ import { deriveCreativeRequirements, deriveStructuralRequirements, projectCreati
 import { deriveCreativeGeometryStructure, planCreativeConstructionComposition } from './creative-geometry-structure.mjs';
 import { BLENDER_BRIDGE_OPS } from './blender-operations.mjs';
 import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
+import { verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { analyzeCapabilityPrerequisites, createCapabilityGraph } from './capability-graph.mjs';
 import { createAlgorithmContract } from './algorithm-contract.mjs';
 import { assessAlgorithmCompositionCompatibility, planAlgorithmComposition } from './algorithm-composition.mjs';
@@ -259,34 +260,210 @@ function constructionContract({ algorithmId, inputRequired, outputRequired, prec
   });
 }
 
-function verifiedFusedDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ disconnected: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.technique === 'change_method';
+function publicReusedMethod(record, decision) {
+  if (!record || decision?.reusable !== true) return null;
+  return Object.freeze({
+    identity: record.identity,
+    methodId: record.methodId,
+    technique: record.technique,
+    reason: decision.reason ?? null
   });
 }
 
-function verifiedSweptSkeletonDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ primitiveFusionCeiling: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.methodId === 'sdf_swept_skeleton' && record.technique === 'change_method';
+function declaredMethodOperation(record, ops) {
+  const declared = record?.contract?.operation ?? record?.contract?.blenderOperation ?? null;
+  if (typeof declared === 'string' && ops.has(declared)) return declared;
+  // change_method records repair a measured construction defect with the
+  // existing SDF path. The method identity is not a hardcoded recipe name.
+  if (record?.technique === 'change_method' && ops.has('add_sdf_mesh')) return 'add_sdf_mesh';
+  if (record?.technique === 'local_refine' && ops.has('refine_local')) return 'refine_local';
+  if (record?.technique === 'change_params' && ops.has('edit_sdf_mesh')) return 'edit_sdf_mesh';
+  return null;
+}
+
+function methodReuseReason(record) {
+  if (record?.preconditions?.requiresHardTransition === true) return 'VERIFIED_SMOOTH_TRANSITION_METHOD';
+  if (record?.preconditions?.requiresPrimitiveFusionCeiling === true) return 'VERIFIED_SWEPT_SKELETON_METHOD';
+  if (record?.technique === 'change_method') return 'VERIFIED_FUSED_CONSTRUCTION_METHOD';
+  return 'VERIFIED_CONSTRUCTION_METHOD';
+}
+
+function pairKey(left, right) {
+  return [String(left ?? ''), String(right ?? '')].sort().join('\0');
+}
+
+function meshNames(observation) {
+  return (Array.isArray(observation?.objects) ? observation.objects : [])
+    .filter(item => item?.type === 'MESH' && typeof item.name === 'string' && item.name)
+    .map(item => item.name);
+}
+
+function measuredContactComponents(observation) {
+  const exported = observation?.geometryMeasurements?.connected?.components;
+  if (Array.isArray(exported) && exported.length) {
+    return exported
+      .map(component => (Array.isArray(component) ? component : component?.objects ?? [])
+        .filter(name => typeof name === 'string' && name))
+      .filter(component => component.length);
+  }
+  const names = meshNames(observation);
+  if (!names.length) return null;
+  const pairs = Array.isArray(observation?.geometryMeasurements?.pairs)
+    ? observation.geometryMeasurements.pairs.filter(item => item?.kind === 'non_penetration' && item.a && item.b)
+    : [];
+  if (!pairs.length) return null;
+  const gaps = new Set((Array.isArray(observation?.geometryMeasurements?.connected?.gaps)
+    ? observation.geometryMeasurements.connected.gaps : [])
+    .filter(gap => gap?.a && gap?.b)
+    .map(gap => pairKey(gap.a, gap.b)));
+  const adjacency = new Map(names.map(name => [name, new Set()]));
+  for (const pair of pairs) {
+    if (!adjacency.has(pair.a) || !adjacency.has(pair.b)) continue;
+    const touching = pair.penetrating === true || pair.touching === true || pair.distance === 0 ||
+      (gaps.size > 0 && Number.isFinite(pair.distance) && !gaps.has(pairKey(pair.a, pair.b)));
+    if (!touching) continue;
+    adjacency.get(pair.a).add(pair.b);
+    adjacency.get(pair.b).add(pair.a);
+  }
+  const seen = new Set();
+  const components = [];
+  for (const name of names) {
+    if (seen.has(name)) continue;
+    const stack = [name];
+    const component = [];
+    while (stack.length) {
+      const current = stack.pop();
+      if (seen.has(current)) continue;
+      seen.add(current);
+      component.push(current);
+      for (const next of adjacency.get(current) ?? []) stack.push(next);
+    }
+    components.push(component.sort());
+  }
+  return components;
+}
+
+function mainContactComponent(components, bindings) {
+  if (!Array.isArray(components) || !components.length) return null;
+  const bound = new Set((bindings ?? []).flatMap(item => item.objects ?? []));
+  return [...components].sort((left, right) => {
+    const leftBound = left.filter(name => bound.has(name)).length;
+    const rightBound = right.filter(name => bound.has(name)).length;
+    return rightBound - leftBound || right.length - left.length || left[0].localeCompare(right[0]);
+  })[0];
+}
+
+export function partSituationsFromMeasuredObservation(requirements, observation) {
+  if (!observation || !Array.isArray(observation.objects) || observation.objects.length === 0) return null;
+  const verification = verifyStructuralRequirements({ requirements, observation });
+  if (!Array.isArray(verification?.bindings) || verification.bindings.length === 0) return null;
+  const connected = observation.geometryMeasurements?.connected;
+  const hardTransitions = Array.isArray(observation.geometryMeasurements?.transitions?.hardTransitions)
+    ? observation.geometryMeasurements.transitions.hardTransitions
+    : [];
+  const components = measuredContactComponents(observation);
+  const main = mainContactComponent(components, verification.bindings);
+  const fragmented = Array.isArray(components) && components.length > 1;
+  const uniqueMain = fragmented && Array.isArray(main) && main.length > 1;
+  const situations = {};
+  for (const binding of verification.bindings) {
+    const names = Array.isArray(binding.objects) ? binding.objects : [];
+    if (!names.length) continue;
+    // Localize only from measured contact components. A gap names both ends,
+    // so the still-attached body must not inherit the floating part's defect.
+    // A fully fragmented assembly has no attached core, so every bound part
+    // stays disconnected instead of picking a part by name order.
+    const disconnected = uniqueMain
+      ? names.some(name => !main.includes(name))
+      : fragmented;
+    situations[binding.part] = situationFromMeasurement({
+      object: names[0],
+      disconnected,
+      hardTransition: hardTransitions.some(item => names.includes(item?.object) || names.includes(item?.name) || names.includes(item?.a) || names.includes(item?.b))
+    });
+  }
+  if (connected?.status === 'measured' && connected.connected === false) {
+    situations.assembly = Object.freeze({
+      ...situationFromMeasurement({ object: 'assembly', disconnected: true }),
+      scope: 'assembly'
+    });
+  }
+  return Object.keys(situations).length ? situations : null;
+}
+
+function partSituation(part, geometryPart, supplied) {
+  const measured = supplied && typeof supplied === 'object' ? supplied : {};
+  return situationFromMeasurement({
+    ...measured,
+    object: part.name,
+    thinWall: measured.thinWall === true || (part.modifiers ?? []).includes('thin') || (geometryPart?.modifiers ?? []).includes('thin')
   });
 }
 
-function verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements) {
-  const connected = deriveStructuralRequirements(requirements).constraints.some(item => item.kind === 'connected');
-  if (!connected || !Array.isArray(constructionMethods) || !constructionMethods.length) return false;
-  const situation = situationFromMeasurement({ hardTransition: true, object: 'assembly' });
-  return constructionMethods.some(record => {
-    const decision = assessConstructionMethodReuse(record, { situation, environmentDigest });
-    return decision.reusable === true && record.methodId === 'sdf_smooth_transition' && record.technique === 'change_method';
+function decidePartOperation({
+  baseline,
+  constructionMethods,
+  environmentDigest,
+  situation,
+  blenderAvailable,
+  ops
+}) {
+  const assessments = (Array.isArray(constructionMethods) ? constructionMethods : []).map(record => {
+    const verdict = assessConstructionMethodReuse(record, { situation, environmentDigest });
+    return { record, verdict };
   });
+  const applicable = assessments.filter(({ record, verdict }) => {
+    const operation = declaredMethodOperation(record, ops);
+    return verdict.reusable === true
+      && operation
+      && blenderAvailable
+      && operation !== baseline;
+  }).map(item => ({
+    ...item,
+    operation: declaredMethodOperation(item.record, ops),
+    specificity: [
+      item.record?.preconditions?.requiresHardTransition === true && situation?.hardTransition === true,
+      item.record?.preconditions?.requiresPrimitiveFusionCeiling === true && situation?.primitiveFusionCeiling === true,
+      item.record?.preconditions?.defectClass && item.record.preconditions.defectClass === situation?.defectClass
+    ].filter(Boolean).length,
+    verifiedCases: Number.isSafeInteger(item.record?.distinctObjects) ? item.record.distinctObjects : (item.record?.verifiedCases ?? []).length,
+    storedAt: Date.parse(item.record?.storedAt ?? '') || 0
+  }));
+  applicable.sort((left, right) =>
+    right.specificity - left.specificity ||
+    right.verifiedCases - left.verifiedCases ||
+    right.storedAt - left.storedAt
+  );
+  const best = applicable[0] ?? null;
+  const tied = best && applicable[1] &&
+    applicable[1].specificity === best.specificity &&
+    applicable[1].verifiedCases === best.verifiedCases &&
+    applicable[1].storedAt === best.storedAt &&
+    applicable[1].record.identity !== best.record.identity;
+  const deciding = tied ? null : best;
+  const operation = deciding?.operation ?? baseline;
+  const changed = Boolean(deciding) && operation !== baseline;
+  const applicability = deciding
+    ? Object.freeze({ reusable: true, reason: deciding.verdict.reason ?? null })
+    : Object.freeze({
+      reusable: false,
+      reason: tied
+        ? 'CONSTRUCTION_METHOD_AMBIGUOUS'
+        : assessments.find(item => item.verdict.reusable !== true)?.verdict.reason ?? 'CONSTRUCTION_METHOD_NOT_APPLIED'
+    });
+  return Object.freeze({
+    operation,
+    reason: changed ? methodReuseReason(deciding.record) : 'STRUCTURAL_PART_FORM',
+    methodId: changed ? deciding.record.methodId : null,
+    applicability,
+    reusedMethod: changed ? publicReusedMethod(deciding.record, deciding.verdict) : null
+  });
+}
+
+function publishedReusedMethod(parts) {
+  const cited = parts.map(part => part.reusedMethod).filter(Boolean);
+  if (!cited.length) return null;
+  return cited.every(item => item.identity === cited[0].identity) ? cited[0] : null;
 }
 
 export function selectGeometryAlgorithms({
@@ -295,28 +472,35 @@ export function selectGeometryAlgorithms({
   blenderOperations = BLENDER_BRIDGE_OPS,
   graphCompilerAvailable = true,
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  partSituations = null
 } = {}) {
   const derived = deriveCreativeRequirements(requirements);
   const structural = derived.structural;
   const ops = new Set(Array.isArray(blenderOperations) ? blenderOperations : []);
   const geometry = deriveCreativeGeometryStructure(requirements);
-  // Keep the swept path opt-in until surface quality and join transitions are gated.
-  const sweptDefault = false;
-  const smoothDefault = blenderAvailable && ops.has('add_sdf_mesh')
-    && verifiedSmoothTransitionDefault(constructionMethods, environmentDigest, requirements);
-  const fusedDefault = blenderAvailable && ops.has('add_sdf_mesh')
-    && verifiedFusedDefault(constructionMethods, environmentDigest, requirements);
   const selected = structural.parts.map(part => {
-    const operation = sweptDefault || smoothDefault || fusedDefault
-      ? 'add_sdf_mesh'
-      : partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart: geometry.parts.find(item => item.id === part.id || item.role === part.name) });
+    const geometryPart = geometry.parts.find(item => item.id === part.id || item.role === part.name);
+    const baseline = partAlgorithm(part, { blenderAvailable, ops, graphCompilerAvailable, geometryPart });
+    const situation = partSituation(part, geometryPart, partSituations?.[part.name] ?? partSituations?.[part.id] ?? null);
+    const decision = decidePartOperation({
+      baseline,
+      constructionMethods,
+      environmentDigest,
+      situation,
+      blenderAvailable,
+      ops
+    });
     return Object.freeze({
       part: part.name,
       count: part.count,
-      operation,
-      alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== operation) : []),
-      reason: sweptDefault ? 'VERIFIED_SWEPT_SKELETON_METHOD' : smoothDefault ? 'VERIFIED_SMOOTH_TRANSITION_METHOD' : fusedDefault ? 'VERIFIED_FUSED_CONSTRUCTION_METHOD' : 'STRUCTURAL_PART_FORM'
+      operation: decision.operation,
+      alternatives: Object.freeze(blenderAvailable ? ['add_sdf_mesh', 'add_loft', 'add_tube', 'run_isolated_script'].filter(name => ops.has(name) && name !== decision.operation) : []),
+      reason: decision.reason,
+      methodId: decision.methodId,
+      applicability: decision.applicability,
+      reusedMethod: decision.reusedMethod,
+      situation
     });
   }).filter(item => item.operation);
   // Absence of recognized parts is missing construction evidence, not permission
@@ -470,7 +654,8 @@ export function selectCreativeConstructionMethod({
   priorCandidateValid = false,
   algorithmSteps = [],
   constructionMethods = [],
-  environmentDigest = null
+  environmentDigest = null,
+  partSituations = null
 } = {}) {
   const text = String(requirements ?? '');
   const intent = projectCreativeProductionIntent({ requirements: text });
@@ -499,7 +684,8 @@ export function selectCreativeConstructionMethod({
     blenderOperations,
     graphCompilerAvailable,
     constructionMethods,
-    environmentDigest
+    environmentDigest,
+    partSituations
   });
   const composition = planCreativeConstructionComposition({
     requirements: text,
@@ -526,6 +712,7 @@ export function selectCreativeConstructionMethod({
     structure,
     composition,
     geometryAlgorithms,
+    reusedMethod: publishedReusedMethod(geometryAlgorithms.parts),
     candidateMethods: candidates,
     selectedProvider: null,
     unauthorizedProviders: Object.freeze(['fal-ai/trellis-2', 'trellis-turbo', 'meshy', 'tripo']),

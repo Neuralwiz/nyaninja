@@ -39,7 +39,7 @@ import { deriveCreativeIdentity, deriveStructuralRequirements } from './creative
 import { compareVisualCandidates, observeCreativeVisuals } from './creative-visual-observation.mjs';
 import { groundVisualDefects, proposeTargetedRepairs } from './creative-visual-repair.mjs';
 import { measureAnimationObservation, animationObservationCurrent } from './creative-animation-observation.mjs';
-import { selectCreativeConstructionMethod } from './creative-construction-method.mjs';
+import { partSituationsFromMeasuredObservation, selectCreativeConstructionMethod } from './creative-construction-method.mjs';
 import { compileConstructionOperations, evaluateCreativeStructureSatisfaction } from './creative-geometry-structure.mjs';
 import { compareStructuralRevisions, proposeStructuralCorrections, verifyStructuralRequirements } from './creative-structural-verification.mjs';
 import { projectCreativeAcceptanceLevels } from './creative-acceptance-levels.mjs';
@@ -386,6 +386,37 @@ export function createApplicationBridgeTools({
   // Per-run cache of the latest measured scene; only reused when the resumed
   // .blend baseline has the same scene digest.
   let lastMeasured = null;
+  const measuredIdentity = observation => Object.freeze({
+    sceneDigest: typeof observation?.sceneDigest === 'string' ? observation.sceneDigest : null,
+    meshIdentities: Object.freeze((observation?.objects ?? [])
+      .map(item => item?.meshIdentity)
+      .filter(value => typeof value === 'string' && value)
+      .sort())
+  });
+  const rememberMeasured = async (observation, verification = null) => {
+    let blendSha256 = null;
+    if (typeof localBlender?.readBytes === 'function') {
+      const bytes = await localBlender.readBytes(BLEND_PATH);
+      if (bytes) blendSha256 = sha256(bytes);
+    }
+    lastMeasured = {
+      observation,
+      verification,
+      identity: Object.freeze({ ...measuredIdentity(observation), blendSha256 })
+    };
+  };
+  const currentMeasuredIfBound = async () => {
+    const observation = lastMeasured?.observation;
+    if (!observation?.geometryMeasurements) return null;
+    const identity = lastMeasured.identity ?? measuredIdentity(observation);
+    if (!/^[a-f0-9]{64}$/.test(identity.sceneDigest ?? '')) return null;
+    if (typeof localBlender?.readBytes !== 'function') return null;
+    const bytes = await localBlender.readBytes(BLEND_PATH);
+    const blendSha256 = bytes ? sha256(bytes) : null;
+    if (!blendSha256 || blendSha256 !== identity.blendSha256) return null;
+    if (observation.sceneDigest !== identity.sceneDigest) return null;
+    return observation;
+  };
   const missionBinding = () => {
     const current = fence();
     return current ? {
@@ -399,7 +430,12 @@ export function createApplicationBridgeTools({
   // Compare against the actual resumed .blend, even across Worker restarts.
   const baselineMemory = result => result?.baseline?.domainDigests
     ? projectCreativeMemory({ observation: result.baseline }) : null;
-  const structuralFeedback = (observation, requirements = missionRequirements, extras = {}) => {
+  const currentConstructionMethods = async () => {
+    if (typeof listConstructionMethods !== 'function') return constructionMethods;
+    try { return await listConstructionMethods(); }
+    catch { return constructionMethods; }
+  };
+  const structuralFeedback = async (observation, requirements = missionRequirements, extras = {}) => {
     const bound = String(missionRequirements || requirements || '').trim();
     if (!bound || !observation) {
       return { structuralVerification: null, structuralRepair: null, requirementSatisfaction: null };
@@ -414,8 +450,9 @@ export function createApplicationBridgeTools({
     const algorithms = selectCreativeConstructionMethod({
       requirements: bound,
       blenderAvailable: true,
-      constructionMethods,
-      environmentDigest: constructionEnvironmentDigest
+      constructionMethods: await currentConstructionMethods(),
+      environmentDigest: constructionEnvironmentDigest,
+      partSituations: partSituationsFromMeasuredObservation(bound, measured)
     }).geometryAlgorithms?.parts ?? [];
     const structuralVerification = verifyStructuralRequirements({
       requirements: bound,
@@ -657,6 +694,24 @@ export function createApplicationBridgeTools({
         const methods = typeof listConstructionMethods === 'function'
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
+        let measuredScene = await currentMeasuredIfBound();
+        if (!measuredScene && blender?.available === true) {
+          const shouldResume = typeof localBlender?.blendExists === 'function'
+            ? await localBlender.blendExists()
+            : await workspaceHasBlend(projectCoordinator);
+          if (shouldResume) {
+            const ran = await runBlender({
+              schema: 'nyaninja/blender-bridge-request/v1',
+              resumeBlend: BLEND_PATH,
+              operations: [{ op: 'measure_geometry', args: {} }, { op: 'inspect', args: {} }]
+            });
+            if (ran.status === 'ok' && ran.result?.observation) {
+              const extras = measurementExtras(ran, ran.result.observation);
+              measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
+              await rememberMeasured(measuredScene, null);
+            }
+          }
+        }
         const construction = selectCreativeConstructionMethod({
           requirements: missionRequirements,
           blenderAvailable: blender?.available === true,
@@ -669,7 +724,8 @@ export function createApplicationBridgeTools({
           remainingUsd,
           blenderOperations: BLENDER_BRIDGE_OPS,
           constructionMethods: Array.isArray(methods) ? methods : [],
-          environmentDigest: constructionEnvironmentDigest
+          environmentDigest: constructionEnvironmentDigest,
+          partSituations: partSituationsFromMeasuredObservation(missionRequirements, measuredScene)
         });
         return {
           ...discovery,
@@ -691,7 +747,11 @@ export function createApplicationBridgeTools({
           construction: {
             method: construction.method ?? null, reason: construction.reason ?? null,
             needs: construction.feasibility?.needs ?? null,
-            parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({ part: item.part, count: item.count }))
+            reusedMethod: construction.reusedMethod ?? null,
+            parts: (construction.geometryAlgorithms?.parts ?? []).slice(0, 12).map(item => ({
+              part: item.part, count: item.count, operation: item.operation ?? null, reason: item.reason ?? null,
+              methodId: item.methodId ?? null, applicability: item.applicability ?? null, reusedMethod: item.reusedMethod ?? null
+            }))
           },
           operations: blenderOperationSignatures(requested).join('\n'),
           ...(requested ? {} : {
@@ -761,8 +821,8 @@ export function createApplicationBridgeTools({
           workspaceRevision
         });
         const extras = measurementExtras(ran, observation, { glbSha256, workspaceRevision });
-        const structural = structuralFeedback(observation, missionRequirements, extras);
-        lastMeasured = { observation, verification: structural.structuralVerification };
+        const structural = await structuralFeedback(observation, missionRequirements, extras);
+        await rememberMeasured({ ...observation, geometryMeasurements: extras.geometryMeasurements }, structural.structuralVerification);
         return {
           status: 'observed',
           applicationState: state,
@@ -867,8 +927,9 @@ export function createApplicationBridgeTools({
             algorithms: selectCreativeConstructionMethod({
               requirements: missionRequirements,
               blenderAvailable: true,
-              constructionMethods,
-              environmentDigest: constructionEnvironmentDigest
+              constructionMethods: await currentConstructionMethods(),
+              environmentDigest: constructionEnvironmentDigest,
+              partSituations: partSituationsFromMeasuredObservation(missionRequirements, lastMeasured?.observation ?? null)
             }).geometryAlgorithms?.parts ?? []
           });
           return {
@@ -1037,7 +1098,7 @@ export function createApplicationBridgeTools({
             if (base.status !== 'ok') return base;
             baseObservation = base.result.observation;
             if (rollbackOnRegression === true) {
-              baseVerification = structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation)).structuralVerification;
+              baseVerification = (await structuralFeedback(baseObservation, missionRequirements, measurementExtras(base, baseObservation))).structuralVerification;
             }
             if (expectedSceneDigest && baseObservation.sceneDigest !== expectedSceneDigest) {
               return { status: 'failed', reason: 'BLENDER_SCENE_DIGEST_MISMATCH', sceneDigest: baseObservation.sceneDigest };
@@ -1121,7 +1182,7 @@ export function createApplicationBridgeTools({
             const scriptReceipt = receipts.find(item => item.op === 'run_isolated_script') ?? null;
             const observation = receipts.findLast(item => item.op === 'inspect')?.output ?? trial.result.observation;
             const extras = measurementExtras(trial, observation);
-            const verification = structuralFeedback(observation, missionRequirements, extras).structuralVerification;
+            const verification = (await structuralFeedback(observation, missionRequirements, extras)).structuralVerification;
             const renders = receipts.find(item => item.op === 'render_views')?.output?.renders ?? [];
             const visual = renders.length ? await observeCreativeVisuals({ renders, sceneDigest: observation.sceneDigest, objects: observation.objects, readBytes }) : null;
             const metrics = measureCandidate(plan.metrics, { receipts, observation, geometry: extras.geometryMeasurements, verification, visual });
@@ -1192,7 +1253,7 @@ export function createApplicationBridgeTools({
             { op: 'measure_geometry', args: {} }, { op: 'sample_motion', args: {} }, { op: 'inspect', args: {} });
           expectedCommitContentDigest = selected.contentDigest;
           expectedSceneDigest = baseObservation?.sceneDigest ?? undefined;
-          if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+          if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
           if (changeScope != null) acceptedScope = selected.changeScope;
           await pruneExperimentCandidateFiles(projectCoordinator, localBlender, selected.candidateBlend ?? null, fence());
         }
@@ -1223,7 +1284,7 @@ export function createApplicationBridgeTools({
           }
           const baseExtras = measurementExtras(base, baseObservation);
           const baseVerification = rollbackOnRegression === true
-            ? structuralFeedback(baseObservation, missionRequirements, baseExtras).structuralVerification
+            ? (await structuralFeedback(baseObservation, missionRequirements, baseExtras)).structuralVerification
             : null;
           const previousViews = previousVisual ? boundRenderItems(previousVisual).map(item => item.view) : [];
           const previousSettings = previousVisual?.renderConfig ?? {};
@@ -1274,7 +1335,7 @@ export function createApplicationBridgeTools({
           const mutations = validated.filter(item => !readOnlyMeasurement(item) && item.op !== 'save_blend');
           const revision = rollbackOnRegression === true ? compareStructuralRevisions({
             before: baseVerification,
-            after: structuralFeedback(trialObservation, missionRequirements, trialExtras).structuralVerification,
+            after: (await structuralFeedback(trialObservation, missionRequirements, trialExtras)).structuralVerification,
             beforeObservation: baseObservation,
             afterObservation: { ...trialObservation, geometryMeasurements: trialExtras.geometryMeasurements },
             targetedObjects: mutations.every(item => typeof item.args?.name === 'string') ? mutations.map(item => item.args.name) : null
@@ -1307,7 +1368,7 @@ export function createApplicationBridgeTools({
             const restoreVerified = previousVisual
               ? await restoreBoundRenders({ previousVisual, projectCoordinator, localBlender, readBytes, fence: fence() })
               : null;
-            if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+            if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
             if (typeof localBlender?.workspace === 'string') {
               for (const item of requestOps.filter(op => op.op === 'run_isolated_script' && typeof op.args?.path === 'string')) {
                 try { await unlink(path.join(localBlender.workspace, item.args.path)); } catch { /* already absent */ }
@@ -1333,7 +1394,7 @@ export function createApplicationBridgeTools({
           acceptedVisualRevision = visualRevision;
           acceptedScope = scopeReport;
           trialScriptReceipts = trial.result.receipts.filter(item => item.op === 'run_isolated_script');
-          if (baseVerification) lastMeasured = { observation: baseObservation, verification: baseVerification };
+          if (baseVerification) await rememberMeasured(baseObservation, baseVerification);
           expectedSceneDigest = baseObservation.sceneDigest;
           // Save last, and only the exact candidate that was measured.
           const saves = requestOps.filter(item => item.op === 'save_blend');
@@ -1432,7 +1493,7 @@ export function createApplicationBridgeTools({
           }
         }
         const extras = measurementExtras(ran, observation, { glbSha256: boundGlbSha256, workspaceRevision });
-        const structural = structuralFeedback(observation, missionRequirements, extras);
+        const structural = await structuralFeedback(observation, missionRequirements, extras);
         let structuralRevision = null;
         if (isolateVerification !== true) {
           const baselineDigest = ran.result.baseline?.sceneDigest ?? null;
@@ -1450,7 +1511,7 @@ export function createApplicationBridgeTools({
               artifactSha256: boundGlbSha256 ?? blend?.sha256 ?? null
             });
           }
-          if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
+          if (blend) await rememberMeasured({ ...observation, geometryMeasurements: extras.geometryMeasurements }, structural.structuralVerification);
         }
         const operationResults = [...trialScriptReceipts, ...ran.result.receipts]
           .filter(item => BLENDER_REPORTED_OPS.includes(item.op))
@@ -1688,7 +1749,7 @@ export function createApplicationBridgeTools({
           ...observation,
           ...measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })
         };
-        const structural = structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
+        const structural = await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 }));
         const connectionDefects = (structural.structuralVerification?.unsatisfied ?? [])
           .filter(row => row.kind === 'connected' && row.reason === 'PARTS_NOT_IN_CONTACT' &&
             typeof row.instance === 'string' && typeof row.object === 'string')
@@ -1861,7 +1922,7 @@ export function createApplicationBridgeTools({
           animationCurrent: animationObservationCurrent(animation, observation.sceneDigest),
           renders,
           identity,
-          ...structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
+          ...await structuralFeedback(observation, boundRequirements, measurementExtras(invoked, observation, { workspaceRevision, glbSha256 })),
           glbSha256,
           exportSceneDigest,
           exportContentDigest,

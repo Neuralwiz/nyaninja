@@ -37,6 +37,33 @@ function askToEdit(asset){
   input.dispatchEvent(new Event("input",{bubbles:true}));
   close();showChatSurface();input.focus();input.setSelectionRange(input.value.length,input.value.length);
 }
+async function removeAsset(asset,button,card){
+  if(loading||button.disabled)return;
+  const title=String(asset.role||asset.assetId);
+  if(!confirm("Radera "+title+" från projektets aktiva assetbibliotek? Historiska versioner kan behållas för tidigare byggen."))return;
+  const owner=knownAssetProjects().find(project=>project.id===asset.sourceProjectId);
+  if(!owner){$("#assetLibraryStatus").textContent="Projektets åtkomst saknas.";return;}
+  button.disabled=true;button.textContent="Raderar…";
+  try{
+    const response=await fetch("/v1/projects/"+encodeURIComponent(owner.id)+"/assets/"+encodeURIComponent(asset.assetId),{
+      method:"DELETE",credentials:"same-origin",cache:"no-store",
+      headers:{accept:"application/json","content-type":"application/json","x-nyaninja-project-key":owner.key},
+      body:JSON.stringify({expectedSha256:asset.sha256})
+    });
+    const data=await response.json().catch(()=>null);
+    if(!(response.ok&&data?.ok===true&&data.asset?.deleted===true&&data.asset.assetId===asset.assetId&&data.asset.sha256===asset.sha256)
+       &&!(response.status===404&&data?.error==="PROJECT_ASSET_NOT_FOUND"))throw new Error(data?.error||"DELETE_FAILED");
+    card.remove();
+    await load();
+    if(opened)$("#assetLibraryRefresh").focus();
+  }catch(error){
+    $("#assetLibraryStatus").textContent=error.message==="PROJECT_ASSET_STILL_REFERENCED"
+      ?"Filen används i projektet. Ta bort eller ersätt referensen innan du raderar."
+      :error.message==="PROJECT_ASSET_CONCURRENT_MODIFICATION"||error.message==="PROJECT_ASSET_WORKSPACE_CHANGED"
+      ?"Projektet har ändrats. Uppdatera biblioteket och försök igen."
+      :"Kunde inte bekräfta radering. Uppdatera biblioteket och försök igen.";
+  }finally{button.disabled=false;button.textContent="Radera";}
+}
 function render(payload){
   const grid=$("#assetLibraryGrid");grid.replaceChildren();
   const assets=Array.isArray(payload.assets)?payload.assets:[];
@@ -45,17 +72,15 @@ function render(payload){
   const budgetNode=$("#assetLibraryBudget");
   if(budget&&Number.isFinite(budget.budgetUsd)){
     budgetNode.hidden=false;budgetNode.replaceChildren(
-      textNode("span","asset-budget-label","Budget för aktuellt projekt"),
-      textNode("strong","asset-budget-value",formatMoney(budget.remainingUsd)+" kvar"),
-      textNode("span","asset-budget-detail",formatMoney(budget.spentUsd)+" använt av "+formatMoney(budget.budgetUsd))
+      textNode("span","asset-budget-label","Intern assetbudget för projektet"),
+      textNode("strong","asset-budget-value",(Number.isFinite(budget.remainingUsd)?formatMoney(budget.remainingUsd):"Okänt")+" kvar"),
+      textNode("span","asset-budget-detail",(Number.isFinite(budget.spentUsd)?formatMoney(budget.spentUsd):"Okänt")+" använt av "+formatMoney(budget.budgetUsd))
     );
   }else budgetNode.hidden=true;
   if(!assets.length){
-    $("#assetLibraryStatus").textContent="";
-    grid.append(textNode("p","asset-library-empty","Inga sparade filer hittades."));
+    grid.append(textNode("p","asset-library-empty",$("#assetLibraryStatus").textContent?"Inga filer kunde visas från de lästa projekten.":"Inga sparade filer hittades."));
     return;
   }
-  $("#assetLibraryStatus").textContent="";
   for(const asset of assets){
     const card=textNode("article","asset-card","");
     const media=textNode("div","asset-card-media","");
@@ -75,13 +100,14 @@ function render(payload){
     more.append(summary,identity,path,hash);
     const actions=document.createElement("div");actions.className="asset-card-actions";
     const ask=document.createElement("button");ask.type="button";ask.textContent="Be om ändring";ask.addEventListener("click",()=>askToEdit(asset));
-    actions.append(ask);details.append(title,meta,more,actions);card.append(media,details);grid.append(card);
+    const remove=document.createElement("button");remove.type="button";remove.className="asset-delete";remove.textContent="Radera";remove.setAttribute("aria-label","Radera "+title.textContent);remove.addEventListener("click",()=>removeAsset(asset,remove,card));
+    actions.append(ask,remove);details.append(title,meta,more,actions);card.append(media,details);grid.append(card);
   }
 }
 function knownAssetProjects(){
   const ctx=context();
   const projects=[];
-  if(ctx?.projectId&&ctx?.projectAccessKey)projects.push({id:ctx.projectId,key:ctx.projectAccessKey,title:"Aktuellt projekt"});
+  if(ctx?.projectId&&ctx?.projectAccessKey&&!ctx.draft)projects.push({id:ctx.projectId,key:ctx.projectAccessKey,title:"Aktuellt projekt"});
   try{
     const list=JSON.parse(localStorage.getItem("nyaninja.projects.v1")||"[]");
     for(const item of Array.isArray(list)?list:[]){
@@ -108,20 +134,21 @@ async function load(){
   try{
     await Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null);
     const projects=knownAssetProjects();
-    const pages=await Promise.all(projects.map(async project=>{
+    const results=await Promise.allSettled(projects.map(async project=>{
       const response=await fetch("/v1/projects/"+encodeURIComponent(project.id)+"/assets",{
         method:"GET",credentials:"same-origin",cache:"no-store",
         headers:{accept:"application/json","x-nyaninja-project-key":project.key}
       });
       const payload=await response.json();
-      if(!response.ok||payload.ok!==true){
-        if(project.id===ctx.projectId)throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
-        return {assets:[],budget:null};
-      }
-      return {...payload,assets:Array.isArray(payload.assets)?payload.assets.map(asset=>({...asset,sourceProjectId:project.id,sourceProjectTitle:project.title})):[]};
+      if(!response.ok||payload.ok!==true||!Array.isArray(payload.assets))throw new Error(payload.error||"ASSET_INVENTORY_UNAVAILABLE");
+      return {...payload,assets:payload.assets.map(asset=>({...asset,sourceProjectId:project.id,sourceProjectTitle:project.title}))};
     }));
-    const assets=pages.flatMap(page=>Array.isArray(page.assets)?page.assets:[]);
-    const payload={assets,budget:pages[0]?.budget||null};
+    const failed=results.filter(item=>item.status==="rejected").length;
+    if(failed&&failed===projects.length)throw new Error("ASSET_INVENTORY_UNAVAILABLE");
+    const pages=results.filter(item=>item.status==="fulfilled").map(item=>item.value);
+    const assets=pages.flatMap(page=>page.assets);
+    const payload={assets,budget:pages.find(page=>page.projectId===ctx.projectId)?.budget||null};
+    status.textContent=failed?"Kunde inte läsa "+failed+" projekt. Listan är ofullständig.":"";
     if(context()?.projectId!==ctx.projectId){
       status.textContent="Projektet ändrades. Uppdatera biblioteket för att fortsätta.";
       return;
