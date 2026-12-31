@@ -235,3 +235,18 @@ test('empty or omitted availability never advertises a recovery producer', () =>
   });
   assert.equal(available.nextProducer, 'chat_asset_render_preview');
 });
+
+test('interrupted evidence execution does not recommend a new producer before reconciliation', () => {
+  const resolution = resolveCapabilityPrerequisites({
+    toolName: 'chat_asset_render_evidence',
+    receipts: [candidate, inspect, {
+      kind: 'tool', name: 'chat_asset_render_evidence', status: 'unknown'
+    }],
+    availableTools: tools
+  });
+  assert.equal(resolution.classification, 'interrupted_execution');
+  assert.equal(resolution.status, 'blocked');
+  assert.ok(resolution.availableProducers.includes('chat_asset_render_preview'));
+  assert.equal(resolution.nextProducer, null);
+  assert.equal(resolution.executionAuthorized, false);
+});
