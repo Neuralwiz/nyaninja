@@ -884,6 +884,9 @@ export class RepairCoordinator extends DurableObject {
   rotateProjectSecrets(input) { return this.projectSecretVault.rotateProjectSecrets(input); }
   issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
   authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
+  issueRuntimeLaunch(input) { return this.projectOwnerAccessStore.issueRuntimeLaunch(input); }
+  consumeRuntimeLaunch(input) { return this.projectOwnerAccessStore.consumeRuntimeLaunch(input); }
+  authorizeRuntimeGrant(input) { return this.projectOwnerAccessStore.authorizeRuntimeGrant(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
   readWorkspaceExecutionSnapshot({ snapshotId } = {}) { return this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId }); }
   async readWorkspaceExecutionSnapshotForRunner(input) {

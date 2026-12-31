@@ -209,3 +209,36 @@ test('a project binds to one owner workspace and cannot be stolen by another',()
  assert.equal(store.settleWorkspaceBinding({projectId,workspaceId:workspaceB}).settled,true);
  assert.equal(store.getWorkspaceBinding({projectId}).previousWorkspaceId,null);
 });
+
+test('runtime launch codes are single-use, short-lived and bound to one project and digest', () => {
+  const store = createProjectOwnerAccessStore({ storage: memoryStorage() });
+  const digest = 'd'.repeat(64);
+  const namespace = 'exec-' + 'e'.repeat(64);
+  const issued = store.issueRuntimeLaunch({
+    projectId, kind: 'artifact', artifactDigest: digest, executionNamespaceId: namespace,
+    capabilityToken: 'capability-token-value', path: 'dist/index.html', now: 1_000, ttlMs: 30_000
+  });
+  assert.equal(issued.expiresAt, 31_000);
+  assert.equal(store.consumeRuntimeLaunch({ projectId: 'f'.repeat(32), code: issued.code, now: 2_000 }).authorized, false);
+  const consumed = store.consumeRuntimeLaunch({ projectId, code: issued.code, now: 2_000 });
+  assert.equal(consumed.authorized, true);
+  assert.equal(consumed.artifactDigest, digest);
+  assert.equal(store.consumeRuntimeLaunch({ projectId, code: issued.code, now: 2_001 }).authorized, false);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: consumed.grantId, kind: 'artifact', artifactDigest: digest, now: 2_002
+  }).authorized, true);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: consumed.grantId, kind: 'artifact', artifactDigest: 'c'.repeat(64), now: 2_002
+  }).authorized, false);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: consumed.grantId, kind: 'artifact', artifactDigest: digest, now: issued.grantExpiresAt
+  }).authorized, false);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: 'x'.repeat(43), kind: 'artifact', artifactDigest: digest, now: 2_002
+  }).authorized, false);
+  const expired = store.issueRuntimeLaunch({
+    projectId, kind: 'artifact', artifactDigest: digest, executionNamespaceId: namespace,
+    capabilityToken: 'capability-token-value', path: 'dist/index.html', now: 1_000, ttlMs: 5_000
+  });
+  assert.equal(store.consumeRuntimeLaunch({ projectId, code: expired.code, now: 6_001 }).authorized, false);
+});

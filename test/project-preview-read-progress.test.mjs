@@ -69,11 +69,19 @@ test('workspace preview bounds a pathological stream of tiny advancing chunks', 
 
 test('preview file route fails closed when a workspace cursor does not advance', async () => {
   const projectId = 'c'.repeat(32);
+  const grantId = 'g'.repeat(43);
   let reads = 0;
   const env = {
+    ARTIFACT_PUBLIC_ORIGIN: 'https://artifacts.repair.example',
+    STUDIO_PUBLIC_ORIGIN: 'https://repair.example',
     REPAIR_COORDINATOR: {
       getByName() {
         return {
+          async authorizeRuntimeGrant({ grantId: requested, kind }) {
+            return requested === grantId && kind === 'preview'
+              ? { authorized: true, capabilityToken: 'a'.repeat(43) }
+              : { authorized: false };
+          },
           async authorizeProjectPreviewCapability() { return { authorized: true }; },
           async readWorkspaceFile() {
             reads += 1;
@@ -83,16 +91,32 @@ test('preview file route fails closed when a workspace cursor does not advance',
       }
     }
   };
+  const grantCookie = '__Host-nyaninja_preview=' + grantId;
+  const denied = await serveProjectPreviewFile(
+    projectId,
+    'index.html',
+    new Request('https://artifacts.repair.example/v1/projects/' + projectId + '/preview-file/index.html'),
+    env
+  );
+  assert.equal(denied.status, 401);
   const direct = await serveProjectPreviewFile(
     projectId,
-    'a'.repeat(43) + '/index.html',
-    new Request('https://repair.example/preview'),
+    'index.html',
+    new Request('https://artifacts.repair.example/v1/projects/' + projectId + '/preview-file/index.html', {
+      headers: { cookie: grantCookie }
+    }),
     env
   );
   assert.equal(direct.status, 400);
   assert.equal((await direct.json()).error, 'PROJECT_PREVIEW_READ_NO_PROGRESS');
+  const tokenPath = await handleRepairControlRequest(new Request(
+    'https://artifacts.repair.example/v1/projects/' + projectId + '/preview-file/' + 'a'.repeat(43) + '/index.html',
+    { headers: { cookie: grantCookie } }
+  ), env);
+  assert.equal(tokenPath.status, 404);
   const routed = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/' + projectId + '/preview-file/' + 'a'.repeat(43) + '/index.html'
+    'https://artifacts.repair.example/v1/projects/' + projectId + '/preview-file/index.html',
+    { headers: { cookie: grantCookie } }
   ), env);
   assert.equal(routed.status, 400);
   const body = await routed.json();

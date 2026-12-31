@@ -103,16 +103,55 @@ function closeProjectPreview(){
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
 $("#playChatToggle")?.addEventListener("click",()=>setPlayChatOpen(!$("#studio").classList.contains("play-chat-open")));
+function configuredArtifactOrigin(){
+ const raw=document.querySelector('meta[name="nyaninja-artifact-origin"]')?.content?.trim()||"";
+ if(!raw)return null;
+ try{
+  const url=new URL(raw);
+  if(url.username||url.password||url.search||url.hash||url.pathname!=="/")return null;
+  if(url.protocol!=="https:"&&url.hostname!=="localhost"&&url.hostname!=="127.0.0.1")return null;
+  return url.origin;
+ }catch{return null;}
+}
 function projectArtifactUrl(artifactUrl,digest=null){
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
-   const url=new URL(artifactUrl,location.origin);
+   const allowed=configuredArtifactOrigin();
+   if(allowed===null||allowed===location.origin)return null;
+   const url=new URL(artifactUrl,allowed);
    const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
-   if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password&&
-      (digest===null||(/^[a-f0-9]{64}$/.test(digest)&&url.pathname.startsWith(prefix+digest+"/"))))return url.href;
+   if(url.origin!==allowed||url.username||url.password||url.search||url.hash)return null;
+   if(!url.pathname.startsWith(prefix))return null;
+   const parts=url.pathname.split("/");
+   if(parts.length<7||parts[6]&&parts[6].includes("."))return null;
+   if(digest!==null&&!(/^[a-f0-9]{64}$/.test(digest)&&url.pathname.startsWith(prefix+digest+"/")))return null;
+   return url.href;
   }catch{}
  }
  return null;
+}
+async function launchIsolatedPreview(kind,digest=null,path=null){
+ const allowed=configuredArtifactOrigin();
+ const generation=previewGeneration;
+ if(allowed===null||allowed===location.origin)return false;
+ const endpoint=kind==="artifact"
+  ?"/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/"+digest+"/launch"
+  :"/v1/projects/"+encodeURIComponent(projectId)+"/preview-launch";
+ const response=await fetch(endpoint,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey||""},body:JSON.stringify(path?{path}:{})});
+ if(!response.ok)return false;
+ const launch=await response.json();
+ if(launch?.ok!==true||typeof launch.action!=="string"||typeof launch.code!=="string")return false;
+ let action;
+ try{action=new URL(launch.action);}catch{return false;}
+ if(action.origin!==allowed||action.username||action.password||generation!==previewGeneration||!previewSessionActive())return false;
+ const frame=$("#projectPreviewFrame");
+ restoreProjectPreviewSandbox(action.href);
+ const form=document.createElement("form");
+ form.method="POST";form.action=action.href;form.target="projectPreviewFrame";form.hidden=true;
+ const input=document.createElement("input");input.name="code";input.value=launch.code;form.append(input);
+ document.body.append(form);form.submit();form.remove();
+ frame.dataset.launch="1";
+ return true;
 }
 function previewBelongsToCurrentProject(){
  return previewProjectId===projectId&&previewSessionActive();
@@ -120,28 +159,32 @@ function previewBelongsToCurrentProject(){
 function showProjectPreview(revision,artifactUrl=null){
  if(!/^[a-f0-9]{32}$/.test(projectId||""))return;
  const hasRevision=Number.isSafeInteger(revision)&&revision>=1;
- let target=projectArtifactUrl(artifactUrl);
+ const target=projectArtifactUrl(artifactUrl);
  if(artifactUrl!==null&&!target)return;
- if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
- if(!target)return;
- if(target.includes("/v1/projects/")&&!target.includes("/v1/projects/"+encodeURIComponent(projectId)+"/"))return;
- studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");restoreProjectPreviewSandbox();
+ if(!target&&!hasRevision)return;
+ studioDismissed=false;setStudioOpen(true);$("#projectPreview").classList.remove("browser-live");
  const keepPlayChat=previewBelongsToCurrentProject()&&$("#studio").classList.contains("play-chat-open");
  const revisionKey=hasRevision?revision:null;
- const frame=$("#projectPreviewFrame");
- if(previewProjectId===projectId&&previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active")){syncPlayChatChrome();return;}
  previewGeneration++;cancelPreviewCapture();previewRevision=revisionKey;previewProjectId=projectId;$("#projectPreview").classList.add("active");
  if(playChatViewportIsPhone())setPlayChatOpen(keepPlayChat);else syncPlayChatChrome();
  workspacePanel.show("preview");
- const label=target.includes("/artifacts/")?"Öppnar byggd version":"Startar källkodsförhandsvisning";
+ const label=target?"Öppnar byggd version":"Startar källkodsförhandsvisning";
  setPreviewState(label+(hasRevision?" · revision "+revision:""));
- frame.src=target;
+ const digest=target?new URL(target).pathname.split("/")[5]:null;
+ const path=target?new URL(target).pathname.split("/").slice(6).map(decodeURIComponent).join("/"):null;
+ launchIsolatedPreview(target?"artifact":"preview",digest,path).then(ok=>{if(!ok)setPreviewState("Förhandsvisningen kunde inte öppnas","warning");});
 }
-const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-forms allow-modals allow-popups allow-downloads";
-function restoreProjectPreviewSandbox(){
+const PROJECT_PREVIEW_SANDBOX="allow-scripts allow-modals allow-downloads";
+function restoreProjectPreviewSandbox(target=null){
  liveKeyboard.close();
  const frame=$("#projectPreviewFrame");
- if(frame)frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX);
+ if(!frame)return;
+ let sandbox=PROJECT_PREVIEW_SANDBOX;
+ const allowed=configuredArtifactOrigin();
+ try{
+  if(allowed&&allowed!==location.origin&&target&&new URL(target).origin===allowed)sandbox+=" allow-same-origin";
+ }catch{}
+ frame.setAttribute("sandbox",sandbox);
 }
 // Cloudflare's tab view is a cross-origin canvas, not an editable DOM field.
 // Use only the page-scoped connection from this handoff. Never send the draft
@@ -251,7 +294,7 @@ function showBrowserLiveView(liveUrl,pageUrl){
  previewRevision=null;previewProjectId=null;previewInspectionRevision=null;pendingRuntimeError=null;
  // The project preview stays opaque-origin. Live View is a different, trusted origin and
  // needs its own origin for the interactive session. It never receives the Studio origin.
- frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX+" allow-same-origin allow-popups-to-escape-sandbox");
+ frame.setAttribute("sandbox",PROJECT_PREVIEW_SANDBOX+" allow-same-origin");
  preview.classList.add("active","browser-live");
  studioDismissed=false;setStudioOpen(true);
  if(workspacePanel?.show)workspacePanel.show("preview");
@@ -2019,7 +2062,7 @@ function turnStreamHandlers(assistant,body,onDone){
    const draft=projectArtifactUrl(assistant._gameArtifactUrl);
    const verified=outcome?.status==="passed"&&outcome.artifactDigest
     ?projectArtifactUrl(outcome.artifactPreviewUrl??draft,outcome.artifactDigest):null;
-   if(draft&&draft!==verified&&$("#projectPreviewFrame").src===draft)closeProjectPreview();
+   if(draft&&draft!==verified)closeProjectPreview();
    if(outcome?.status==="passed"){
     meta={...meta,projectOutcome:{...outcome,artifactPreviewUrl:verified}};
    }else if(outcome?.status||draft){
