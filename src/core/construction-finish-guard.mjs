@@ -1,4 +1,10 @@
 import { productPrerequisiteState, productPrerequisiteToolHints } from './product-capability-prerequisites.mjs';
+import {
+  constructionCapabilitiesForFeedback,
+  constructionOutcomesForFeedback,
+  nextEvidenceBoundApplicationStep,
+  projectConstructionEvidenceReceipts
+} from './application-orchestration.mjs';
 import { assessConstructionMethodReuse, situationFromMeasurement } from './construction-method-memory.mjs';
 import { creativeStructureDigest, structureRequiresObservation } from './creative-geometry-structure.mjs';
 import { lastPreviewFailure, previewFailureStillApplies } from './preview-failure-scope.mjs';
@@ -617,6 +623,28 @@ function recordedConstructionTarget(target) {
   });
 }
 
+function evidenceBoundNextStep(rows, goal, availableTools, { candidate = false } = {}) {
+  const outcomes = constructionOutcomesForFeedback({
+    physical: structureRequiresObservation(goal) || isModelDeliveryRequest(goal),
+    visual: requiresVisualReview(goal) || /\b(?:preview|render\w*|förhands\w*|rendera)\b/i.test(String(goal ?? '')),
+    revision: isCreativeRevisionRequest(goal),
+    candidate
+  });
+  if (!outcomes.length) return null;
+  return nextEvidenceBoundApplicationStep(projectConstructionEvidenceReceipts(rows), {
+    outcomes,
+    capabilities: constructionCapabilitiesForFeedback(availableTools)
+  });
+}
+
+function evidenceBoundConstructionHints(rows, goal, availableTools, { candidate = false, revision = false } = {}) {
+  const next = evidenceBoundNextStep(rows, goal, availableTools, { candidate });
+  const fallback = revision
+    ? ['application_visual_observe', 'application_invoke', 'chat_asset_import_engine_manifest', 'chat_asset_inspect']
+    : ['application_discover', 'application_invoke', 'application_observe', 'application_visual_observe', 'chat_asset_import_engine_manifest', 'chat_asset_strategy_review'];
+  return next?.tool ? [next.tool, ...fallback.filter(name => name !== next.tool)] : fallback;
+}
+
 export function constructionFeedback(rows = [], goal = '', availableTools = [], { remainingUsd = null, constructionMethods = [], environmentDigest = null, constructionTarget = null } = {}) {
   const target = recordedConstructionTarget(constructionTarget);
   if (!isModelDeliveryRequest(goal) && !isCreativeRevisionRequest(goal) && !target) return null;
@@ -668,9 +696,9 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
         : ['chat_asset_read_graph',failure.tool,'chat_asset_strategy_review']
     : !candidate && packagedApplicationDelivery(rows) ? ['chat_asset_import_engine_manifest','application_visual_observe']
     : !candidate ? (structureRequiresObservation(goal) && available.has('application_invoke')
-        ? ['application_discover','application_invoke','application_observe','application_visual_observe','chat_asset_import_engine_manifest','chat_asset_strategy_review']
+        ? evidenceBoundConstructionHints(rows, goal, availableTools, { candidate: false })
         : ['application_discover','application_invoke','chat_asset_strategy_review','chat_asset_compile_graph','engine_runtime_probe'])
-    : isCreativeRevisionRequest(goal) ? ['application_visual_observe','application_invoke','chat_asset_import_engine_manifest','chat_asset_inspect']
+    : isCreativeRevisionRequest(goal) ? evidenceBoundConstructionHints(rows, goal, availableTools, { candidate: true, revision: true })
     : !state.inspection ? ['chat_asset_inspect','application_visual_observe']
     : !hasSuppliedViews && (state.publishedRaster || state.render?.inputEvidence === 'verified')
       ? ['chat_asset_render_evidence']
@@ -684,8 +712,10 @@ export function constructionFeedback(rows = [], goal = '', availableTools = [], 
   const hints = [...(methodEscalation ? ['application_discover', 'application_invoke'] : []), ...preferred, ...laboratory];
   const targetHints = target && available.has('chat_asset_revision_brief')
     ? ['chat_asset_revision_brief', ...hints] : hints;
+  const evidenceBoundNext = evidenceBoundNextStep(rows, goal, availableTools, { candidate: Boolean(candidate) });
   return {schema:'nyaninja/construction-feedback/v1',
     toolHints:targetHints.filter((name,index) => available.has(name) && targetHints.indexOf(name) === index),
+    evidenceBoundNext,
     ...(target ? {
       constructionTarget: target,
       observations: [

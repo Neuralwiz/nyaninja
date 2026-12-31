@@ -130,6 +130,7 @@ import {
 } from '../core/owner-decision.mjs';
 import { ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, selectProjectMemoryForMission } from '../core/project-memory.mjs';
+import { buildMissionContinuityCheckpoint, renderCognitiveContinuityPacket, retrieveContinuityContext } from '../core/cognitive-continuity.mjs';
 import { workspaceCheck, checkInputsDigest, engineeringFeedback, finishEngineeringStep, needsClosingEngineeringRetest, independentLaboratoryVerification } from './engineering-proof-integration.mjs';
 import { isProductSourceCheckCwd } from '../core/engineering-check.mjs';
 import { createMissionRepositoryObserveTool, createMissionRunnerDispatchTool, createMissionWorkspaceListTool, createProductionMissionVerifierTools, resolveProductionMissionBindings } from './mission-production-bindings.mjs';
@@ -169,6 +170,7 @@ import {
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
+import { studioArtifactPresentationReceipt } from '../core/composite-delivery-manifest.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -962,6 +964,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   };
 
   let projectMemoryContext = null;
+  let cognitiveContinuityPacket = null;
+  let continuityCheckpoints = [];
   let priorMissionEvents = [];
   let chatWorkspaceRevision = null;
   let chatWorkspaceFileCount = null;
@@ -979,15 +983,15 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   const ordinaryQuestion = isOrdinaryChatQuestion(body.message) || isSimpleConversation(body.message) || boundedExternalRead;
   const directKnowledge = (isDirectKnowledgeQuestion(body.message) || isSimpleConversation(body.message)) && webSearch !== true &&
     !mentionsPublicUrlOrHost(body.message);
-  if (projectCoordinator && missionId && !directKnowledge && typeof projectCoordinator.listProjectMemory === 'function') {
+  let allProjectMemoryRecords = [];
+  if (projectCoordinator && missionId && typeof projectCoordinator.listProjectMemory === 'function') {
     try {
-      // Curated memory from a previous game must not shape a brand-new creative identity.
-      projectMemoryRecords = newGameCreation ? [] : selectProjectMemoryForMission(
-        await projectCoordinator.listProjectMemory({ projectId }),
-        { missionId }
-      );
+      allProjectMemoryRecords = newGameCreation ? [] : await projectCoordinator.listProjectMemory({ projectId });
+      if (!directKnowledge) {
+        projectMemoryRecords = newGameCreation ? [] : selectProjectMemoryForMission(allProjectMemoryRecords, { missionId });
+      }
     }
-    catch { projectMemoryRecords = null; }
+    catch { projectMemoryRecords = null; allProjectMemoryRecords = []; }
   }
   if (projectCoordinator && missionId && !ordinaryQuestion && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
@@ -1047,6 +1051,38 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           backfillComplete: memoryBackfillComplete
         });
       }
+      if (typeof projectCoordinator.listContinuityCheckpoints === 'function') {
+        try {
+          continuityCheckpoints = await projectCoordinator.listContinuityCheckpoints({
+            projectId, excludeMissionId: missionId, limit: 40
+          });
+        } catch { continuityCheckpoints = []; }
+      }
+      cognitiveContinuityPacket = retrieveContinuityContext({
+        projectId,
+        currentMissionId: missionId,
+        message: body.message,
+        newGameCreation: isolateNewGame,
+        projectMemoryRecords: allProjectMemoryRecords.length ? allProjectMemoryRecords : (Array.isArray(projectMemoryRecords) ? projectMemoryRecords : []),
+        checkpoints: continuityCheckpoints,
+        missions: (independentWeb || isolateNewGame) ? [] : priorMissions,
+        missionEvents: (independentWeb || isolateNewGame) ? [] : priorEvents,
+        workspaceSnapshot: isolateNewGame ? null : workspaceSnapshot,
+        projectAssets: isolateNewGame ? null : projectAssets
+      });
+      if (cognitiveContinuityPacket && !cognitiveContinuityPacket.isolated) {
+        emit({
+          type: 'project.continuity_loaded',
+          mode: cognitiveContinuityPacket.mode,
+          checkpointCount: cognitiveContinuityPacket.matchedCheckpoints.length,
+          recordCount: cognitiveContinuityPacket.matchedRecords.length,
+          verifiedOutcomeCount: cognitiveContinuityPacket.resumePoint?.currentlyValidOutcomes?.length ?? 0,
+          remainingWorkCount: cognitiveContinuityPacket.resumePoint?.remainingWork?.length ?? 0,
+          workspaceRevision: cognitiveContinuityPacket.workspaceRevision,
+          ambiguousCount: cognitiveContinuityPacket.ambiguousCandidates.length,
+          extraModelCalls: 0
+        });
+      }
     } catch (error) {
       emit({
         type: 'project.memory_unavailable',
@@ -1055,6 +1091,45 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
     }
   };
+
+  if (!cognitiveContinuityPacket && projectCoordinator && missionId && !newGameCreation &&
+      typeof projectCoordinator.listContinuityCheckpoints === 'function') {
+    try {
+      const [cps, wsSnap] = await Promise.all([
+        projectCoordinator.listContinuityCheckpoints({ projectId, excludeMissionId: missionId, limit: 40 }).catch(() => []),
+        typeof projectCoordinator.getWorkspaceSnapshot === 'function'
+          ? projectCoordinator.getWorkspaceSnapshot().catch(() => null) : Promise.resolve(null)
+      ]);
+      if (cps.length || allProjectMemoryRecords.length) {
+        const candidate = retrieveContinuityContext({
+          projectId,
+          currentMissionId: missionId,
+          message: body.message,
+          newGameCreation: false,
+          projectMemoryRecords: allProjectMemoryRecords,
+          checkpoints: cps,
+          workspaceSnapshot: wsSnap
+        });
+        if (candidate && (candidate.mode === 'grounded_continuity' || candidate.mode === 'ambiguous_candidates')) {
+          cognitiveContinuityPacket = candidate;
+          if (!Array.isArray(projectMemoryRecords) && candidate.matchedRecords.length) {
+            projectMemoryRecords = candidate.matchedRecords;
+          }
+          emit({
+            type: 'project.continuity_loaded',
+            mode: candidate.mode,
+            checkpointCount: candidate.matchedCheckpoints.length,
+            recordCount: candidate.matchedRecords.length,
+            verifiedOutcomeCount: candidate.resumePoint?.currentlyValidOutcomes?.length ?? 0,
+            remainingWorkCount: candidate.resumePoint?.remainingWork?.length ?? 0,
+            workspaceRevision: candidate.workspaceRevision,
+            ambiguousCount: candidate.ambiguousCandidates.length,
+            extraModelCalls: 0
+          });
+        }
+      }
+    } catch {}
+  }
 
   if (!ordinaryQuestion && !Number.isSafeInteger(chatWorkspaceRevision) && typeof projectCoordinator?.getWorkspaceSnapshot === 'function') {
     try {
@@ -1574,6 +1649,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       path: activeGameArtifact.entrypoint
     }, env).catch(() => null);
     if (!grant) return null;
+    if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(activeGameArtifact.artifactDigest ?? '')) {
+      const presentation = studioArtifactPresentationReceipt({
+        artifactDigest: activeGameArtifact.artifactDigest,
+        revision: activeGameArtifact.workspaceRevision ?? null,
+        projectId: requestedProjectId,
+        missionId
+      });
+      if (presentation && !runtime.journal.entries.some(entry =>
+        entry?.name === 'studio.artifact_presented' &&
+        entry.output?.artifactDigest === activeGameArtifact.artifactDigest &&
+        entry.output?.launch === true)) {
+        await runtime.journal.append(presentation);
+      }
+    }
     await executionAgent.executeBrowserScoped({
       missionFence: currentMissionRunFence(),
       code: artifactGrantBrowserBootstrap(grant)
@@ -1866,7 +1955,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           expectedSha256: previous?.sha256 ?? null,
           missionRunFence: currentMissionRunFence()
         });
-        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
+        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, artifactDigest: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
       }
     });
   }
@@ -2225,6 +2314,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               status: accepted ? 'ok' : rejected,
               contractDigest: evaluated?.contractDigest ?? null,
               evaluation: evaluated,
+              artifactDigest: source.patchSha256,
+              patchSha256: source.patchSha256,
               verification: {
                 status: accepted ? 'accepted' : rejected,
                 independent: true,
@@ -3651,6 +3742,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? result.artifactDigest ?? null,
+          revision: snapshot.revision,
           runtimeSelection,
           assetInventoryDigest: binaryAssets.inventoryDigest,
           ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
@@ -3717,6 +3810,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               promotionAuthorized: false
             };
           }
+        }
+        if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(completedBuild.artifactDigest ?? '') &&
+            (completedBuild.status === 'commands_passed' || completedBuild.status === 'passed' ||
+              browserEvidence.status === 'inspected' || browserEvidence.status === 'passed')) {
+          await runtime.journal.append({
+            kind: 'evidence',
+            name: 'runnable',
+            status: 'passed',
+            input: {
+              evidence: {
+                schema: 'nyaninja/evidence/v1',
+                status: 'passed',
+                kind: browserEvidence.status === 'inspected' || browserEvidence.status === 'passed' ? 'browser' : 'build',
+                subject: { type: 'artifact', id: completedBuild.artifactDigest },
+                revision: snapshot.revision,
+                digests: { artifact: completedBuild.artifactDigest }
+              }
+            },
+            output: {
+              status: 'passed',
+              artifactDigest: completedBuild.artifactDigest,
+              revision: snapshot.revision
+            }
+          });
         }
         projectBuildResults.set(buildKey, completedBuild);
         if (!rollbackRetestInProgress && confirmedGameRegression(completedBuild.qualityFeedback)) {
@@ -5771,6 +5888,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let laboratoryChatDispatch = null;
   let laboratoryIdentity = {};
   let missionExecutionReady = false;
+  let commanderBridge = null;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
   let missionRepairVerifier = null;
@@ -6333,7 +6451,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
-      const commanderBridge = createCommanderMissionBridge({
+      commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
         registry,
@@ -6658,6 +6776,10 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     ...(projectMemoryContext?.content ? [{
       role: 'system',
       content: projectMemoryContext.content
+    }] : []),
+    ...(renderCognitiveContinuityPacket(cognitiveContinuityPacket) ? [{
+      role: 'system',
+      content: renderCognitiveContinuityPacket(cognitiveContinuityPacket)
     }] : []),
     ...(resourcePlan.promptScope !== 'simple' && missionContext?.workUnderstanding ? [{
       role: 'system',
@@ -7042,7 +7164,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       if (!base && !current && !construction && !creative) return null;
       if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}), ...(creative ? { creative } : {}) };
+      // The Operator loop ranks tools from top-level feedback.toolHints.
+      // Nested construction hints stay observational unless they are lifted here.
+      const toolHints = [...new Set([
+        ...(construction?.evidenceBoundNext?.tool ? [construction.evidenceBoundNext.tool] : []),
+        ...(Array.isArray(construction?.toolHints) ? construction.toolHints : []),
+        ...(Array.isArray(rest.toolHints) ? rest.toolHints : [])
+      ])];
+      return {
+        ...rest,
+        ...(current ? { observation: current } : {}),
+        ...(construction ? { construction } : {}),
+        ...(creative ? { creative } : {}),
+        ...(toolHints.length ? { toolHints } : {})
+      };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
@@ -7470,6 +7605,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       })
     };
   }
+  if (runtime?.journal && commanderBridge && missionId &&
+      ['completed', 'completed_with_caveat'].includes(result?.status)) {
+    try {
+      await commanderBridge.settleVerifiedDelivery({
+        projectId: typeof body.projectId === 'string' ? body.projectId : projectId,
+        missionId
+      });
+      result = { ...result, receipts: runtime.journal.entries };
+    } catch {
+      // Missing delivery evidence stays not_run; outcome verification remains authoritative.
+    }
+  }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,
     projectId: typeof body.projectId === 'string' ? body.projectId : null,
@@ -7512,6 +7659,33 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       });
       missionRunPersisted = true;
       emit({ type: 'mission.agent_run_completed', missionId, runId, status: result.status });
+      if (typeof projectCoordinator.recordContinuityCheckpoint === 'function') {
+        try {
+          const [latestWorkspace, latestAssets] = await Promise.all([
+            typeof projectCoordinator.getWorkspaceSnapshot === 'function'
+              ? projectCoordinator.getWorkspaceSnapshot().catch(() => null) : Promise.resolve(null),
+            typeof projectCoordinator.listProjectAssets === 'function'
+              ? projectCoordinator.listProjectAssets({ projectId }).catch(() => []) : Promise.resolve([])
+          ]);
+          const checkpoint = buildMissionContinuityCheckpoint({
+            projectId,
+            missionId,
+            runId,
+            goal: ownerGoal || body.message,
+            status: result.status,
+            reason: result.reason ?? null,
+            outcomeVerification: outcomeSnapshot.outcomeVerification,
+            deliveryStatus,
+            receipts: result.receipts ?? [],
+            answer: result.answer ?? '',
+            workspaceSnapshot: latestWorkspace,
+            projectAssets: latestAssets,
+            projectOutcome,
+            continuesMissionId: cognitiveContinuityPacket?.resumePoint?.missionId ?? null
+          });
+          await projectCoordinator.recordContinuityCheckpoint(checkpoint);
+        } catch {}
+      }
     } catch (error) {
       emit({ type: 'mission.audit_persist_failed', event: 'agent_run_completed', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }

@@ -14,13 +14,13 @@ import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './
 import {
   COMPOSITE_DELIVERY_VERIFICATION_NAME,
   composeCompositeDeliveryManifest,
-  evaluateCompositeDeliveryManifest
+  evaluateCompositeDeliveryManifest,
+  journalPhysicalArtifactDigest,
+  resolveCompositeDeliveryRevision
 } from './composite-delivery-manifest.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
-
-
 /** Read current workspace-backed source profiles; never synthesize a profile from model text. */
 async function inspectMissionProjectProfiles(coordinator) {
   if (typeof coordinator?.listWorkspaceFiles !== 'function' ||
@@ -407,6 +407,121 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       payload
     });
 
+  const taskRevisionOf = state => {
+    const value = state?.result?.commitSha ?? state?.revision ?? state?.result?.revision ?? state?.result?.workspaceRevision;
+    if (Number.isSafeInteger(value) && value >= 0) return String(value);
+    return typeof value === 'string' && value.trim() ? value.trim().slice(0, 64) : null;
+  };
+
+  const verifyTaskAndJournal = async input => {
+    const verification = await verifyTask(input);
+    if (verification?.status !== 'passed' || !runtime.journal || typeof runtime.journal.append !== 'function') {
+      return verification;
+    }
+    const artifactDigest = boundTaskArtifactDigest(input?.result);
+    const revision = taskRevisionOf({ result: input?.result, revision: input?.result?.workspaceRevision });
+    if (!/^[a-f0-9]{64}$/.test(artifactDigest ?? '') || !revision) return verification;
+    const already = runtime.journal.entries.some(entry =>
+      entry?.kind === 'verification' && entry.name === 'independent.artifact' &&
+      entry.output?.artifactDigest === artifactDigest &&
+      String(entry.output?.revision ?? '') === revision &&
+      entry.output?.resultDigest === (input.resultDigest ?? artifactDigest));
+    if (!already) {
+      await runtime.journal.append({
+        kind: 'verification',
+        name: 'independent.artifact',
+        status: 'passed',
+        input: {
+          artifactDigest, revision,
+          planDigest: input.planDigest, taskId: input.task?.id ?? null,
+          projectId: input.projectId, missionId: input.missionId
+        },
+        output: {
+          status: 'passed',
+          resultDigest: artifactDigest,
+          artifactDigest,
+          revision,
+          verifier: verification.verifier ?? verification.evaluatorDigest ?? 'independent-verifier',
+          evaluatorDigest: verification.evaluatorDigest ?? null,
+          taskResultDigest: input.resultDigest ?? null
+        }
+      });
+    }
+    return verification;
+  };
+
+  async function settleCompositeDelivery({
+    compiledPlan, taskStates, requirementContract, projectId, missionId, completeMission = false
+  }) {
+    if (!isRecord(taskStates) || !runtime.journal || typeof runtime.journal.append !== 'function') {
+      return { ok: false, reason: 'COMPOSITE_DELIVERY_CONTEXT_UNAVAILABLE' };
+    }
+    const revisionContract = resolveCompositeDeliveryRevision({
+      revisionApplicability: compiledPlan?.revisionApplicability ?? requirementContract?.revisionApplicability ?? 'required',
+      taskStates, compiledPlan
+    });
+    const composed = composeCompositeDeliveryManifest({
+      compiledPlan, taskStates, requirementContract: requirementContract ?? null,
+      finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries)
+    });
+    const evaluated = composed.ok && revisionContract.status === 'ok'
+      ? evaluateCompositeDeliveryManifest(composed.manifest, {
+        compiledPlan, taskStates,
+        requirementContract: requirementContract ?? null,
+        journalEntries: runtime.journal.entries,
+        projectId, missionId, planDigest: compiledPlan.planDigest,
+        revision: revisionContract.revision,
+        revisionApplicability: revisionContract.applicability
+      })
+      : { status: revisionContract.status !== 'ok' ? revisionContract.status : 'not_run',
+        reason: composed.ok ? revisionContract.reason : composed.reason };
+    if (evaluated.status !== 'passed') {
+      return { ok: false, reason: evaluated.reason ?? 'COMPOSITE_DELIVERY_NOT_PASSED', evaluated };
+    }
+    const already = runtime.journal.entries.some(entry =>
+      entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME &&
+      entry.output?.resultDigest === composed.manifest.digest);
+    if (!already) {
+      await runtime.journal.append({
+        kind: 'verification',
+        name: COMPOSITE_DELIVERY_VERIFICATION_NAME,
+        status: 'passed',
+        input: {
+          planDigest: compiledPlan.planDigest,
+          requirementDigest: composed.manifest.requirementDigest,
+          requiredTaskIds: composed.manifest.requiredTaskIds
+        },
+        output: {
+          status: 'passed',
+          resultDigest: composed.manifest.digest,
+          deliveryDigest: composed.manifest.finalArtifactDigest,
+          finalArtifactDigest: composed.manifest.finalArtifactDigest,
+          evaluator: evaluated.evaluator,
+          manifest: composed.manifest
+        }
+      });
+    }
+    if (completeMission) {
+      const current = await coordinator.getMission({ projectId, missionId });
+      if (current?.state === 'executing') {
+        await append({
+          projectId, missionId, type: 'mission.verification_started',
+          payload: { planDigest: compiledPlan.planDigest },
+          idempotencyKey: 'mission-verification-started:' + compiledPlan.planDigest
+        });
+      }
+      const verifying = await coordinator.getMission({ projectId, missionId });
+      if (verifying?.state === 'verifying') {
+        await append({
+          projectId, missionId, type: 'mission.completed',
+          payload: { planDigest: compiledPlan.planDigest },
+          idempotencyKey: 'mission-completed:' + compiledPlan.planDigest
+        });
+      }
+    }
+    return { ok: true, deliveryDigest: composed.manifest.finalArtifactDigest, evaluated };
+  }
+
   return Object.freeze({
 
     async proposeAdaptiveExperiment({ projectId, missionId, missionFence, candidate } = {}) {
@@ -756,7 +871,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         toolRegistry: registry,
         missionToolBindings: bindings,
         authorizeTask: authorizeAndCaptureApproval,
-        verifyTask,
+        verifyTask: verifyTaskAndJournal,
         consumeApproval,
         ownerId,
         missionFence,
@@ -865,48 +980,17 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
 
       let deliveryDigest = null;
-      if (result?.status === 'completed' && isRecord(result.taskStates) &&
-          runtime.journal && typeof runtime.journal.append === 'function') {
-        const composed = composeCompositeDeliveryManifest({
-          compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null
-        });
-        if (!composed.ok) {
-          return {
-            ...result, status: 'blocked', reason: composed.reason, missionId, projectId,
-            planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
-          };
-        }
-        const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+      let deliveryReason = null;
+      if (result?.status === 'completed') {
+        const settled = await settleCompositeDelivery({
           compiledPlan, taskStates: result.taskStates,
           requirementContract: mission.requirementContract ?? null,
-          journalEntries: runtime.journal.entries,
-          projectId, missionId, planDigest: compiledPlan.planDigest
+          projectId, missionId, completeMission: false
         });
-        if (evaluated.status !== 'passed') {
-          return {
-            ...result, status: 'blocked', reason: evaluated.reason ?? 'COMPOSITE_DELIVERY_NOT_VERIFIED',
-            missionId, projectId, planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
-          };
-        }
-        await runtime.journal.append({
-          kind: 'verification',
-          name: COMPOSITE_DELIVERY_VERIFICATION_NAME,
-          status: 'passed',
-          input: {
-            planDigest: compiledPlan.planDigest,
-            requirementDigest: composed.manifest.requirementDigest,
-            requiredTaskIds: composed.manifest.requiredTaskIds
-          },
-          output: {
-            status: 'passed',
-            resultDigest: composed.manifest.digest,
-            deliveryDigest: composed.manifest.digest,
-            finalArtifactDigest: composed.manifest.finalArtifactDigest,
-            evaluator: evaluated.evaluator,
-            manifest: composed.manifest
-          }
-        });
-        deliveryDigest = composed.manifest.digest;
+        // Task states may stay completed. The mission-level outcome stays unknown
+        // until composite delivery passes, so continuation is not rewritten as blocked.
+        if (!settled.ok) deliveryReason = settled.reason ?? 'COMPOSITE_DELIVERY_NOT_PASSED';
+        else deliveryDigest = settled.deliveryDigest;
       }
 
       if (result?.status === 'awaiting_approval') {
@@ -937,7 +1021,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
       }
 
-      if (result?.status === 'completed') {
+      if (result?.status === 'completed' && deliveryDigest) {
         const current = await coordinator.getMission({ projectId, missionId });
         if (current?.state === 'executing') {
           await append({
@@ -957,7 +1041,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       }
       return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
         ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}),
-        ...(deliveryDigest ? { deliveryDigest } : {}) };
+        ...(deliveryDigest ? { deliveryDigest } : {}),
+        ...(deliveryReason ? { status: 'outcome_unknown', reason: deliveryReason, deliveryStatus: 'not_passed' } : {}) };
     },
 
     async settleVerifiedDelivery({ projectId, missionId, taskStates = null, compiledPlan = null } = {}) {
@@ -1008,41 +1093,11 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           }
         }
       }
-      const composed = composeCompositeDeliveryManifest({
-        compiledPlan: plan, taskStates: states, requirementContract: mission.requirementContract ?? null
-      });
-      if (!composed.ok) return { ok: false, reason: composed.reason };
-      const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
+      return settleCompositeDelivery({
         compiledPlan: plan, taskStates: states,
         requirementContract: mission.requirementContract ?? null,
-        journalEntries: runtime.journal.entries,
-        projectId, missionId, planDigest: plan.planDigest
+        projectId, missionId, completeMission: true
       });
-      if (evaluated.status !== 'passed') return { ok: false, reason: evaluated.reason };
-      const already = runtime.journal.entries.some(entry =>
-        entry?.kind === 'verification' && entry.name === COMPOSITE_DELIVERY_VERIFICATION_NAME &&
-        entry.output?.resultDigest === composed.manifest.digest);
-      if (!already) {
-        await runtime.journal.append({
-          kind: 'verification',
-          name: COMPOSITE_DELIVERY_VERIFICATION_NAME,
-          status: 'passed',
-          input: {
-            planDigest: plan.planDigest,
-            requirementDigest: composed.manifest.requirementDigest,
-            requiredTaskIds: composed.manifest.requiredTaskIds
-          },
-          output: {
-            status: 'passed',
-            resultDigest: composed.manifest.digest,
-            deliveryDigest: composed.manifest.digest,
-            finalArtifactDigest: composed.manifest.finalArtifactDigest,
-            evaluator: evaluated.evaluator,
-            manifest: composed.manifest
-          }
-        });
-      }
-      return { ok: true, deliveryDigest: composed.manifest.digest };
     }
   });
 }
