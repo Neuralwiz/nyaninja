@@ -2198,6 +2198,29 @@ export async function handleRepairControlRequest(request, env) {
     }
 
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {
+      // Studio receives a project-scoped status projection only. The operator
+      // endpoint below retains its independent credentials and recovery details.
+      if (!request.headers.has('authorization') && /^[a-f0-9]{32}$/.test(projectId)) {
+        const access = await authorizeProjectOrGrant(request, projectId, env, 'mission.read');
+        if (access.response) return access.response;
+        let missionId;
+        try { missionId = decodeURIComponent(parts[4]); }
+        catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) {
+          return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+        }
+        try {
+          const mission = await access.project.getMission({ projectId, missionId });
+          if (!mission || mission.projectId !== projectId || mission.missionId !== missionId) {
+            return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+          }
+          return response(200, { ok: true, mission: {
+            projectId, missionId,
+            state: typeof mission.state === 'string' ? mission.state.slice(0, 64) : 'unknown',
+            updatedAt: typeof mission.updatedAt === 'string' ? mission.updatedAt.slice(0, 64) : null
+          } });
+        } catch { return response(503, { ok: false, error: 'MISSION_STATUS_UNAVAILABLE' }); }
+      }
       assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const missionId = projectFromPath(parts[4]);
