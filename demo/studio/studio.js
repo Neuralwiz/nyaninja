@@ -3447,7 +3447,8 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
  finally{if(!ownerStillHoldsBrowser(signal))endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
 }
 let chatRestoreGeneration=0;
-async function restoreChatSession({showError=false}={}){
+async function restoreChatSession({showError=false,sharedRefresh=false}={}){
+ const restoringProjectId=projectId;
  if(!activeMissionId)return false;
  const generation=++chatRestoreGeneration;
  const restoringMissionId=activeMissionId;
@@ -3455,7 +3456,9 @@ async function restoreChatSession({showError=false}={}){
   const loaded=await loadAllMissionChat(restoringMissionId);
   if(!loaded.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=loaded.payload;
-  if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
+  if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId||projectId!==restoringProjectId)return false;
+  if(payload.mission?.projectId&&payload.mission.projectId!==restoringProjectId)return false;
+  if(sharedRefresh&&!studioIdleForSharedFollow())return false;
   if(payload.budget&&typeof payload.budget==="object")applyMissionBudget(payload.budget);
   // Hydration is a replacement, never an append: repeated restores cannot duplicate a transcript.
   const log=$("#chatLog");log.replaceChildren();log.classList.remove("active");chatHistory.length=0;
@@ -4472,7 +4475,7 @@ function openRequestedStartupProject(){
  return switchProject(requestedStartupProjectId,{missionId:requestedStartupMissionId});
 }
 void Promise.resolve(window.nyaNinjaWorkspaceReady).catch(()=>null).then(()=>openRequestedStartupProject()?null:restoreChatSession()).then(async()=>{renderProjectTitle();await resumeFreshProjectDraft();await loadMissionLibrary();workspacePanel.refresh();window.nyaNinjaRememberWorkspaceActive?.();});
-let sharedFollowBusy=false,sharedChatFingerprint="";
+let sharedFollowBusy=false,sharedChatFingerprint="",sharedBudgetFingerprint="";
 function studioIdleForSharedFollow(){
  if(pendingHandoff||$("#commandForm")?.classList.contains("busy"))return false;
  const input=$("#commandInput");
@@ -4482,7 +4485,7 @@ function studioIdleForSharedFollow(){
 function sharedChatMark(payload){
  const messages=Array.isArray(payload?.messages)?payload.messages:[];
  const last=messages.at(-1)||{};
- return [messages.length,last.id||"",String(last.content||"").length,payload?.pendingRun?.status||"",payload?.pendingRun?.runId||"",payload?.mission?.updatedAt||"",payload?.mission?.state||""].join(":");
+ return JSON.stringify([projectId,activeMissionId,messages.length,last.id,last.content,last.status,last.reason,last.deliveryStatus,last.outcomeVerification,last.receiptCount,payload?.pendingRun?.status,payload?.pendingRun?.runId,payload?.mission?.updatedAt,payload?.mission?.state]);
 }
 async function followSharedWorkspace(){
  if(sharedFollowBusy||!activeMissionId||!studioIdleForSharedFollow())return;
@@ -4501,10 +4504,22 @@ async function followSharedWorkspace(){
   const payload=await response.json();
   if(payload?.ok!==true||!Array.isArray(payload.messages))return;
   if(projectId!==nextProject||activeMissionId!==nextMission)return;
-  const mark=sharedChatMark(payload);
-  if(mark===sharedChatFingerprint)return;
+  if((payload.mission?.missionId&&payload.mission.missionId!==nextMission)||
+     (payload.mission?.projectId&&payload.mission.projectId!==nextProject))return;
   if(!studioIdleForSharedFollow())return;
-  if(await restoreChatSession())sharedChatFingerprint=mark;
+  const mark=sharedChatMark(payload);
+  const budgetMark=JSON.stringify([nextProject,nextMission,payload.budget]);
+  if(mark===sharedChatFingerprint){
+   if(payload.budget&&budgetMark!==sharedBudgetFingerprint){
+    applyMissionBudget(payload.budget);
+    sharedBudgetFingerprint=budgetMark;
+   }
+   return;
+  }
+  if(await restoreChatSession({sharedRefresh:true})&&projectId===nextProject&&activeMissionId===nextMission){
+   sharedChatFingerprint=mark;
+   sharedBudgetFingerprint=budgetMark;
+  }
  }catch{}
  finally{sharedFollowBusy=false;}
 }
