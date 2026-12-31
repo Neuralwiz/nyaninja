@@ -565,7 +565,7 @@ export function createApplicationBridgeTools({
   };
 
   // persistence 'trial' keeps only trial renders; 'commit' persists only a successful run.
-  const runBlender = async (request, persistence = 'all') => {
+  const runBlender = async (request, persistence = 'all', operationContext = {}) => {
     if (typeof localBlender?.run === 'function') return localBlender.run(request);
     if (!executionAgent?.executeTerminal || !projectCoordinator) throw new Error('APPLICATION_EXECUTION_UNAVAILABLE');
     const requestId = typeof request?.requestId === 'string' && request.requestId ? request.requestId : createHash('sha256').update(JSON.stringify(request) + ':' + Date.now() + ':' + Math.random()).digest('hex').slice(0, 32);
@@ -627,6 +627,8 @@ export function createApplicationBridgeTools({
     const executionReceipt = {
       schema: 'nyaninja/blender-execution-receipt/v1',
       requestId, requestSha256,
+      operationId: typeof operationContext.operationId === 'string' ? operationContext.operationId : null,
+      executionId: typeof operationContext.executionId === 'string' ? operationContext.executionId : null,
       resultSha256: sha256(JSON.stringify(parsed)),
       sceneDigest: parsed.observation?.sceneDigest ?? null,
       persistence,
@@ -923,7 +925,7 @@ export function createApplicationBridgeTools({
         additionalProperties: false
       },
       normalizeArguments: normalizeBlenderInvokeArguments,
-      execute: async (rawInput) => {
+      execute: async (rawInput, operationContext = {}) => {
         const normalizedInput = normalizeBlenderInvokeArguments(rawInput ?? {});
         const {
           applicationId, isolateVerification, expectedCandidateSha256, useDiscoveredComposition, rollbackOnRegression, rollbackOnVisualRegression, changeScope, experiment
@@ -1439,7 +1441,7 @@ export function createApplicationBridgeTools({
           ...(expectedCommitSceneDigest ? { expectedCommitSceneDigest } : {}),
           ...(expectedCommitContentDigest ? { expectedCommitContentDigest } : {}),
           ...(acceptedScope ? { changeScope } : {})
-        }, guarded || experimentReport ? 'commit' : 'all');
+        }, guarded || experimentReport ? 'commit' : 'all', operationContext);
         if (ran.status !== 'ok') return ran;
         for (const item of authoredScripts) {
           if (typeof item.args?.source === 'string' && item.args.source && typeof item.args?.path === 'string') {
