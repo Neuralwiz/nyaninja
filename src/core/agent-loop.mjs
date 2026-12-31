@@ -1701,7 +1701,13 @@ export async function runAgent({
     });
     const recoveryHint=prerequisites.nextProducer
      ? 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). Produce them with '+prerequisites.nextProducer+' before retrying. Do not repeat the unchanged verifier call. This is not authorization.'
-     : 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). No available producer can currently supply them. Report the blocker instead of repeating the same call.';
+     : prerequisites.classification==='interrupted_execution'
+      ? 'A prior execution has an unknown outcome. Reconcile its persisted effects and exact artifact identity before retrying. Do not repeat the write blindly.'
+      : prerequisites.classification==='resource_exhaustion'
+       ? 'The operation is blocked by resource exhaustion. Preserve existing work and report the resource blocker.'
+       : prerequisites.classification==='cyclic_prerequisite'
+        ? 'The prerequisite graph contains a cycle. Report the dependency cycle instead of retrying unchanged operations.'
+        : 'This operation was not executed because required inputs are missing ('+prerequisites.classification+'). No recovery producer is currently recommended. Report the blocker instead of repeating the same call.';
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
      status:'blocked',reason:'CAPABILITY_PREREQUISITE_MISSING',classification:prerequisites.classification,
      missingPrerequisites:prerequisites.missingPrerequisites,nextProducer:prerequisites.nextProducer,
