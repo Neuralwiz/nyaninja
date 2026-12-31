@@ -12,6 +12,13 @@ export function createAgentRunBudget({
   let activeStartedAt = started;
   let runCostUsd = 0;
   let pausedAt = null;
+  // Both limits constrain this run; zero remaining credit is a real limit.
+  const effectiveCostLimit = () => {
+    const limits = [];
+    if (Number.isFinite(policy.maxRunCostUsd) && policy.maxRunCostUsd > 0) limits.push(policy.maxRunCostUsd);
+    if (Number.isFinite(policy.remainingUsd)) limits.push(Math.max(0, policy.remainingUsd));
+    return limits.length ? Math.min(...limits) : null;
+  };
 
   return {
     remainingRunMs() {
@@ -38,13 +45,12 @@ export function createAgentRunBudget({
     },
     exhaustedReason() {
       if (this.remainingRunMs() <= 0) return 'RUN_TIME_BUDGET';
-      if (policy.maxRunCostUsd > 0 && runCostUsd >= policy.maxRunCostUsd) return 'COST_CEILING_EXCEEDED';
+      if (effectiveCostLimit() !== null && runCostUsd >= effectiveCostLimit()) return 'COST_CEILING_EXCEEDED';
       return null;
     },
     remainingUsd() {
-      if (Number.isFinite(policy.remainingUsd)) return Math.max(0, policy.remainingUsd - runCostUsd);
-      if (policy.maxRunCostUsd > 0) return Math.max(0, policy.maxRunCostUsd - runCostUsd);
-      return null;
+      const limit = effectiveCostLimit();
+      return limit === null ? null : Math.max(0, limit - runCostUsd);
     },
     pause() {
       if (pausedAt == null) pausedAt = now();
