@@ -356,8 +356,7 @@ export function productPrerequisiteToolHints(rows = [], availableTools = [], { p
       receipts: rows,
       availableTools
     });
-    return (preview.availableProducers.length ? preview.availableProducers : preview.producers)
-      .filter(name => available.has(name));
+    return preview.nextProducer ? [preview.nextProducer] : [];
   }
   if (!Array.isArray(state.render?.suppliedViewIds) || state.render.suppliedViewIds.length === 0) {
     return ['chat_asset_render_evidence'].filter(name => available.has(name));
