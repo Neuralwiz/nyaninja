@@ -1681,7 +1681,13 @@ export async function runAgent({
    });
    const receiptOnlyCandidateGap=['chat_asset_inspect','chat_asset_render_preview'].includes(tool.name)&&
     prerequisites.missingPrerequisites.includes('candidate')&&prerequisites.classification==='missing_artifact';
-   if(prerequisites.mapped&&prerequisites.status==='blocked'&&prerequisites.classification!=='missing_knowledge'&&!receiptOnlyCandidateGap){
+   // A manifest reference is not evidence: the importer must independently verify its bytes.
+   const recoverableManifestGap=tool.name==='chat_asset_import_engine_manifest'&&
+    prerequisites.missingPrerequisites.length===1&&prerequisites.missingPrerequisites[0]==='workspace-glb'&&
+    ['missing_artifact','missing_capability','failed_producer'].includes(prerequisites.classification)&&
+    typeof call.arguments?.manifestPath==='string'&&call.arguments.manifestPath.length>0&&
+    /^[a-f0-9]{64}$/.test(call.arguments?.manifestSha256??'');
+   if(prerequisites.mapped&&prerequisites.status==='blocked'&&prerequisites.classification!=='missing_knowledge'&&!receiptOnlyCandidateGap&&!recoverableManifestGap){
     const receipt=await record({
      kind:'tool',name:tool.name,status:'blocked',input:call.arguments,
      output:{
