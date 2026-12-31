@@ -7,12 +7,12 @@
 //   * the header shows remaining credits (from /api/credits) and a per-mission cost that counts each event once,
 //   * an authorized continuation claims the composer before the paid POST, so stop, a new message or a Mission
 //     switch during a delayed /continuation/run cannot retarget that wakeup, and a stale status reply is ignored.
-import { createServer } from 'node:http';
+import { createServer } from 'node:https';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { injectArtifactOrigin, launchResponse, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
+import { injectArtifactOrigin, startStudioArtifactOrigin } from './studio-artifact-smoke.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STUDIO = resolve(ROOT, 'demo/studio');
@@ -28,9 +28,15 @@ const state = {
   delayContinuationGet: false, continuationRunStatus: 200, releaseContinuationRun: null, releaseContinuationGet: null
 };
 
-const server = createServer(async (req, res) => {
+let studioOrigin = '';
+const artifact = await startStudioArtifactOrigin();
+const artifactOrigin = artifact.origin;
+const server = createServer(artifact.tls, async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const path = url.pathname;
+  if (path.startsWith('/v1/') && (path.endsWith('/preview-launch') || path.endsWith('/preview') || path.endsWith('/launch'))) {
+    return artifact.handleStudioLaunch(req, res, studioOrigin);
+  }
   let body = '';
   for await (const chunk of req) body += chunk;
   if (path === '/api/chat' && req.method === 'POST') {
@@ -88,7 +94,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     if (req.headers['x-nyaninja-project-key'] !== projectKey || url.searchParams.get('projectId') !== projectId) return res.end(JSON.stringify({ ok: false }));
     if (state.credits === 'off') return res.end(JSON.stringify({ ok: true, connected: false, reason: 'MANAGEMENT_KEY_MISSING', setup: { secret: 'XAI_MANAGEMENT_KEY' } }));
-    return res.end(JSON.stringify({ ok: true, connected: true, remainingUsd: 12.5, spentTodayUsd: 0.4321, asOf: new Date().toISOString(), source: 'xai-management-api' }));
+    return res.end(JSON.stringify({ ok: true, connected: true, remainingUsd: 12.5, pendingUsd: 0, availableUsd: 12.5, availability: "estimated", spentTodayUsd: 0.4321, asOf: new Date().toISOString(), source: 'xai-management-api' }));
   }
   if (path.endsWith('/live/stop')) { state.stops++; res.writeHead(202, { 'content-type': 'application/json' }); return res.end('{"ok":true,"stopped":true}'); }
   if (path.endsWith('/live')) {
@@ -102,14 +108,6 @@ const server = createServer(async (req, res) => {
     }
     res.writeHead(404, { 'content-type': 'application/json' });
     return res.end(JSON.stringify({ ok: false, error: state.scenario === 'live-ended' ? 'LIVE_RUN_ENDED' : 'LIVE_RUN_PAUSED' }));
-  }
-  if (path.startsWith('/v1/') && (path.endsWith('/preview') || path.endsWith('/preview-launch')) && req.method === 'POST') {
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
-  }
-  if (path.startsWith('/v1/') && path.endsWith('/preview')) {
-    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-    return res.end(launchResponse(artifactOrigin, projectId, 'preview'));
   }
   if (path.startsWith('/v1/')) {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -137,18 +135,18 @@ const server = createServer(async (req, res) => {
     res.end(file === 'index.html' ? injectArtifactOrigin(content, artifactOrigin) : content);
   } catch { res.writeHead(404).end(); }
 });
-const artifact = await startStudioArtifactOrigin();
-const artifactOrigin = artifact.origin;
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = 'http://127.0.0.1:' + server.address().port + '/';
-const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
+studioOrigin = 'https://127.0.0.1:' + server.address().port;
+artifact.bindStudioOrigin(studioOrigin);
+const base = studioOrigin + '/';
+const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox', '--ignore-certificate-errors'] } : { args: ['--ignore-certificate-errors'] });
 const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 
 async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = {}, autoplay = false, mission = null } = {}) {
   state.scenario = scenario; state.chatPosts = []; state.continuationPosts = []; state.continuationGets = []; state.stops = 0; state.livePolls = 0; state.creditsGets = 0;
   state.releaseContinuationRun = null; state.releaseContinuationGet = null;
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, ignoreHTTPSErrors: true });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -164,7 +162,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
       sessionStorage.setItem('nyaninja.autoplay-project', projectId);
     }
   }, { projectId, projectKey, seed, autoplay });
-  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : ''), { waitUntil: 'load' });
+  await page.goto(base + (mission ? '?mission=' + encodeURIComponent(mission) : autoplay ? '?projectId=' + projectId : ''), { waitUntil: 'load' });
   return { page, context, errors };
 }
 
@@ -290,7 +288,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 {
   state.credits = 'off';
   const { page, context, errors } = await open('idle', { viewport: { width: 390, height: 780 } });
-  await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'ej kopplat', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'Ej kopplat', null, { timeout: 10000 });
   await page.click('#studioMenuToggle');
   await page.waitForFunction(() => {
     const rail = document.querySelector('#studioRail');

@@ -43,6 +43,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
+import { createProjectAssetDeleteTool } from './project-asset-tools.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { projectAccessCookieHeader } from './project-access.mjs';
 import { handleOwnerWorkspaceRequest, resolveWorkspaceProjectKey } from './owner-workspace-http.mjs';
@@ -667,6 +668,31 @@ export async function handleRepairControlRequest(request, env) {
     if (parts[3] === 'workspace' && request.method === 'GET') {
       return await handleProjectWorkspaceReadRoutes(request, env, url, parts, projectId);
     }
+    if (parts.length === 5 && parts[3] === 'assets' && request.method === 'DELETE') {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) return response(403, { ok: false, error: 'PROJECT_ASSET_ORIGIN_REJECTED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const assetId = parts[4];
+      try {
+        const body = await readJson(request, 1024);
+        if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId) ||
+            !/^[a-f0-9]{64}$/.test(body?.expectedSha256 ?? '')) {
+          return response(400, { ok: false, error: 'PROJECT_ASSET_DELETE_IDENTITY_INVALID' });
+        }
+        const tool = createProjectAssetDeleteTool({ coordinator: access.project, projectId });
+        const result = await tool.execute({ assetId, expectedSha256: body.expectedSha256 });
+        if (result.status === 'not_found') return response(404, { ok: false, error: result.reason });
+        if (result.status === 'blocked') return response(409, { ok: false, error: result.reason });
+        if (result.status !== 'deleted' || result.deleted !== true) return response(503, { ok: false, error: 'PROJECT_ASSET_DELETE_UNCONFIRMED' });
+        return response(200, { ok: true, asset: result });
+      } catch (error) {
+        if (['PROJECT_ASSET_CONCURRENT_MODIFICATION', 'PROJECT_ASSET_WORKSPACE_CHANGED'].includes(error?.message)) {
+          return response(409, { ok: false, error: error.message });
+        }
+        return errorResponse(error);
+      }
+    }
     if (parts.length === 4 && parts[3] === 'assets' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
@@ -966,27 +992,29 @@ export async function handleRepairControlRequest(request, env) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
-      let saved = [];
+      let saved = [], savedInventoryComplete = false;
       const agent = executionAgentForProject(env, projectId, access.projectKey);
       if (agent && typeof agent.listSavedGames === 'function') {
         try {
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
-          const list = (await agent.listSavedGames()).slice(0, 60);
-          saved = (await Promise.all(list.map(async game => {
-            if (!game.entrypoint) return null;
-            const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
-            if (!capability?.token) return null;
-            const artifactOrigin = artifactPublicOrigin(env);
-            if (!artifactOrigin) return null;
+          const list = await agent.listSavedGames();
+          if (!Array.isArray(list)) throw new Error('SAVED_GAME_INVENTORY_INVALID');
+          const artifactOrigin = artifactPublicOrigin(env);
+          saved = await Promise.all(list.slice(0, 60).map(async game => {
+            const capability = game.entrypoint
+              ? await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null)
+              : null;
+            const launchable = Boolean(capability?.token && artifactOrigin && game.entrypoint);
             const base = '/v1/projects/' + encodeURIComponent(projectId);
             return {
               gameId: game.artifactDigest, title: game.title, kind: game.kind, verdict: game.verdict, proven: game.proven, total: game.total, rtp: game.rtp,
-              revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable: true, saved: true,
-              artifactUrl: artifactOrigin + base + '/artifacts/' + game.artifactDigest + '/' + game.entrypoint,
+              revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable, saved: true,
+              artifactUrl: launchable ? artifactOrigin + base + '/artifacts/' + game.artifactDigest + '/' + game.entrypoint : null,
               thumbnailUrl: game.thumbnail ? base + '/games/' + game.artifactDigest + '/thumbnail' : null
             };
-          }))).filter(Boolean);
-        } catch { saved = []; }
+          }));
+          savedInventoryComplete = list.length <= 60;
+        } catch { savedInventoryComplete = false; }
       }
       try {
         const snapshot = await access.project.getWorkspaceSnapshot();
@@ -994,11 +1022,11 @@ export async function handleRepairControlRequest(request, env) {
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
         if (!entry) return response(200, {
-          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
+          ok: true, savedInventoryComplete, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
         if (typeof html !== 'string') return response(200, {
-          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
+          ok: true, savedInventoryComplete, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const titleMatch = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(html);
         const title = titleMatch
@@ -1006,6 +1034,7 @@ export async function handleRepairControlRequest(request, env) {
           : '';
         return response(200, {
           ok: true,
+          savedInventoryComplete,
           workspaceRevision: snapshot.revision,
           games: [...saved, {
             gameId: 'current-workspace',
@@ -1018,7 +1047,7 @@ export async function handleRepairControlRequest(request, env) {
           }]
         });
       } catch {
-        return saved.length ? response(200, { ok: true, games: saved }) : response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+        return saved.length ? response(200, { ok: true, savedInventoryComplete, games: saved }) : response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
       }
     }
 

@@ -189,21 +189,29 @@ function toolEvidence(entries) {
  * Find the digest of the delivered result. A verifier digest is never used as
  * a substitute for a missing delivered-result digest.
  */
+function verifiedPatchDigest(receipts) {
+  const patchSha256 = savedPatchDigest(receipts);
+  if (!patchSha256) return null;
+  const verification = latestIndependentVerification(receipts);
+  return verification.status === 'passed' && verification.resultDigest === patchSha256 ? patchSha256 : null;
+}
+
 export function findDeliveredResultDigest(receipts, explicit = null) {
   const rows = Array.isArray(receipts) ? receipts : [];
   const composite = findCompositeDeliveryReceipt(rows);
-  if (composite?.digest &&
-      (composite.entry.status == null || composite.entry.status === 'passed') &&
-      composite.entry.output?.status === 'passed') {
-    return composite.digest;
-  }
-  if (RESULT_DIGEST.test(explicit ?? '')) return explicit;
+  const savedPatch = savedPatchDigest(rows);
+  const verifiedPatch = verifiedPatchDigest(rows);
   for (let index = rows.length - 1; index >= 0; index--) {
     const entry = rows[index];
     if (!entry || entry.kind === 'verification') continue;
+    if (entry.kind === 'tool' && entry.name === 'product_source_save_patch') continue;
     const output = entry.output && typeof entry.output === 'object' ? entry.output : {};
     const candidate = digestOrNull(output.deliveryDigest) ?? digestOrNull(output.deliveredResultDigest);
-    if (candidate) return candidate;
+    if (candidate && !(savedPatch && candidate === savedPatch && !verifiedPatch)) return candidate;
+    if (entry.kind === 'mission' && entry.name === 'studio.artifact_presented' &&
+        digestOrNull(output.artifactDigest ?? output.deliveryDigest)) {
+      return output.artifactDigest ?? output.deliveryDigest;
+    }
     if (entry.kind === 'tool' && entry.name === 'project_build' &&
         ['ok', 'passed', 'completed'].includes(entry.status) &&
         digestOrNull(output.artifactDigest) &&
@@ -214,6 +222,20 @@ export function findDeliveredResultDigest(receipts, explicit = null) {
         digestOrNull(output.chatAsset?.sha256 ?? output.sha256)) {
       return output.chatAsset?.sha256 ?? output.sha256;
     }
+    if (entry.kind === 'tool' && entry.name === 'mission_laboratory_export' &&
+        entry.status === 'ok' && verifiedPatch &&
+        digestOrNull(output.sha256 ?? output.patchSha256) === verifiedPatch) {
+      return verifiedPatch;
+    }
+  }
+  if (RESULT_DIGEST.test(explicit ?? '') && explicit !== composite?.digest &&
+      !(savedPatch && explicit === savedPatch && !verifiedPatch)) {
+    return explicit;
+  }
+  if (composite?.manifest?.finalArtifactDigest &&
+      RESULT_DIGEST.test(composite.manifest.finalArtifactDigest) &&
+      composite.manifest.finalArtifactDigest !== composite.digest) {
+    return composite.manifest.finalArtifactDigest;
   }
   // A single shared task result digest can identify the delivered result.
   // Distinct task digests are not collapsed into the last verifier digest.
@@ -276,7 +298,8 @@ function compositeDeliveryBound({
   if (!composite?.manifest || !composite.digest) return false;
   if (composite.entry.status === 'failed' || composite.entry.output?.status !== 'passed') return false;
   if (digestCompositeDeliveryManifest(composite.manifest) !== composite.digest) return false;
-  if (composite.digest !== deliveredDigest &&
+  if (!RESULT_DIGEST.test(composite.manifest.finalArtifactDigest ?? '') ||
+      composite.manifest.finalArtifactDigest === composite.digest ||
       composite.manifest.finalArtifactDigest !== deliveredDigest) return false;
   if (projectId && composite.manifest.projectId !== projectId) return false;
   if (missionId && composite.manifest.missionId !== missionId) return false;
@@ -351,7 +374,7 @@ export function composeMissionOutcomeVerification({
       taskRows.every(row => row.resultDigest === deliveredDigest))
   );
   const compositeReceipt = findCompositeDeliveryReceipt(receipts);
-  const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
+  const deliveryBound = committedDelivery ? compositeBound : (compositeReceipt ? compositeBound : singleDigestBound);
 
   let outcomeVerification = 'not_run';
   if (chainFailed || conflicts.length) outcomeVerification = chainFailed ? 'failed' : 'not_run';

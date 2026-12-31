@@ -2,7 +2,13 @@ import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
-import { rejectNonCanonicalArtifactRequest } from './artifact-access.mjs';
+import { artifactPathNeedsCanonicalCheck, rawRequestPath, rejectNonCanonicalArtifactRequest } from './artifact-access.mjs';
+import { logRedactedArtifactRequest } from './artifact-browser-contract.mjs';
+
+function observeArtifactRequest(request) {
+  if (!artifactPathNeedsCanonicalCheck(rawRequestPath(request?.url))) return;
+  logRedactedArtifactRequest(request);
+}
 export { AgentModelGateway } from './agent-model-gateway.mjs';
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
@@ -17,10 +23,12 @@ export default {
     // Inspect the raw request target before WHATWG URL parsing. Encoded dot
     // segments such as %2e%2e are otherwise normalized into a different file.
     if (rejectNonCanonicalArtifactRequest(request)) {
+      observeArtifactRequest(request);
       return new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND' }), {
         status: 404, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
       });
     }
+    observeArtifactRequest(request);
     const url = new URL(request.url);
     // The former standalone FORGE shell created its own browser project and Mission.
     // Keep its static prototype unreachable: asset work now runs only through the

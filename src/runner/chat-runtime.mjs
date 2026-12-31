@@ -170,6 +170,7 @@ import {
 import { redactWithSecrets, scrubSecretPayload } from '../core/secret-redaction.mjs';
 import { delegatedGrantChatCapabilities, wrapDelegatedGrantCostBudget } from './delegated-agent-grant-store.mjs';
 import { composeMissionDeliveryStatus, composeMissionOutcomeVerification, findDeliveredResultDigest, missionPlanLineage } from '../core/mission-outcome-verification.mjs';
+import { studioArtifactPresentationReceipt } from '../core/composite-delivery-manifest.mjs';
 import {
   sourceInspectionRemainsIncomplete,
   sourceInvestigationFinishGuard
@@ -1648,6 +1649,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       path: activeGameArtifact.entrypoint
     }, env).catch(() => null);
     if (!grant) return null;
+    if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(activeGameArtifact.artifactDigest ?? '')) {
+      const presentation = studioArtifactPresentationReceipt({
+        artifactDigest: activeGameArtifact.artifactDigest,
+        revision: activeGameArtifact.workspaceRevision ?? null,
+        projectId: requestedProjectId,
+        missionId
+      });
+      if (presentation && !runtime.journal.entries.some(entry =>
+        entry?.name === 'studio.artifact_presented' &&
+        entry.output?.artifactDigest === activeGameArtifact.artifactDigest &&
+        entry.output?.launch === true)) {
+        await runtime.journal.append(presentation);
+      }
+    }
     await executionAgent.executeBrowserScoped({
       missionFence: currentMissionRunFence(),
       code: artifactGrantBrowserBootstrap(grant)
@@ -1940,7 +1955,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           expectedSha256: previous?.sha256 ?? null,
           missionRunFence: currentMissionRunFence()
         });
-        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
+        return { status: 'saved', commitSha: parsed.commitSha, path: parsed.path, sha256: saved.sha256, artifactDigest: saved.sha256, bytes: parsed.bytes, gitHubWrite: false, pullRequest: false };
       }
     });
   }
@@ -2297,6 +2312,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               status: accepted ? 'ok' : rejected,
               contractDigest: evaluated?.contractDigest ?? null,
               evaluation: evaluated,
+              artifactDigest: source.patchSha256,
+              patchSha256: source.patchSha256,
               verification: {
                 status: accepted ? 'accepted' : rejected,
                 independent: true,
@@ -3723,6 +3740,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? result.artifactDigest ?? null,
+          revision: snapshot.revision,
           runtimeSelection,
           assetInventoryDigest: binaryAssets.inventoryDigest,
           ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
@@ -3789,6 +3808,30 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
               promotionAuthorized: false
             };
           }
+        }
+        if (runtime?.journal?.append && /^[a-f0-9]{64}$/.test(completedBuild.artifactDigest ?? '') &&
+            (completedBuild.status === 'commands_passed' || completedBuild.status === 'passed' ||
+              browserEvidence.status === 'inspected' || browserEvidence.status === 'passed')) {
+          await runtime.journal.append({
+            kind: 'evidence',
+            name: 'runnable',
+            status: 'passed',
+            input: {
+              evidence: {
+                schema: 'nyaninja/evidence/v1',
+                status: 'passed',
+                kind: browserEvidence.status === 'inspected' || browserEvidence.status === 'passed' ? 'browser' : 'build',
+                subject: { type: 'artifact', id: completedBuild.artifactDigest },
+                revision: snapshot.revision,
+                digests: { artifact: completedBuild.artifactDigest }
+              }
+            },
+            output: {
+              status: 'passed',
+              artifactDigest: completedBuild.artifactDigest,
+              revision: snapshot.revision
+            }
+          });
         }
         projectBuildResults.set(buildKey, completedBuild);
         if (!rollbackRetestInProgress && confirmedGameRegression(completedBuild.qualityFeedback)) {
@@ -5843,6 +5886,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
   let laboratoryChatDispatch = null;
   let laboratoryIdentity = {};
   let missionExecutionReady = false;
+  let commanderBridge = null;
   let missionTaskVerifier = null;
   let missionExecutionCatalog = [];
   let missionRepairVerifier = null;
@@ -6405,7 +6449,7 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       );
 
       missionExecutionReady = missionExecutionCatalog.length > 0;
-      const commanderBridge = createCommanderMissionBridge({
+      commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
         registry,
@@ -6939,6 +6983,22 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
     missionExecutionCatalog,
     resumeDispatch: resumeCommittedMission ? { name: 'mission_execute_committed', arguments: {} } : null,
     getToolInputDigest: async ({ tool, arguments: args }) => {
+      if (tool === 'product_source_checkout') {
+        try {
+          const inspect = typeof executionAgent?.inspectProductSourceIdentity === 'function'
+            ? executionAgent.inspectProductSourceIdentity.bind(executionAgent)
+            : typeof executionAgent?.inspectProductSource === 'function'
+              ? executionAgent.inspectProductSource.bind(executionAgent)
+              : null;
+          const inspected = inspect ? await inspect(currentMissionRunFence()) : null;
+          if (inspected?.status === 'ok' && /^[a-f0-9]{40}$/.test(inspected.commitSha ?? '') &&
+              /^[a-f0-9]{64}$/.test(inspected.identitySha256 ?? inspected.patchSha256 ?? '')) {
+            return createHash('sha256').update('product-source-checkout:' + inspected.commitSha + ':' +
+              (inspected.identitySha256 ?? inspected.patchSha256)).digest('hex');
+          }
+        } catch { /* A missing checkout must execute instead of replaying an older receipt. */ }
+        return createHash('sha256').update('product-source-checkout-unbound:' + runId + ':' + Date.now()).digest('hex');
+      }
       if (tool === 'terminal_exec') {
         let cwd = typeof args?.cwd === 'string' ? args.cwd : null;
         if (!cwd && typeof executionAgent?.readTerminalSessionCwd === 'function') {
@@ -7102,7 +7162,20 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       if (!base && !current && !construction && !creative) return null;
       if (!current && !construction && !creative) return base;
       const { observationChain, ...rest } = base ?? { revision };
-      return { ...rest, ...(current ? { observation: current } : {}), ...(construction ? { construction } : {}), ...(creative ? { creative } : {}) };
+      // The Operator loop ranks tools from top-level feedback.toolHints.
+      // Nested construction hints stay observational unless they are lifted here.
+      const toolHints = [...new Set([
+        ...(construction?.evidenceBoundNext?.tool ? [construction.evidenceBoundNext.tool] : []),
+        ...(Array.isArray(construction?.toolHints) ? construction.toolHints : []),
+        ...(Array.isArray(rest.toolHints) ? rest.toolHints : [])
+      ])];
+      return {
+        ...rest,
+        ...(current ? { observation: current } : {}),
+        ...(construction ? { construction } : {}),
+        ...(creative ? { creative } : {}),
+        ...(toolHints.length ? { toolHints } : {})
+      };
     },
     capabilityGraph: runtime.getCapabilityGraph({ gameplay: Boolean(executionAgent && projectCoordinator &&
       missionId && isGameWorkIntent(gameGoal) && typeof projectCoordinator.attestGameplayObservation === 'function') }),
@@ -7529,6 +7602,18 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
         receipts: result.receipts ?? []
       })
     };
+  }
+  if (runtime?.journal && commanderBridge && missionId &&
+      ['completed', 'completed_with_caveat'].includes(result?.status)) {
+    try {
+      await commanderBridge.settleVerifiedDelivery({
+        projectId: typeof body.projectId === 'string' ? body.projectId : projectId,
+        missionId
+      });
+      result = { ...result, receipts: runtime.journal.entries };
+    } catch {
+      // Missing delivery evidence stays not_run; outcome verification remains authoritative.
+    }
   }
   const outcomeSnapshot = composeMissionOutcomeVerification({
     receipts: result.receipts, executionStatus: result.status, goal: body.message,

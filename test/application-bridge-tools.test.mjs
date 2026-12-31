@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -301,6 +301,64 @@ test('isolated script visual rollback commits the verified candidate without re-
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+test('application_discover reuses an identity-bound measured scene instead of inspecting twice', { skip: !blenderAvailable }, async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), 'nyaninja-discover-reuse-'));
+  try {
+    const localBlender = createLocalBlenderRunner({
+      workspace,
+      scriptPath: path.join(repoRoot, 'src/core/blender-bridge.py')
+    });
+    let blenderRuns = 0;
+    const counted = {
+      ...localBlender,
+      workspace: localBlender.workspace,
+      observe: (...args) => localBlender.observe(...args),
+      blendExists: (...args) => localBlender.blendExists(...args),
+      readBytes: (...args) => localBlender.readBytes(...args),
+      run: async request => {
+        blenderRuns += 1;
+        return localBlender.run(request);
+      }
+    };
+    const tools = Object.fromEntries(createApplicationBridgeTools({
+      localBlender: counted,
+      projectId: 'bridge-discover',
+      missionRequirements: 'Build a low hull with three stilts. All parts must stay connected.',
+      getMissionRunFence: () => ({ projectId: 'bridge-discover', missionId: 'mission-discover', runId: 'run-discover', attemptId: 'attempt-1' })
+    }).map(tool => [tool.name, tool]));
+    await tools.application_invoke.execute({
+      applicationId: 'blender',
+      resetScene: true,
+      operations: [
+        { op: 'add_primitive', args: { kind: 'cube', name: 'Hull', location: [0, 0, 0.42], scale: [0.42, 0.22, 0.1], semanticId: 'hull' } },
+        { op: 'measure_geometry', args: {} },
+        { op: 'inspect', args: {} },
+        { op: 'save_blend', args: { path: 'assets/application/scene.blend' } }
+      ]
+    });
+    const afterInvoke = blenderRuns;
+    const first = await tools.application_discover.execute({});
+    const afterFirstDiscover = blenderRuns;
+    const second = await tools.application_discover.execute({});
+    const afterSecondDiscover = blenderRuns;
+    assert.equal(first.construction?.geometryAlgorithms?.parts?.length > 0, true);
+    assert.equal(second.construction?.geometryAlgorithms?.parts?.length > 0, true);
+    assert.equal(afterFirstDiscover, afterInvoke, 'first discover should reuse the invoke measurement');
+    assert.equal(afterSecondDiscover, afterFirstDiscover, 'second discover should not inspect the scene again');
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test('rollback verification reads structural feedback only after the async result resolves', async () => {
+  const source = await readFile(path.join(repoRoot, 'src/core/application-bridge-tools.mjs'), 'utf8');
+  const broken = source.split('\n').filter(line =>
+    /await structuralFeedback\(/.test(line) && /\.structuralVerification/.test(line) && !/\(await structuralFeedback\(/.test(line));
+  assert.deepEqual(broken, []);
+  const bound = source.split('\n').filter(line => /\(await structuralFeedback\(/.test(line) && /\.structuralVerification/.test(line));
+  assert.equal(bound.length, 4);
 });
 
 test('invalid exported bytes fail the structural doctor', () => {

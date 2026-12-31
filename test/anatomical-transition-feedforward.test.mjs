@@ -190,11 +190,23 @@ test('verified smooth transitions feed a fresh brief and transfer to a different
     verifiedCases: cases,
     quality: { coveragePercent: 100, preserved: true }
   }));
-  const fresh = selectGeometryAlgorithms({
+  const measured = {
+    keel: situationFromMeasurement({ object: 'keel', hardTransition: true }),
+    lobe: situationFromMeasurement({ object: 'lobe', hardTransition: true })
+  };
+  const unmeasured = selectGeometryAlgorithms({
     requirements: KEEL,
     blenderAvailable: true,
     constructionMethods: library.list(),
     environmentDigest: ENV
+  });
+  assert.equal(unmeasured.parts.every(part => part.operation !== 'add_sdf_mesh'), true);
+  const fresh = selectGeometryAlgorithms({
+    requirements: KEEL,
+    blenderAvailable: true,
+    constructionMethods: library.list(),
+    environmentDigest: ENV,
+    partSituations: measured
   });
   assert.equal(fresh.parts.every(part => part.operation === 'add_sdf_mesh'), true);
   assert.equal(fresh.parts.every(part => part.reason === 'VERIFIED_SMOOTH_TRANSITION_METHOD'), true);
@@ -414,7 +426,11 @@ test('feed-forward construction builds a hierarchical organic form with varied j
       requirements: KEEL,
       blenderAvailable: true,
       constructionMethods: library.list(),
-      environmentDigest: ENV
+      environmentDigest: ENV,
+      partSituations: {
+        keel: situationFromMeasurement({ object: 'keel', hardTransition: true }),
+        lobe: situationFromMeasurement({ object: 'lobe', hardTransition: true })
+      }
     }).parts
   });
   const sdf = fed.operations.find(item => item.op === 'add_sdf_mesh');

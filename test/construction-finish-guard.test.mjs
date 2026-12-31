@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { constructionFinishGuard, constructionState, constructionFeedback, constructionProductUnderstanding } from '../src/core/construction-finish-guard.mjs';
+import { creativeStructureDigest } from '../src/core/creative-geometry-structure.mjs';
 import { composeObservationWorkingSet } from '../src/core/investigation-target.mjs';
 import { composeMissionIntelligence, formatMissionIntelligence } from '../src/core/closed-loop-decision.mjs';
 import { focusMissionTools } from '../src/core/mission-tool-focus.mjs';
@@ -242,4 +243,46 @@ test('construction observations change the Operator next action and stay revisio
   assert.equal(composeMissionIntelligence({ receipts: [stored, inspected, rendered] }).product.visualQuality, 'not_verified');
   assert.equal(constructionProductUnderstanding([stored, inspected, rendered, revised]).inspection, 'not_run');
   assert.equal(constructionProductUnderstanding([stored, inspected, rendered, revised]).assetId, 'b');
+});
+
+test('live construction feedback follows missing verified effects, not invoke counts', () => {
+  const goal = 'Skapa en interaktiv 3D-modell med gånganimation';
+  const tools = ['application_discover', 'application_invoke', 'application_observe', 'application_visual_observe', 'chat_asset_import_engine_manifest'];
+  const empty = constructionFeedback([], goal, tools);
+  assert.equal(empty.evidenceBoundNext?.tool, 'application_discover');
+  assert.equal(empty.evidenceBoundNext?.effect, 'computer.observe');
+  const inspectOnly = [
+    { kind: 'tool', name: 'application_discover', status: 'ok', output: { status: 'ok' } },
+    { kind: 'tool', name: 'application_invoke', status: 'ok', input: { operations: [{ op: 'inspect', args: {} }] }, output: { status: 'ok', sceneDigest: 'a'.repeat(64), blendSha256: 'b'.repeat(64), observation: { objects: [{ name: 'Hull' }] }, operationResults: [{ op: 'inspect' }] } },
+    { kind: 'tool', name: 'application_invoke', status: 'ok', input: { operations: [{ op: 'measure_geometry', args: {} }] }, output: { status: 'ok', sceneDigest: 'a'.repeat(64), blendSha256: 'b'.repeat(64), observation: { objects: [{ name: 'Hull' }] }, operationResults: [{ op: 'measure_geometry' }] } }
+  ];
+  const afterInspect = constructionFeedback(inspectOnly, goal, tools);
+  assert.equal(afterInspect.next, 'construct_candidate');
+  assert.equal(afterInspect.evidenceBoundNext?.effect, 'scene.construct');
+  assert.equal(afterInspect.evidenceBoundNext?.tool, 'application_invoke');
+  const constructed = [...inspectOnly, {
+    kind: 'tool', name: 'application_invoke', status: 'ok',
+    input: { operations: [{ op: 'add_primitive', args: { name: 'Hull' } }] },
+    output: {
+      status: 'ok', sceneDigest: 'c'.repeat(64), blendSha256: 'd'.repeat(64),
+      observation: { objects: [{ name: 'Hull' }] },
+      operationResults: [{ op: 'add_primitive' }],
+      structuralVerification: { status: 'failed', sceneDigest: 'c'.repeat(64) }
+    }
+  }];
+  const afterConstruct = constructionFeedback(constructed, goal, tools);
+  assert.equal(afterConstruct.evidenceBoundNext?.effect, 'structure.verify');
+  assert.equal(afterConstruct.next, 'construct_candidate');
+});
+
+test('an inspect-only application invoke is not a creative revision', () => {
+  const goal = 'Improve the material of the existing asset';
+  const sha = 'a'.repeat(64);
+  const stored = { kind: 'tool', name: 'chat_asset_import_engine_manifest', status: 'ok', output: { status: 'candidate_stored', chatAsset: { assetId: 'a', sha256: sha } } };
+  const visual = { kind: 'tool', name: 'application_visual_observe', status: 'ok', output: { status: 'ok' } };
+  const inspectOnly = { kind: 'tool', name: 'application_invoke', status: 'ok', input: { operations: [{ op: 'inspect', args: {} }] }, output: { status: 'ok', operationResults: [{ op: 'inspect', output: { name: 'Assembly' } }] } };
+  const observe = { kind: 'tool', name: 'application_observe', status: 'ok', output: { status: 'ok', requirementSatisfaction: { status: 'passed', glbSha256: sha, structureDigest: creativeStructureDigest(goal) } } };
+  const revised = { kind: 'tool', name: 'application_invoke', status: 'ok', input: { operations: [{ op: 'add_material', args: { name: 'Skin', object: 'Assembly' } }] }, output: { status: 'ok', sceneDigest: 'c'.repeat(64), operationResults: [{ op: 'add_material', output: { name: 'Skin' } }] } };
+  assert.equal(constructionFinishGuard([stored, visual, inspectOnly, observe], { goal, available: true }).reason, 'MODEL_DELIVERY_INCOMPLETE');
+  assert.equal(constructionFinishGuard([stored, visual, revised, observe], { goal, available: true }), null);
 });
