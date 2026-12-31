@@ -303,26 +303,50 @@ def cleanup_micro_specks(obj, min_verts=12):
 
 
 def annotate_fused_presence(obj, fused):
+    """Measure sampled centerline proximity, not proof of surface preservation."""
+    from mathutils.kdtree import KDTree
+
+    tree = None
+    if obj is not None and obj.type == "MESH" and obj.data and len(obj.data.vertices):
+        tree = KDTree(len(obj.data.vertices))
+        for vertex in obj.data.vertices:
+            tree.insert(obj.matrix_world @ vertex.co, vertex.index)
+        tree.balance()
     marked = []
-    if obj is None or obj.type != "MESH" or not obj.data:
-        return [{**item, "present": False} for item in fused]
-    verts = [obj.matrix_world @ vertex.co for vertex in obj.data.vertices]
     for item in fused:
-        points = item.get("points") if isinstance(item, dict) else None
-        radii = item.get("radii") if isinstance(item, dict) else None
-        radius = 0.12
-        if isinstance(radii, list) and radii:
-            radius = max(0.08, max(float(value) for value in radii) * 2.2)
+        if not isinstance(item, dict):
+            continue
+        evidence = {"method": "centerline-proximity/v2", "sampleCount": 0,
+                    "matchedCount": 0, "coverage": None}
         present = False
-        if isinstance(points, list) and verts:
-            for point in points:
-                if not isinstance(point, (list, tuple)) or len(point) < 3:
-                    continue
-                target = Vector((float(point[0]), float(point[1]), float(point[2])))
-                if any((vertex - target).length <= radius for vertex in verts):
-                    present = True
-                    break
-        marked.append({**item, "present": present})
+        points, radii = item.get("points"), item.get("radii")
+        try:
+            if not isinstance(points, list) or not points or not isinstance(radii, list) or not radii:
+                raise ValueError("missing geometry")
+            if any(not isinstance(p, (list, tuple)) or len(p) != 3 for p in points):
+                raise ValueError("invalid point")
+            centers = [Vector(tuple(float(v) for v in p)) for p in points]
+            widths = [float(r) for r in radii]
+            if any(not math.isfinite(v) for p in centers for v in p) or any(
+                    not math.isfinite(r) or r <= 0 for r in widths):
+                raise ValueError("invalid geometry")
+            # Sample between control points as well as at the endpoints.
+            count = max(17, 4 * (len(centers) - 1) + 1)
+            matched = 0
+            for index in range(count):
+                t = index / (count - 1)
+                target = eval_catmull_rom(centers, t)
+                radius = eval_scalar_spline(widths, t)
+                if tree is not None and radius > 0:
+                    _, _, distance = tree.find(target)
+                    if distance <= 2.2 * radius:
+                        matched += 1
+            evidence.update(sampleCount=count, matchedCount=matched, coverage=matched / count)
+            # Conservative: a missing sampled region must not be hidden by an average.
+            present = matched == count
+        except (ValueError, TypeError, OverflowError):
+            evidence["reason"] = "INVALID_COMPONENT_GEOMETRY"
+        marked.append({**item, "present": present, "presenceEvidence": evidence})
     return marked
 
 
