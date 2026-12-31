@@ -18,7 +18,7 @@ export function executionAgentForProject(env, projectId, projectKey) {
 const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 
-function artifactNamespaceFromToken(token, projectId, artifactDigest) {
+export function buildArtifactCapabilityPayload(token, projectId, artifactDigest) {
   if (typeof token !== 'string' || token.length > 1200) return null;
   const [encoded, signature, extra] = token.split('.');
   if (!encoded || !signature || extra !== undefined) return null;
@@ -29,7 +29,13 @@ function artifactNamespaceFromToken(token, projectId, artifactDigest) {
       payload.artifactDigest !== artifactDigest ||
       typeof payload.executionNamespaceId !== 'string' ||
       !/^exec-[a-f0-9]{64}$/.test(payload.executionNamespaceId) ||
-      !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Date.now() ||
+      !Number.isSafeInteger(payload.expiresAt)) return null;
+  return payload;
+}
+
+function artifactNamespaceFromToken(token, projectId, artifactDigest) {
+  const payload = buildArtifactCapabilityPayload(token, projectId, artifactDigest);
+  if (!payload || payload.expiresAt <= Date.now() ||
       payload.expiresAt > Date.now() + BUILD_ARTIFACT_TOKEN_TTL_MS + 30_000) return null;
   return payload.executionNamespaceId;
 }

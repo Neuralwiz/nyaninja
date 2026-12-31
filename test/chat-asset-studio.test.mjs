@@ -359,7 +359,11 @@ test('a second bind keeps the earlier model and the loader checks exact hashes',
   assert.equal(instantiated.instantiated, true);
   assert.equal(instantiated.sceneAttached, true);
   assert.ok(instantiated.meshCount > 0);
-  assert.equal(scene.children.every(node => node.userData.assetId === first.chatAsset.assetId && node.userData.sha256 === first.chatAsset.sha256 && node.geometry.attributes.position.count > 3), true);
+  const meshes = [];
+  const walk = node => { if (!node) return; if (node.isMesh) meshes.push(node); for (const child of node.children || []) walk(child); };
+  for (const node of scene.children) walk(node);
+  assert.equal(meshes.length > 0, true);
+  assert.equal(meshes.every(node => node.userData.assetId === first.chatAsset.assetId && node.userData.sha256 === first.chatAsset.sha256 && node.geometry.attributes.position.count > 3), true);
   assert.equal(context.window.__NYANINJA_BOUND_MODELS__.markInstantiated(first.chatAsset.assetId, 'wrong-object', first.chatAsset.sha256), false);
 
   const tampered = {
