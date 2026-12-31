@@ -106,7 +106,7 @@
     const url = new URL(location.href);
     if (url.search || url.hash || document.hidden || !snapshot?.account) return false;
     if (window.nyaNinjaProjectContext?.draft === false || $("#commandInput")?.value ||
-        $("#commandForm")?.classList.contains("busy") || $("#chatAttachment")?.hidden === false) return false;
+        $("#commandForm")?.classList.contains("busy") || $("#chatAttachment")?.classList.contains("active")) return false;
     const { projectId, missionId } = snapshot.active || {};
     if (!/^[a-f0-9]{32}$/.test(projectId || "") || typeof missionId !== "string" ||
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return false;
