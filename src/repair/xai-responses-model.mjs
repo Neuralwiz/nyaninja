@@ -472,11 +472,13 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         throw error;
       }
       const baseTelemetry = modelTelemetry(result, requestModel);
-      const actualMicroUsd = baseTelemetry.costUsd == null
+      const missingUsage = baseTelemetry.costUsd == null;
+      const actualMicroUsd = missingUsage
         ? reservedMicroUsd : Math.max(0, Math.round(baseTelemetry.costUsd * 1_000_000));
-      const costSource = baseTelemetry.costSource === 'provider' ? 'provider'
+      const costSource = missingUsage ? 'conservative_estimate'
+        : baseTelemetry.costSource === 'provider' ? 'provider'
         : baseTelemetry.costSource === 'estimate' ? 'estimate' : 'conservative_estimate';
-      await settleCall(reservationId, actualMicroUsd, costSource);
+      await settleCall(reservationId, actualMicroUsd, costSource, missingUsage ? 'unknown' : 'completed');
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }

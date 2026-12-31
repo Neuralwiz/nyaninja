@@ -154,6 +154,35 @@ test('explicit late provider evidence reconciles expiry once in either direction
   }
 });
 
+test('unknown provider outcomes hold reserved spend until one idempotent reconcile', () => {
+  const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });
+  const input = { missionId: 'mission-reconcile', reservationId: id(701) };
+  store.reserve({ ...input, amountMicroUsd: 150_000 });
+  const held = store.get(input);
+  assert.equal(held.reservedMicroUsd, 150_000);
+  assert.equal(held.spentMicroUsd, 0);
+  store.settle({ ...input, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const unknown = store.get(input);
+  assert.equal(unknown.reservedMicroUsd, 0);
+  assert.equal(unknown.spentMicroUsd, 150_000);
+  assert.equal(unknown.uncertainSpentMicroUsd, 150_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 0, costSource: 'estimate', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 150_000, 'missing usage must not refund unknown spend to zero');
+  const lower = store.settle({ ...input, actualMicroUsd: 20_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(lower.settled, true);
+  assert.equal(lower.budget.spentMicroUsd, 20_000);
+  assert.equal(store.settle({ ...input, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(input).spentMicroUsd, 20_000);
+
+  const high = { missionId: 'mission-reconcile-high', reservationId: id(702) };
+  store.reserve({ ...high, amountMicroUsd: 150_000 });
+  store.settle({ ...high, actualMicroUsd: 150_000, costSource: 'conservative_estimate', outcome: 'unknown' });
+  const raised = store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' });
+  assert.equal(raised.budget.spentMicroUsd, 180_000);
+  assert.equal(store.settle({ ...high, actualMicroUsd: 180_000, costSource: 'provider', outcome: 'completed' }).duplicate, true);
+  assert.equal(store.get(high).spentMicroUsd, 180_000);
+});
+
 test('explicit unknown settlement reconciles later provider evidence exactly once', () => {
   for (const actualMicroUsd of [20_000, 180_000]) {
     const store = createDurableObjectMissionCostBudgetStore({ storage: storage(), budgetMicroUsd: 300_000 });

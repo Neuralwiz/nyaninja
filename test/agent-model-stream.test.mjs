@@ -7,6 +7,10 @@ const input = {
   messages: [{ role: "user", content: "Say hello" }],
   tools: []
 };
+const costBudget = {
+  async reserve() { return { reserved: true, duplicate: false }; },
+  async settle() { return { settled: true }; }
+};
 
 test("streams xAI response body through RPC without buffering", async () => {
   let request;
@@ -18,6 +22,7 @@ test("streams xAI response body through RPC without buffering", async () => {
   });
   const response = await createAgentModelStream(input, {
     apiKey: "test-key",
+    costBudget,
     fetchImpl: async (url, init) => {
       request = { url, init };
       return new Response(source, { status: 200 });
@@ -35,6 +40,7 @@ test("maps upstream authentication and rate-limit failures to stable codes", asy
     await assert.rejects(
       createAgentModelStream(input, {
         apiKey: "test-key",
+        costBudget,
         fetchImpl: async () => new Response("{}", { status })
       }),
       new RegExp(code)
@@ -46,6 +52,7 @@ test("maps provider timeouts to a stable timeout code", async () => {
   await assert.rejects(
     createAgentModelStream(input, {
       apiKey: "test-key",
+      costBudget,
       fetchImpl: async () => { throw Object.assign(new Error("timed out"), { name:"TimeoutError" }); }
     }),
     /MODEL_TIMEOUT/
@@ -55,7 +62,7 @@ test("maps provider timeouts to a stable timeout code", async () => {
 test("does not call upstream when the model key is missing", async () => {
   let called = false;
   await assert.rejects(
-    createAgentModelStream(input, { fetchImpl: async () => { called = true; return new Response(); } }),
+    createAgentModelStream(input, { costBudget, fetchImpl: async () => { called = true; return new Response(); } }),
     /MODEL_NOT_CONFIGURED/
   );
   assert.equal(called, false);

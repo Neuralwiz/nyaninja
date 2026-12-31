@@ -195,6 +195,28 @@ test('every model call reports what it cost: the provider figure when present, o
 });
 
 
+test('missing model usage stays unknown at the reserved amount and is never settled as zero', async () => {
+  const settlements = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget: {
+      async reserve() { return { reserved: true }; },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    costReservationMicroUsd: 10_000,
+    maxOutputTokens: 64,
+    fetchImpl: async () => sse({ type: 'response.completed', response: {
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'no usage' }] }]
+    } })
+  });
+  await model.complete({ messages: [{ role: 'user', content: 'Run' }] });
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].outcome, 'unknown');
+  assert.equal(settlements[0].costSource, 'conservative_estimate');
+  assert.ok(settlements[0].actualMicroUsd >= 10_000);
+  assert.notEqual(settlements[0].actualMicroUsd, 0);
+});
+
 test('xAI model reserves mission spend before every provider request and settles actual usage', async () => {
   const reservations = [], settlements = [];
   let requests = 0;
