@@ -11,8 +11,8 @@
 const KEY_PREFIX="nyaninja.cost.v1:";
 const header=document.getElementById("studioHeader");
 if(!header)return;
-const projectId=(()=>{try{const id=localStorage.getItem("nyaninja.project.v1");return /^[a-f0-9]{32}$/.test(id||"")?id:null;}catch{return null;}})();
-const projectKey=(()=>{try{const key=projectId&&localStorage.getItem("nyaninja.project-key.v1:"+projectId);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}})();
+const projectId=window.nyaNinjaProjectContext?.projectId??(()=>{try{const id=localStorage.getItem("nyaninja.project.v1");return /^[a-f0-9]{32}$/.test(id||"")?id:null;}catch{return null;}})();
+const projectKey=window.nyaNinjaProjectContext?.projectAccessKey??(()=>{try{const key=projectId&&localStorage.getItem("nyaninja.project-key.v1:"+projectId);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}})();
 const currentMissionId=()=>{try{return projectId&&localStorage.getItem("nyaninja.mission.v1:"+projectId)||null;}catch{return null;}};
 
 const usd=value=>{

@@ -355,9 +355,50 @@ async function inspectPreview(image,revision,runtimeError=null){
  }finally{if(!inspectionFinished)previewInspectionRevision=null;autoInspectBusy=false;if(activeChatController===inspectController)activeChatController=null;setComposerBusy(false);}
 }
 const requestedStartupProjectId=new URLSearchParams(location.search).get("projectId");
-const projectId=(()=>{const key="nyaninja.project.v1";try{if(requestedStartupProjectId&&/^[a-f0-9]{32}$/.test(requestedStartupProjectId)&&/^[a-f0-9]{64}$/.test(localStorage.getItem("nyaninja.project-key.v1:"+requestedStartupProjectId)||"")){localStorage.setItem(key,requestedStartupProjectId);return requestedStartupProjectId;}const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
-const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
-window.nyaNinjaProjectContext=Object.freeze({projectId,projectAccessKey});
+const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
+let landingDraft=!requestedStartupProjectId&&!requestedStartupMissionId;
+function randomHex(length){
+ return [...crypto.getRandomValues(new Uint8Array(length))].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+const projectId=(()=>{
+ if(landingDraft)return randomHex(16);
+ try{
+  const key="nyaninja.project.v1";
+  let id=requestedStartupProjectId;
+  // Older bookmarks only carry a mission. Prefer its confirmed owner over the last tab.
+  if(!id&&requestedStartupMissionId){
+   const list=JSON.parse(localStorage.getItem("nyaninja.projects.v1")||"[]");
+   if(Array.isArray(list))id=list.find(item=>item?.id&&localStorage.getItem("nyaninja.mission.v1:"+item.id+":confirmed")===requestedStartupMissionId)?.id;
+  }
+  if(/^[a-f0-9]{32}$/.test(id||"")&&/^[a-f0-9]{64}$/.test(localStorage.getItem("nyaninja.project-key.v1:"+id)||"")){
+   localStorage.setItem(key,id);return id;
+  }
+  const prior=localStorage.getItem(key);
+  if(/^[a-f0-9]{32}$/.test(prior||""))return prior;
+ }catch{}
+ return randomHex(16);
+})();
+const projectAccessKey=(()=>{
+ if(landingDraft)return randomHex(32);
+ const key="nyaninja.project-key.v1:"+projectId;
+ try{
+  const prior=localStorage.getItem(key);
+  if(/^[a-f0-9]{64}$/.test(prior||""))return prior;
+  const value=randomHex(32);localStorage.setItem(key,value);return value;
+ }catch{return randomHex(32);}
+})();
+window.nyaNinjaProjectContext=Object.freeze({projectId,projectAccessKey,get draft(){return landingDraft;}});
+function persistLanding(){
+ if(!landingDraft)return;
+ try{
+  localStorage.setItem("nyaninja.project-key.v1:"+projectId,projectAccessKey);
+  localStorage.setItem("nyaninja.project.v1",projectId);
+  landingDraft=false;
+  saveProjects(knownProjects());
+  renderProjectTitle();
+  setMissionLocation(null);
+ }catch{toast("Projektet kunde inte sparas i webbläsaren.");}
+}
 /** Every game is its own project: own workspace, assets, budget and history. The shared list is restored from the owner workspace and cached here. */
 const PROJECTS_KEY="nyaninja.projects.v1";
 function knownProjects(){
@@ -366,14 +407,15 @@ function knownProjects(){
  if(!list.some(item=>item.id===projectId))list.unshift({id:projectId,title:"",createdAt:Date.now()});
  return list;
 }
-function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list));}catch{}}
-saveProjects(knownProjects());
+function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(landingDraft?list.filter(item=>item.id!==projectId):list));}catch{}}
+if(!landingDraft)saveProjects(knownProjects());
 function shortProjectTitle(message){
- const words=String(message||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean).slice(0,3);
- const title=words.join(" ").slice(0,28).trim();
+ const words=String(message||"").replace(/\s+/g," ").trim().split(" ").filter(Boolean).slice(0,8);
+ const title=words.join(" ").slice(0,52).trim().replace(/[,;:–-]+$/,"");
  return title||"Nytt projekt";
 }
 function nameCurrentProject(message){
+ persistLanding();
  const list=knownProjects(),current=list.find(item=>item.id===projectId);
  if(!current||current.title)return;
  current.title=shortProjectTitle(message);saveProjects(list);renderProjectTitle();window.nyaNinjaClaimWorkspace?.();
@@ -385,6 +427,8 @@ function renderProjectTitle(){
  const el=$("#projectTitle");if(!el)return;
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
  const title=stored;
+ $("#newMissionButton").hidden=landingDraft;
+ $("#quickChat").hidden=landingDraft;
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
  syncCrumbs();
  syncComposerContext();
@@ -410,7 +454,7 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
   if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
  }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
  // Only an explicitly selected conversation follows a project switch.
- setMissionLocation(missionId);
+ setMissionLocation(missionId,id);
  window.nyaNinjaRememberWorkspaceActive?.({projectId:id,missionId});
  location.reload();return true;
 }
@@ -475,7 +519,8 @@ function repairsCurrentGame(message){
 }
 function leftoverNamedProjectOnStartScreen(){
  const stored=knownProjects().find(item=>item.id===projectId)?.title||"";
- return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff;
+ return startScreenActive()&&Boolean(stored)&&!activeMissionId&&!pendingHandoff&&
+  !(typeof requestedStartupProjectId==="string"&&requestedStartupProjectId===projectId);
 }
 function promptNamesCurrentProject(message){
  const stored=(knownProjects().find(item=>item.id===projectId)?.title||"").trim();
@@ -537,15 +582,15 @@ function submitNewProjectPrompt(message,resumed=false){
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
-function setMissionLocation(missionId=null){
+function setMissionLocation(missionId=null,owner=projectId){
  const url=new URL(location.href);
+ if(!landingDraft||owner!==projectId)url.searchParams.set("projectId",owner);
  if(typeof missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))url.searchParams.set("mission",missionId);
  else url.searchParams.delete("mission");
  history.replaceState(null,"",url.pathname+url.search+url.hash);
 }
 // Reload keeps the confirmed open conversation. A first visit still opens the start screen.
 // Restoring history is a read; it never starts a paid model run.
-const requestedStartupMissionId=new URLSearchParams(location.search).get("mission");
 function missionBoundToOtherProject(missionId){
  try{
   return knownProjects().some(item=>item.id!==projectId&&(
@@ -2082,7 +2127,12 @@ function stopActiveRun(){
  }
  $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
 }
-function fitComposer(){const input=$("#commandInput");input.style.height="";if(input.value)input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";
+function fitComposer(){const input=$("#commandInput");input.style.height="";
+ input.style.overflowY="hidden";
+ if(input.value){
+  input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";
+  if(input.scrollHeight>input.clientHeight)input.style.overflowY="auto";
+ }
  // An empty composer shows a quiet send button; text makes it the one lit control on the page.
  const form=$("#commandForm");if(form)form.dataset.empty=input.value.trim()?"false":"true";}
 function sendChatMessage(text){
@@ -3180,9 +3230,9 @@ function showPausedRun(assistant,pendingRun,failure=null){
  const code=(failure?.code||pendingRun?.reason)&&/^[A-Z0-9_]{3,80}$/.test(failure?.code||pendingRun?.reason)?(failure?.code||pendingRun.reason):null;
  const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
  if(!assistant._turn)createTurn(assistant,{live:false});
- finishTurn(assistant,{state:"warning",text:failure||code?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
- setPlainBody(body,failure||code
-  ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
+ finishTurn(assistant,{state:"warning",text:needsImage?"Pausad · bifoga bilden igen":failure||code?"Pausad · kunde inte fortsätta":"Pausad · väntar på ditt val"});
+ setPlainBody(body,!needsImage&&(failure||code)
+  ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Välj Fortsätt uppdraget för att försöka igen med sparade steg. Det kan kosta xAI-krediter."
   :needsImage
    ?"Den här äldre körningen har en bild som inte finns kvar i den privata bilageförvaringen. Ingenting körs om automatiskt. Starta en ny chatt i samma projekt och bifoga bilden igen; den här historiken lämnas kvar."
    :"Fortsätt där arbetet slutade. Sparade steg återanvänds. Ingenting startas automatiskt; en fortsättning använder xAI-krediter.");
@@ -3200,7 +3250,7 @@ function showPausedRun(assistant,pendingRun,failure=null){
   resumeButton.disabled=true;resumeButton.textContent="Ansluter…";
   actions.remove();setPlainBody(body,"");assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
   resumeInterruptedChat(pendingRun,assistant,0,{explicit:true});
- },{once:true});
+ });
  actions.append(resumeButton);assistant.append(actions);followChat();
 }
 /** On load: if the server is still running this very mission, show it live (and stoppable). Looking never starts anything. */
@@ -3605,7 +3655,9 @@ function syncCrumbs(){
  const brand=document.querySelector(".studio-brand");if(!brand)return;
  const norm=text=>String(text||"").replace(/\s+/g," ").trim().toLocaleLowerCase("sv");
  const chat=norm($("#headerChatTitle")?.textContent),project=norm($("#projectTitle")?.textContent);
- brand.classList.toggle("crumb-same",Boolean(chat&&project)&&chat===project);
+ const identical=Boolean(chat&&project)&&chat===project;
+ const generatedPrefix=project.length>=12&&(chat.startsWith(project+" ")||chat.startsWith(project+","));
+ brand.classList.toggle("crumb-same",identical||generatedPrefix);
 }
 async function fetchMissions(id){
  const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
@@ -3684,18 +3736,19 @@ function renderMissionLibrary({force=false}={}){
  list.replaceChildren(...nodes);
  status.textContent=rows.length?"":missionLibraryLoading?"Hämtar chattar…":missionLibraryError?"Chattarna kunde inte läsas just nu.":query?"Inga chattar matchar.":"Inga chattar än. Det du skriver sparas här.";
  status.hidden=!status.textContent;
- renderOtherProjects(matches);
+ renderOtherProjects(matches,query);
 }
-function renderOtherProjects(matches){
+function renderOtherProjects(matches,query){
  const others=knownProjects().filter(item=>item.id!==projectId&&projectKeyFor(item.id));
- $("#railProjects").hidden=!others.length;
+ $("#railProjectsTitle").textContent=landingDraft?"Projekt":"Andra projekt";
  const host=$("#railProjectList");host.replaceChildren();
  for(const project of others){
   const state=otherProjectChats.get(project.id)||{open:false,missions:null,loading:false,error:false};
+  if(query&&!String(project.title||"").toLocaleLowerCase("sv").includes(query)&&!state.missions?.some(matches))continue;
   const li=document.createElement("li");li.className="rail-project";
   const head=document.createElement("button");head.type="button";head.className="rail-project-head";head.setAttribute("aria-expanded",state.open?"true":"false");
   const name=document.createElement("span");name.className="rail-project-name";name.textContent=project.title||"Namnlöst projekt";
-  head.append(name);head.addEventListener("click",()=>toggleOtherProject(project.id));
+  head.title=name.textContent;head.append(name);head.addEventListener("click",()=>toggleOtherProject(project.id));
   li.append(head);
   if(state.open){
    const chats=document.createElement("ol");chats.className="rail-chats";
@@ -3708,6 +3761,10 @@ function renderOtherProjects(matches){
   }
   host.append(li);
  }
+ $("#railProjects").hidden=!host.childElementCount;
+ const status=$("#missionLibraryStatus");
+ if(landingDraft)status.hidden=!query||Boolean(host.childElementCount);
+ else if(query&&host.childElementCount)status.hidden=true;
 }
 async function toggleOtherProject(id){
  const state=otherProjectChats.get(id)||{open:false,missions:null,loading:false,error:false};
@@ -3861,6 +3918,7 @@ $("#continuationToggle")?.addEventListener("click",async()=>{
 $("#memoryForm").addEventListener("submit",async event=>{
  event.preventDefault();
  const input=$("#memoryText"),text=input.value.trim();if(!text)return;
+ persistLanding();
  const save=$("#memoryForm .memory-save");save.disabled=true;
  try{await memoryRequest("",{method:"POST",body:{kind:$("#memoryKind").value,text}});input.value="";toast("Sparat i projektminnet");await loadMemory();}
  catch(error){$("#memoryStatus").textContent=MEMORY_ERRORS[error.message]||"Kunde inte spara just nu.";}
@@ -3870,13 +3928,19 @@ $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#game
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
 $("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
+function goHome(){
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ if(landingDraft&&!$("#commandInput").value&&!pendingScreenshot){afterMenuChoice();$("#commandInput").focus();return;}
+ if(($("#commandInput").value.trim()||pendingScreenshot)&&!confirm("Lämna det oskickade utkastet och öppna ett nytt projekt?"))return;
+ location.assign(location.pathname);
+}
+$("#studioHome").addEventListener("click",goHome);
+$("#newProjectButton").addEventListener("click",goHome);
 $("#quickChat").addEventListener("click",()=>$("#newMissionButton").click());
 $("#newMissionButton").addEventListener("click",()=>{
- // Landing or a leftover titled project starts a clean project, not another chat inside the old one.
- if(startScreenActive()&&leftoverNamedProjectOnStartScreen())startNewProject();
- else startNewMission();
+ if(!landingDraft)startNewMission();
 });
-$("#newProjectButton")?.addEventListener("click",startNewProject);
+$("#connectionsLink").addEventListener("click",persistLanding);
 /* ── Importera spel ─────────────────────────────────────────────────────────────
  * A game folder from this computer (a Frankstudio title, say) becomes a new project, so nothing of
  * yours is overwritten. Source text goes to the project's files, images/audio/fonts under
@@ -4007,7 +4071,9 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     fail("error","Kunde inte återuppta säkert","Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");return;
    }
    if(classified?.state==="paused"&&state.pendingRun?.live!==true&&state.pendingRun?.liveStatus==="paused"){
-    showPausedRun(assistant,state.pendingRun||{status:"resume",message,runId:null,reason:classified.reason||"LIVE_RUN_PAUSED"},Object.assign(new Error(classified.reason||"LIVE_RUN_PAUSED"),{code:classified.reason||"LIVE_RUN_PAUSED"}));
+    const reason=classified.reason||"LIVE_RUN_PAUSED";
+    const failure=Object.assign(new Error(reason),{code:reason});
+    showPausedRun(assistant,state.pendingRun,failure);
     return;
    }
    if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message){
@@ -4026,10 +4092,8 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
      try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})})){stopJournalFallback();return;}}
      catch(followError){if(signal.aborted||followError?.name==="AbortError")throw followError;}
     }else if(["LIVE_RUN_PAUSED","LIVE_RUN_FAILED","LIVE_RUN_ENDED"].includes(liveState?.error||state.pendingRun.reason)){
-     const failure=new Error(liveState?.message||state.pendingRun.reason||liveState?.error||"LIVE_RUN_PAUSED");
-     failure.code=liveState?.error||state.pendingRun.reason||"LIVE_RUN_PAUSED";
-     const error=failure;
-     showPausedRun(assistant,state.pendingRun,failure);
+     const error=new Error(liveState?.message||state.pendingRun.reason||liveState?.error||"LIVE_RUN_PAUSED");
+     error.code=liveState?.error||state.pendingRun.reason||"LIVE_RUN_PAUSED";
      showPausedRun(assistant,state.pendingRun,error);return;
     }
    }
@@ -4043,12 +4107,12 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
 }
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput");let message=input.value.trim();
- const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
+ const resumedDraft=resumingFreshProjectDraft;const resumedFreshProjectDraft=resumedDraft||landingDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
  if(resolvingGame)return;
  const namedGame=!pendingHandoff&&namedGameContinuation(message);
- if(namedGame&&!await verifyNamedGame(namedGame,message,resumedFreshProjectDraft))return;
+ if(namedGame&&!await verifyNamedGame(namedGame,message,resumedDraft))return;
  if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
  ensureActiveMissionId();
  showChatSurface();
