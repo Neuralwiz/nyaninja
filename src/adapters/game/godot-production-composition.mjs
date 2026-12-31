@@ -114,15 +114,30 @@ export function godotBuildAttemptId({
 }
 
 export function workspaceDigestFromFiles(files) {
-  const rows = (Array.isArray(files) ? files : [])
-    .filter(file => typeof file?.path === 'string')
-    .map(file => ({
-      path: file.path,
-      sha256: typeof file.sha256 === 'string' && SHA256.test(file.sha256)
-        ? file.sha256
-        : sha256(typeof file.content === 'string' ? file.content : '')
-    }))
-    .sort((left, right) => left.path.localeCompare(right.path));
+  if (!Array.isArray(files)) throw new Error('GODOT_WORKSPACE_INVENTORY_INVALID');
+  const seen = new Set();
+  const rows = files.map(file => {
+    const path = file?.path;
+    if (typeof path !== 'string' || !path ||
+        path.startsWith('/') || path.includes('\\\\') ||
+        path.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error('GODOT_WORKSPACE_INVENTORY_INVALID');
+    }
+    if (seen.has(path)) throw new Error('GODOT_WORKSPACE_DUPLICATE_FILE');
+    seen.add(path);
+    if (file.sha256 != null && !SHA256.test(file.sha256)) {
+      throw new Error('GODOT_WORKSPACE_FILE_DIGEST_INVALID');
+    }
+    if (file.sha256 == null && typeof file.content !== 'string') {
+      // Missing binary bytes are not an empty file. Never fingerprint a
+      // partial inventory as if it were the complete source snapshot.
+      throw new Error('GODOT_WORKSPACE_FILE_DIGEST_MISSING');
+    }
+    return {
+      path,
+      sha256: file.sha256 ?? sha256(file.content)
+    };
+  }).sort((left, right) => left.path.localeCompare(right.path));
   return sha256(JSON.stringify(rows));
 }
 
@@ -304,11 +319,24 @@ export async function runGodotProductionBuild({
     });
   }
 
+  let workspaceDigest;
+  try {
+    workspaceDigest = workspaceDigestFromFiles(files);
+  } catch (error) {
+    const reason = /^GODOT_WORKSPACE_[A-Z_]+$/.test(String(error?.message ?? ''))
+      ? error.message : 'GODOT_WORKSPACE_INVENTORY_INVALID';
+    return block({
+      reason,
+      readiness: { ...observationBase, status: 'blocked', reason },
+      runtimeSelection,
+      observation
+    });
+  }
   emit({ type: 'build.godot_pipeline_started', workspaceRevision });
   const pipeline = await runGodotWebPipeline({
     exportInput: {
       files,
-      workspaceDigest: workspaceDigestFromFiles(files),
+      workspaceDigest,
       toolchain,
       runtimeSelection,
       projectId,
