@@ -697,7 +697,6 @@ export function createLaboratoryMissionTools({
         path: parsed.path,
         sha256: saved.sha256,
         artifactDigest: saved.sha256,
-        deliveryDigest: saved.sha256,
         bytes: parsed.bytes,
         gitHubWrite: false,
         pullRequest: false,

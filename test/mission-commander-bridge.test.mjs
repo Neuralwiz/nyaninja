@@ -119,7 +119,7 @@ async function appendRunnableDelivery(journal, artifactDigest, { projectId, miss
         digests: { artifact: artifactDigest, evaluator: 'e'.repeat(64), source: 'f'.repeat(64) }
       }
     },
-    output: { status: 'passed', artifactDigest }
+    output: { status: 'passed', artifactDigest, revision: 'workspace' }
   });
   await journal.append({
     kind: 'verification', name: 'independent.artifact', status: 'passed',
@@ -128,7 +128,7 @@ async function appendRunnableDelivery(journal, artifactDigest, { projectId, miss
   });
   await journal.append({
     kind: 'tool', name: 'project_build', status: 'ok',
-    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest }
+    output: { status: 'passed', artifactDigest, deliveryDigest: artifactDigest, revision: 'workspace' }
   });
 }
 
@@ -281,6 +281,9 @@ test('Commander appends digest-bound requirement evidence only after independent
   const journal = new RunJournal({
     runId: 'run-evidence', projectId: 'project-1', missionId: 'mission-1'
   });
+  await appendRunnableDelivery(journal, 'a'.repeat(64), {
+    projectId: 'project-1', missionId: 'mission-1', runId: 'run-evidence'
+  });
   let mission = { projectId: 'project-1', missionId: 'mission-1', state: 'planned',
     compiledPlan: plan, planDigest: plan.planDigest, requirementContract };
   const coordinator = {
@@ -298,7 +301,8 @@ test('Commander appends digest-bound requirement evidence only after independent
       return { status: 'completed', taskStates: {
         'build-search': {
           status: 'completed',
-          result: { artifactDigest: 'a'.repeat(64) },
+          revision: 'workspace',
+          result: { artifactDigest: 'a'.repeat(64), workspaceRevision: 'workspace' },
           resultDigest: 'b'.repeat(64),
           verification: { status: 'passed', evaluatorDigest: 'c'.repeat(64) }
         }
@@ -314,18 +318,83 @@ test('Commander appends digest-bound requirement evidence only after independent
   assert.equal(result.status, 'completed');
   assert.equal(result.requirementEvidenceRecorded, 1);
   assert.equal(journal.entries.some(entry => entry.kind === 'verification' &&
-    entry.name === 'independent.composite_delivery'), false);
-  assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 1);
-  const evidence = journal.entries.find(entry => entry.kind === 'evidence').input.evidence;
+    entry.name === 'independent.composite_delivery'), true);
+  const evidence = journal.entries.find(entry =>
+    entry.kind === 'evidence' && entry.input?.evidence?.subject?.type === 'requirement').input.evidence;
   assert.equal(evidence.subject.id, 'search-projects');
   assert.equal(evidence.digests.source, requirementContract.sourceDigest);
   assert.equal(evidence.digests.artifact, 'a'.repeat(64));
   assert.equal(evidence.digests.evaluator, 'c'.repeat(64));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_plan' && ref.digest === plan.planDigest));
   assert.ok(evidence.references.some(ref => ref.kind === 'mission_task' && ref.digest === 'b'.repeat(64)));
-  assert.equal(result.deliveryDigest, undefined);
+  assert.equal(result.deliveryDigest, 'a'.repeat(64));
+});
+
+test('Commander blocks mission completion when composite delivery evaluation fails', async () => {
+  const intent = 'Build a web app with a searchable project list.';
+  const contractBody = {
+    schema: 'nyaninja/requirement-contract/v1', intent,
+    objectives: [{ id: 'search-projects', sourceText: 'searchable project list', outcome: 'Search filters the list', importance: 0.9 }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const plan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{ id: 'build-search', goal: 'Build searchable project list', requirementIds: ['search-projects'],
+        capability: { id: 'research', version: '1' }, risk: 'read', permissions: ['web.read'],
+        dependsOn: [], context: { toolArguments: { query: 'build' } }, resultSchema: 'nyaninja/task-result/v1' }]
+    }, capabilityProfiles: profiles
+  });
+  const journal = new RunJournal({
+    runId: 'run-fail-closed', projectId: 'project-1', missionId: 'mission-1'
+  });
+  let mission = { projectId: 'project-1', missionId: 'mission-1', state: 'planned',
+    compiledPlan: plan, planDigest: plan.planDigest, requirementContract };
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async appendMissionEvent(event) {
+      if (event.type === 'mission.execution_started') mission.state = 'executing';
+      if (event.type === 'mission.verification_started') mission.state = 'verifying';
+      if (event.type === 'mission.completed') mission.state = 'completed';
+      return { created: true, mission: structuredClone(mission) };
+    }
+  };
+  const runtime = {
+    runId: 'run-fail-closed', journal,
+    async runMissionTaskGraph() {
+      return { status: 'completed', taskStates: {
+        'build-search': {
+          status: 'completed',
+          revision: 'rev-1',
+          result: { artifactDigest: 'a'.repeat(64), commitSha: 'rev-1' },
+          resultDigest: 'b'.repeat(64),
+          verification: { status: 'passed', evaluatorDigest: 'c'.repeat(64) }
+        }
+      } };
+    }
+  };
+  const bridge = createCommanderMissionBridge({
+    coordinator, runtime, registry, bindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: async () => ({ status: 'passed' })
+  });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.match(String(result.reason ?? ''), /^COMPOSITE_DELIVERY_/);
+  assert.equal(mission.state === 'completed', false);
   assert.equal(journal.entries.some(entry => entry.kind === 'verification' &&
     entry.name === 'independent.composite_delivery'), false);
+  const settled = await bridge.settleVerifiedDelivery({
+    projectId: 'project-1', missionId: 'mission-1',
+    taskStates: result.taskStates, compiledPlan: plan
+  });
+  assert.equal(settled.ok, false);
+  assert.equal(mission.state === 'completed', false);
 });
 
 test('Commander refuses a plan that silently omits a registered owner requirement', async () => {
@@ -761,7 +830,8 @@ test('Commander-to-journal integration verifies an owner requirement only after 
       assert.equal(verification.status, 'passed');
       assert.match(verification.evaluatorDigest, /^[a-f0-9]{64}$/);
       taskStates[task.id] = {
-        status: 'completed', result, resultDigest,
+        status: 'completed', result: { ...result, workspaceRevision: 'workspace' }, resultDigest,
+        revision: 'workspace',
         verification: {
           status: verification.status,
           evaluatorDigest: verification.evaluatorDigest
@@ -929,14 +999,19 @@ test('deferred Runner settlement resumes the same Mission and closes requirement
     event.payload?.runnerJobId === 'a'.repeat(32)), true);
 
   const artifactDigest = createHash('sha256').update('runner-produced-acceptance-artifact').digest('hex');
-  const result = { artifactDigest, runnerJobId: 'a'.repeat(32), workspaceSnapshotDigest: createHash('sha256').update('snapshot').digest('hex') };
+  const result = {
+    artifactDigest, runnerJobId: 'a'.repeat(32),
+    workspaceSnapshotDigest: createHash('sha256').update('snapshot').digest('hex'),
+    workspaceRevision: 'workspace'
+  };
   const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
   const evaluatorDigest = createHash('sha256').update('independent-evaluator').digest('hex');
   await taskStore.settleTask({
     projectId, missionId, planDigest: committed.planDigest, taskId: 'acceptance',
     claimId, now: Date.now(),
     state: {
-      status: 'completed', claimId, result, resultDigest,
+      status: 'completed', claimId, revision: 'workspace',
+      result, resultDigest,
       verification: { status: 'passed', resultDigest, evaluatorDigest, verifierId: 'verifier-test' }
     }
   });
