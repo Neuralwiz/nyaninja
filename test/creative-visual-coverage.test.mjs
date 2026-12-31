@@ -53,8 +53,13 @@ test('incomplete, duplicated, mislabelled and tampered images never reserve or c
 test('more than four views do not silently truncate independent evidence', async () => {
   const { assess, calls } = mockedAssessor();
   const many = ['front', 'side', 'back', 'ground', 'hero'].map(view => ({ ...images[0], view }));
-  assert.equal((await assess({ ...input, renders: many, images: many })).assessment, null);
-  assert.equal(calls.reserve, 0);
+  const result = await assess({ ...input, renders: many, images: many });
+  assert.equal(result.assessment?.visualQuality, 'passed');
+  assert.equal(calls.body.messages[0].content.filter(item => item.type === 'image_url').length, 5);
+  const overflow = Array.from({ length: 13 }, (_, index) => ({ ...images[0], view: 'view' + index }));
+  const refused = mockedAssessor();
+  assert.equal((await refused.assess({ ...input, renders: overflow, images: overflow })).assessment, null);
+  assert.equal(refused.calls.reserve, 0);
 });
 test('duplicate visual-assessor reservations never dispatch a second paid critic call', async () => {
   let fetches = 0;
