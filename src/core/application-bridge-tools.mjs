@@ -272,9 +272,12 @@ function boundVisualObservation(record) {
 }
 
 async function workspaceHasBlend(projectCoordinator, expected = null, pending = null) {
-  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
+  // During discovery, false means absent. A damaged or unreadable scene
+  // must stop auto-initialization. Receipt checks remain strictly boolean.
+  const unverified = expected === null ? null : false;
+  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return unverified;
   const files = await projectCoordinator.listWorkspaceFiles();
-  if (!Array.isArray(files)) return false;
+  if (!Array.isArray(files)) return unverified;
   const byPath = new Map(files.filter(file => typeof file?.path === 'string').map(file => [
     file.path.replace(/^\/workspace\//, ''), file
   ]));
@@ -283,24 +286,24 @@ async function workspaceHasBlend(projectCoordinator, expected = null, pending = 
   // A published manifest is usable only if every referenced payload exists
   // with the expected content identity. Never fall back to a stale raw scene.
   const content = pending ?? await readWorkspaceText(projectCoordinator, manifestPath);
-  if (!content || (pending === null && sha256(content) !== byPath.get(manifestPath)?.sha256)) return false;
-  if (expected && sha256(content) !== expected.persist?.manifestSha256) return false;
+  if (!content || (pending === null && sha256(content) !== byPath.get(manifestPath)?.sha256)) return unverified;
+  if (expected && sha256(content) !== expected.persist?.manifestSha256) return unverified;
   let manifest;
-  try { manifest = JSON.parse(content); } catch { return false; }
+  try { manifest = JSON.parse(content); } catch { return unverified; }
   if (manifest?.schema !== 'nyaninja/application-blend-persist/v1' ||
       manifest.blendPath !== (expected?.path ?? BLEND_PATH) ||
       !/^[a-f0-9]{64}$/.test(manifest.blendSha256 ?? '') ||
-      !Array.isArray(manifest.chunks) || !manifest.chunks.length) return false;
-  if (expected && (manifest.blendSha256 !== expected.sha256 || manifest.chunks.length !== expected.persist?.chunkCount)) return false;
+      !Array.isArray(manifest.chunks) || !manifest.chunks.length) return unverified;
+  if (expected && (manifest.blendSha256 !== expected.sha256 || manifest.chunks.length !== expected.persist?.chunkCount)) return unverified;
   const seen = new Set();
   for (const chunk of manifest.chunks) {
     if (typeof chunk?.path !== 'string' ||
         !/^assets\/application\/persist\/chunk-(?:[a-f0-9]{64}-)?\d+\.txt$/.test(chunk.path) ||
         seen.has(chunk.path) ||
         !/^[a-f0-9]{64}$/.test(chunk.sha256 ?? '') ||
-        byPath.get(chunk.path)?.sha256 !== chunk.sha256) return false;
+        byPath.get(chunk.path)?.sha256 !== chunk.sha256) return unverified;
     if (pending !== null && chunk.path !==
-        'assets/application/persist/chunk-' + manifest.blendSha256 + '-' + String(seen.size).padStart(3, '0') + '.txt') return false;
+        'assets/application/persist/chunk-' + manifest.blendSha256 + '-' + String(seen.size).padStart(3, '0') + '.txt') return unverified;
     seen.add(chunk.path);
   }
   return true;
@@ -841,6 +844,7 @@ export function createApplicationBridgeTools({
       execute: async ({ resumeBlend } = {}) => {
         const shouldResume = resumeBlend ||
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+        if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         if (!shouldResume) {
           return {
             status: 'not_initialized', reason: 'BLENDER_SCENE_NOT_PERSISTED',
@@ -1132,6 +1136,7 @@ export function createApplicationBridgeTools({
         }
         const autoResume = isolateVerification !== true && !resumeBlend && resetScene !== true &&
           (typeof localBlender?.blendExists === 'function' ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator));
+        if (autoResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
         let expectedCommitSceneDigest = null;
         let expectedCommitContentDigest = null;
         let acceptedVisualRevision = null;
@@ -1724,6 +1729,7 @@ export function createApplicationBridgeTools({
         const invoked = await (async () => {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists() : await workspaceHasBlend(projectCoordinator);
+          if (shouldResume === null) return { status: 'unknown', reason: 'BLENDER_SCENE_PERSISTENCE_UNVERIFIED' };
           const ran = await runBlender({
             schema: 'nyaninja/blender-bridge-request/v1',
             ...(shouldResume ? { resumeBlend: BLEND_PATH } : { resetScene: true }),

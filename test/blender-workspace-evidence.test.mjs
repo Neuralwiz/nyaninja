@@ -91,3 +91,18 @@ test('remote publication keeps the previous scene readable until every new chunk
   await publish(next.receipt, next.marker, next.chunk);
   assert.equal(await workspaceHasBlend(coordinator, next.receipt), true);
 });
+
+test('auto-resume distinguishes a missing scene from a broken published scene', async () => {
+  const raw = JSON.stringify({schema:'nyaninja/application-blend-persist/v1',
+    blendPath:BLEND_PATH, blendSha256:sha256('missing'),
+    chunks:[{path:'assets/application/persist/chunk-000.txt', sha256:sha256('payload')}]});
+  const files = [];
+  const coordinator = {listWorkspaceFiles:async()=>files,
+    readWorkspaceFile:async()=>({content:raw, sha256:sha256(raw)})};
+  assert.equal(await workspaceHasBlend(coordinator), false);
+  files.push({path:BLEND_PATH});
+  assert.equal(await workspaceHasBlend(coordinator), true);
+  files.push({path:manifestPath,sha256:sha256(raw)});
+  assert.equal(await workspaceHasBlend(coordinator), null);
+  assert.equal(await workspaceHasBlend({listWorkspaceFiles:async()=>null}), null);
+});
