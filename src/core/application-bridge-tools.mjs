@@ -271,7 +271,7 @@ function boundVisualObservation(record) {
   return record;
 }
 
-async function workspaceHasBlend(projectCoordinator, expected = null) {
+async function workspaceHasBlend(projectCoordinator, expected = null, pending = null) {
   if (typeof projectCoordinator?.listWorkspaceFiles !== 'function') return false;
   const files = await projectCoordinator.listWorkspaceFiles();
   if (!Array.isArray(files)) return false;
@@ -279,16 +279,16 @@ async function workspaceHasBlend(projectCoordinator, expected = null) {
     file.path.replace(/^\/workspace\//, ''), file
   ]));
   const manifestPath = 'assets/application/persist/blend-manifest.json';
-  if (!byPath.has(manifestPath)) return expected === null && byPath.has(BLEND_PATH);
+  if (pending === null && !byPath.has(manifestPath)) return expected === null && byPath.has(BLEND_PATH);
   // A published manifest is usable only if every referenced payload exists
   // with the expected content identity. Never fall back to a stale raw scene.
-  const content = await readWorkspaceText(projectCoordinator, manifestPath);
-  if (!content || sha256(content) !== byPath.get(manifestPath)?.sha256) return false;
+  const content = pending ?? await readWorkspaceText(projectCoordinator, manifestPath);
+  if (!content || (pending === null && sha256(content) !== byPath.get(manifestPath)?.sha256)) return false;
   if (expected && sha256(content) !== expected.persist?.manifestSha256) return false;
   let manifest;
   try { manifest = JSON.parse(content); } catch { return false; }
   if (manifest?.schema !== 'nyaninja/application-blend-persist/v1' ||
-      manifest.blendPath !== BLEND_PATH ||
+      manifest.blendPath !== (expected?.path ?? BLEND_PATH) ||
       !/^[a-f0-9]{64}$/.test(manifest.blendSha256 ?? '') ||
       !Array.isArray(manifest.chunks) || !manifest.chunks.length) return false;
   if (expected && (manifest.blendSha256 !== expected.sha256 || manifest.chunks.length !== expected.persist?.chunkCount)) return false;
@@ -299,6 +299,8 @@ async function workspaceHasBlend(projectCoordinator, expected = null) {
         seen.has(chunk.path) ||
         !/^[a-f0-9]{64}$/.test(chunk.sha256 ?? '') ||
         byPath.get(chunk.path)?.sha256 !== chunk.sha256) return false;
+    if (pending !== null && chunk.path !==
+        'assets/application/persist/chunk-' + manifest.blendSha256 + '-' + String(seen.size).padStart(3, '0') + '.txt') return false;
     seen.add(chunk.path);
   }
   return true;
@@ -369,7 +371,7 @@ async function pruneExperimentCandidateFiles(projectCoordinator, localBlender, k
 }
 const isTrialRenderPath = file => /^assets\/application\/renders\/[a-z_-]+\.png\.b64(?:\.txt|\.manifest\.json|\/chunk-\d+\.txt)$/.test(file);
 
-async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true) {
+async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence, allow = () => true, savedScene = null) {
   if (!projectCoordinator || !Array.isArray(result?.workspaceFiles)) return { rejected: [] };
   const isolated = isolateApplicationWorkspaceFiles(result.workspaceFiles);
   const prior = new Map((snapshot?.files ?? []).map(file => [file.path, file]));
@@ -380,6 +382,14 @@ async function persistWorkspaceFiles(projectCoordinator, snapshot, result, fence
   for (const file of ordered) {
     if (!file || typeof file.path !== 'string' || typeof file.content !== 'string' || !allow(file.path)) continue;
     const previous = prior.get(file.path);
+    // Only the requested save can advance the shared scene pointer. Never
+    // rewrite an older generation, even if the terminal returns a full snapshot.
+    if (file.path === 'assets/application/persist/blend-manifest.json') {
+      if (!savedScene || !(await workspaceHasBlend(projectCoordinator, savedScene, file.content))) continue;
+    } else if (file.path.startsWith('assets/application/persist/chunk-')) {
+      if (!savedScene || !file.path.startsWith('assets/application/persist/chunk-' + savedScene.sha256 + '-') ||
+          (previous && previous.sha256 !== sha256(file.content))) continue;
+    }
     if (previous?.sha256 === file.sha256) continue;
     await projectCoordinator.writeWorkspaceFile({
       path: file.path,
@@ -649,14 +659,18 @@ export function createApplicationBridgeTools({
         file.startsWith('assets/application/candidates/experiment-') ||
         (Boolean(render) &&
           (candidateDir ? file.startsWith(candidateDir) && isTrialRenderPath('assets/application/renders/' + file.slice(candidateDir.length)) : isTrialRenderPath(file))));
-    } else if (persistence !== 'commit' || (result?.exitCode === 0 && result?.timedOut !== true)) {
-      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence());
-    }
-    // Verify the exact saved generation after remote publication, before issuing evidence.
-    const savedScene = parsed.receipts?.findLast(item => item.op === 'save_blend' && item.status === 'ok')?.output;
-    if (persistence !== 'trial' && savedScene?.path === BLEND_PATH &&
-        !(await workspaceHasBlend(projectCoordinator, savedScene))) {
-      return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
+    } else {
+      const save = request.operations?.findLast(item => item.op === 'save_blend');
+      const receipt = Array.isArray(parsed.receipts) ? parsed.receipts.findLast(item => item?.op === 'save_blend') : null;
+      const savedScene = receipt?.status === 'ok' ? receipt.output : null;
+      if ((save || receipt) && (!save || savedScene?.path !== (save.args?.path || BLEND_PATH) ||
+          !/^[a-f0-9]{64}$/.test(savedScene?.sha256 ?? '') || !savedScene?.persist)) {
+        return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
+      }
+      await persistWorkspaceFiles(projectCoordinator, snapshot, result, fence(), undefined, savedScene);
+      if (savedScene && !(await workspaceHasBlend(projectCoordinator, savedScene))) {
+        return { status: 'unknown', reason: 'BLENDER_SCENE_PUBLICATION_UNVERIFIED', requestId, requestSha256 };
+      }
     }
     // Optional diagnostic evidence must not turn a published scene into a failed tool.
     // Only the final agent-bound bridge stage gets a receipt; probes and trials do not.
@@ -722,16 +736,17 @@ export function createApplicationBridgeTools({
       timeoutSeconds: 60,
       session: false
     }, snapshot, Array.isArray(binaryAssets) ? binaryAssets : [], fence());
-    await persistWorkspaceFiles(projectCoordinator, snapshot, packed, fence());
-    if (packed?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PACKAGE_FAILED' };
+    if (packed?.timedOut === true || packed?.exitCode !== 0) return { status: 'failed', reason: 'GLB_PACKAGE_FAILED' };
+    let manifest;
     try {
       const line = String(packed.stdout ?? '').trim().split('\n').filter(Boolean).at(-1);
-      const manifest = JSON.parse(line);
+      manifest = JSON.parse(line);
       if (manifest?.glbSha256 !== glb.sha256) return { status: 'failed', reason: 'GLB_PACKAGE_HASH_MISMATCH' };
-      return { status: 'packaged', ...manifest };
     } catch {
       return { status: 'failed', reason: 'GLB_PACKAGE_UNBOUND' };
     }
+    await persistWorkspaceFiles(projectCoordinator, snapshot, packed, fence());
+    return { ...manifest, status: 'packaged' };
   };
 
   return [
@@ -1495,7 +1510,7 @@ export function createApplicationBridgeTools({
             return { status: 'failed', reason: 'CANDIDATE_IDENTITY_MISMATCH', importedSha256: imported.sha256, expectedCandidateSha256 };
           }
         }
-        const blend = ran.result.receipts.find(item => item.op === 'save_blend')?.output ?? null;
+        const blend = ran.result.receipts.findLast(item => item.op === 'save_blend')?.output ?? null;
         const glb = ran.result.receipts.findLast(item => item.op === 'export_glb' && item.status === 'ok')?.output ?? null;
         const boundGlbSha256 = isolateVerification === true ? imported.sha256 :
           (/^[a-f0-9]{64}$/.test(glb?.sha256 ?? '') &&
