@@ -40,6 +40,7 @@ const DELIVERY_TOOL_NAMES = new Set([
   'project_build', 'github_writeback_publish', 'github_writeback_verify',
   'mission_laboratory_export'
 ]);
+const SYNTHESIZED_VERIFIERS = new Set(['workspace_snapshot_reread']);
 const PHYSICAL_ARTIFACT_TOOLS = new Set([
   'product_source_save_patch', 'mission_laboratory_export', 'mission_laboratory_verify',
   'laboratory_verify', 'project_build'
@@ -60,15 +61,16 @@ export function journalPhysicalArtifactDigest(journalEntries) {
     const output = outputRecord(entry);
     const candidate = firstDigest([
       output.deliveryDigest, output.deliveredResultDigest, output.patchSha256,
-      output.artifactDigest, output.sha256, output.workspaceSnapshotDigest,
-      output.manifestSha256, output.chatAsset?.sha256
+      output.verification?.patchSha256, output.artifactDigest, output.sha256,
+      output.chatAsset?.sha256
     ]);
     if (!candidate) continue;
+    if (entry?.name === 'mission.artifact_delivered' || SYNTHESIZED_VERIFIERS.has(output.verifier)) continue;
     if (entry?.kind === 'tool' && PHYSICAL_ARTIFACT_TOOLS.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) {
       return candidate;
     }
-    if (DIGEST.test(output.deliveryDigest ?? '') || DIGEST.test(output.deliveredResultDigest ?? '')) {
+    if (entry?.kind === 'tool' && (DIGEST.test(output.deliveryDigest ?? '') || DIGEST.test(output.deliveredResultDigest ?? ''))) {
       return output.deliveryDigest ?? output.deliveredResultDigest;
     }
   }
@@ -88,7 +90,8 @@ function entryArtifactDigests(entry) {
   const output = outputRecord(entry);
   const evidence = entry?.input?.evidence && typeof entry.input.evidence === 'object' ? entry.input.evidence : {};
   return [
-    output.artifactDigest, output.sha256, output.patchSha256, output.deliveryDigest, output.deliveredResultDigest,
+    output.artifactDigest, output.sha256, output.patchSha256, output.verification?.patchSha256,
+    output.verification?.artifactDigest, output.deliveryDigest, output.deliveredResultDigest,
     output.finalArtifactDigest, evidence.digests?.artifact, entry?.input?.artifactDigest, entry?.input?.patchSha256
   ].filter(value => DIGEST.test(value ?? ''));
 }
@@ -114,9 +117,11 @@ function journalHasRunnableArtifact(journalEntries, artifactDigest) {
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
     if (entry?.kind === 'evidence') {
       const evidence = entry.input?.evidence;
+      if (evidence?.subject?.id === 'workspace-snapshot') return false;
       return evidence?.status === 'passed' && RUNNABLE_EVIDENCE_KINDS.has(evidence.kind);
     }
     if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
+      if (SYNTHESIZED_VERIFIERS.has(entry.output?.verifier)) return false;
       const statuses = [entry.status, entry.output?.status].filter(value => value != null);
       return statuses.length > 0 && statuses.every(value => value === 'passed');
     }
@@ -154,6 +159,7 @@ function journalHasIndependentArtifactVerification(journalEntries, artifactDiges
     if (!entryArtifactDigests(entry).includes(artifactDigest)) return false;
     if (requiredRevision && entryRevision(entry) !== requiredRevision) return false;
     if (entry?.kind === 'verification' && entry.name !== COMPOSITE_DELIVERY_VERIFICATION_NAME) {
+      if (SYNTHESIZED_VERIFIERS.has(entry.output?.verifier)) return false;
       const statuses = [entry.status, entry.output?.status].filter(value => value != null);
       return statuses.length > 0 && statuses.every(value => value === 'passed');
     }
@@ -180,6 +186,11 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
       output.patchSha256, output.chatAsset?.sha256, output.delivery?.artifactDigest
     ]);
     if (delivered !== artifactDigest) return false;
+    if (entry?.name === 'mission.artifact_delivered') return false;
+    if (entry?.kind === 'tool' && entry.name === 'product_source_save_patch' &&
+        entry.status === 'ok' && output.status === 'saved') {
+      return journalHasIndependentArtifactVerification(journalEntries, artifactDigest);
+    }
     if (entry?.kind === 'tool' && DELIVERY_TOOL_NAMES.has(entry.name) &&
         ['ok', 'passed', 'completed'].includes(entry.status)) return true;
     if (entry?.kind === 'tool' && entry.status === 'ok' && output.status === 'candidate_stored') return true;
@@ -187,7 +198,7 @@ function journalHasDeliveredArtifact(journalEntries, artifactDigest) {
         ['passed', 'verified'].includes(output.deliveryStatus ?? output.delivery?.status ?? output.status)) {
       return true;
     }
-    return DIGEST.test(output.deliveryDigest ?? '') || DIGEST.test(output.deliveredResultDigest ?? '');
+    return false;
   });
 }
 

@@ -311,9 +311,10 @@ test('Commander appends digest-bound requirement evidence only after independent
     verifyTask: async () => ({ status: 'passed' })
   });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
-  assert.equal(result.status, 'blocked');
-  assert.match(String(result.reason ?? ''), /COMPOSITE_DELIVERY_/);
+  assert.equal(result.status, 'completed');
   assert.equal(result.requirementEvidenceRecorded, 1);
+  assert.equal(journal.entries.some(entry => entry.kind === 'verification' &&
+    entry.name === 'independent.composite_delivery'), false);
   assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 1);
   const evidence = journal.entries.find(entry => entry.kind === 'evidence').input.evidence;
   assert.equal(evidence.subject.id, 'search-projects');

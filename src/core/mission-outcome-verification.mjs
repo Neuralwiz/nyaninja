@@ -394,7 +394,7 @@ export function composeMissionOutcomeVerification({
       taskRows.every(row => row.resultDigest === deliveredDigest))
   );
   const compositeReceipt = findCompositeDeliveryReceipt(receipts);
-  const deliveryBound = compositeReceipt ? compositeBound : singleDigestBound;
+  const deliveryBound = committedDelivery ? compositeBound : (compositeReceipt ? compositeBound : singleDigestBound);
 
   let outcomeVerification = 'not_run';
   if (chainFailed || conflicts.length) outcomeVerification = chainFailed ? 'failed' : 'not_run';
