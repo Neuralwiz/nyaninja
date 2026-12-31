@@ -119,7 +119,7 @@ export function workspaceDigestFromFiles(files) {
   const rows = files.map(file => {
     const path = file?.path;
     if (typeof path !== 'string' || !path ||
-        path.startsWith('/') || path.includes('\\\\') ||
+        path.startsWith('/') || path.includes('\\') ||
         path.split('/').some(part => !part || part === '.' || part === '..')) {
       throw new Error('GODOT_WORKSPACE_INVENTORY_INVALID');
     }
