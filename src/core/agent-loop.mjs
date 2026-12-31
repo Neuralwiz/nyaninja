@@ -634,7 +634,7 @@ export async function runAgent({
     try {
      if(receiptOutput!==undefined) receiptBytes=new TextEncoder().encode(JSON.stringify(receiptOutput)).byteLength;
     } catch { receiptBytes=Infinity; }
-    if(receiptBytes>0&&receiptBytes<=64*1024&&!failureOf({status:'ok',output:receiptOutput})&&
+    if(Number.isFinite(receiptBytes)&&receiptBytes>0&&!failureOf({status:'ok',output:receiptOutput})&&
        !failureOf({status:'ok',output:reconciliation.output})) {
      try {
       await idempotency.update(key,{...prior,status:'completed',output:structuredClone(receiptOutput),reconciliation:{status:'completed',evidence:structuredClone(reconciliation.evidence),observedAt:new Date(now()).toISOString()}});
@@ -773,6 +773,31 @@ export async function runAgent({
   emit({type:'agent.answer_ready'});
   return {status,answer:withRemainingPlan(answer),receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
  };
+ // Reconcile durable pending effects before the first paid model step on resume.
+ // Only the original stored arguments and matching contract may be inspected.
+ if(checkpoint&&!signal?.aborted) {
+  const pending=currentJournalActions(journal.entries??allReceipts).filter(row=>row.pendingEffect).slice(0,8);
+  for(const {entry} of pending) {
+   if(remainingRunMs()<=0||signal?.aborted)break;
+   const key=entry.output?.idempotencyKey;
+   const tool=registry.get(entry.name);
+   if(!tool||tool.availability!==true||typeof tool.reconcile!=='function'||typeof key!=='string')continue;
+   const prior=await idempotency.get(key);
+   if(!prior||prior.runId!==runId||prior.tool!==tool.name||
+      prior.contractDigest!==tool.contractDigest||entry.contractDigest!==tool.contractDigest||
+      !isPlainObject(prior.arguments))continue;
+   const call={name:tool.name,arguments:prior.arguments};
+   const recovered=await reconcileUnknownEffect({tool,call,key,prior});
+   const completed=recovered?.status==='completed'&&recovered.reconciliation?.status==='completed';
+   const absent=recovered?.status==='failed'&&recovered.reconciliation?.status==='not_applied';
+   if(!completed&&!absent)continue;
+   const receipt=await record({kind:'tool',name:tool.name,status:completed?'duplicate':'failed',input:call.arguments,
+    output:{idempotencyKey:key,priorStatus:completed?'completed':'unknown',effectRisk:tool.risk,reconciled:true,
+     ...(absent?{effectState:'not_applied',recoveryReason:'EFFECT_NOT_APPLIED'}:{})}});
+   messages.push({role:'system',content:bounded({resumeReconciliation:true,receipt:receipt.id,operationId:key,
+    status:completed?'completed':'not_applied',output:recovered.output,outputOmitted:recovered.outputOmitted===true})});
+  }
+ }
  let runBudgetPressure=false, runNarrowTools=false;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
@@ -916,7 +941,7 @@ export async function runAgent({
      const catalog=toolsForModel();
      const catalogNames=catalog.map(tool=>tool.name);
      const skillToolHints=[...new Set(retrievedSkills.filter(skill=>!skill?.algorithm||adaptiveToolOrderingCandidate===true).flatMap(skill=>[...(skill.primitives??[]),...(skill.preconditions??[]),...(skill.observableEffects??[])].flatMap(text=>String(text).match(/[a-z][a-z0-9_]{2,64}/g)??[])).filter(name=>catalogNames.includes(name)))].slice(0,12);
-     const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd()):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd()):null;
+     const remainingNow=budget.remainingUsd();
      const capability=predictCapabilityBlockers({
       receipts:currentReceipts(),
       availableTools:catalog.map(tool=>tool.name),
@@ -1160,12 +1185,13 @@ export async function runAgent({
    },startedAt:modelStartedAt});
    // A timed-out model step has not yielded a tool dispatch. Persist the current
    // conversation and plan before advertising a resumable pause.
-   if(!cancelled&&failureCode==='MODEL_TIMEOUT'&&checkpointStore&&!checkpoints.disabled()&&mission&&openSteps(mission).length){
+   if(!cancelled&&['MODEL_TIMEOUT','COST_CEILING_EXCEEDED'].includes(failureCode)&&checkpointStore&&!checkpoints.disabled()&&mission&&openSteps(mission).length){
     const failure=await persistContinuation(step-1);
     if(failure)return failure;
     if(!checkpoints.disabled()&&checkpoints.version()>0){
-     emit({type:'agent.model_failed',step,reason:failureCode});
-     return {status:'blocked',reason:failureCode,receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),checkpointSaved:true};
+     const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{reservationReason:modelError.reservationReason??null,requestedMicroUsd:modelError.requestedMicroUsd??null,remainingMicroUsd:modelError.budget?.remainingMicroUsd??null}:null;
+     emit({type:budgetDetails?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,...(budgetDetails?{budgetDetails}:{})});
+     return {status:'blocked',reason:failureCode,...(budgetDetails?{budgetDetails}:{}),receipts:deliveredReceipts(),journal,mission,runCostUsd:runCostUsd(),progress:progressReport(),checkpointSaved:true};
     }
    }
    const budgetDetails=failureCode==='COST_CEILING_EXCEEDED'?{
@@ -1482,6 +1508,9 @@ export async function runAgent({
       }
       messages.push({role:'system',content:'INERTIA FREEZE: strategy '+decision.strategyId+' is paused until '+new Date(decision.frozenUntilMs).toISOString()+'. Do not repeat this same failing approach. Escalate the cause, inspect independent evidence, or choose a materially different probe. This is a strategy pause, not a permission grant or a system-wide stop.\n'+(mission?planText(mission):'Current goal: '+goal)});
      } else if(decision.directive==='ALTERNATIVE_PROBE') {
+      if(decision.reason==='oscillation_requires_a_distinct_probe'){
+       messages.push({role:'system',content:'INERTIA OSCILLATION: two executed non-progress approaches alternated in the same context. Do not merely switch back to the other approach or change superficial arguments. Use existing evidence to select a materially different diagnostic hypothesis or capability; if none is safe and relevant, preserve partial findings and explain the blocker. This advice grants no permissions.'});
+      }
       messages.push({role:'system',content:'INERTIA PROBE: repeated or shifted failure for '+decision.tool+' requires a distinct observation or materially different arguments. Reuse existing evidence; do not repeat the identical failed action without a changed prerequisite. This is advisory and does not change permissions.'});
      } else if(decision.directive==='RESUME_STRATEGY') {
       messages.push({role:'system',content:'INERTIA RESUME: new verified progress cleared the pause for '+decision.strategyId+'. Continue only from the current verified state.'});
@@ -1644,7 +1673,7 @@ export async function runAgent({
     continue;
    }
    const prerequisiteReceipts=[...(Array.isArray(priorMissionReceipts)?priorMissionReceipts:[]),...currentReceipts()];
-   const remainingNow=Number.isFinite(policy.remainingUsd)?Math.max(0,policy.remainingUsd-runCostUsd()):policy.maxRunCostUsd>0?Math.max(0,policy.maxRunCostUsd-runCostUsd()):null;
+   const remainingNow=budget.remainingUsd();
    const prerequisites=resolveCapabilityPrerequisites({
     toolName:tool.name,arguments:call.arguments,receipts:prerequisiteReceipts,
     availableTools:toolsForModel().filter(item=>item.availability!==false).map(item=>item.name),
@@ -1894,6 +1923,11 @@ export async function runAgent({
     // A previous execution may have committed its side effect immediately before
     // the Worker was evicted. Replay its stored result to the model, never the action.
     let replayContent=bounded({status:receipt.status,receipt:receipt.id});
+    if(prior.status==='completed'&&prior.outputOmitted===true&&prior.output===undefined) {
+     replayContent=bounded({status:'completed',receipt:receipt.id,replayed:true,
+      outputOmitted:true,outputBytes:prior.outputBytes??null,outputDigest:prior.outputDigest??null,
+      recoveryHint:'The operation completed but its result was too large to retain. Inspect the existing artifact or state with a read-only tool; do not repeat the operation to recover its output.'});
+    }
     if(prior.status==='completed'&&prior.output!==undefined) {
      replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true});
      try {
@@ -2078,7 +2112,13 @@ export async function runAgent({
      emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
      return {status:'awaiting_input',pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id,decision:output.decision??null},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:deliveredReceipts(),journal};
     }
-    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
+    try {
+     await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,contractDigest:tool.contractDigest,output:receiptOutput});
+    } catch (error) {
+     // Execution returned successfully; persistence failure is not proof of rollback.
+     if(tool.risk!=='read') throw Object.assign(new Error('TOOL_EFFECT_UNKNOWN',{cause:error}),{sideEffect:'unknown'});
+     throw error;
+    }
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     if(tool.name==='capability_acquire'){
      const acquiredName=typeof output?.name==='string'?output.name:call.arguments?.requiredName;
@@ -2137,6 +2177,12 @@ export async function runAgent({
     const diagnosis=classifyExecutionBlocker({code:failureCode,toolName:tool.name,availabilityReason:tool.availabilityReason,message:rawFailure,outcomeStatus:initialStatus,toolRisk:tool.risk,sideEffect:preSideEffect?'none':(error?.sideEffect??null)});
     const status=preSideEffect?'blocked':diagnosis.category==='outcome_unknown'?'unknown':initialStatus;
     const priorRecord=await idempotency.get(key);
+    // A journal or presentation failure after durable completion cannot undo an effect.
+    // Stop this run rather than attempting an illegal completed-to-failed transition.
+    if(priorRecord?.status==='completed'&&priorRecord.executionId===executionId) {
+     emit({type:'agent.tool_post_commit_failed',name:tool.name,operationId:key,reason:failureCode});
+     throw error;
+    }
     const readRetries=Number.isSafeInteger(priorRecord?.readRetries)?priorRecord.readRetries:0;
     const retryableReadTimeout=tool.risk==='read'&&status==='unknown'&&
       ['TOOL_TIMEOUT_UNKNOWN','RUN_TIME_BUDGET'].includes(failureCode)&&readRetries<1;
