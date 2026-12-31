@@ -130,11 +130,16 @@ export const SWEPT_SKELETON_LESSONS = Object.freeze([
     claim: 'Receding the front-dominant tentacle lets the primary mass own the front silhouette.',
     status: 'refuted',
     measurement: 'Tentacle C front share fell 0.174 to 0.155, shell rose 0.173 to 0.177, mantle stayed 0.132, hierarchy still failed.'
+  }),
+  Object.freeze({
+    claim: 'A hierarchy pass from rederived parent scale is an open trade-off under the no-regression rule.',
+    status: 'open',
+    measurement: 'rederived-1.18 passed hierarchy; tentacle A flare fell about 9% and tentacle C junction rose about 25%. Main was kept.'
   })
 ]);
 
 function normalizeLessons(lessons) {
-  return (Array.isArray(lessons) ? lessons : []).slice(0, 8).map(item => ({
+  return (Array.isArray(lessons) ? lessons : []).slice(0, 12).map(item => ({
     claim: String(item?.claim ?? '').slice(0, 180),
     status: ['refuted', 'supported', 'open'].includes(item?.status) ? item.status : 'open',
     measurement: String(item?.measurement ?? '').slice(0, 180)
@@ -282,23 +287,44 @@ export function assessConstructionMethodReuse(record, {
   });
 }
 
+// A failed construction and its successful repair must belong to the same
+// identified run/mission/project. An absent identifier is not equal to a
+// present one; older single-batch receipts without IDs remain comparable.
+function receiptScope(row) {
+  return {
+    projectId: row?.projectId ?? row?.input?.projectId ?? null,
+    missionId: row?.missionId ?? null,
+    runId: row?.runId ?? null
+  };
+}
+
+function sameReceiptScope(left, right) {
+  return ['projectId', 'missionId', 'runId'].every(key => left?.[key] === right?.[key]);
+}
+
+function successfulConstructionReceipt(row) {
+  return row?.kind === 'tool' && row.name === 'application_invoke' && row.status === 'ok' &&
+    (row.output?.status == null || row.output.status === 'ok');
+}
+
 function measuredSamples(rows) {
   const samples = [];
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.name !== 'application_invoke' || row.status !== 'ok') continue;
-    if (row.output?.status && row.output.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const operations = Array.isArray(row.input?.operations) ? row.input.operations : [];
     const results = Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
     for (const item of results) {
       const output = item?.output ?? {};
       if (typeof output.name !== 'string' || !output.name) continue;
-      const requested = operations.find(operation => operation?.args?.name === output.name) ?? operations.find(operation => operation?.op === item.op);
+      const requested = operations.find(operation => operation?.op === item.op && operation?.args?.name === output.name);
+      if (!requested) continue;
       const lostFeatures = Array.isArray(output.featureReport?.lostFeatures) ? output.featureReport.lostFeatures : [];
       const coveragePercent = Number.isFinite(output.coverage?.percent) ? output.coverage.percent : null;
       if (coveragePercent == null && !lostFeatures.length && output.featureReport?.preserved !== false) continue;
       samples.push({
         op: item.op,
         object: output.name,
+        scope: receiptScope(row),
         situation: situationFromMeasurement({
           object: output.name,
           lostFeatures,
@@ -312,7 +338,8 @@ function measuredSamples(rows) {
         }),
         quality: {
           coveragePercent,
-          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0
+          preserved: output.featureReport?.preserved === true && lostFeatures.length === 0 &&
+            (coveragePercent == null || coveragePercent >= 95)
         },
         cost: {
           vertices: Number.isFinite(output.vertices) ? output.vertices : null,
@@ -324,33 +351,41 @@ function measuredSamples(rows) {
   return samples;
 }
 
+// Do not infer a successful method from an unrelated later scene. Require
+// independently verified structure, a scoped execution and the same semantic
+// part (or explicitly matching object where no part identity exists).
 export function verifiedStructuralCasesFromReceipts(rows = []) {
   const cases = [];
   let pending = null;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const verification = row.output?.structuralVerification;
-    const connected = verification?.unsatisfied?.some(item => item.kind === 'connected')
-      || row.output?.geometryMeasurements?.connected?.connected === false;
-    if (connected && verification?.status === 'failed') {
+    const binding = verification?.bindings?.find(item =>
+      typeof item?.part === 'string' || (Array.isArray(item?.objects) && item.objects.length > 0));
+    const object = binding?.objects?.[0] ?? row.output?.geometryMeasurements?.connected?.object ?? null;
+    const part = binding?.part ?? null;
+    const connected = verification?.unsatisfied?.some(item => item.kind === 'connected') ||
+      row.output?.geometryMeasurements?.connected?.connected === false;
+    if (connected && verification?.status === 'failed' && (part || object)) {
       pending = {
-        object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
-        situation: situationFromMeasurement({
-          object: verification.bindings?.[0]?.objects?.[0] ?? 'assembly',
-          disconnected: true,
-          preserved: false
-        })
+        object: object ?? part,
+        part,
+        scope: receiptScope(row),
+        situation: situationFromMeasurement({ object: object ?? part, disconnected: true, preserved: false })
       };
       continue;
     }
     const fused = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh');
-    if (pending && fused && (verification?.status === 'passed' || row.output?.geometryMeasurements?.connected?.connected === true)) {
+    const sameTarget = pending && (pending.part && part ? pending.part === part :
+      pending.object === object || row.input?.operations?.some(item => item?.op === 'add_sdf_mesh' && item.args?.name === pending.object));
+    if (pending && fused && sameTarget && sameReceiptScope(pending.scope, receiptScope(row)) &&
+        verification?.status === 'passed') {
       cases.push({
         technique: 'change_method',
         caseId: pending.object + ':disconnected:' + (row.output?.sceneDigest ?? cases.length),
         object: pending.object,
         situation: pending.situation,
-        quality: { coveragePercent: 100, preserved: true },
+        quality: { coveragePercent: null, preserved: true },
         cost: { vertices: Number.isFinite(row.output?.vertices) ? row.output.vertices : null, elapsedMs: null }
       });
       pending = null;
@@ -363,29 +398,29 @@ export function verifiedTransitionCasesFromReceipts(rows = []) {
   const cases = [];
   let pending = null;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.kind !== 'tool' || row.status !== 'ok') continue;
+    if (!successfulConstructionReceipt(row)) continue;
     const transitions = row.output?.geometryMeasurements?.transitions ?? row.output?.transitions;
-    const hard = Array.isArray(transitions?.hardTransitions) ? transitions.hardTransitions : [];
-    if (hard.length) {
+    if (transitions?.status !== 'measured' || typeof transitions.object !== 'string' || !transitions.object) continue;
+    const hard = Array.isArray(transitions.hardTransitions) ? transitions.hardTransitions : null;
+    if (!hard) continue;
+    if (hard.length > 0) {
       pending = {
-        object: transitions.object ?? 'assembly',
-        situation: situationFromMeasurement({
-          object: transitions.object ?? 'assembly',
-          hardTransition: true,
-          preserved: false
-        }),
-        minNeckRatio: transitions.minNeckRatio ?? null
+        object: transitions.object,
+        scope: receiptScope(row),
+        situation: situationFromMeasurement({ object: transitions.object, hardTransition: true, preserved: false })
       };
       continue;
     }
-    const repaired = Array.isArray(row.input?.operations) && row.input.operations.some(item => item?.op === 'add_sdf_mesh' && item?.method === 'sdf_smooth_transition');
-    if (pending && repaired && transitions?.status === 'measured' && hard.length === 0) {
+    const repaired = Array.isArray(row.input?.operations) && row.input.operations.some(item =>
+      item?.op === 'add_sdf_mesh' && item.method === 'sdf_smooth_transition' && item.args?.name === transitions.object);
+    if (pending && repaired && transitions.object === pending.object &&
+        sameReceiptScope(pending.scope, receiptScope(row))) {
       cases.push({
         technique: 'change_method',
         caseId: pending.object + ':transition:' + (row.output?.sceneDigest ?? cases.length),
         object: pending.object,
         situation: pending.situation,
-        quality: { coveragePercent: 100, preserved: true },
+        quality: { coveragePercent: null, preserved: true },
         cost: { vertices: Number.isFinite(transitions.vertices) ? transitions.vertices : null, elapsedMs: null }
       });
       pending = null;
@@ -398,7 +433,9 @@ export function verifiedCasesFromReceipts(rows = []) {
   const pending = new Map();
   const cases = [];
   for (const sample of measuredSamples(rows)) {
-    const current = pending.get(sample.object);
+    const previous = pending.get(sample.object);
+    const current = previous && sameReceiptScope(previous.defect.scope, sample.scope) ? previous : null;
+    if (previous && !current) pending.delete(sample.object);
     if (sample.situation.defectClass !== 'none' && sample.situation.preserved !== true) {
       pending.set(sample.object, { defect: sample, technique: sample.op === 'refine_local' ? 'local_refine' : current?.technique ?? null });
       continue;
@@ -408,7 +445,8 @@ export function verifiedCasesFromReceipts(rows = []) {
     } else if ((sample.op === 'add_sdf_mesh' || sample.op === 'edit_sdf_mesh') && current) {
       pending.set(sample.object, { ...current, technique: current.technique ?? 'change_params' });
     }
-    if (sample.quality.preserved === true && current?.defect) {
+    if (sample.quality.preserved === true && current?.defect &&
+        ['refine_local', 'edit_sdf_mesh', 'add_sdf_mesh'].includes(sample.op)) {
       const technique = sample.op === 'refine_local' || current.technique === 'local_refine' ? 'local_refine'
         : current.technique ?? 'change_params';
       cases.push({

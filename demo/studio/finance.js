@@ -21,6 +21,7 @@ function headers(json = false) {
   };
 }
 async function api(path, { method = "GET", body = null } = {}) {
+  if (method !== "GET") window.nyaNinjaPersistLanding?.();
   const ctx = context();
   if (!ctx) throw new Error("PROJECT_CONTEXT_MISSING");
   const response = await fetch("/v1/projects/" + encodeURIComponent(ctx.projectId) + path, {

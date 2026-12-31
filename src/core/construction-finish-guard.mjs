@@ -26,6 +26,20 @@ function suppliedVisualInputs(state) {
   return Array.isArray(state.render?.suppliedViewIds) && state.render.suppliedViewIds.length > 0;
 }
 const deliveryTools = new Set(['chat_asset_compile_graph','chat_asset_import_candidate','chat_asset_import_chunks','chat_asset_import_engine_manifest','chat_asset_revise_graph','chat_asset_repair_draft']);
+const READ_ONLY_APPLICATION_OPS = new Set([
+  'inspect', 'measure_geometry', 'sample_motion', 'analyze_topology',
+  'save_blend', 'render_views', 'export_glb', 'open_blend'
+]);
+function revisedStoredAsset(row) {
+  if (row?.kind !== 'tool' || row.status !== 'ok') return false;
+  if (row.name === 'chat_asset_revise_graph' || row.name === 'chat_asset_import_engine_manifest') {
+    return row.output?.status === 'candidate_stored' || row.output?.status === 'ok';
+  }
+  if (row.name !== 'application_invoke' || (row.output?.status != null && row.output.status !== 'ok')) return false;
+  const operations = Array.isArray(row.input?.operations) ? row.input.operations
+    : Array.isArray(row.output?.operationResults) ? row.output.operationResults : [];
+  return operations.some(item => typeof item?.op === 'string' && !READ_ONLY_APPLICATION_OPS.has(item.op));
+}
 // Project only trusted tool receipts; a new revision invalidates prior inspection.
 export function constructionState(rows = []) {
   const state = productPrerequisiteState(rows);
@@ -287,9 +301,7 @@ export function constructionFinishGuard(rows = [], {goal = '', available = false
   if (state.candidate) {
     if (isCreativeRevisionRequest(goal)) {
       const visual = rows.filter(row => row?.kind === 'tool' && row.name === 'application_visual_observe' && row.status === 'ok').at(-1);
-      const revised = rows.filter(row => row?.kind === 'tool' && row.status === 'ok' &&
-        ['chat_asset_revise_graph', 'chat_asset_import_engine_manifest', 'application_invoke'].includes(row.name) &&
-        (row.output?.status === 'candidate_stored' || row.output?.status === 'ok')).at(-1);
+      const revised = rows.filter(revisedStoredAsset).at(-1);
       if (!visual) return {reason:'MODEL_VISUAL_EVIDENCE_INCOMPLETE',message:'Revise the existing stored asset. Observe the current revision with application_visual_observe or chat_asset_render_preview before claiming the requested improvement.'};
       if (!revised || rows.indexOf(revised) < rows.indexOf(visual))
         return {reason:'MODEL_DELIVERY_INCOMPLETE',message:'The owner asked to improve the existing asset. Apply a targeted revision to that same asset and store the new revision. Do not replace it with a new identity unless asked.'};
