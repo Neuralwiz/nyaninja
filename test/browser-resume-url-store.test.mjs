@@ -40,6 +40,8 @@ test("signed artifact and preview-file capabilities never enter durable browser 
     "/preview-file/" + "a".repeat(43) + "/index.html";
   assert.equal(normalizeBrowserResumeUrl(signedArtifact), null);
   assert.equal(normalizeBrowserResumeUrl(previewFile), null);
+  assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace(/\/dist\/index\.html$/, "")), null);
+  assert.equal(normalizeBrowserResumeUrl(previewFile.replace(/\/index\.html$/, "")), null);
   assert.equal(normalizeBrowserResumeUrl(signedArtifact.replace("/artifacts/", "/%61rtifacts/")), null);
   assert.equal(browserResumeUrlFromPayload({ snapshot: { url: signedArtifact } }), null);
 
@@ -48,6 +50,13 @@ test("signed artifact and preview-file capabilities never enter durable browser 
     /BROWSER_RESUME_URL_INVALID/);
   assert.equal(rows.size, 0);
   assert.equal(normalizeBrowserResumeUrl("https://example.com/my-project/docs"), "https://example.com/my-project/docs");
+
+  const planted = harness();
+  await planted.store.set({ url: "https://example.com/app", missionFence: fence() });
+  const storedKey = [...planted.rows.keys()][0];
+  planted.rows.set(storedKey, { ...planted.rows.get(storedKey), url: signedArtifact });
+  assert.equal(await planted.store.get({ missionFence: fence() }), null);
+  assert.equal(planted.rows.size, 0);
 });
 
 test("resume URL extraction keeps the post-action page from browser_act payloads", () => {

@@ -31,8 +31,8 @@ export function normalizeBrowserResumeUrl(value) {
     let path;
     try { path = decodeURIComponent(url.pathname); }
     catch { return null; }
-    if (/\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/[^/]+\//i.test(path) ||
-        /\/v1\/projects\/[^/]+\/preview-file\/[^/]+\//i.test(path)) return null;
+    if (/\/v1\/projects\/[^/]+\/artifacts\/[a-f0-9]{64}\/[^/]+(?:\/|$)/i.test(path) ||
+        /\/v1\/projects\/[^/]+\/preview-file\/[^/]+(?:\/|$)/i.test(path)) return null;
     url.hash = "";
     for (const key of [...url.searchParams.keys()]) {
       if (SECRET_QUERY.test(key)) url.searchParams.delete(key);
