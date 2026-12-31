@@ -77,13 +77,13 @@ export function buildArtifactPreviewUrl(requestUrl, {
     return null;
   }
   const url = new URL(requestUrl);
-  if (typeof capability?.artifactOrigin === 'string' && capability.artifactOrigin) {
-    const artifactOrigin = new URL(capability.artifactOrigin);
-    url.protocol = artifactOrigin.protocol;
-    url.host = artifactOrigin.host;
-  }
+  if (typeof capability?.artifactOrigin !== 'string' || !capability.artifactOrigin) return null;
+  const artifactOrigin = new URL(capability.artifactOrigin);
+  if (artifactOrigin.username || artifactOrigin.password || artifactOrigin.origin === url.origin) return null;
+  url.protocol = artifactOrigin.protocol;
+  url.host = artifactOrigin.host;
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + capability.token + '/' +
+    manifest.artifactDigest + '/' +
     entrypoint.split('/').map(encodeURIComponent).join('/');
   url.search = '';
   url.hash = '';
@@ -433,15 +433,13 @@ export function buildPlayableArtifactEvent(build, requestUrl) {
   catch { return null; }
   const segments = target.pathname.split('/');
   const entrypoint = typeof preview.entrypoint === 'string' ? preview.entrypoint : '';
-  const token = segments[6] ?? '';
-  const servedPath = segments.slice(7).map(part => {
+  const servedPath = segments.slice(6).map(part => {
     try { return decodeURIComponent(part); } catch { return ''; }
   }).join('/');
-  if (target.origin !== base.origin || target.username || target.password ||
+  if (target.username || target.password ||
       target.search || target.hash ||
-      segments.length < 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
+      segments.length < 8 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
       !segments[3] || segments[4] !== 'artifacts' || segments[5] !== digest ||
-      !token || token.length > 1200 ||
       !isSafeArtifactPath(entrypoint) ||
       !/(?:^|\/)index\.html$/i.test(entrypoint) ||
       servedPath !== entrypoint) return null;

@@ -374,7 +374,9 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 
 test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
   assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*if\(!\/\^\[a-f0-9\]\{32\}\$\/\.test\(projectId\|\|""\)\)return;\s*const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1;/);
-  assert.match(html, /if\(!target\)return;\s*if\(target\.includes\("\/v1\/projects\/"\)&&!target\.includes\("\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/"\)\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /if\(artifactUrl!==null&&!target\)return;\s*if\(!target&&!hasRevision\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /launchIsolatedPreview/);
+  assert.match(html, /url\.origin!==allowed/);
   assert.match(html, /previewProjectId=projectId/);
   assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active","browser-live"\);syncPlayChatChrome\(\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });

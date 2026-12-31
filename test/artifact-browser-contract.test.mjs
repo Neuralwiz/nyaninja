@@ -141,10 +141,11 @@ test('nested dist HTML entrypoints resolve to their own signed artifact preview'
       { path: 'dist/assets/app.js' },
       { path: 'dist/client/index.html' }
     ] },
-    capability: { token, expiresAt: 1_900_000 }
+    capability: { token, expiresAt: 1_900_000, artifactOrigin: 'https://artifacts.example.test' }
   });
   assert.equal(preview.entrypoint, 'dist/client/index.html');
-  assert.ok(preview.url.endsWith('/v1/projects/website-project/artifacts/' + digest + '/' + token + '/dist/client/index.html'));
+  assert.equal(preview.url, 'https://artifacts.example.test/v1/projects/website-project/artifacts/' + digest + '/dist/client/index.html');
+  assert.equal(preview.url.includes(token), false);
   const event = buildPlayableArtifactEvent({
     artifactDigest: digest,
     artifactManifest: { artifactDigest: digest },
@@ -156,7 +157,7 @@ test('nested dist HTML entrypoints resolve to their own signed artifact preview'
 
 test('ambiguous or unsafe artifact entrypoints never choose a preview', () => {
   const digest = 'd'.repeat(64);
-  const base = { projectId: 'website-project', capability: { token: 'capability.' + 's'.repeat(43), expiresAt: 1_900_000 } };
+  const base = { projectId: 'website-project', capability: { token: 'capability.' + 's'.repeat(43), expiresAt: 1_900_000, artifactOrigin: 'https://artifacts.example.test' } };
   assert.equal(resolveBuildHtmlEntrypoint({ files: [{ path: 'dist/index.html' }, { path: 'build/index.html' }] }), null);
   assert.equal(buildArtifactPreviewUrl('https://studio.example.test', { ...base, manifest: { artifactDigest: digest, files: [
     { path: 'dist/index.html' }, { path: 'build/index.html' }

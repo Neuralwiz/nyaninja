@@ -73,11 +73,18 @@ import {
   executionNamespaceFor,
   readCompleteWorkspaceText,
   isArtifactCapabilityToken,
-  readArtifactCapabilityCookie,
+  serveOwnerPreviewAsset,
+  consumeRuntimeLaunchRequest,
+  issueArtifactLaunch,
+  issuePreviewLaunch,
   serveBuildArtifact,
-  serveProjectPreview,
   serveProjectPreviewFile
 } from './project-preview-http.mjs';
+import {
+  artifactHostRole,
+  artifactPublicOrigin,
+  nonCanonicalArtifactPath
+} from './artifact-access.mjs';
 import {
   handleProjectBotRoutes,
   handleProjectFinanceRoutes,
@@ -453,6 +460,36 @@ export async function handleRepairControlRequest(request, env) {
     const url = new URL(request.url);
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;
+    const hostRole = artifactHostRole(request, env);
+    if (hostRole === 'artifact') {
+      if (nonCanonicalArtifactPath(url.pathname)) return response(404, { ok: false, error: 'NOT_FOUND' });
+      const artifactParts = url.pathname.split('/').filter(Boolean);
+      let projectId = null;
+      try {
+        if (artifactParts[0] === 'v1' && artifactParts[1] === 'projects' && artifactParts[2]) {
+          projectId = projectFromPath(artifactParts[2]);
+        }
+      } catch { projectId = null; }
+      if (!projectId) return response(404, { ok: false, error: 'NOT_FOUND' });
+      if (artifactParts[3] === 'artifact-launch' && ['GET', 'POST'].includes(request.method)) {
+        return await consumeRuntimeLaunchRequest(projectId, request, env, 'artifact');
+      }
+      if (artifactParts[3] === 'preview-launch' && ['GET', 'POST'].includes(request.method)) {
+        return await consumeRuntimeLaunchRequest(projectId, request, env, 'preview');
+      }
+      if (artifactParts[3] === 'artifacts' && request.method === 'GET' && artifactParts.length >= 6) {
+        if (isArtifactCapabilityToken(artifactParts[5])) return response(404, { ok: false, error: 'NOT_FOUND' });
+        let artifactPath;
+        try { artifactPath = artifactParts.slice(5).map(part => decodeURIComponent(part)).join('/'); }
+        catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
+        return await serveBuildArtifact(projectId, artifactParts[4], artifactPath, env, request);
+      }
+      if (artifactParts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method) && artifactParts.length >= 5) {
+        if (/^[A-Za-z0-9_-]{43}$/.test(artifactParts[4] ?? '')) return response(404, { ok: false, error: 'NOT_FOUND' });
+        return await serveProjectPreviewFile(projectId, artifactParts.slice(4).join('/'), request, env);
+      }
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
     if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {
       return await handleGitHubOAuthCallback(request, env);
     }
@@ -476,6 +513,11 @@ export async function handleRepairControlRequest(request, env) {
     if (workspaceResponse) return workspaceResponse;
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
+    if ((parts[3] === 'artifacts' || parts[3] === 'preview' || parts[3] === 'preview-file' ||
+        parts[3] === 'artifact-launch' || parts[3] === 'preview-launch') &&
+        nonCanonicalArtifactPath(url.pathname)) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
@@ -635,7 +677,7 @@ export async function handleRepairControlRequest(request, env) {
           }
         }
         const previewBase = previewCapability
-          ? '/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/' + previewCapability.token + '/'
+          ? '/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/'
           : null;
         const assets = (Array.isArray(listed) ? listed : []).map(asset => {
           const image = typeof asset?.contentType === 'string' && asset.contentType.startsWith('image/');
@@ -802,18 +844,23 @@ export async function handleRepairControlRequest(request, env) {
         sandbox: result
       });
     }
-    if (parts[3] === 'artifacts' && request.method === 'GET' && parts.length >= 6) {
-      const digest = parts[4];
-      const signed = isArtifactCapabilityToken(parts[5]) && parts.length >= 7;
-      let artifactPath;
-      try {
-        artifactPath = parts.slice(signed ? 6 : 5).map(part => decodeURIComponent(part)).join('/');
-      } catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
-      const token = signed ? parts[5] : readArtifactCapabilityCookie(request, digest);
-      return await serveBuildArtifact(projectId, digest, token, artifactPath, env, request, { exchange: signed });
+    if (parts[3] === 'artifacts' && parts[5] === 'launch' && request.method === 'POST' && parts.length === 6) {
+      return await issueArtifactLaunch(projectId, parts[4], request, env);
     }
-    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
-    if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
+    if (parts[3] === 'artifacts' && request.method === 'GET') {
+      return response(404, { ok: false, error: 'NOT_FOUND' });
+    }
+    if (parts[3] === 'preview-launch' && request.method === 'POST') return await issuePreviewLaunch(projectId, request, env);
+    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await issuePreviewLaunch(projectId, request, env);
+    if (parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method) && parts.length >= 5) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const filePath = parts.slice(4).map(part => decodeURIComponent(part)).join('/');
+      if (!filePath.startsWith('public/assets/') && !filePath.startsWith('assets/')) {
+        return response(404, { ok: false, error: 'NOT_FOUND' });
+      }
+      return await serveOwnerPreviewAsset(projectId, filePath, request, env, access.project);
+    }
 
     if (parts.length >= 6 && parts.length <= 7 && parts[3] === 'asset-packs' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
@@ -920,11 +967,13 @@ export async function handleRepairControlRequest(request, env) {
             if (!game.entrypoint) return null;
             const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
             if (!capability?.token) return null;
+            const artifactOrigin = artifactPublicOrigin(env);
+            if (!artifactOrigin) return null;
             const base = '/v1/projects/' + encodeURIComponent(projectId);
             return {
               gameId: game.artifactDigest, title: game.title, kind: game.kind, verdict: game.verdict, proven: game.proven, total: game.total, rtp: game.rtp,
               revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable: true, saved: true,
-              artifactUrl: base + '/artifacts/' + game.artifactDigest + '/' + capability.token + '/' + game.entrypoint,
+              artifactUrl: artifactOrigin + base + '/artifacts/' + game.artifactDigest + '/' + game.entrypoint,
               thumbnailUrl: game.thumbnail ? base + '/games/' + game.artifactDigest + '/thumbnail' : null
             };
           }))).filter(Boolean);

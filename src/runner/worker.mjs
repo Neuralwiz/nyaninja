@@ -2,6 +2,7 @@ import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
+import { nonCanonicalArtifactPath } from './artifact-access.mjs';
 export { AgentModelGateway } from './agent-model-gateway.mjs';
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
@@ -25,13 +26,38 @@ export default {
     }
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;
+    if ((url.pathname.includes('/artifacts/') || url.pathname.includes('/preview-file/') ||
+        url.pathname.includes('/preview-launch') || url.pathname.includes('/artifact-launch') ||
+        /\/artifacts\/|\/preview-file\/|%2e|%2f|%5c/i.test(request.url)) &&
+        nonCanonicalArtifactPath(request.url.slice(request.url.indexOf(url.host) + url.host.length).split('?')[0])) {
+      return new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND' }), {
+        status: 404, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+      });
+    }
     const limited = await enforceRateLimit(request, env);
     if (limited) return limited;
-    const result = await handleRepairControlRequest(request, publicRepairControlEnvironment(env));
+    const publicEnv = publicRepairControlEnvironment(env);
+    const result = await handleRepairControlRequest(request, publicEnv);
+    if (publicEnv.ARTIFACT_PUBLIC_ORIGIN && url.origin === String(publicEnv.ARTIFACT_PUBLIC_ORIGIN).replace(/\/$/, '')) {
+      return result;
+    }
     const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/') || url.pathname === '/health';
     if (result.status === 404 && !isApi && ['GET', 'HEAD'].includes(request.method) &&
         typeof env.ASSETS?.fetch === 'function') {
-      return env.ASSETS.fetch(request);
+      const asset = await env.ASSETS.fetch(request);
+      if (url.pathname !== '/' && url.pathname !== '/index.html') return asset;
+      let configured = '';
+      try {
+        const candidate = new URL(String(publicEnv.ARTIFACT_PUBLIC_ORIGIN ?? ''));
+        if (!candidate.username && !candidate.password && candidate.origin === String(publicEnv.ARTIFACT_PUBLIC_ORIGIN).replace(/\/$/, '')) {
+          configured = candidate.origin;
+        }
+      } catch {}
+      const html = (await asset.text()).replace(
+        'name="nyaninja-artifact-origin" content=""',
+        'name="nyaninja-artifact-origin" content="' + configured + '"'
+      );
+      return new Response(html, asset);
     }
     return result;
   }

@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createServer as createHttpsServer, request as tlsRequest } from 'node:https';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { handleRepairControlRequest, buildArtifactPreviewUrl } from '../src/runner/worker-api.mjs';
+import { Buffer } from 'node:buffer';
+import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
+import { boundModelRuntimeSource } from '../src/core/chat-asset-bind.mjs';
+import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 
 async function loadChromium() {
   try {
@@ -30,32 +33,142 @@ async function listen(server) {
   return server.address().port;
 }
 
-test('Chromium blocks generated-game egress outside the signed artifact path', { timeout: 60_000 }, async (t) => {
+function packGlb() {
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const bin = Buffer.from(positions.buffer);
+  const doc = {
+    asset: { version: '2.0' },
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', max: [1, 1, 0], min: [0, 0, 0] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    nodes: [{ mesh: 0, name: 'hero' }],
+    scenes: [{ nodes: [0] }],
+    scene: 0
+  };
+  const jsonBytes = Buffer.from(JSON.stringify(doc));
+  const jsonPad = (4 - (jsonBytes.length % 4)) % 4;
+  const binPad = (4 - (bin.byteLength % 4)) % 4;
+  const total = 12 + 8 + jsonBytes.length + jsonPad + 8 + bin.byteLength + binPad;
+  const out = Buffer.alloc(total);
+  out.writeUInt32LE(0x46546c67, 0);
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(total, 8);
+  out.writeUInt32LE(jsonBytes.length + jsonPad, 12);
+  out.writeUInt32LE(0x4e4f534a, 16);
+  jsonBytes.copy(out, 20);
+  out.fill(0x20, 20 + jsonBytes.length, 20 + jsonBytes.length + jsonPad);
+  const binAt = 20 + jsonBytes.length + jsonPad;
+  out.writeUInt32LE(bin.byteLength + binPad, binAt);
+  out.writeUInt32LE(0x004e4942, binAt + 4);
+  bin.copy(out, binAt + 8);
+  return out;
+}
+
+function runtimeStore() {
+  const launches = new Map();
+  const grants = new Map();
+  return {
+    async authorizeProjectAccess({ projectKey }) { return { authorized: projectKey === 'b'.repeat(64) }; },
+    async issueProjectPreviewCapability() { return { token: 'a'.repeat(43), expiresAt: Date.now() + 900_000 }; },
+    async authorizeProjectPreviewCapability({ token }) { return { authorized: token === 'a'.repeat(43) }; },
+    async issueRuntimeLaunch(input) {
+      const code = randomBytes(32).toString('base64url');
+      const grantId = randomBytes(32).toString('base64url');
+      launches.set(code, { ...input, grantId, consumed: false, expiresAt: Date.now() + 60_000 });
+      grants.set(grantId, { ...input, expiresAt: Date.now() + 900_000 });
+      return { code, grantId, path: input.path, expiresAt: Date.now() + 60_000 };
+    },
+    async consumeRuntimeLaunch({ code }) {
+      const launch = launches.get(code);
+      if (!launch || launch.consumed || launch.expiresAt <= Date.now()) return { authorized: false };
+      launch.consumed = true;
+      return { authorized: true, grantId: launch.grantId, kind: launch.kind, artifactDigest: launch.artifactDigest ?? null, path: launch.path };
+    },
+    async authorizeRuntimeGrant({ grantId, kind, artifactDigest = null }) {
+      const grant = grants.get(grantId);
+      if (!grant || grant.kind !== kind || grant.expiresAt <= Date.now()) return { authorized: false };
+      if (kind === 'artifact' && grant.artifactDigest !== artifactDigest) return { authorized: false };
+      return { authorized: true, capabilityToken: grant.capabilityToken, executionNamespaceId: grant.executionNamespaceId ?? null, artifactDigest: grant.artifactDigest ?? null };
+    },
+    async readWorkspaceFile({ path: filePath }) {
+      const content = filePath === 'index.html'
+        ? '<!doctype html><html><head><script src="/src/game.js"></script></head><body><canvas width="32" height="32"></canvas></body></html>'
+        : 'document.body.dataset.preview = "loaded";';
+      return { path: filePath, content, nextOffset: null };
+    }
+  };
+}
+
+test('Chromium keeps generated games tokenless and blocks egress to a controlled receiver', { timeout: 90_000 }, async (t) => {
   const chromium = await loadChromium();
   if (!chromium) {
+    if (process.env.NYANINJA_REQUIRE_CHROMIUM === '1' || process.env.CI === 'true') {
+      throw new Error('BLOCKED: Chromium egress proof requires Playwright');
+    }
     t.skip('Chromium egress proof requires Playwright');
     return;
   }
+
   const signingKey = Buffer.alloc(32, 9).toString('base64');
   const projectId = 'd'.repeat(32);
-  const executionNamespaceId = 'exec-' + 'e'.repeat(64);
+  const projectKey = 'b'.repeat(64);
   const artifactDigest = 'f'.repeat(64);
-  const expiresAt = Date.now() + 10 * 60_000;
-  const encoded = Buffer.from(JSON.stringify({ v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt })).toString('base64url');
-  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
-  const token = encoded + '.' + signature;
+  const glb = packGlb();
+  const glbSha = createHash('sha256').update(glb).digest('hex');
+  const manifest = {
+    schema: 'nyaninja/bound-models/v1',
+    models: [{ assetId: 'hero', path: 'assets/models/hero-1.glb', sha256: glbSha, gameObjectId: 'hero' }]
+  };
+  const html = `<!doctype html><html><head>
+    <script src="assets/bound-model.js"></script>
+    </head><body>
+    <canvas id="game" width="64" height="64"></canvas>
+    <img id="local" src="pixel.png">
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#123456'; ctx.fillRect(0, 0, 64, 64);
+      ctx.fillStyle = '#f4c542'; ctx.fillRect(8, 8, 24, 24);
+      window.scene = { children: [] };
+      const wait = () => {
+        const state = window.__NYANINJA_BOUND_MODELS__;
+        if (state && state.models && state.models[0] && state.models[0].loaded) {
+          state.observeScene();
+          window.__NYA_READY__ = true;
+          return;
+        }
+        setTimeout(wait, 30);
+      };
+      wait();
+    </script>
+    </body></html>`;
   const files = new Map([
-    ['dist/index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode('<!doctype html><html><head></head><body><canvas width="32" height="32"></canvas><img id="local" src="pixel.png"></body></html>') }],
+    ['dist/index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode(html) }],
     ['dist/pixel.png', { mediaType: 'image/png', bytes: png }],
-    ['dist/public/assets/models/hero-1.glb', { mediaType: 'model/gltf-binary', bytes: new TextEncoder().encode('glTF') }]
+    ['dist/assets/bound-model.js', { mediaType: 'text/javascript; charset=utf-8', bytes: new TextEncoder().encode(boundModelRuntimeSource({ sha256: glbSha })) }],
+    ['dist/assets/bound-models.json', { mediaType: 'application/json; charset=utf-8', bytes: new TextEncoder().encode(JSON.stringify(manifest)) }],
+    ['dist/assets/models/hero-1.glb', { mediaType: 'model/gltf-binary', bytes: glb }]
   ]);
+  const store = runtimeStore();
   const env = {
+    ARTIFACT_PUBLIC_ORIGIN: null,
+    STUDIO_PUBLIC_ORIGIN: null,
     RUNNER_RECEIPT_SIGNING_KEY: signingKey,
+    REPAIR_COORDINATOR: { getByName() { return store; } },
     NYANINJA_EXECUTION: {
       getByName() {
         return {
-          async getBuildArtifactFile({ path: filePath, token: presented }) {
-            if (presented !== token) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+          async createBuildArtifactPreviewCapability({ projectId: requested, executionNamespaceId, artifactDigest: digest }) {
+            const expiresAt = Date.now() + 10 * 60_000;
+            const encoded = Buffer.from(JSON.stringify({ v: 1, projectId: requested, executionNamespaceId, artifactDigest: digest, expiresAt })).toString('base64url');
+            const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
+            return { token: encoded + '.' + signature, expiresAt };
+          },
+          async getBuildArtifactFile({ path: filePath, token }) {
+            const [payload, signature] = String(token ?? '').split('.');
+            const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(payload ?? '').digest('base64url');
+            if (signature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
             const file = files.get(filePath);
             return file ? { file: { path: filePath, mediaType: file.mediaType }, bytes: file.bytes } : null;
           }
@@ -66,196 +179,236 @@ test('Chromium blocks generated-game egress outside the signed artifact path', {
 
   const hits = [];
   const tls = tlsMaterial();
-  const egress = createHttpsServer(tls, (req, res) => {
-    hits.push(req.method + ' ' + req.url);
+  const receiver = createHttpsServer(tls, (req, res) => {
+    hits.push({ method: req.method, url: req.url, cookie: req.headers.cookie ?? '', host: req.headers.host });
     res.writeHead(200, { 'content-type': 'image/png', 'access-control-allow-origin': '*' });
     res.end(png);
   });
-  const egressPort = await listen(egress);
-  const app = createHttpsServer(tls, async (req, res) => {
-    const response = await handleRepairControlRequest(new Request('https://' + req.headers.host + req.url, {
-      headers: req.headers.cookie ? { cookie: req.headers.cookie } : {}
+  const receiverPort = await listen(receiver);
+
+  const handler = (origin) => async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const headers = { ...req.headers };
+    delete headers.host;
+    if (req.url.includes('//') || req.url.includes('\\') || /%2f|%2e|%5c/i.test(req.url) ||
+        req.url.split('?')[0].split('/').some(part => part === '.' || part === '..')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end('{"ok":false,"error":"NOT_FOUND"}');
+      return;
+    }
+    const response = await handleRepairControlRequest(new Request(origin + req.url, {
+      method: req.method,
+      headers,
+      body: ['GET', 'HEAD'].includes(req.method) ? undefined : body
     }), env);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
+    const out = {};
+    response.headers.forEach((value, key) => { out[key] = value; });
+    res.writeHead(response.status, out);
     res.end(Buffer.from(await response.arrayBuffer()));
+  };
+
+  const studioServer = createHttpsServer(tls, (req, res) => handler('https://127.0.0.1:' + studioServer.address().port)(req, res));
+  const artifactServer = createHttpsServer(tls, (req, res) => handler('https://127.0.0.1:' + artifactServer.address().port)(req, res));
+  const studioPort = await listen(studioServer);
+  const artifactPort = await listen(artifactServer);
+  const studioOrigin = 'https://127.0.0.1:' + studioPort;
+  const artifactOrigin = 'https://127.0.0.1:' + artifactPort;
+  env.STUDIO_PUBLIC_ORIGIN = studioOrigin;
+  env.ARTIFACT_PUBLIC_ORIGIN = artifactOrigin;
+
+  const statusOf = (url, cookie) => new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const request = tlsRequest({
+      hostname: target.hostname, port: target.port, path: target.pathname + target.search,
+      rejectUnauthorized: false, headers: cookie ? { cookie } : {}
+    }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    request.on('error', reject);
+    request.end();
   });
-  const appPort = await listen(app);
-  const origin = 'https://127.0.0.1:' + appPort;
-  const preview = buildArtifactPreviewUrl(origin + '/api/chat', {
-    projectId,
-    manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
-    capability: { token, expiresAt }
+  const rawStatus = (origin, rawPath) => new Promise((resolve, reject) => {
+    const target = new URL(origin);
+    const request = tlsRequest({
+      hostname: target.hostname, port: target.port, path: rawPath, rejectUnauthorized: false
+    }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    request.on('error', reject);
+    request.end();
   });
-  const external = 'https://127.0.0.1:' + egressPort + '/pixel.png';
-  const glb = preview.url.replace('/' + token + '/', '/').replace(/\/dist\/index\.html$/, '/dist/public/assets/models/hero-1.glb');
-  const forged = preview.url.replace('/' + token + '/', '/forged-token/');
 
   const browser = await chromium.launch({
-    ...(existsSync('/usr/local/bin/google-chrome') ? { executablePath: '/usr/local/bin/google-chrome' } : {}),
+    executablePath: '/usr/local/bin/google-chrome',
     args: ['--ignore-certificate-errors']
   });
   try {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true });
-    let csp = '';
-    page.on('response', response => {
-      if (response.url() === page.url() || response.request().resourceType() === 'document') {
-        csp = response.headers()['content-security-policy'] ?? csp;
-      }
+    const ownerCookie = projectAccessCookieHeader(projectId, projectKey).split(';')[0];
+    const launchResponse = await new Promise((resolve, reject) => {
+      const request = tlsRequest(studioOrigin + '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/launch', {
+        method: 'POST', rejectUnauthorized: false,
+        headers: { cookie: ownerCookie, 'content-type': 'application/json', 'x-nyaninja-project-key': projectKey }
+      }, response => {
+        const chunks = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.on('end', () => resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      request.on('error', reject);
+      request.end(JSON.stringify({ path: 'dist/index.html' }));
     });
-    const served = await page.goto(preview.url, { waitUntil: 'load' });
-    assert.equal(page.url().includes(token), false);
-    const exposed = await page.evaluate(() => ({
-      location: location.href,
+    assert.equal(launchResponse.status, 200);
+    assert.equal(String(launchResponse.body.action).includes(launchResponse.body.code), false);
+    assert.match(launchResponse.body.action, /^https:\/\/127\.0\.0\.1:\d+\/v1\/projects\/d{32}\/artifact-launch$/);
+
+    const studio = await browser.newPage({ ignoreHTTPSErrors: true });
+    await studio.goto(studioOrigin + '/health', { waitUntil: 'load' }).catch(() => null);
+    await studio.setContent(`<!doctype html><iframe id="game" name="game" sandbox="allow-scripts allow-same-origin" src="about:blank"></iframe>
+      <script>
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = ${JSON.stringify(launchResponse.body.action)};
+        form.target = 'game';
+        const input = document.createElement('input');
+        input.name = 'code';
+        input.value = ${JSON.stringify(launchResponse.body.code)};
+        form.append(input);
+        document.body.append(form);
+        form.submit();
+      </script>`);
+    await studio.waitForTimeout(1500);
+    const frame = studio.frames().find(item => item !== studio.mainFrame());
+    assert.ok(frame);
+    await frame.waitForFunction(() => window.__NYA_READY__ === true, null, { timeout: 10_000 });
+    const observed = await frame.evaluate(() => ({
+      href: location.href,
       documentUrl: document.URL,
       baseURI: document.baseURI,
+      cookie: document.cookie,
+      referrer: document.referrer,
       resources: [...document.scripts, ...document.querySelectorAll('link'), ...document.images].map(node => node.src || node.href),
       performance: performance.getEntries().map(entry => entry.name),
-      referrer: document.referrer,
-      cookie: document.cookie
+      parent: (() => { try { return parent.location.href; } catch { return 'blocked'; } })(),
+      model: window.__NYANINJA_BOUND_MODELS__,
+      pixels: (() => {
+        const canvas = document.getElementById('game');
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        const colors = new Set();
+        for (let i = 0; i < data.length; i += 16) colors.add(data[i] + ',' + data[i + 1] + ',' + data[i + 2]);
+        return colors.size;
+      })()
     }));
-    assert.equal(JSON.stringify(exposed).includes(token), false);
-    assert.equal(exposed.cookie.includes('nyaninja_artifact_'), false);
-    assert.equal(served?.status(), 200);
-    assert.match(csp, /img-src data: blob: /);
-    assert.equal(csp.includes('img-src \'self\''), false);
-    assert.equal(/\bhttps:(?!\/)/.test(csp.split('img-src')[1].split(';')[0]), false);
+    const exposed = JSON.stringify(observed);
+    assert.equal(observed.href.includes('artifact-launch'), false);
+    assert.equal(observed.href.includes('code='), false);
+    assert.equal(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/.test(exposed), false);
+    assert.equal(observed.cookie.includes('__Host-nyaninja_artifact'), false);
+    assert.equal(observed.parent, 'blocked');
+    assert.equal(observed.model.models[0].sha256, glbSha);
+    assert.equal(observed.model.models[0].loaded, true);
+    assert.equal(observed.model.models[0].instantiated, true);
+    assert.equal(observed.model.models[0].meshCount > 0, true);
+    assert.equal(observed.pixels > 1, true);
 
-    const observed = await page.evaluate(async ({ external, glb, origin }) => {
+    const clean = artifactOrigin + '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/index.html';
+    assert.equal(await statusOf(clean), 401);
+    assert.equal(await statusOf(clean, '__Host-nyaninja_artifact=forged'), 401);
+    assert.equal(await statusOf(studioOrigin + '/api/chat', '__Host-nyaninja_artifact=forged'), 405);
+    assert.equal(await statusOf(artifactOrigin + '/api/chat'), 404);
+    assert.equal(await statusOf(artifactOrigin + '/v1/projects/' + 'e'.repeat(32) + '/artifacts/' + artifactDigest + '/dist/index.html'), 401);
+    assert.equal(await statusOf(artifactOrigin + '/v1/projects/' + projectId + '/artifacts/' + 'c'.repeat(64) + '/dist/index.html'), 401);
+    assert.equal(await rawStatus(artifactOrigin, '/v1//projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/index.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/../index.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist%2findex.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/preview-file/./index.html'), 404);
+
+    const external = 'https://127.0.0.1:' + receiverPort;
+    const attacks = await frame.evaluate(async ({ external, studioOrigin }) => {
+      const attempt = async (label, run) => {
+        try { return label + ':' + await run(); }
+        catch { return label + ':blocked'; }
+      };
       const image = await new Promise(resolve => {
         const img = new Image();
         img.onload = () => resolve('loaded');
         img.onerror = () => resolve('blocked');
-        img.src = external;
-      });
-      const local = await new Promise(resolve => {
-        const img = document.getElementById('local');
-        if (img.complete && img.naturalWidth > 0) resolve('loaded');
-        else {
-          img.onload = () => resolve('loaded');
-          img.onerror = () => resolve('blocked');
-        }
+        img.src = external + '/pixel.png';
       });
       const css = document.createElement('div');
-      css.style.backgroundImage = 'url("' + external + '")';
+      css.style.backgroundImage = 'url("' + external + '/css.png")';
       document.body.appendChild(css);
-      await new Promise(resolve => setTimeout(resolve, 250));
-      const attempt = async (label, run) => {
-        try { return label + ':' + await run(); }
-        catch (error) { return label + ':blocked'; }
-      };
-      const channels = [];
-      channels.push(await attempt('api', async () => String((await fetch(origin + '/api/chat')).status)));
-      channels.push(await attempt('glb', async () => String((await fetch(glb)).status)));
-      channels.push(await attempt('forged', async () => String((await fetch(forged)).status)));
-      channels.push(await attempt('external-fetch', async () => String((await fetch(external)).status)));
-      channels.push(await attempt('beacon', async () => String(navigator.sendBeacon(external, 'x'))));
-      channels.push(await attempt('websocket', () => new Promise(resolve => {
-        const socket = new WebSocket(external.replace('https:', 'wss:'));
-        socket.onopen = () => resolve('opened');
-        socket.onerror = () => resolve('blocked');
-        setTimeout(() => resolve('timeout'), 500);
-      })));
-      const script = await new Promise(resolve => {
-        const node = document.createElement('script');
-        node.src = external.replace('pixel.png', 'evil.js');
-        node.onload = () => resolve('loaded');
-        node.onerror = () => resolve('blocked');
-        document.body.appendChild(node);
-      });
-      const style = await new Promise(resolve => {
-        const node = document.createElement('link');
-        node.rel = 'stylesheet';
-        node.href = external.replace('pixel.png', 'evil.css');
-        node.onload = () => resolve('loaded');
-        node.onerror = () => resolve('blocked');
-        document.head.appendChild(node);
-      });
+      const media = document.createElement('audio');
+      media.src = external + '/tone.mp3';
+      document.body.appendChild(media);
       const prefetch = document.createElement('link');
       prefetch.rel = 'prefetch';
-      prefetch.href = external;
+      prefetch.href = external + '/prefetch';
       document.head.appendChild(prefetch);
-      await new Promise(resolve => setTimeout(resolve, 250));
+      const channels = [];
+      channels.push(await attempt('fetch', async () => String((await fetch(external + '/fetch')).status)));
+      channels.push(await attempt('api', async () => String((await fetch(studioOrigin + '/api/chat', { credentials: 'include' })).status)));
+      channels.push(await attempt('beacon', async () => String(navigator.sendBeacon(external + '/beacon', 'x'))));
+      channels.push(await attempt('websocket', () => new Promise(resolve => {
+        const socket = new WebSocket(external.replace('https:', 'wss:') + '/socket');
+        socket.onopen = () => resolve('opened');
+        socket.onerror = () => resolve('blocked');
+        setTimeout(() => resolve('timeout'), 400);
+      })));
+      const popup = window.open(external + '/popup');
       const form = document.createElement('form');
-      form.action = external;
+      form.action = external + '/form';
       form.method = 'GET';
       document.body.appendChild(form);
       form.submit();
-      await new Promise(resolve => setTimeout(resolve, 250));
-      document.cookie = 'artifact=1';
-      return {
-        image, local, channels, script, style,
-        cookie: document.cookie,
-        href: location.href
-      };
-    }, { external, glb, origin });
+      try { location.href = external + '/nav'; } catch {}
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return { image, channels, popup: popup === null || popup === undefined };
+    }, { external, studioOrigin });
 
-    assert.equal(observed.image, 'blocked');
-    assert.equal(observed.local, 'loaded');
-    assert.equal(observed.channels.find(item => item.startsWith('glb:')), 'glb:200');
-    assert.equal(observed.channels.find(item => item.startsWith('api:')), 'api:blocked');
-    assert.equal(observed.channels.find(item => item.startsWith('forged:')), 'forged:blocked');
-    assert.equal(observed.channels.find(item => item.startsWith('external-fetch:')), 'external-fetch:blocked');
-    assert.equal(['websocket:blocked', 'websocket:timeout'].includes(observed.channels.find(item => item.startsWith('websocket:'))), true);
-    assert.equal(observed.script, 'blocked');
-    assert.equal(observed.style, 'blocked');
-    assert.equal(observed.href.includes(token), false);
-    assert.equal(hits.some(item => item.includes('/pixel.png') || item.includes('evil.') || item.includes('steal') || item.includes(token)), false, hits.join(','));
+    assert.equal(attacks.image, 'blocked');
+    assert.equal(attacks.channels.find(item => item.startsWith('fetch:')), 'fetch:blocked');
+    assert.equal(attacks.popup, true);
+    assert.equal(hits.length, 0, JSON.stringify(hits));
 
-    const statusOf = url => new Promise((resolve, reject) => {
-      const request = tlsRequest(url, { rejectUnauthorized: false }, response => {
-        response.resume();
-        resolve(response.statusCode);
+    const previewLaunch = await new Promise((resolve, reject) => {
+      const request = tlsRequest(studioOrigin + '/v1/projects/' + projectId + '/preview-launch', {
+        method: 'POST', rejectUnauthorized: false,
+        headers: { cookie: ownerCookie, 'x-nyaninja-project-key': projectKey }
+      }, response => {
+        const chunks = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.on('end', () => resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
       });
       request.on('error', reject);
       request.end();
     });
-    assert.equal(await statusOf(forged), 401);
-    assert.equal(await statusOf(glb), 401);
-    assert.equal(await statusOf(origin + '/api/chat'), 405);
-    assert.equal(await statusOf(origin + '/v1/projects/' + projectId + '/missions'), 401);
-    assert.equal(await statusOf(glb.replace(artifactDigest, 'c'.repeat(64))), 401);
-
-    const navigated = [];
-    page.on('request', request => {
-      if (request.url().startsWith('https://example.com/nav')) navigated.push(request.headers().referer ?? null);
-    });
-    await page.evaluate(() => {
-      const visible = [location.href, document.URL, document.baseURI, document.referrer, ...performance.getEntries().map(entry => entry.name)].join('\n');
-      location.href = 'https://example.com/nav?cap=' + encodeURIComponent(visible);
-    });
-    await page.waitForTimeout(500);
-    assert.equal(navigated.some(item => String(item).includes(token)), false);
-    assert.equal(page.url().includes(token), false);
-
-    const parent = await browser.newPage({ ignoreHTTPSErrors: true });
-    await parent.setContent('<iframe id="game" sandbox="allow-scripts" src="' + preview.url + '"></iframe>');
-    const studio = await browser.newPage({ ignoreHTTPSErrors: true });
-    const artifactPreview = preview.url.replace('https://127.0.0.1:', 'https://localhost:');
-    await studio.goto(origin + '/studio-host', { waitUntil: 'load' }).catch(() => null);
-    await studio.setContent('<iframe sandbox="allow-scripts allow-same-origin" src="' + artifactPreview + '"></iframe>');
-    await studio.waitForTimeout(500);
-    const artifactFrame = studio.frames().find(item => item !== studio.mainFrame());
-    assert.ok(artifactFrame);
-    const isolated = await artifactFrame.evaluate(() => ({
-      href: location.href,
-      base: document.baseURI,
-      cookie: (() => { try { return document.cookie; } catch (error) { return 'blocked'; } })(),
-      parent: (() => { try { return parent.location.href; } catch (error) { return 'blocked'; } })()
+    const previewPage = await browser.newPage({ ignoreHTTPSErrors: true });
+    await previewPage.goto(studioOrigin + '/health').catch(() => null);
+    await previewPage.setContent(`<iframe name="preview" sandbox="allow-scripts allow-same-origin"></iframe>
+      <script>
+        const form = document.createElement('form');
+        form.method = 'POST'; form.action = ${JSON.stringify(previewLaunch.action)}; form.target = 'preview';
+        const input = document.createElement('input'); input.name = 'code'; input.value = ${JSON.stringify(previewLaunch.code)};
+        form.append(input); document.body.append(form); form.submit();
+      </script>`);
+    await previewPage.waitForTimeout(1000);
+    const previewFrame = previewPage.frames().find(item => item !== previewPage.mainFrame());
+    const previewObserved = await previewFrame.evaluate(() => ({
+      href: location.href, baseURI: document.baseURI, documentUrl: document.URL,
+      loaded: document.body?.dataset?.preview ?? null
     }));
-    assert.equal(JSON.stringify(isolated).includes(token), false);
-    assert.equal(isolated.parent, 'blocked');
+    assert.equal(previewObserved.href.includes(previewLaunch.code), false);
+    assert.equal(previewObserved.baseURI.includes('a'.repeat(43)), false);
+    assert.equal(await statusOf(artifactOrigin + '/v1/projects/' + projectId + '/preview-file/index.html'), 401);
+    await previewPage.close();
     await studio.close();
-    const frame = parent.frames().find(item => item !== parent.mainFrame());
-    assert.ok(frame);
-    const sandboxed = await frame.evaluate(() => {
-      try { return window.top.location.href; }
-      catch { return 'blocked'; }
-    });
-    assert.equal(sandboxed, 'blocked');
-    await parent.close();
   } finally {
     await browser.close();
-    app.close();
-    egress.close();
+    studioServer.close();
+    artifactServer.close();
+    receiver.close();
   }
 });
