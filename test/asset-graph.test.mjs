@@ -39,7 +39,8 @@ test('creation pipeline binds DNA and measured motion to the committed revision'
  assert.notDeepEqual(rotated,axisAligned);
  assert.deepEqual(rotated,compileAssetGraph(g));
  assert.ok(json(rotated).meshes.length);
- for(const q of [[0,0,0,0],[0,0,0,2],[0,0,NaN,1],[0,0,1]]){
+ assert.deepEqual(compileAssetGraph({...g,primitives:[{...g.primitives[0],q:[0,0,0,2]}]}),compileAssetGraph({...g,primitives:[{...g.primitives[0],q:[0,0,0,1]}]}));
+ for(const q of [[0,0,0,0],[0,0,NaN,1],[0,0,1]]){
   g.primitives[0].q=q;assert.throws(()=>compileAssetGraph(g),/ASSET_GRAPH_INVALID/);
  }
 });
