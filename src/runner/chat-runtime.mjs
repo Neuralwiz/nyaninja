@@ -4479,7 +4479,8 @@ export async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: 
       }
     });
     registry.register(createMissionReadDiagnosticsTool({
-      coordinator: projectCoordinator, projectId, missionId
+      coordinator: projectCoordinator, projectId, missionId,
+      allowProjectHistory: ownerDirectAccess && !missionContinuation
     }));
     registry.register({
       name: 'mission_requirement_status',
