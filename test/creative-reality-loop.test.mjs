@@ -180,9 +180,15 @@ test('revision judgment does not treat measured defects as visual quality', () =
   assert.equal(rejected.reason, 'AUTHORIZED_BUDGET_EXHAUSTED');
   const negative = projectRejectedCreativeRepair({
     hypothesis,
+    judgment: { decision: 'reject', accepted: false, reason: 'REVISION_DID_NOT_REDUCE_DEFECTS' }
+  });
+  assert.equal(negative.status, 'recorded');
+  assert.equal(negative.retrySameIntervention, false);
+  const inconclusive = projectRejectedCreativeRepair({
+    hypothesis,
     judgment: { accepted: false, reason: 'REVISION_DID_NOT_REDUCE_DEFECTS' }
   });
-  assert.equal(negative.retrySameIntervention, false);
+  assert.equal(inconclusive.status, 'not_run');
 });
 
 test('animation measurements stay anatomy-agnostic and do not claim quality', () => {
