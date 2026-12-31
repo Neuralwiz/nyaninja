@@ -152,3 +152,13 @@ test('/api/credits without the secret answers "not connected" with setup instruc
   assert.equal(body.reason, 'MANAGEMENT_KEY_MISSING');
   assert.equal(body.setup.secret, 'XAI_MANAGEMENT_KEY');
 });
+
+test('booked credits are not displayed as available when invoice evidence is missing', async () => {
+  const api = managementApi({ balance: { total: { val: '-15334' } }, status: { ['/v1/billing/teams/' + TEAM + '/postpaid/invoice/preview']: 503 } });
+  const result = await createXaiCredits({ managementKey: KEY, fetchImpl: api.fetchImpl }).read();
+  assert.equal(result.remainingUsd, 153.34);
+  assert.equal(result.availableUsd, null);
+  assert.equal(result.availability, 'unknown');
+  assert.equal(parsePendingPrepaidUsed({ prepaidCreditsUsed: { val: '-116' } }), null);
+  assert.equal(parseUsageSum({ timeSeries: [{ dataPoints: [{ values: ['unknown'] }] }] }), null);
+});
