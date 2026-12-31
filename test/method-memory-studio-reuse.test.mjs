@@ -18,7 +18,7 @@ import {
 } from '../src/core/construction-method-memory.mjs';
 import { createLocalBlenderRunner } from '../src/adapters/blender/local-blender-runner.mjs';
 import { proposeStructuralCorrections, verifyStructuralRequirements } from '../src/core/creative-structural-verification.mjs';
-import { selectCreativeConstructionMethod, selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
+import { partSituationsFromMeasuredObservation, selectCreativeConstructionMethod, selectGeometryAlgorithms } from '../src/core/creative-construction-method.mjs';
 
 const { RepairCoordinator } = await import('../src/runner/repair-coordinator.mjs');
 
@@ -190,6 +190,65 @@ test('a matching method changes the part operation and is cited on that decision
   assert.equal(selected.geometryAlgorithms.parts.every(part => part.methodId === record.methodId), true);
   assert.equal(selected.geometryAlgorithms.parts.every(part => part.reusedMethod?.identity === record.identity), true);
   assert.equal(selected.geometryAlgorithms.parts.every(part => part.applicability?.reusable === true), true);
+  assert.equal(selected.reusedMethod?.identity, record.identity);
+});
+
+test('measured gaps mark only the parts they touch', () => {
+  const observation = {
+    sceneDigest: 'd'.repeat(64),
+    objects: [
+      { name: 'Hull', type: 'MESH', semanticId: 'hull', vertices: 80, meshIdentity: 'a'.repeat(64), worldBounds: { min: [-0.42, -0.22, 0.32], max: [0.42, 0.22, 0.52], size: [0.84, 0.44, 0.2] } },
+      { name: 'StiltA', type: 'MESH', semanticId: 'stilt', vertices: 40, meshIdentity: 'b'.repeat(64), worldBounds: { min: [-0.32, 0.08, 0.02], max: [-0.24, 0.16, 0.22], size: [0.08, 0.08, 0.2] } },
+      { name: 'StiltB', type: 'MESH', semanticId: 'stilt', vertices: 40, meshIdentity: 'c'.repeat(64), worldBounds: { min: [0.24, 0.08, 0.02], max: [0.32, 0.16, 0.22], size: [0.08, 0.08, 0.2] } }
+    ],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: false, gaps: [{ a: 'Hull', b: 'StiltA', distance: 0.21 }] }
+    }
+  };
+  const situations = partSituationsFromMeasuredObservation(HULL, observation);
+  assert.equal(situations.hull.disconnected, true);
+  assert.equal(situations.stilt.disconnected, true);
+});
+
+test('assembly disconnected without part gaps does not mark every part disconnected', () => {
+  const observation = {
+    sceneDigest: 'd'.repeat(64),
+    objects: [
+      { name: 'Hull', type: 'MESH', semanticId: 'hull', vertices: 80, meshIdentity: 'a'.repeat(64), worldBounds: { min: [-0.42, -0.22, 0.32], max: [0.42, 0.22, 0.52], size: [0.84, 0.44, 0.2] } },
+      { name: 'StiltA', type: 'MESH', semanticId: 'stilt', vertices: 40, meshIdentity: 'b'.repeat(64), worldBounds: { min: [-0.32, 0.08, 0.02], max: [-0.24, 0.16, 0.22], size: [0.08, 0.08, 0.2] } }
+    ],
+    geometryMeasurements: {
+      connected: { status: 'measured', connected: false, gaps: [] }
+    }
+  };
+  const situations = partSituationsFromMeasuredObservation(HULL, observation);
+  assert.equal(situations.hull.disconnected, false);
+  assert.equal(situations.stilt.disconnected, false);
+});
+
+test('a change_method record is reusable without a hardcoded method name', () => {
+  const environmentDigest = algorithmEnvironmentDigest();
+  const record = createConstructionMethodRecord({
+    methodId: 'sdf_bridge_gap',
+    technique: 'change_method',
+    environmentDigest,
+    verifiedCases: [
+      { caseId: 'hull-gap', object: 'Hull', situation: situationFromMeasurement({ object: 'Hull', disconnected: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1800 } },
+      { caseId: 'canopy-gap', object: 'Canopy', situation: situationFromMeasurement({ object: 'Canopy', disconnected: true }), quality: { coveragePercent: 100, preserved: true }, cost: { vertices: 1900 } }
+    ],
+    quality: { coveragePercent: 100, preserved: true }
+  });
+  const selected = selectCreativeConstructionMethod({
+    requirements: HULL,
+    blenderAvailable: true,
+    constructionMethods: [record],
+    environmentDigest,
+    partSituations: {
+      hull: situationFromMeasurement({ object: 'hull', disconnected: true }),
+      stilt: situationFromMeasurement({ object: 'stilt', disconnected: true })
+    }
+  });
+  assert.equal(selected.geometryAlgorithms.parts.every(part => part.operation === 'add_sdf_mesh'), true);
   assert.equal(selected.reusedMethod?.identity, record.identity);
 });
 

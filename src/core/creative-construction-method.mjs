@@ -270,10 +270,28 @@ function publicReusedMethod(record, decision) {
   });
 }
 
-const METHOD_OPERATION = Object.freeze({
-  sdf_fuse_disconnected: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_FUSED_CONSTRUCTION_METHOD' }),
-  sdf_smooth_transition: Object.freeze({ operation: 'add_sdf_mesh', reason: 'VERIFIED_SMOOTH_TRANSITION_METHOD' })
-});
+function declaredMethodOperation(record, ops) {
+  const declared = record?.contract?.operation ?? record?.contract?.blenderOperation ?? null;
+  if (typeof declared === 'string' && ops.has(declared)) return declared;
+  // change_method records repair a measured construction defect with the
+  // existing SDF path. The method identity is not a hardcoded recipe name.
+  if (record?.technique === 'change_method' && ops.has('add_sdf_mesh')) return 'add_sdf_mesh';
+  if (record?.technique === 'local_refine' && ops.has('refine_local')) return 'refine_local';
+  if (record?.technique === 'change_params' && ops.has('edit_sdf_mesh')) return 'edit_sdf_mesh';
+  return null;
+}
+
+function methodReuseReason(record) {
+  if (record?.preconditions?.requiresHardTransition === true) return 'VERIFIED_SMOOTH_TRANSITION_METHOD';
+  if (record?.preconditions?.requiresPrimitiveFusionCeiling === true) return 'VERIFIED_SWEPT_SKELETON_METHOD';
+  if (record?.technique === 'change_method') return 'VERIFIED_FUSED_CONSTRUCTION_METHOD';
+  return 'VERIFIED_CONSTRUCTION_METHOD';
+}
+
+function gapTouchesPart(gap, names) {
+  return names.has(gap?.a) || names.has(gap?.b) || names.has(gap?.object) ||
+    names.has(gap?.left) || names.has(gap?.right) || names.has(gap?.from) || names.has(gap?.to);
+}
 
 export function partSituationsFromMeasuredObservation(requirements, observation) {
   if (!observation || !Array.isArray(observation.objects) || observation.objects.length === 0) return null;
@@ -281,6 +299,7 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
   if (!Array.isArray(verification?.bindings) || verification.bindings.length === 0) return null;
   const connected = observation.geometryMeasurements?.connected;
   const gaps = Array.isArray(connected?.gaps) ? connected.gaps : [];
+  const measuredGaps = gaps.filter(gap => gap && (gap.a || gap.b || gap.object || gap.left || gap.right));
   const hardTransitions = Array.isArray(observation.geometryMeasurements?.transitions?.hardTransitions)
     ? observation.geometryMeasurements.transitions.hardTransitions
     : [];
@@ -288,10 +307,13 @@ export function partSituationsFromMeasuredObservation(requirements, observation)
   for (const binding of verification.bindings) {
     const names = new Set(Array.isArray(binding.objects) ? binding.objects : []);
     if (!names.size) continue;
-    const assemblyDisconnected = connected?.status === 'measured' && connected.connected === false;
+    // Assembly-wide disconnected without per-part gap evidence is incomplete.
+    // Do not copy that assembly flag onto every bound part.
+    const disconnected = connected?.status === 'measured' && connected.connected === false &&
+      measuredGaps.some(gap => gapTouchesPart(gap, names));
     situations[binding.part] = situationFromMeasurement({
       object: binding.objects[0],
-      disconnected: assemblyDisconnected,
+      disconnected,
       hardTransition: hardTransitions.some(item => names.has(item?.object) || names.has(item?.name) || names.has(item?.a) || names.has(item?.b))
     });
   }
@@ -319,27 +341,48 @@ function decidePartOperation({
     const verdict = assessConstructionMethodReuse(record, { situation, environmentDigest });
     return { record, verdict };
   });
-  const deciding = assessments.find(({ record, verdict }) => {
-    const mapped = METHOD_OPERATION[record.methodId];
+  const applicable = assessments.filter(({ record, verdict }) => {
+    const operation = declaredMethodOperation(record, ops);
     return verdict.reusable === true
-      && record.technique === 'change_method'
-      && mapped
+      && operation
       && blenderAvailable
-      && ops.has(mapped.operation)
-      && mapped.operation !== baseline;
-  }) ?? null;
-  const mapped = deciding ? METHOD_OPERATION[deciding.record.methodId] : null;
-  const operation = mapped?.operation ?? baseline;
-  const changed = Boolean(mapped) && operation !== baseline;
+      && operation !== baseline;
+  }).map(item => ({
+    ...item,
+    operation: declaredMethodOperation(item.record, ops),
+    specificity: [
+      item.record?.preconditions?.requiresHardTransition === true && situation?.hardTransition === true,
+      item.record?.preconditions?.requiresPrimitiveFusionCeiling === true && situation?.primitiveFusionCeiling === true,
+      item.record?.preconditions?.defectClass && item.record.preconditions.defectClass === situation?.defectClass
+    ].filter(Boolean).length,
+    verifiedCases: Number.isSafeInteger(item.record?.distinctObjects) ? item.record.distinctObjects : (item.record?.verifiedCases ?? []).length,
+    storedAt: Date.parse(item.record?.storedAt ?? '') || 0
+  }));
+  applicable.sort((left, right) =>
+    right.specificity - left.specificity ||
+    right.verifiedCases - left.verifiedCases ||
+    right.storedAt - left.storedAt
+  );
+  const best = applicable[0] ?? null;
+  const tied = best && applicable[1] &&
+    applicable[1].specificity === best.specificity &&
+    applicable[1].verifiedCases === best.verifiedCases &&
+    applicable[1].storedAt === best.storedAt &&
+    applicable[1].record.identity !== best.record.identity;
+  const deciding = tied ? null : best;
+  const operation = deciding?.operation ?? baseline;
+  const changed = Boolean(deciding) && operation !== baseline;
   const applicability = deciding
     ? Object.freeze({ reusable: true, reason: deciding.verdict.reason ?? null })
     : Object.freeze({
       reusable: false,
-      reason: assessments.find(item => item.verdict.reusable !== true)?.verdict.reason ?? 'CONSTRUCTION_METHOD_NOT_APPLIED'
+      reason: tied
+        ? 'CONSTRUCTION_METHOD_AMBIGUOUS'
+        : assessments.find(item => item.verdict.reusable !== true)?.verdict.reason ?? 'CONSTRUCTION_METHOD_NOT_APPLIED'
     });
   return Object.freeze({
     operation,
-    reason: changed ? mapped.reason : 'STRUCTURAL_PART_FORM',
+    reason: changed ? methodReuseReason(deciding.record) : 'STRUCTURAL_PART_FORM',
     methodId: changed ? deciding.record.methodId : null,
     applicability,
     reusedMethod: changed ? publicReusedMethod(deciding.record, deciding.verdict) : null

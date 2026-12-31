@@ -664,7 +664,9 @@ export function createApplicationBridgeTools({
           ? await listConstructionMethods().catch(() => constructionMethods)
           : constructionMethods;
         let measuredScene = null;
-        if (blender?.available === true) {
+        if (lastMeasured?.observation?.geometryMeasurements) {
+          measuredScene = lastMeasured.observation;
+        } else if (blender?.available === true) {
           const shouldResume = typeof localBlender?.blendExists === 'function'
             ? await localBlender.blendExists()
             : await workspaceHasBlend(projectCoordinator);
@@ -677,6 +679,7 @@ export function createApplicationBridgeTools({
             if (ran.status === 'ok' && ran.result?.observation) {
               const extras = measurementExtras(ran, ran.result.observation);
               measuredScene = { ...ran.result.observation, geometryMeasurements: extras.geometryMeasurements };
+              lastMeasured = { observation: measuredScene, verification: null };
             }
           }
         }
@@ -790,7 +793,7 @@ export function createApplicationBridgeTools({
         });
         const extras = measurementExtras(ran, observation, { glbSha256, workspaceRevision });
         const structural = await structuralFeedback(observation, missionRequirements, extras);
-        lastMeasured = { observation, verification: structural.structuralVerification };
+        lastMeasured = { observation: { ...observation, geometryMeasurements: extras.geometryMeasurements }, verification: structural.structuralVerification };
         return {
           status: 'observed',
           applicationState: state,
@@ -1479,7 +1482,7 @@ export function createApplicationBridgeTools({
               artifactSha256: boundGlbSha256 ?? blend?.sha256 ?? null
             });
           }
-          if (blend) lastMeasured = { observation, verification: structural.structuralVerification };
+          if (blend) lastMeasured = { observation: { ...observation, geometryMeasurements: extras.geometryMeasurements }, verification: structural.structuralVerification };
         }
         const operationResults = [...trialScriptReceipts, ...ran.result.receipts]
           .filter(item => BLENDER_REPORTED_OPS.includes(item.op))
