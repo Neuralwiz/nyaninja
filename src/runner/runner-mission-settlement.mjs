@@ -89,6 +89,15 @@ export async function reconcileRunnerTaskSettlements({
       continue;
     }
 
+    // Other terminal claims are not replayed, but a missing receipt must still
+    // be recovered. Unknown stays unknown and never becomes completed.
+    if (current?.claimId === link.claimId &&
+        ['failed', 'unknown', 'blocked', 'cancelled'].includes(current.status)) {
+      rememberMission(job);
+      await projectEvidence(job, link, state, current);
+      continue;
+    }
+
     // Expired, erased, superseded or otherwise terminal claims are not replayed.
     if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
 
