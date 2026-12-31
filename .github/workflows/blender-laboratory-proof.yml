@@ -61,6 +61,7 @@ on:
       - 'src/core/construction-method-memory.mjs'
       - 'src/adapters/blender/local-blender-runner.mjs'
       - 'scripts/run-algorithmic-construction-experiments.mjs'
+      - 'scripts/run-original-asset-smoke.mjs'
   workflow_dispatch:
 
 permissions:
@@ -126,4 +127,14 @@ jobs:
               python3 /usr/local/bin/godot-headless-smoke.py
               node --test test/operator-geometry-construction.test.mjs test/blender-domain-evidence.test.mjs test/creative-reality-loop.test.mjs test/measured-geometry-identity.test.mjs test/geometry-rig-reconcile.test.mjs test/geometry-chat-acceptance.test.mjs test/adaptive-geometry-intelligence.test.mjs test/field-mesh-topology.test.mjs test/thin-lattice-benchmark.test.mjs test/detail-tradeoff-receipts.test.mjs test/candidate-quality-cost.test.mjs test/construction-candidates.test.mjs test/measurement-method-selection.test.mjs test/harder-reference-benchmark.test.mjs test/bidirectional-surface-coverage.test.mjs test/feature-preservation-report.test.mjs test/thin-cup-feature-benchmark.test.mjs test/geometry-verification-blindspots.test.mjs test/incremental-computation-reuse.test.mjs test/reuse-identity-holdouts.test.mjs test/feature-method-selection.test.mjs test/construction-method-memory.test.mjs test/local-blender-observe-reuse.test.mjs test/local-construction-scope.test.mjs test/transactional-isolated-script.test.mjs test/procedural-material-graph.test.mjs test/progressive-local-refinement.test.mjs test/application-bridge-tools.test.mjs test/structural-fuse-feedforward.test.mjs test/anatomical-transition-feedforward.test.mjs test/swept-sdf-skeleton.test.mjs test/appendage-root-profile.test.mjs test/form-hierarchy.test.mjs
               node scripts/run-algorithmic-construction-experiments.mjs
+              # This is an authored fixture through real NyaNinja tools, no model calls.
+              NYANINJA_CREATION_SMOKE_OUTPUT=/workspace/artifacts/original-asset-smoke node scripts/run-original-asset-smoke.mjs
             '
+      - name: Upload real original-asset smoke renders and GLB
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-original-asset-smoke
+          path: artifacts/original-asset-smoke/
+          if-no-files-found: warn
+          retention-days: 7
