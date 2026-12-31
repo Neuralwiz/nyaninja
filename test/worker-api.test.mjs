@@ -2047,7 +2047,7 @@ test('underspecified chat asks one clarification question without a model call',
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
     assert.equal(response.status, 200);
     assert.equal(modelCalls, 0);
-    assert.equal(done.status, 'completed_with_caveat');
+    assert.equal(done.status, 'awaiting_input');
     assert.equal(done.reason, 'CLARIFICATION_REQUIRED');
     assert.match(done.answer, /Vilken specifik artefakt/);
     assert.equal(done.workUnderstanding.proceedWithoutClarification, false);
@@ -2055,6 +2055,7 @@ test('underspecified chat asks one clarification question without a model call',
     assert.equal(saved.payload.outcomeVerification, 'not_run');
     assert.equal(saved.payload.receiptCount, 0);
     assert.equal(saved.payload.reason, 'CLARIFICATION_REQUIRED');
+    assert.equal(saved.payload.status, 'awaiting_input');
     assert.equal(typeof saved.payload.projectOutcome?.status, 'string');
   } finally {
     globalThis.fetch = originalFetch;
