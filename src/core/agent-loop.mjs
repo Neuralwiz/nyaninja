@@ -773,6 +773,31 @@ export async function runAgent({
   emit({type:'agent.answer_ready'});
   return {status,answer:withRemainingPlan(answer),receipts:deliveredReceipts(),journal,...(mission?{mission}:{}),runCostUsd:runCostUsd(),progress:progressReport()};
  };
+ // Reconcile durable pending effects before the first paid model step on resume.
+ // Only the original stored arguments and matching contract may be inspected.
+ if(checkpoint&&!signal?.aborted) {
+  const pending=currentJournalActions(journal.entries??allReceipts).filter(row=>row.pendingEffect).slice(0,8);
+  for(const {entry} of pending) {
+   if(remainingRunMs()<=0||signal?.aborted)break;
+   const key=entry.output?.idempotencyKey;
+   const tool=registry.get(entry.name);
+   if(!tool||tool.availability!==true||typeof tool.reconcile!=='function'||typeof key!=='string')continue;
+   const prior=await idempotency.get(key);
+   if(!prior||prior.runId!==runId||prior.tool!==tool.name||
+      prior.contractDigest!==tool.contractDigest||entry.contractDigest!==tool.contractDigest||
+      !isPlainObject(prior.arguments))continue;
+   const call={name:tool.name,arguments:prior.arguments};
+   const recovered=await reconcileUnknownEffect({tool,call,key,prior});
+   const completed=recovered?.status==='completed'&&recovered.reconciliation?.status==='completed';
+   const absent=recovered?.status==='failed'&&recovered.reconciliation?.status==='not_applied';
+   if(!completed&&!absent)continue;
+   const receipt=await record({kind:'tool',name:tool.name,status:completed?'duplicate':'failed',input:call.arguments,
+    output:{idempotencyKey:key,priorStatus:completed?'completed':'unknown',effectRisk:tool.risk,reconciled:true,
+     ...(absent?{effectState:'not_applied',recoveryReason:'EFFECT_NOT_APPLIED'}:{})}});
+   messages.push({role:'system',content:bounded({resumeReconciliation:true,receipt:receipt.id,operationId:key,
+    status:completed?'completed':'not_applied',output:recovered.output,outputOmitted:recovered.outputOmitted===true})});
+  }
+ }
  let runBudgetPressure=false, runNarrowTools=false;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:deliveredReceipts(),journal};
