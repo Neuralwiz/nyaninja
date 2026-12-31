@@ -328,6 +328,9 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       error.requestedMicroUsd = attempt.amountMicroUsd;
       error.reservationReason = attempt.reservation?.reason ?? null;
       error.inputBytes = inputBytes;
+      error.minimumMicroUsd = estimate(64);
+      error.inputOnlyMicroUsd = estimate(0);
+      error.requestModel = requestModel;
       error.toolCount = tools.length;
       throw error;
     }
@@ -354,7 +357,18 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
       const remainingMicroUsd = await costBudget.remaining();
       if (!Number.isSafeInteger(remainingMicroUsd) || remainingMicroUsd < 0) return null;
       const { estimate } = reservationEstimate(messages, tools, model);
-      return { remainingMicroUsd, minimumMicroUsd: estimate(64), fullMicroUsd: estimate(maxOutputTokens) };
+      const minimumMicroUsd = estimate(64);
+      let affordableOutputTokens = 0;
+      if (minimumMicroUsd <= remainingMicroUsd) {
+        let low = 64, high = maxOutputTokens;
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          if (estimate(mid) <= remainingMicroUsd) low = mid;
+          else high = mid - 1;
+        }
+        affordableOutputTokens = low;
+      }
+      return { remainingMicroUsd, minimumMicroUsd, fullMicroUsd: estimate(maxOutputTokens), inputOnlyMicroUsd: estimate(0), affordableOutputTokens };
     },
     async complete({ runId, messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
