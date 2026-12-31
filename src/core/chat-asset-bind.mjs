@@ -335,11 +335,13 @@ export function boundModelRuntimeSource(binding = {}) {
     '    if (!hosts || !hosts.length || !clips.length) return;\n' +
     '    var bound = clips.every(function (clip) { return clip.unsupported !== true && (clip.tracks || []).length > 0 &&\n' +
     '      clip.tracks.every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
-    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true };\n' +
+    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: bound };\n' +
     '    for (var h = 0; h < hosts.length; h++) {\n' +
     '      hosts[h].animations = player.clips;\n' +
     '      hosts[h].animationPlayer = player;\n' +
     '    }\n' +
+    '    // Unsupported or incomplete tracks cannot drive live geometry before verification.\n' +
+    '    if (!bound) return;\n' +
     '    applyClip(objects, clips[0], 0);\n' +
     '    var last = 0;\n' +
     '    function tick(now) {\n' +
