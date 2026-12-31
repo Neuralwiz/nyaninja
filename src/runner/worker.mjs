@@ -2,7 +2,7 @@ import { handleRepairControlRequest } from './worker-api.mjs';
 import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
 import { nonCanonicalWorkerHostResponse } from './access-identity.mjs';
-import { nonCanonicalArtifactPath } from './artifact-access.mjs';
+import { rejectNonCanonicalArtifactRequest } from './artifact-access.mjs';
 export { AgentModelGateway } from './agent-model-gateway.mjs';
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
@@ -14,6 +14,13 @@ export { InternalHostRouter } from 'agents/browser';
 
 export default {
   async fetch(request, env) {
+    // Inspect the raw request target before WHATWG URL parsing. Encoded dot
+    // segments such as %2e%2e are otherwise normalized into a different file.
+    if (rejectNonCanonicalArtifactRequest(request)) {
+      return new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND' }), {
+        status: 404, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+      });
+    }
     const url = new URL(request.url);
     // The former standalone FORGE shell created its own browser project and Mission.
     // Keep its static prototype unreachable: asset work now runs only through the
@@ -26,14 +33,6 @@ export default {
     }
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;
-    if ((url.pathname.includes('/artifacts/') || url.pathname.includes('/preview-file/') ||
-        url.pathname.includes('/preview-launch') || url.pathname.includes('/artifact-launch') ||
-        /\/artifacts\/|\/preview-file\/|%2e|%2f|%5c/i.test(request.url)) &&
-        nonCanonicalArtifactPath(request.url.slice(request.url.indexOf(url.host) + url.host.length).split('?')[0])) {
-      return new Response(JSON.stringify({ ok: false, error: 'NOT_FOUND' }), {
-        status: 404, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
-      });
-    }
     const limited = await enforceRateLimit(request, env);
     if (limited) return limited;
     const publicEnv = publicRepairControlEnvironment(env);

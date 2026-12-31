@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
+import { artifactObservationUrlDigest, buildArtifactPreviewUrl, buildPlayableArtifactEvent, redactArtifactLoggedRequest, redactArtifactObservationUrl, resolveBuildHtmlEntrypoint, summarizeBuildArtifactBrowserRun } from '../src/runner/artifact-browser-contract.mjs';
 
 test('compiled-artifact Browser Run binds the captured screenshot bytes to a digest', () => {
   const screenshot = { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' };
@@ -93,6 +93,49 @@ test('artifact URL redaction removes the capability slot by route position', () 
     'https://studio.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html?access_token=query-secret'
   ), 'v1/projects/' + projectId + '/artifacts/' + digest);
   assert.equal(redactArtifactObservationUrl('https://studio.example/assets/hero.png?token=query-secret#frag'), 'https://studio.example/assets/hero.png');
+});
+
+test('logged artifact requests never retain launch codes or grant values', () => {
+  const projectId = 'a'.repeat(32);
+  const digest = 'd'.repeat(64);
+  const code = 'c'.repeat(43);
+  const grantId = 'g'.repeat(43);
+  const launchUrl = 'https://artifacts.example/v1/projects/' + projectId + '/artifact-launch?code=' + code;
+  const previewLaunch = 'https://artifacts.example/v1/projects/' + projectId + '/preview-launch?code=' + code;
+  const cleanUrl = 'https://artifacts.example/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html';
+  const logged = [
+    redactArtifactLoggedRequest({
+      url: launchUrl,
+      cookie: '__Host-nyaninja_artifact=' + grantId,
+      body: 'code=' + code
+    }),
+    redactArtifactLoggedRequest({
+      url: previewLaunch,
+      cookie: '__Host-nyaninja_preview=' + grantId,
+      body: 'code=' + code
+    }),
+    redactArtifactObservationUrl(launchUrl),
+    redactArtifactObservationUrl(cleanUrl + '?code=' + code)
+  ];
+  const summary = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        url: launchUrl,
+        readyState: 'complete', pageErrors: [], consoleErrors: [],
+        resourceErrors: [cleanUrl + '?grant=' + grantId],
+        failedImages: [],
+        assetResources: [cleanUrl]
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/png', data: 'aGVsbG8=' }
+    }
+  }, digest);
+  const serialized = JSON.stringify({ logged, summary });
+  assert.equal(serialized.includes(code), false);
+  assert.equal(serialized.includes(grantId), false);
+  assert.equal(redactArtifactObservationUrl(launchUrl),
+    'https://artifacts.example/v1/projects/' + projectId + '/artifact-launch');
 });
 
 test('repair diagnostic observation keeps the redacted Browser Run URL', () => {

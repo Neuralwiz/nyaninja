@@ -21,6 +21,12 @@ export function artifactObservationUrlDigest(value) {
   } catch { return null; }
 }
 
+function redactRuntimeSecrets(value) {
+  return String(value ?? '')
+    .replace(/(^|[?&])((?:code|grant|grantId|token)=)[^&\s#]+/gi, '$1$2[redacted]')
+    .replace(/(__Host-nyaninja_(?:artifact|preview)=)[^;\s]+/gi, '$1[redacted]');
+}
+
 export function redactArtifactObservationUrl(value) {
   if (typeof value !== 'string' || !value || value.length > 4096) return null;
   let url;
@@ -35,9 +41,22 @@ export function redactArtifactObservationUrl(value) {
     if (rest.length >= 2 && /\.[A-Za-z0-9]{1,8}$/.test(rest[rest.length - 1])) return route + '/' + filePath;
     return route;
   }
+  if (parts[1] === 'v1' && parts[2] === 'projects' && parts[3] &&
+      (parts[4] === 'artifact-launch' || parts[4] === 'preview-launch')) {
+    const route = parts.slice(1, 5).join('/');
+    return url.origin === 'https://nyaninja.invalid' ? route : url.origin + '/' + route;
+  }
   const path = url.pathname.replace(/^\/+/, '');
   if (!path) return null;
   return url.origin === 'https://nyaninja.invalid' ? path : url.origin + url.pathname;
+}
+
+export function redactArtifactLoggedRequest(input) {
+  const source = typeof input === 'string' ? { url: input } : (input && typeof input === 'object' ? input : {});
+  const url = typeof source.url === 'string' ? redactArtifactObservationUrl(source.url) : null;
+  const cookie = typeof source.cookie === 'string' ? redactRuntimeSecrets(source.cookie) : null;
+  const body = typeof source.body === 'string' ? redactRuntimeSecrets(source.body) : null;
+  return { url, cookie, body };
 }
 
 export function projectPreviewUrl(requestUrl, projectId) {

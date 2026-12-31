@@ -15,7 +15,7 @@ This file is the operational source of truth for the production Worker identity.
 
 The Cloudflare script name is a legacy operational identifier, not a separate agent or product. This Worker is NyaNinja. The production domain is attached directly to this script.
 
-Generated games and workspace previews are declared to run on `artifacts.cryptchat.chat`, a second custom domain of this same Worker. Studio stays on `nyaninja.cryptchat.chat`. As of 2026-12-31, Cloudflare lists only `nyaninja.cryptchat.chat` for this script; `artifacts.cryptchat.chat` is not attached and has no DNS record. Attaching it is a deploy of `wrangler.jsonc`, not a dashboard change. Until that deploy, production game isolation is not live.
+Generated games and workspace previews are declared to run on `artifacts.cryptchat.chat`, a second custom domain of this same Worker. Studio stays on `nyaninja.cryptchat.chat`. Rechecked 2026-12-31: Cloudflare still lists only `nyaninja.cryptchat.chat` for this script; `artifacts.cryptchat.chat` is not attached, the zone has no DNS record for that name, and public DNS returns no address. A custom-domain deploy of `wrangler.jsonc` is what creates the DNS record and hostname certificate. Do not add a dashboard-only DNS record as a substitute. Until that deploy, production game isolation is not live.
 
 ## Related Worker — keep separate
 

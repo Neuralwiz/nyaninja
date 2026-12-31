@@ -1833,7 +1833,13 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.equal(launch.action, 'https://artifacts.repair.example/v1/projects/' + previewProjectId + '/preview-launch');
   assert.equal(launch.code.includes('.'), false);
   const consumed = await handleRepairControlRequest(new Request(launch.action, {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=' + launch.code
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
   }), env);
   assert.equal(consumed.status, 303);
   assert.equal(consumed.headers.get('location'), '/v1/projects/' + previewProjectId + '/preview-file/index.html');
@@ -2562,7 +2568,13 @@ test('compiled artifact route validates its short-lived signature and serves onl
   assert.equal(launched.status, 200);
   const launch = await launched.json();
   const consumed = await handleRepairControlRequest(new Request(launch.action, {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=' + launch.code
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
   }), artifactEnv);
   assert.equal(consumed.status, 303);
   const cleanUrl = 'https://artifacts.repair.example' + consumed.headers.get('location');
@@ -2596,6 +2608,116 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const missingBody = await missing.json();
   assert.equal(missingBody.error, 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
 });
+
+test('encoded artifact dot segments are rejected on the raw request path', async () => {
+  const projectId = 'd'.repeat(32);
+  const digest = 'e'.repeat(64);
+  const files = new Map([
+    ['index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode('ROOT') }],
+    ['dist/index.html', { mediaType: 'text/html; charset=utf-8', bytes: new TextEncoder().encode('DIST') }]
+  ]);
+  const artifactEnv = {
+    ...env,
+    NYANINJA_EXECUTION: {
+      getByName() {
+        return {
+          async createBuildArtifactPreviewCapability({ projectId: requested, executionNamespaceId, artifactDigest }) {
+            const expiresAt = Date.now() + 10 * 60_000;
+            const encoded = Buffer.from(JSON.stringify({
+              v: 1, projectId: requested, executionNamespaceId, artifactDigest, expiresAt
+            })).toString('base64url');
+            return { token: encoded + '.' + 's'.repeat(43), expiresAt };
+          },
+          async getBuildArtifactFile({ path }) {
+            const file = files.get(path);
+            return file ? { file: { path, mediaType: file.mediaType }, bytes: file.bytes } : null;
+          }
+        };
+      }
+    }
+  };
+  const launched = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + projectId + '/artifacts/' + digest + '/launch',
+    {
+      method: 'POST',
+      headers: {
+        cookie: projectAccessCookieHeader(projectId, projectAccessKey).split(';')[0],
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ path: 'dist/index.html' })
+    }
+  ), artifactEnv);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  const consumed = await handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://repair.example',
+      'sec-fetch-site': 'same-site'
+    },
+    body: 'code=' + launch.code
+  }), artifactEnv);
+  assert.equal(consumed.status, 303);
+  const cookie = (consumed.headers.get('set-cookie') ?? '').split(';')[0];
+  const rawGet = path => handleRepairControlRequest({
+    url: 'https://artifacts.repair.example' + path,
+    method: 'GET',
+    headers: new Headers({ cookie })
+  }, artifactEnv);
+
+  const canonical = await rawGet('/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/index.html');
+  assert.equal(canonical.status, 200);
+  assert.match(await canonical.text(), /DIST/);
+
+  const parent = await rawGet('/v1/projects/' + projectId + '/artifacts/' + digest + '/index.html');
+  assert.equal(parent.status, 200);
+  assert.match(await parent.text(), /ROOT/);
+
+  for (const path of [
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/../index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2E%2E/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/.%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e./index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist/%2e/index.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist%2findex.html',
+    '/v1/projects/' + projectId + '/artifacts/' + digest + '/dist%5cindex.html',
+    '/v1//projects/' + projectId + '/artifacts/' + digest + '/dist/index.html'
+  ]) {
+    const rejected = await rawGet(path);
+    assert.equal(rejected.status, 404, path);
+    assert.equal((await rejected.json()).error, 'NOT_FOUND', path);
+  }
+});
+
+test('launch redeem POST requires the Studio Origin and a cross-site or same-site fetch', async () => {
+  const launched = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview?revision=7',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  assert.equal(launched.status, 200);
+  const launch = await launched.json();
+  const redeem = headers => handleRepairControlRequest(new Request(launch.action, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    body: 'code=' + launch.code
+  }), env);
+
+  const missingOrigin = await redeem({});
+  assert.equal(missingOrigin.status, 403);
+  assert.equal((await missingOrigin.json()).error, 'RUNTIME_LAUNCH_ORIGIN_REJECTED');
+
+  const foreign = await redeem({ origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' });
+  assert.equal(foreign.status, 403);
+
+  const sameOrigin = await redeem({ origin: 'https://repair.example', 'sec-fetch-site': 'same-origin' });
+  assert.equal(sameOrigin.status, 403);
+
+  const accepted = await redeem({ origin: 'https://repair.example', 'sec-fetch-site': 'same-site' });
+  assert.equal(accepted.status, 303);
+});
+
 
 
 test('chat answer policy requires captured artifact and completed Browser Run receipts for those claims', async () => {

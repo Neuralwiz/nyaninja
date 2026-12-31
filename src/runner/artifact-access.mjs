@@ -70,7 +70,30 @@ export function artifactRouteAllowed(pathname) {
       pathname.includes('/artifact-launch') || pathname.includes('/preview-launch'));
 }
 
+export function rawRequestPath(requestUrl) {
+  if (typeof requestUrl !== 'string' || !requestUrl) return '';
+  const withoutHash = requestUrl.split('#')[0];
+  const withoutQuery = withoutHash.split('?')[0];
+  const scheme = withoutQuery.indexOf('://');
+  if (scheme < 0) return withoutQuery.startsWith('/') ? withoutQuery : '';
+  const pathStart = withoutQuery.indexOf('/', scheme + 3);
+  return pathStart < 0 ? '/' : withoutQuery.slice(pathStart);
+}
+
+export function artifactPathNeedsCanonicalCheck(pathname) {
+  return typeof pathname === 'string' && (
+    pathname.includes('/artifacts/') || pathname.includes('/preview-file/') ||
+    pathname.includes('/artifact-launch') || pathname.includes('/preview-launch')
+  );
+}
+
 export function nonCanonicalArtifactPath(pathname) {
-  return pathname.includes('//') || pathname.includes('\\') || /%2f/i.test(pathname) ||
+  if (typeof pathname !== 'string' || !pathname.startsWith('/')) return true;
+  return pathname.includes('//') || pathname.includes('\\') || /%(?:2e|2f|5c)/i.test(pathname) ||
     pathname.split('/').some(part => part === '.' || part === '..');
+}
+
+export function rejectNonCanonicalArtifactRequest(request) {
+  const rawPath = rawRequestPath(request?.url);
+  return artifactPathNeedsCanonicalCheck(rawPath) && nonCanonicalArtifactPath(rawPath);
 }

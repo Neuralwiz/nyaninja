@@ -230,6 +230,12 @@ test('runtime launch codes are single-use, short-lived and bound to one project 
   assert.equal(store.authorizeRuntimeGrant({
     projectId, grantId: consumed.grantId, kind: 'artifact', artifactDigest: 'c'.repeat(64), now: 2_002
   }).authorized, false);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: consumed.grantId, kind: 'artifact', artifactDigest: digest, now: issued.grantExpiresAt
+  }).authorized, false);
+  assert.equal(store.authorizeRuntimeGrant({
+    projectId, grantId: 'x'.repeat(43), kind: 'artifact', artifactDigest: digest, now: 2_002
+  }).authorized, false);
   const expired = store.issueRuntimeLaunch({
     projectId, kind: 'artifact', artifactDigest: digest, executionNamespaceId: namespace,
     capabilityToken: 'capability-token-value', path: 'dist/index.html', now: 1_000, ttlMs: 5_000

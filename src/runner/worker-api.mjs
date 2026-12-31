@@ -83,7 +83,8 @@ import {
 import {
   artifactHostRole,
   artifactPublicOrigin,
-  nonCanonicalArtifactPath
+  nonCanonicalArtifactPath,
+  rejectNonCanonicalArtifactRequest
 } from './artifact-access.mjs';
 import {
   handleProjectBotRoutes,
@@ -457,6 +458,7 @@ async function handleGitHubOAuthCallback(request, env) {
 }
 export async function handleRepairControlRequest(request, env) {
   try {
+    if (rejectNonCanonicalArtifactRequest(request)) return response(404, { ok: false, error: 'NOT_FOUND' });
     const url = new URL(request.url);
     const foreignHost = nonCanonicalWorkerHostResponse(request);
     if (foreignHost) return foreignHost;

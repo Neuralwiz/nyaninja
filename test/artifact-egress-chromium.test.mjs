@@ -190,19 +190,18 @@ test('Chromium keeps generated games tokenless and blocks egress to a controlled
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
-    const headers = { ...req.headers };
-    delete headers.host;
-    if (req.url.includes('//') || req.url.includes('\\') || /%2f|%2e|%5c/i.test(req.url) ||
-        req.url.split('?')[0].split('/').some(part => part === '.' || part === '..')) {
-      res.writeHead(404, { 'content-type': 'application/json' });
-      res.end('{"ok":false,"error":"NOT_FOUND"}');
-      return;
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (key === 'host' || value == null) continue;
+      headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
     }
-    const response = await handleRepairControlRequest(new Request(origin + req.url, {
+    const response = await handleRepairControlRequest({
+      url: origin + req.url,
       method: req.method,
       headers,
-      body: ['GET', 'HEAD'].includes(req.method) ? undefined : body
-    }), env);
+      async text() { return body.toString('utf8'); },
+      async json() { return JSON.parse(body.toString('utf8') || '{}'); }
+    }, env);
     const out = {};
     response.headers.forEach((value, key) => { out[key] = value; });
     res.writeHead(response.status, out);
@@ -328,7 +327,11 @@ test('Chromium keeps generated games tokenless and blocks egress to a controlled
     assert.equal(await statusOf(artifactOrigin + '/v1/projects/' + projectId + '/artifacts/' + 'c'.repeat(64) + '/dist/index.html'), 401);
     assert.equal(await rawStatus(artifactOrigin, '/v1//projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/index.html'), 404);
     assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/../index.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/%2e%2e/index.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/.%2e/index.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist/%2e./index.html'), 404);
     assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist%2findex.html'), 404);
+    assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/artifacts/' + artifactDigest + '/dist%5cindex.html'), 404);
     assert.equal(await rawStatus(artifactOrigin, '/v1/projects/' + projectId + '/preview-file/./index.html'), 404);
 
     const external = 'https://127.0.0.1:' + receiverPort;

@@ -122,12 +122,23 @@ async function readLaunchCode(request) {
   }
 }
 
+function launchRedeemOriginAllowed(request, env) {
+  const studioOrigin = studioPublicOrigin(env, request);
+  const origin = request.headers.get('origin');
+  const site = String(request.headers.get('sec-fetch-site') ?? '').toLowerCase();
+  if (!studioOrigin || origin !== studioOrigin) return false;
+  return site === 'same-site' || site === 'cross-site';
+}
+
 export async function consumeRuntimeLaunchRequest(projectId, request, env, kind) {
   const artifactOrigin = artifactPublicOrigin(env);
   if (!artifactOrigin || requestOrigin(request) !== artifactOrigin) {
     return response(404, { ok: false, error: 'NOT_FOUND' });
   }
   if (request.method !== 'POST') return response(405, { ok: false, error: 'RUNTIME_LAUNCH_POST_REQUIRED' });
+  if (!launchRedeemOriginAllowed(request, env)) {
+    return response(403, { ok: false, error: 'RUNTIME_LAUNCH_ORIGIN_REJECTED' });
+  }
   const code = await readLaunchCode(request);
   if (!code) return response(401, { ok: false, error: 'RUNTIME_LAUNCH_REQUIRED' });
   let consumed;
