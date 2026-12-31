@@ -14,7 +14,8 @@ import { validateAdaptiveExperiment, appendAdaptiveExperimentProposal } from './
 import {
   COMPOSITE_DELIVERY_VERIFICATION_NAME,
   composeCompositeDeliveryManifest,
-  evaluateCompositeDeliveryManifest
+  evaluateCompositeDeliveryManifest,
+  journalPhysicalArtifactDigest
 } from './composite-delivery-manifest.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -872,8 +873,16 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             missionId, projectId, planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
           };
         }
+        let snapshotDigest = null;
+        if (typeof coordinator.getWorkspaceExecutionSnapshot === 'function') {
+          try {
+            const snapshot = await coordinator.getWorkspaceExecutionSnapshot();
+            snapshotDigest = typeof snapshot?.manifestSha256 === 'string' ? snapshot.manifestSha256 : null;
+          } catch { snapshotDigest = null; }
+        }
         const composed = composeCompositeDeliveryManifest({
-          compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null
+          compiledPlan, taskStates: result.taskStates, requirementContract: mission.requirementContract ?? null,
+          finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? snapshotDigest
         });
         if (!composed.ok) {
           return {
@@ -885,7 +894,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           compiledPlan, taskStates: result.taskStates,
           requirementContract: mission.requirementContract ?? null,
           journalEntries: runtime.journal.entries,
-          projectId, missionId, planDigest: compiledPlan.planDigest
+          projectId, missionId, planDigest: compiledPlan.planDigest,
+          currentSnapshotDigest: snapshotDigest
         });
         if (evaluated.status !== 'passed') {
           return {
@@ -1013,15 +1023,24 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           }
         }
       }
+      let snapshotDigest = null;
+      if (typeof coordinator.getWorkspaceExecutionSnapshot === 'function') {
+        try {
+          const snapshot = await coordinator.getWorkspaceExecutionSnapshot();
+          snapshotDigest = typeof snapshot?.manifestSha256 === 'string' ? snapshot.manifestSha256 : null;
+        } catch { snapshotDigest = null; }
+      }
       const composed = composeCompositeDeliveryManifest({
-        compiledPlan: plan, taskStates: states, requirementContract: mission.requirementContract ?? null
+        compiledPlan: plan, taskStates: states, requirementContract: mission.requirementContract ?? null,
+        finalArtifactDigest: journalPhysicalArtifactDigest(runtime.journal.entries) ?? snapshotDigest
       });
       if (!composed.ok) return { ok: false, reason: composed.reason };
       const evaluated = evaluateCompositeDeliveryManifest(composed.manifest, {
         compiledPlan: plan, taskStates: states,
         requirementContract: mission.requirementContract ?? null,
         journalEntries: runtime.journal.entries,
-        projectId, missionId, planDigest: plan.planDigest
+        projectId, missionId, planDigest: plan.planDigest,
+        currentSnapshotDigest: snapshotDigest
       });
       if (evaluated.status !== 'passed') return { ok: false, reason: evaluated.reason };
       const already = runtime.journal.entries.some(entry =>
