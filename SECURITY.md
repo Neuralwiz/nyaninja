@@ -39,6 +39,7 @@ Risk classification is a routing hint, not a diff-aware authorization or a deplo
 - `authorizeProjectWorkspaceWrite` in `src/policy/write-scope.mjs` is a distinct policy. Repository candidate protections must not be assumed to cover every project workspace operation.
 - `src/runner/worker-api.mjs` supports named project-secret injection through `terminal_exec.secretNames` and uses `src/core/secret-redaction.mjs` for output handling. This is a deliberate scoped execution capability, not permission to expose secret values to the model. Redaction is defense in depth, not proof against malicious exfiltration. Inspect authorization, destination policy and executor isolation before using secrets with untrusted commands.
 - Intent-scope proposals on unmerged branches are not enforced main behavior. User intent guidance is not an authorization boundary.
+- Generated games and workspace previews are served from the configured artifact origin. Access uses a one-time Studio launch POST, an HttpOnly `__Host-` grant cookie, and a clean tokenless URL. Artifact and preview routes reject non-canonical raw paths, including encoded dot segments, before URL normalization. Launch redemption requires the Studio `Origin` and a `Sec-Fetch-Site` of `same-site` or `cross-site`. Observation and log redaction must drop launch codes and grant cookie values.
 
 ## Known limitations
 

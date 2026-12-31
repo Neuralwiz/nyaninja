@@ -42,7 +42,15 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
+      - name: Install Chromium when the artifact proof is in scope
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
+          node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
       - name: Run patch-level diff, syntax and targeted tests
+        env:
+          NYANINJA_REQUIRE_CHROMIUM: '1'
         run: |
           BASE=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -133,9 +141,16 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bubblewrap
           fi
+      - name: Install Chromium for the required artifact proof
+        run: |
+          npm install --prefix "$RUNNER_TEMP/nyaninja-playwright" --no-save --no-audit --no-fund playwright@1.65.2
+          mkdir -p node_modules
+          ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
+          node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
+          NYANINJA_REQUIRE_CHROMIUM: '1'
         run: npm test
 
       - name: Execute exp-001 to chg-001 through production Bubblewrap

@@ -38,6 +38,8 @@ on:
       - 'src/core/game-runtime-kit.mjs'
       - 'src/core/game-claim-ledger.mjs'
       - 'src/adapters/game/artifact-playtest.mjs'
+      - 'src/runner/project-preview-http.mjs'
+      - 'test/artifact-egress-chromium.test.mjs'
       - '.github/workflows/browser-game-proof.yml'
   push:
     branches: [main, development]
@@ -77,6 +79,8 @@ on:
       - 'src/core/game-runtime-kit.mjs'
       - 'src/core/game-claim-ledger.mjs'
       - 'src/adapters/game/artifact-playtest.mjs'
+      - 'src/runner/project-preview-http.mjs'
+      - 'test/artifact-egress-chromium.test.mjs'
       - '.github/workflows/browser-game-proof.yml'
   workflow_dispatch:
 
@@ -116,6 +120,10 @@ jobs:
           ln -s "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright" node_modules/playwright
       - name: Install Chromium and required system libraries
         run: node "$RUNNER_TEMP/nyaninja-playwright/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Prove generated-game egress stays on the signed artifact path
+        env:
+          NYANINJA_REQUIRE_CHROMIUM: '1'
+        run: node --test test/artifact-egress-chromium.test.mjs
       - name: Prove in-game asset readability (real NyaKit, desktop and phone)
         run: npm run game:readability-proof
       - name: Slot floor harness separates a flawed slot from a sound one (play money, desktop + phone)

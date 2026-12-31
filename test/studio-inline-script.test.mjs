@@ -148,7 +148,7 @@ test('Studio consumes server heartbeats and says so on the turn line when the se
 test('Studio auto-opens the exact signed build artifact even while gameplay verification is still incomplete', () => {
   assert.match(source, /artifactPreviewUrl/);
   assert.match(source, /showProjectPreview\(meta\.workspaceRevision,outcome\.artifactPreviewUrl\)/);
-  assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
+  assert.match(source, /url\.origin!==allowed/);
   assert.match(source, /Öppnar byggd version/);
 });
 
@@ -157,7 +157,7 @@ test('Studio opens the signed build artifact as soon as its SSE event arrives', 
   assert.match(source, /projectArtifactUrl\(payload\?\.artifactUrl,digest\)/);
   assert.match(source, /if\(!studioDismissed\)showProjectPreview\(null,url\)/);
   assert.match(source, /const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1/);
-  assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
+  assert.match(source, /url\.origin!==allowed/);
 });
 test('built artifact preview reports ready state and runtime errors to the Studio', () => {
   assert.match(source, /event\.data\.artifact===true/);
