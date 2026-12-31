@@ -328,59 +328,191 @@ export function boundModelRuntimeSource(binding = {}) {
     '        if (!item || typeof item.name !== "string" || !item.name || !Number.isFinite(item.time) || item.time < 0) continue;\n' +
     '        events.push({ name: item.name.slice(0, 32), time: item.time });\n' +
     '      }\n' +
-    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks, events: events };\n' +
+    '      return { name: typeof clip.name === "string" && clip.name ? clip.name : ("clip-" + index), duration: clipDuration(doc, bin, clip), tracks: tracks, events: events, loop: extras.loop !== false };\n' +
     '    });\n' +
     '  }\n' +
-    '  function applyAnimationEvent(hosts, event) {\n' +
+    '  function isHitEvent(name) {\n' +
+    '    return name === "hit" || name === "attack" || name === "strike";\n' +
+    '  }\n' +
+    '  function isHitEndEvent(name) {\n' +
+    '    return name === "hit_end" || name === "recover" || name === "attack_end";\n' +
+    '  }\n' +
+    '  function hostPoint(host) {\n' +
+    '    var p = host && host.position;\n' +
+    '    if (Array.isArray(p) && p.length >= 3) return p;\n' +
+    '    if (p && Number.isFinite(p.x)) return [p.x, p.y || 0, p.z || 0];\n' +
+    '    return [0, 0, 0];\n' +
+    '  }\n' +
+    '  function overlapsHurtbox(attacker, target) {\n' +
+    '    if (!attacker || !target) return false;\n' +
+    '    var a = hostPoint(attacker);\n' +
+    '    var b = hostPoint(target);\n' +
+    '    var ar = Number.isFinite(attacker.hitboxRadius) ? attacker.hitboxRadius : 0.75;\n' +
+    '    var br = Number.isFinite(target.hurtboxRadius) ? target.hurtboxRadius : (Number.isFinite(target.radius) ? target.radius : 0.5);\n' +
+    '    var dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];\n' +
+    '    return (dx * dx + dy * dy + dz * dz) <= (ar + br) * (ar + br);\n' +
+    '  }\n' +
+    '  function consumeHostCues(host) {\n' +
+    '    var kit = typeof window !== "undefined" ? window.NyaKit : null;\n' +
+    '    if (!host) return;\n' +
+    '    if (host.pendingSfx && kit && typeof kit.sfx === "function") {\n' +
+    '      kit.sfx(host.pendingSfx === "sfx" ? "hit" : host.pendingSfx);\n' +
+    '      host.consumedSfx = (host.consumedSfx || 0) + 1;\n' +
+    '      host.lastConsumedSfx = host.pendingSfx;\n' +
+    '      host.pendingSfx = null;\n' +
+    '    }\n' +
+    '    if (host.pendingVfx && kit && kit.particles && typeof kit.particles.emit === "function") {\n' +
+    '      kit.particles.emit(0, 0, { count: 8 });\n' +
+    '      if (typeof kit.drawVfxEntity === "function") kit.drawVfxEntity(String(host.pendingVfx));\n' +
+    '      host.consumedVfx = (host.consumedVfx || 0) + 1;\n' +
+    '      host.lastConsumedVfx = host.pendingVfx;\n' +
+    '      host.pendingVfx = null;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function deactivateHitboxes(hosts) {\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      if (!hosts[h]) continue;\n' +
+    '      hosts[h].hitboxActive = false;\n' +
+    '      hosts[h].hitApplied = false;\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function resolveHitboxes(hosts) {\n' +
+    '    var extras = typeof window !== "undefined" && Array.isArray(window.__NYANINJA_HURTBOXES__) ? window.__NYANINJA_HURTBOXES__ : [];\n' +
+    '    for (var h = 0; h < hosts.length; h++) {\n' +
+    '      var attacker = hosts[h];\n' +
+    '      if (!attacker || attacker.hitboxActive !== true || attacker.hitApplied === true) continue;\n' +
+    '      var targets = extras.slice();\n' +
+    '      for (var o = 0; o < hosts.length; o++) if (hosts[o] && hosts[o] !== attacker && Number.isFinite(hosts[o].hp)) targets.push(hosts[o]);\n' +
+    '      for (var t = 0; t < targets.length; t++) {\n' +
+    '        var target = targets[t];\n' +
+    '        if (!target || !Number.isFinite(target.hp) || !overlapsHurtbox(attacker, target)) continue;\n' +
+    '        var damage = Number.isFinite(attacker.attackDamage) ? attacker.attackDamage : 10;\n' +
+    '        target.hp = Math.max(0, target.hp - damage);\n' +
+    '        attacker.hitApplied = true;\n' +
+    '        attacker.lastDamage = damage;\n' +
+    '        attacker.lastHitTarget = target.id || target.name || "target";\n' +
+    '        break;\n' +
+    '      }\n' +
+    '    }\n' +
+    '  }\n' +
+    '  function applyAnimationEvent(hosts, event, cycle) {\n' +
     '    var name = event && event.name;\n' +
     '    for (var h = 0; h < hosts.length; h++) {\n' +
     '      var host = hosts[h];\n' +
     '      if (!host) continue;\n' +
     '      if (!Array.isArray(host.firedAnimationEvents)) host.firedAnimationEvents = [];\n' +
-    '      host.firedAnimationEvents.push({ name: name, time: event.time });\n' +
+    '      host.firedAnimationEvents.push({ name: name, time: event.time, cycle: cycle || 0 });\n' +
     '      if (host.firedAnimationEvents.length > 32) host.firedAnimationEvents.shift();\n' +
     '      host.lastAnimationEvent = name;\n' +
-    '      if (name === "hit" || name === "attack" || name === "strike") host.hitboxActive = true;\n' +
-    '      if (name === "sfx" || name === "hit" || name === "attack") host.pendingSfx = name === "hit" || name === "attack" ? "hit" : name;\n' +
-    '      if (name === "vfx" || name === "hit" || name === "attack") host.pendingVfx = name === "hit" || name === "attack" ? "hit" : name;\n' +
+    '      if (isHitEvent(name)) {\n' +
+    '        host.hitboxActive = true;\n' +
+    '        host.hitApplied = false;\n' +
+    '      }\n' +
+    '      if (isHitEndEvent(name)) {\n' +
+    '        host.hitboxActive = false;\n' +
+    '        host.hitApplied = false;\n' +
+    '      }\n' +
+    '      if (name === "sfx" || isHitEvent(name)) host.pendingSfx = isHitEvent(name) ? "hit" : name;\n' +
+    '      if (name === "vfx" || isHitEvent(name)) host.pendingVfx = isHitEvent(name) ? "hit" : name;\n' +
+    '      consumeHostCues(host);\n' +
     '    }\n' +
+    '    resolveHitboxes(hosts);\n' +
     '  }\n' +
-    '  function fireClipEvents(hosts, clip, previous, now, duration) {\n' +
+    '  function fireClipEvents(hosts, clip, previous, now, duration, cycle, includeStart) {\n' +
     '    var events = clip && Array.isArray(clip.events) ? clip.events : [];\n' +
+    '    var fired = clip._fired || (clip._fired = {});\n' +
     '    for (var i = 0; i < events.length; i++) {\n' +
     '      var event = events[i];\n' +
-    '      var crossed = duration > 0 && now < previous ? (event.time > previous || event.time <= now) : (event.time > previous && event.time <= now);\n' +
-    '      if (previous === 0 && event.time === 0 && now === 0) crossed = true;\n' +
-    '      if (crossed) applyAnimationEvent(hosts, event);\n' +
+    '      var key = String(cycle || 0) + ":" + i + ":" + event.name + ":" + event.time;\n' +
+    '      if (fired[key]) continue;\n' +
+    '      var crossed = false;\n' +
+    '      if (includeStart && event.time === 0 && now >= 0 && previous < 0) crossed = true;\n' +
+    '      else if (duration > 0 && now < previous) crossed = event.time > previous || event.time <= now;\n' +
+    '      else crossed = event.time > previous && event.time <= now;\n' +
+    '      if (!crossed) continue;\n' +
+    '      fired[key] = true;\n' +
+    '      applyAnimationEvent(hosts, event, cycle);\n' +
     '    }\n' +
+    '  }\n' +
+    '  function currentClip(clips, player) {\n' +
+    '    return clips.find(function (item) { return item.name === player.clip; }) || clips[0];\n' +
+    '  }\n' +
+    '  function startClip(hosts, clips, objects, player, name) {\n' +
+    '    var clip = clips.find(function (item) { return item.name === name; }) || clips[0];\n' +
+    '    deactivateHitboxes(hosts);\n' +
+    '    player.clip = clip.name;\n' +
+    '    player.time = 0;\n' +
+    '    player.pose = 0;\n' +
+    '    player.cycle = 0;\n' +
+    '    player.running = true;\n' +
+    '    clip._fired = {};\n' +
+    '    for (var h = 0; h < hosts.length; h++) if (hosts[h]) hosts[h].firedAnimationEvents = [];\n' +
+    '    applyClip(objects, clip, 0);\n' +
+    '    fireClipEvents(hosts, clip, -1, 0, clip.duration, 0, true);\n' +
+    '  }\n' +
+    '  function advanceClip(hosts, clips, objects, player, dt) {\n' +
+    '    if (!player.running) return;\n' +
+    '    var clip = currentClip(clips, player);\n' +
+    '    var speed = Number.isFinite(player.speed) && player.speed > 0 ? player.speed : 1;\n' +
+    '    var step = Math.max(0, Number(dt) || 0) * speed;\n' +
+    '    if (step > 1) step = 1;\n' +
+    '    var duration = clip.duration;\n' +
+    '    var previous = player.time;\n' +
+    '    var next = previous + step;\n' +
+    '    var looping = clip.loop !== false;\n' +
+    '    var guard = 0;\n' +
+    '    while (looping && duration > 0 && next >= duration && guard < 8) {\n' +
+    '      fireClipEvents(hosts, clip, previous, duration, duration, player.cycle, false);\n' +
+    '      deactivateHitboxes(hosts);\n' +
+    '      player.cycle += 1;\n' +
+    '      clip._fired = {};\n' +
+    '      previous = -1;\n' +
+    '      next -= duration;\n' +
+    '      fireClipEvents(hosts, clip, -1, 0, duration, player.cycle, true);\n' +
+    '      guard += 1;\n' +
+    '    }\n' +
+    '    if (!looping && duration > 0 && next >= duration) {\n' +
+    '      next = duration;\n' +
+    '      player.time = next;\n' +
+    '      player.pose = next;\n' +
+    '      applyClip(objects, clip, next);\n' +
+    '      fireClipEvents(hosts, clip, previous, next, duration, player.cycle, false);\n' +
+    '      deactivateHitboxes(hosts);\n' +
+    '      player.running = false;\n' +
+    '      resolveHitboxes(hosts);\n' +
+    '      return;\n' +
+    '    }\n' +
+    '    player.time = next;\n' +
+    '    player.pose = player.time;\n' +
+    '    applyClip(objects, clip, player.time);\n' +
+    '    fireClipEvents(hosts, clip, previous, player.time, duration, player.cycle, false);\n' +
+    '    resolveHitboxes(hosts);\n' +
     '  }\n' +
     '  function bindClipPlayer(hosts, clips, objects) {\n' +
     '    if (!hosts || !hosts.length || !clips.length) return;\n' +
     '    var bound = clips.every(function (clip) { return (clip.tracks || []).every(function (track) { return Boolean(objects && objects[track.node]); }); });\n' +
-    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration, events: clip.events || [] }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true };\n' +
+    '    var player = { clips: clips.map(function (clip) { return { name: clip.name, duration: clip.duration, events: clip.events || [], loop: clip.loop !== false }; }), clip: clips[0].name, time: 0, pose: 0, bound: bound, running: true, speed: 1, cycle: 0 };\n' +
     '    for (var h = 0; h < hosts.length; h++) {\n' +
     '      hosts[h].animations = player.clips;\n' +
     '      hosts[h].animationPlayer = player;\n' +
     '      hosts[h].hitboxActive = false;\n' +
+    '      hosts[h].hitApplied = false;\n' +
     '      hosts[h].firedAnimationEvents = [];\n' +
+    '      hosts[h].consumedSfx = 0;\n' +
+    '      hosts[h].consumedVfx = 0;\n' +
     '    }\n' +
-    '    applyClip(objects, clips[0], 0);\n' +
-    '    fireClipEvents(hosts, clips[0], -1, 0, clips[0].duration);\n' +
+    '    player.play = function (name) { startClip(hosts, clips, objects, player, name || player.clip); };\n' +
+    '    player.stop = function () { player.running = false; deactivateHitboxes(hosts); };\n' +
+    '    player.setSpeed = function (speed) { player.speed = Number.isFinite(speed) && speed > 0 ? speed : 1; };\n' +
+    '    player.step = function (dt) { advanceClip(hosts, clips, objects, player, dt); };\n' +
+    '    startClip(hosts, clips, objects, player, clips[0].name);\n' +
     '    var last = 0;\n' +
     '    function tick(now) {\n' +
     '      if (!player.running) return;\n' +
-    '      var clip = clips.find(function (item) { return item.name === player.clip; }) || clips[0];\n' +
-    '      var dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;\n' +
+    '      var dt = last ? (now - last) / 1000 : 1 / 60;\n' +
     '      last = now || 0;\n' +
-    '      var previous = player.time;\n' +
-    '      player.time = clip.duration > 0 ? (player.time + dt) % clip.duration : player.time + dt;\n' +
-    '      player.pose = player.time;\n' +
-    '      applyClip(objects, clip, player.time);\n' +
-    '      fireClipEvents(hosts, clip, previous, player.time, clip.duration);\n' +
-    '      if (player.time < previous) {\n' +
-    '        for (var h = 0; h < hosts.length; h++) if (hosts[h]) hosts[h].hitboxActive = false;\n' +
-    '      }\n' +
-    '      if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
+    '      advanceClip(hosts, clips, objects, player, dt);\n' +
+    '      if (player.running && typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
     '    }\n' +
     '    if (typeof requestAnimationFrame === "function") requestAnimationFrame(tick);\n' +
     '  }\n' +
